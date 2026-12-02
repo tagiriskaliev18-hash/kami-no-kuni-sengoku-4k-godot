@@ -40,7 +40,7 @@ var _redraw_accum: float = 0.0
 func setup(p_world: WorldController, p_cam: RtsCameraInput) -> void:
 	world = p_world
 	cam_input = p_cam
-	custom_minimum_size = Vector2(198.0, 198.0)
+	custom_minimum_size = Vector2(100.0, 100.0)
 
 	_build_base_terrain_image()
 	_build_gpu_fog_layer()
@@ -192,7 +192,10 @@ func _build_compass_kanji_overlay() -> void:
 		lbl.text = str(sp["kanji"])
 		lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		lbl.add_theme_font_size_override("font_size", 10)
+		var kf := JapaneseUiTheme.get_kanji_font()
+		if kf != null:
+			lbl.add_theme_font_override("font", kf)
+		lbl.add_theme_font_size_override("font_size", 11)
 		lbl.add_theme_color_override("font_color", sp["col"] as Color)
 		lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		badge.add_child(lbl)

@@ -108,12 +108,33 @@ namespace KamisOfSengoku.Sim
         private readonly Dictionary<int, ResourceNode> _resourceById = new(512);
         private readonly Dictionary<int, AnimalEntity> _animalById = new(64);
 
-        // O(1) spatial hash & reusable scratch buffers
+        // O(1) spatial hash & dedicated non-overlapping scratch buffers (zero re-entrancy / zero GC)
         private readonly UnitSpatialHash _spatial = new();
         private readonly List<int> _spatialScratch = new(64);
-        private readonly List<int> _auraScratch = new(32);
+        private readonly List<int> _cleaveScratch = new(32);
+        private readonly List<UnitEntity> _cleaveTargets = new(32);
+        private readonly List<int> _hatamotoAuraScratch = new(32);
+        private readonly List<int> _daimyoAuraScratch = new(32);
+        private readonly List<int> _deathFeastScratch = new(32);
+        private readonly List<int> _retaliateScratch = new(32);
+        private readonly List<int> _fireAuraScratch = new(32);
+        private readonly List<UnitEntity> _fireAuraTargets = new(32);
+        private readonly List<int> _ondekoScratch = new(32);
+        private readonly List<UnitEntity> _ondekoTargets = new(32);
+        private readonly List<int> _suuibaScratch = new(32);
+        private readonly List<UnitEntity> _suuibaTargets = new(32);
+        private readonly List<int> _projSplashScratch = new(32);
+        private readonly List<UnitEntity> _projSplashTargets = new(32);
+        private readonly List<int> _fissureScratch = new(32);
+        private readonly List<UnitEntity> _fissureTargets = new(32);
+        private readonly List<int> _sunScratch = new(64);
+        private readonly List<UnitEntity> _sunTargets = new(64);
+        private readonly List<int> _brushScratch = new(64);
+        private readonly List<UnitEntity> _brushTargets = new(64);
         private readonly List<Vec2> _sharedPathBuf = new(64);
         private readonly List<int> _cmdIdScratch = new(64);
+        private readonly Dictionary<int, float> _peasantAmbientTimers = new(64);
+        private readonly Dictionary<int, UnitAnimState> _peasantIdleTask = new(64);
 
         private readonly List<StrategicAi> _ais = new(5);
         private readonly HashSet<int> _humanTeams = new();
@@ -204,7 +225,7 @@ namespace KamisOfSengoku.Sim
             _rng = new Mulberry32(Config.Seed ^ unchecked((int)0x9E3779B9));
             Map = MapGenerator.Generate(Config.Seed, Config.PlayerCount);
             Nav = new NavGrid(Map);
-            Fog = new FogOfWar(Map, Config.RevealMap, Config.LocalTeam);
+            Fog = new FogOfWar(Map, Config.RevealMap || Config.Mode == GameMode.Training, Config.LocalTeam);
 
             CivId[] defaultCycle = { Config.PlayerCiv, Config.AiCiv, CivId.Tokugawa, CivId.Iga, CivId.Uesugi };
             var activeSet = new HashSet<int>(_activeTeams);
@@ -293,6 +314,7 @@ namespace KamisOfSengoku.Sim
 
         private void EmitEvent(SimEventType type, int team, float x, float y, float z, int entityId = -1, string detail = "")
         {
+            while (_eventQueue.Count >= 2048 && _eventQueue.TryDequeue(out _)) { }
             _eventQueue.Enqueue(new SimEvent
             {
                 Type = type,
@@ -511,6 +533,10 @@ namespace KamisOfSengoku.Sim
                 }
             }
 
+            // Prune expired corpses BEFORE rebuilding the spatial hash so Units.Count never shrinks
+            // mid-tick while _spatial holds live list indices!
+            PruneDespawnedUnits();
+
             // Rebuild uniform spatial hash for O(1) queries across all 400+ units
             _spatial.Rebuild(Units);
 
@@ -534,6 +560,35 @@ namespace KamisOfSengoku.Sim
             CheckVictoryCondition();
 
             Volatile.Write(ref _latestSnapshot, BuildRenderSnapshot());
+        }
+
+        private void PruneDespawnedUnits()
+        {
+            for (int i = Units.Count - 1; i >= 0; i--)
+            {
+                var u = Units[i];
+                if (u.Hp <= 0f && u.DeathTimer >= DeathDespawnSeconds)
+                {
+                    _unitById.Remove(u.Id);
+                    _peasantAmbientTimers.Remove(u.Id);
+                    _peasantIdleTask.Remove(u.Id);
+                    Units.RemoveAt(i);
+                }
+            }
+        }
+
+        private bool IsValidTeam(int team) => (uint)team < (uint)Players.Length;
+
+        private void CopySpatialUnits(List<int> idxBuf, List<UnitEntity> dst)
+        {
+            dst.Clear();
+            int count = Units.Count;
+            for (int k = 0; k < idxBuf.Count; k++)
+            {
+                int idx = idxBuf[k];
+                if ((uint)idx < (uint)count)
+                    dst.Add(Units[idx]);
+            }
         }
 
         private IReadOnlyList<int>? ResolveAuthorizedUnits(in SimCommand cmd)
@@ -647,7 +702,7 @@ namespace KamisOfSengoku.Sim
                             RecordAuthorizedExec(in cmd);
                         break;
                     case SimCommandKind.AgeUp:
-                        if (IsAuthorizedBuilding(in cmd, cmd.EntityId) && _buildingById.TryGetValue(cmd.EntityId, out var tcB))
+                        if (IsAuthorizedBuilding(in cmd, cmd.EntityId) && _buildingById.TryGetValue(cmd.EntityId, out var tcB) && IsValidTeam(tcB.Team))
                         {
                             var next = GameData.GetNextAgeTech(Players[tcB.Team].Age);
                             if (next != null && QueueAgeUp(cmd.EntityId, next.Id))
@@ -823,6 +878,7 @@ namespace KamisOfSengoku.Sim
 
         private UnitEntity SpawnUnitEntity(int team, UnitKind kind, float x, float z, float rotation)
         {
+            if (!IsValidTeam(team)) team = 0;
             var stats = GameData.GetUnit(kind);
             var player = Players[team];
             float maxHp = ComputeUnitMaxHp(team, kind);
@@ -867,6 +923,7 @@ namespace KamisOfSengoku.Sim
 
         private BuildingEntity SpawnBuildingEntity(int team, BuildingKind kind, float x, float z, float rotation, bool constructed)
         {
+            if (!IsValidTeam(team)) team = 0;
             var stats = GameData.GetBuilding(kind);
             var player = Players[team];
             float maxHp = ComputeBuildingMaxHp(team, kind);
@@ -1161,6 +1218,9 @@ namespace KamisOfSengoku.Sim
                 float tx = Math.Clamp(gx + rightX * colOff + fwdX * rowOff, -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
                 float tz = Math.Clamp(gz + rightZ * colOff + fwdZ * rowOff, -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
 
+                // SC2 Stutter-Step: issuing Move cancels any unfinished attack windup cleanly
+                // without burning the full attack cooldown!
+                CancelPendingAttack(u);
                 u.IsAutoAcquireOrder = false;
                 u.GuardPos = new Vec2(tx, tz);
                 u.HasGuardPos = true;
@@ -1608,9 +1668,12 @@ namespace KamisOfSengoku.Sim
                     if (!b.GateLocked)
                     {
                         _spatial.QueryRadius(b.X, b.Z, 4.2f, Units, _spatialScratch);
+                        int unitCount = Units.Count;
                         for (int k = 0; k < _spatialScratch.Count; k++)
                         {
-                            var u = Units[_spatialScratch[k]];
+                            int idx = _spatialScratch[k];
+                            if ((uint)idx >= (uint)unitCount) continue;
+                            var u = Units[idx];
                             if (u.Team == b.Team && u.Hp > 0f) { allyNear = true; break; }
                         }
                     }
@@ -1619,15 +1682,18 @@ namespace KamisOfSengoku.Sim
                 }
 
                 // Shrine & Hero Altar healing aura
-                if (bStats.HealRadius > 0f && bStats.HealRate > 0f)
+                if (bStats.HealRadius > 0f && bStats.HealRate > 0f && IsValidTeam(b.Team))
                 {
                     float healMult = 1f;
                     foreach (var tid in Players[b.Team].ResearchedTechs)
                         healMult *= GameData.GetTech(tid).Effects.ShrineHealMultiplier;
                     _spatial.QueryRadius(b.X, b.Z, bStats.HealRadius, Units, _spatialScratch);
+                    int unitCount = Units.Count;
                     for (int k = 0; k < _spatialScratch.Count; k++)
                     {
-                        var u = Units[_spatialScratch[k]];
+                        int idx = _spatialScratch[k];
+                        if ((uint)idx >= (uint)unitCount) continue;
+                        var u = Units[idx];
                         if (u.Team == b.Team && u.Hp > 0f && u.Hp < u.MaxHp)
                             u.Hp = MathF.Min(u.MaxHp, u.Hp + bStats.HealRate * healMult * dt);
                     }
@@ -1650,7 +1716,7 @@ namespace KamisOfSengoku.Sim
                 }
 
                 // Defensive tower/castle/TC fire
-                if (bStats.Attack > 0f && SunmoPeaceTimer <= 0f)
+                if (bStats.Attack > 0f && SunmoPeaceTimer <= 0f && IsValidTeam(b.Team))
                 {
                     b.AttackCooldown = MathF.Max(0f, b.AttackCooldown - dt);
                     if (b.AttackCooldown <= 0f)
@@ -1691,6 +1757,7 @@ namespace KamisOfSengoku.Sim
 
         private void CompleteProductionItem(BuildingEntity b, ProductionQueueItem item)
         {
+            if (!IsValidTeam(b.Team)) return;
             var player = Players[b.Team];
             if (item.Kind == ProductionKind.Unit)
             {
@@ -2057,6 +2124,8 @@ namespace KamisOfSengoku.Sim
 
                 int uTeam = u.Team;
                 _unitById.Remove(u.Id);
+                _peasantAmbientTimers.Remove(u.Id);
+                _peasantIdleTask.Remove(u.Id);
                 Units.Remove(u);
                 touchedTeams.Add(uTeam);
                 removed++;
@@ -2064,6 +2133,7 @@ namespace KamisOfSengoku.Sim
 
             if (removed > 0)
             {
+                _spatial.Rebuild(Units);
                 foreach (int t in touchedTeams) RecomputePopulation(t);
                 Fog.Update(0f, Units, Buildings, true);
             }

@@ -14,6 +14,14 @@ class_name WorldController
 signal snapshot_updated(snap: Dictionary)
 signal selection_changed(unit_ids: PackedInt32Array, building_id: int)
 signal time_phase_changed(phase_name: String)
+signal toast_notice(message: String)
+
+# Exact per-UnitKind attack rates (seconds) synced 1:1 with GameData.cs for combat anim playback scaling
+const UNIT_ATTACK_RATES := {
+	0: 2.0,  1: 1.9,  2: 1.5,  3: 1.7,  4: 1.65, 5: 1.35, 6: 1.65, 7: 2.1,  8: 1.4,  9: 3.4,
+	10: 1.9, 11: 1.5, 12: 1.4, 13: 1.2, 14: 1.75, 15: 1.45, 16: 1.25, 17: 1.35,
+	18: 1.35, 19: 1.45, 20: 1.35, 21: 1.30, 22: 1.35, 23: 1.6, 24: 1.5, 25: 2.0, 26: 1.55, 27: 2.0, 28: 1.6, 29: 2.0,
+}
 
 const SHADER_TERRAIN := "res://shaders/terrain_4k_pom.gdshader"
 const SHADER_WATER := "res://shaders/hokusai_water_4k.gdshader"
@@ -22,6 +30,7 @@ const SHADER_HULL := "res://shaders/hero_hull_outline.gdshader"
 const SHADER_GRASS := "res://shaders/meadow_grass.gdshader"
 const SHADER_SPIRIT_FIRE := "res://shaders/spirit_fire.gdshader"
 const SIM_BRIDGE_CS := "res://scripts/sim/SimBridge.cs"
+const UNIT_HEALTH_OVERLAY_SCRIPT := preload("res://scripts/ui/UnitHealthOverlay.gd")
 
 # UnitSnap.StatusFlags bitmasks (exact match with GameTypes.cs)
 const FLAG_GARRISONED := 1 << 0
@@ -157,8 +166,8 @@ var _dust_puffs: Array[Dictionary] = []
 var _dust_spawn_cd: float = 0.0
 var _melee_slash_global_cd: float = 0.0
 
-# Day/Night state (0.0=Dawn, 0.25=Day, 0.55=Sunset, 0.80=Night)
-var day_cycle_time: float = 45.0 # Starts bright morning/day unless start_at_night
+# Day/Night state (0.0=Dawn, 0.24=Radiant Miyazaki Morning, 0.54=Golden-Vermilion Sunset, 0.80=Night)
+var day_cycle_time: float = CYCLE_DURATION * 0.24 # Radiant Miyazaki Late Morning by default
 var auto_day_cycle: bool = true
 var _last_phase_name: String = ""
 
@@ -195,6 +204,9 @@ var _team_ring_mm: MultiMeshInstance3D
 var _contact_shadow_mm: MultiMeshInstance3D
 var _hp_bar_mm: MultiMeshInstance3D
 var _hp_bg_mm: MultiMeshInstance3D
+var _hp_overlay: Control
+var _scaf_min_y_cache: float = 0.0
+var _scaf_min_y_measured: bool = false
 
 # Special Hero/Demon overlay meshes
 var _mandala_mesh: TorusMesh
@@ -242,6 +254,17 @@ func _ready() -> void:
 	vfx_manager = VfxManager.new()
 	vfx_manager.name = "VfxManager"
 	add_child(vfx_manager)
+	vfx_manager.toast_notice.connect(_on_vfx_toast_notice)
+
+	# Crisp 2D Batched Health, Mana & Hero Level Overlay (CanvasLayer layer = 8, AFTER Sobel post-process & BELOW HUD!)
+	var hp_layer := CanvasLayer.new()
+	hp_layer.name = "UnitHealthOverlayLayer"
+	hp_layer.layer = 8
+	add_child(hp_layer)
+	_hp_overlay = UNIT_HEALTH_OVERLAY_SCRIPT.new() as Control
+	_hp_overlay.name = "UnitHealthOverlay"
+	hp_layer.add_child(_hp_overlay)
+	_hp_overlay.call("setup", self)
 
 	_build_shared_aura_assets()
 	_build_shared_living_vfx_assets()
@@ -485,7 +508,7 @@ func _apply_graphics_preset() -> void:
 			mm.visible_instance_count = int(round(float(_grass_chunk_totals[i]) * grass_ratio))
 
 	var sakura_count: int = gs.get_sakura_count()
-	var foliage_ratio := clampf(float(sakura_count) / 10000.0, 0.05, 1.0)
+	var foliage_ratio := clampf(float(sakura_count) / 750.0, 0.15, 1.0)
 	if _sakura_particles != null:
 		_sakura_particles.amount_ratio = foliage_ratio
 	if _maple_particles != null:
@@ -497,13 +520,13 @@ func _apply_graphics_preset() -> void:
 func cycle_time_of_day() -> void:
 	var norm := fmod(day_cycle_time / CYCLE_DURATION, 1.0)
 	if norm < 0.18:
-		day_cycle_time = CYCLE_DURATION * 0.28 # Day
+		day_cycle_time = CYCLE_DURATION * 0.24 # Radiant Miyazaki Morning/Day
 	elif norm < 0.48:
-		day_cycle_time = CYCLE_DURATION * 0.56 # Sunset
+		day_cycle_time = CYCLE_DURATION * 0.54 # Golden-Vermilion Sunset
 	elif norm < 0.72:
-		day_cycle_time = CYCLE_DURATION * 0.82 # Night
+		day_cycle_time = CYCLE_DURATION * 0.82 # Moonlit Kagura Night
 	else:
-		day_cycle_time = CYCLE_DURATION * 0.05 # Dawn
+		day_cycle_time = CYCLE_DURATION * 0.06 # Sakura Dawn
 	_update_day_night(0.0)
 
 
@@ -513,9 +536,11 @@ func get_time_phase_name() -> String:
 
 func _build_lighting_and_sky() -> void:
 	sky_mat = ProceduralSkyMaterial.new()
-	sky_mat.sun_angle_max = 22.0
-	sky_mat.ground_bottom_color = Color(0.24, 0.30, 0.24)
-	sky_mat.ground_horizon_color = Color(0.74, 0.78, 0.72)
+	sky_mat.sun_angle_max = 18.0
+	sky_mat.sun_curve = 0.12
+	sky_mat.sky_curve = 0.18
+	sky_mat.ground_bottom_color = Color(0.18, 0.28, 0.34)
+	sky_mat.ground_horizon_color = Color(0.76, 0.84, 0.82)
 
 	var sky := Sky.new()
 	sky.sky_material = sky_mat
@@ -524,34 +549,35 @@ func _build_lighting_and_sky() -> void:
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	env.tonemap_mode = Environment.TONE_MAPPER_AGX
-	env.tonemap_exposure = 1.00
-	env.tonemap_white = 1.16
+	env.tonemap_exposure = 1.04
+	env.tonemap_white = 1.18
 
+	# SDFGI disabled by default (eliminates voxel squares & diagonal seams on grass; opt-in via GameSettings)
 	env.sdfgi_enabled = false
 	env.sdfgi_cascades = 4
 	env.sdfgi_min_cell_size = 0.50
-	env.sdfgi_bounce_feedback = 0.68
+	env.sdfgi_bounce_feedback = 0.65
 	env.sdfgi_use_occlusion = true
 
 	env.ssao_enabled = true
 	env.ssao_radius = 1.05
-	env.ssao_intensity = 0.78
-	env.ssil_enabled = true
-	env.ssil_intensity = 0.70
+	env.ssao_intensity = 0.72
+	env.ssil_enabled = false
+	env.ssil_intensity = 0.50
 
 	env.glow_enabled = true
-	env.glow_intensity = 0.44
+	env.glow_intensity = 0.46
 	env.glow_bloom = 0.14
-	env.glow_hdr_threshold = 1.08
+	env.glow_hdr_threshold = 1.06
 
 	env.volumetric_fog_enabled = true
-	env.volumetric_fog_density = 0.0024
-	env.volumetric_fog_anisotropy = 0.65
-	env.volumetric_fog_length = 170.0
+	env.volumetric_fog_density = 0.0020
+	env.volumetric_fog_anisotropy = 0.74
+	env.volumetric_fog_length = 175.0
 
 	env.adjustment_enabled = true
-	env.adjustment_saturation = 1.06
-	env.adjustment_contrast = 1.02
+	env.adjustment_saturation = 1.12
+	env.adjustment_contrast = 1.04
 
 	world_env = WorldEnvironment.new()
 	world_env.name = "WorldEnvironment4K"
@@ -566,16 +592,16 @@ func _build_lighting_and_sky() -> void:
 	sun.directional_shadow_split_2 = 0.22
 	sun.directional_shadow_split_3 = 0.52
 	sun.directional_shadow_blend_splits = true
-	sun.directional_shadow_max_distance = 195.0
-	sun.shadow_bias = 0.045
-	sun.shadow_normal_bias = 1.45
-	sun.light_volumetric_fog_energy = 1.55
+	sun.directional_shadow_max_distance = 155.0
+	sun.shadow_bias = 0.038
+	sun.shadow_normal_bias = 1.25
+	sun.light_volumetric_fog_energy = 2.35
 	_env_root.add_child(sun)
 
 	fill_light = DirectionalLight3D.new()
 	fill_light.name = "SkyBounceFill"
 	fill_light.shadow_enabled = false
-	fill_light.rotation_degrees = Vector3(-42.0, -142.0, 0.0)
+	fill_light.rotation_degrees = Vector3(-36.0, 42.0, 0.0)
 	_env_root.add_child(fill_light)
 
 
@@ -586,7 +612,8 @@ func _update_day_night(delta: float) -> void:
 			day_cycle_time = fmod(day_cycle_time + delta, CYCLE_DURATION)
 
 	var t := fmod(day_cycle_time / CYCLE_DURATION, 1.0)
-	# Smoothstep 4-phase weights (Dawn 0.0..0.18, Day 0.18..0.48, Sunset 0.48..0.72, Night 0.72..1.0)
+	# Miyazaki Dramatic Oblique 3/4 Cross-Lighting Arc (sun sweeps across the valley — NEVER flat behind camera!)
+	# Smoothstep 4-phase weights: Dawn (0.0..0.18), Day (0.18..0.48), Golden-Vermilion Sunset (0.48..0.72), Night (0.72..1.0)
 	var sun_col: Color
 	var sun_energy: float
 	var sun_rot: Vector3
@@ -602,59 +629,79 @@ func _update_day_night(delta: float) -> void:
 
 	if t < 0.18:
 		var k := smoothstep(0.0, 0.18, t)
-		sun_col = Color(1.0, 0.72, 0.52).lerp(Color(1.0, 0.94, 0.82), k)
-		sun_energy = lerpf(1.75, 2.18, k)
-		sun_rot = Vector3(lerpf(-26.0, -52.0, k), lerpf(64.0, 38.0, k), 0.0)
-		fill_col = Color(0.92, 0.76, 0.74).lerp(Color(0.64, 0.80, 0.98), k)
-		fill_energy = lerpf(0.46, 0.56, k)
-		sky_top = Color(0.42, 0.50, 0.78).lerp(Color(0.28, 0.58, 0.88), k)
-		sky_hor = Color(1.0, 0.78, 0.68).lerp(Color(0.90, 0.91, 0.86), k)
-		fog_col = Color(1.0, 0.84, 0.76).lerp(Color(0.94, 0.92, 0.86), k)
-		fog_dens = lerpf(0.0042, 0.0022, k)
-		water_ref = Color(0.86, 0.68, 0.72).lerp(Color(0.36, 0.66, 0.86), k)
-		lantern_e = lerpf(1.8, 0.35, k)
+		sun_col = Color(1.0, 0.78, 0.54).lerp(Color(1.0, 0.95, 0.82), k)
+		sun_energy = lerpf(1.98, 2.42, k)
+		# East-Northeast across valley -> radiant morning cross-light
+		sun_rot = Vector3(lerpf(-25.0, -34.0, k), lerpf(118.0, 134.0, k), 0.0)
+		fill_col = Color(0.84, 0.76, 0.90).lerp(Color(0.56, 0.78, 1.0), k)
+		fill_energy = lerpf(0.52, 0.58, k)
+		sky_top = Color(0.32, 0.48, 0.80).lerp(Color(0.18, 0.56, 0.92), k)
+		sky_hor = Color(1.0, 0.80, 0.66).lerp(Color(0.86, 0.93, 0.96), k)
+		fog_col = Color(1.0, 0.86, 0.76).lerp(Color(0.90, 0.94, 0.96), k)
+		fog_dens = lerpf(0.0032, 0.0018, k)
+		water_ref = Color(0.92, 0.74, 0.68).lerp(Color(0.32, 0.72, 0.94), k)
+		lantern_e = lerpf(1.6, 0.30, k)
 		phase_name = "Рассвет (Сакура)"
 	elif t < 0.48:
 		var k := smoothstep(0.18, 0.48, t)
-		sun_col = Color(1.0, 0.94, 0.82).lerp(Color(1.0, 0.86, 0.66), k)
-		sun_energy = lerpf(2.18, 2.10, k)
-		sun_rot = Vector3(lerpf(-52.0, -38.0, k), lerpf(38.0, -24.0, k), 0.0)
-		fill_col = Color(0.64, 0.80, 0.98).lerp(Color(0.76, 0.74, 0.88), k)
-		fill_energy = 0.55
-		sky_top = Color(0.28, 0.58, 0.88).lerp(Color(0.34, 0.48, 0.76), k)
-		sky_hor = Color(0.90, 0.91, 0.86).lerp(Color(0.96, 0.80, 0.62), k)
-		fog_col = Color(0.94, 0.92, 0.86).lerp(Color(0.96, 0.82, 0.68), k)
-		fog_dens = lerpf(0.0022, 0.0030, k)
-		water_ref = Color(0.36, 0.66, 0.86).lerp(Color(0.68, 0.60, 0.56), k)
-		lantern_e = lerpf(0.35, 0.75, k)
+		sun_col = Color(1.0, 0.95, 0.82).lerp(Color(1.0, 0.86, 0.58), k)
+		sun_energy = lerpf(2.42, 2.38, k)
+		# Oblique Miyazaki cross-lighting: sweeps right-far -> far-valley Alps (elevation 34°..38°..30°, NEVER overhead!)
+		var elev := -34.0 - sin(k * PI) * 4.5 + k * 4.0
+		var yaw_deg := lerpf(134.0, 168.0, k) if k < 0.55 else lerpf(-192.0, -144.0, (k - 0.55) / 0.45)
+		sun_rot = Vector3(elev, yaw_deg, 0.0)
+		fill_col = Color(0.56, 0.78, 1.0).lerp(Color(0.66, 0.74, 0.96), k)
+		fill_energy = 0.58
+		sky_top = Color(0.18, 0.56, 0.92).lerp(Color(0.24, 0.48, 0.86), k)
+		sky_hor = Color(0.86, 0.93, 0.96).lerp(Color(1.0, 0.84, 0.62), k)
+		fog_col = Color(0.90, 0.94, 0.96).lerp(Color(1.0, 0.86, 0.68), k)
+		fog_dens = lerpf(0.0018, 0.0024, k)
+		water_ref = Color(0.32, 0.72, 0.94).lerp(Color(0.88, 0.70, 0.52), k)
+		lantern_e = lerpf(0.30, 0.85, k)
 		phase_name = "День (Синсю)"
 	elif t < 0.72:
 		var k := smoothstep(0.48, 0.72, t)
-		sun_col = Color(1.0, 0.54, 0.28).lerp(Color(0.60, 0.72, 0.98), k)
-		sun_energy = lerpf(2.05, 1.05, k)
-		sun_rot = Vector3(lerpf(-24.0, -48.0, k), lerpf(-66.0, 42.0, k), 0.0)
-		fill_col = Color(0.80, 0.56, 0.72).lerp(Color(0.30, 0.40, 0.64), k)
-		fill_energy = lerpf(0.46, 0.36, k)
-		sky_top = Color(0.34, 0.24, 0.52).lerp(Color(0.07, 0.11, 0.22), k)
-		sky_hor = Color(0.98, 0.54, 0.32).lerp(Color(0.18, 0.25, 0.42), k)
-		fog_col = Color(0.96, 0.62, 0.44).lerp(Color(0.24, 0.32, 0.54), k)
-		fog_dens = lerpf(0.0038, 0.0044, k)
-		water_ref = Color(0.90, 0.50, 0.34).lerp(Color(0.20, 0.32, 0.56), k)
-		lantern_e = lerpf(2.4, 4.4, k)
+		# Warm luminous golden-vermilion Ghibli twilight across Mt. Fuji (stays radiant, NEVER dim/muddy!)
+		if k < 0.76:
+			var ks := k / 0.76
+			sun_col = Color(1.0, 0.76, 0.42).lerp(Color(1.0, 0.56, 0.30), ks)
+			sun_energy = lerpf(2.35, 1.88, ks)
+			sun_rot = Vector3(lerpf(-29.0, -25.0, ks), lerpf(-144.0, -118.0, ks), 0.0)
+			fill_col = Color(0.74, 0.66, 0.90).lerp(Color(0.56, 0.52, 0.84), ks)
+			fill_energy = lerpf(0.56, 0.52, ks)
+			sky_top = Color(0.28, 0.36, 0.72).lerp(Color(0.24, 0.24, 0.54), ks)
+			sky_hor = Color(1.0, 0.78, 0.48).lerp(Color(1.0, 0.56, 0.36), ks)
+			fog_col = Color(1.0, 0.78, 0.54).lerp(Color(0.96, 0.62, 0.46), ks)
+			fog_dens = lerpf(0.0026, 0.0030, ks)
+			water_ref = Color(1.0, 0.70, 0.40).lerp(Color(0.94, 0.52, 0.36), ks)
+			lantern_e = lerpf(1.4, 3.2, ks)
+		else:
+			var kn := (k - 0.76) / 0.24
+			sun_col = Color(1.0, 0.56, 0.30).lerp(Color(0.64, 0.78, 1.0), kn)
+			sun_energy = lerpf(1.88, 1.18, kn)
+			sun_rot = Vector3(lerpf(-25.0, -34.0, kn), lerpf(-118.0, -136.0, kn), 0.0)
+			fill_col = Color(0.56, 0.52, 0.84).lerp(Color(0.32, 0.44, 0.72), kn)
+			fill_energy = lerpf(0.52, 0.40, kn)
+			sky_top = Color(0.24, 0.24, 0.54).lerp(Color(0.08, 0.13, 0.26), kn)
+			sky_hor = Color(1.0, 0.56, 0.36).lerp(Color(0.20, 0.28, 0.48), kn)
+			fog_col = Color(0.96, 0.62, 0.46).lerp(Color(0.26, 0.36, 0.58), kn)
+			fog_dens = lerpf(0.0030, 0.0036, kn)
+			water_ref = Color(0.94, 0.52, 0.36).lerp(Color(0.22, 0.36, 0.62), kn)
+			lantern_e = lerpf(3.2, 4.4, kn)
 		phase_name = "Закат (Багряный Эдо)"
 	else:
 		var k := smoothstep(0.72, 1.0, t)
-		sun_col = Color(0.60, 0.74, 0.98).lerp(Color(0.98, 0.68, 0.52), k)
-		sun_energy = lerpf(1.05, 1.75, k)
-		sun_rot = Vector3(lerpf(-48.0, -26.0, k), lerpf(42.0, 64.0, k), 0.0)
-		fill_col = Color(0.30, 0.40, 0.64).lerp(Color(0.88, 0.72, 0.72), k)
-		fill_energy = lerpf(0.36, 0.46, k)
-		sky_top = Color(0.07, 0.11, 0.22).lerp(Color(0.42, 0.50, 0.78), k)
-		sky_hor = Color(0.18, 0.25, 0.42).lerp(Color(0.98, 0.76, 0.66), k)
-		fog_col = Color(0.24, 0.32, 0.54).lerp(Color(0.96, 0.82, 0.74), k)
-		fog_dens = lerpf(0.0044, 0.0042, k)
-		water_ref = Color(0.20, 0.32, 0.56).lerp(Color(0.86, 0.68, 0.72), k)
-		lantern_e = lerpf(4.4, 1.8, k)
+		sun_col = Color(0.64, 0.78, 1.0).lerp(Color(1.0, 0.76, 0.52), k)
+		sun_energy = lerpf(1.18, 1.98, k)
+		sun_rot = Vector3(lerpf(-34.0, -25.0, k), lerpf(-136.0, 118.0, k) if k < 0.5 else lerpf(110.0, 118.0, (k - 0.5) * 2.0), 0.0)
+		fill_col = Color(0.32, 0.44, 0.72).lerp(Color(0.84, 0.76, 0.90), k)
+		fill_energy = lerpf(0.40, 0.52, k)
+		sky_top = Color(0.08, 0.13, 0.26).lerp(Color(0.32, 0.48, 0.80), k)
+		sky_hor = Color(0.20, 0.28, 0.48).lerp(Color(1.0, 0.80, 0.66), k)
+		fog_col = Color(0.26, 0.36, 0.58).lerp(Color(1.0, 0.86, 0.76), k)
+		fog_dens = lerpf(0.0036, 0.0032, k)
+		water_ref = Color(0.22, 0.36, 0.62).lerp(Color(0.92, 0.74, 0.68), k)
+		lantern_e = lerpf(4.4, 1.6, k)
 		phase_name = "Ночь (Фонари Кагура)"
 
 	sun.light_color = sun_col
@@ -799,67 +846,214 @@ func _build_terrain_4k() -> void:
 	terrain_mi.mesh = terrain_mesh
 	terrain_mi.material_override = terrain_mat
 	terrain_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# Layer 1 (camera/lights) | Layer 3 (bit 4 = Terrain-Only Decal Layer so blood/footprints NEVER stain soldiers!)
+	terrain_mi.layers = 1 | 4
 	_env_root.add_child(terrain_mi)
 
-	# Scenic mountain horizon skirt extending seamlessly from ±150m to ±235m
-	_build_horizon_skirt(half, 235.0)
+	# Seamless 360° Miyazaki Japanese Alps mountain horizon (±148m -> ±445m) + Snow-capped Mt. Fuji + Kasumi mist
+	_build_valley_horizon_mountains(half)
 
 
-func _build_horizon_skirt(inner_half: float, outer_half: float) -> void:
-	var segs := 64
+func _build_valley_horizon_mountains(inner_half: float) -> void:
+	var horizon_root := Node3D.new()
+	horizon_root.name = "MiyazakiValleyHorizon"
+	_env_root.add_child(horizon_root)
+
+	# 1. Seamless 6-ring painted Japanese Alps (wraps tightly around ±148m terrain border out to ±445m)
+	var segs := 128
+	var ring_radii := [inner_half - 2.0, inner_half + 28.0, inner_half + 74.0, inner_half + 136.0, inner_half + 218.0, inner_half + 295.0]
+	var ring_roundness := [0.0, 0.22, 0.55, 0.82, 1.0, 1.0]
+	var ring_count := ring_radii.size()
+
+	var rings_pts: Array = []
+	var rings_cols: Array = []
+	for r_idx in range(ring_count):
+		var pts := PackedVector3Array()
+		var cols := PackedColorArray()
+		pts.resize(segs + 1)
+		cols.resize(segs + 1)
+		var rad_h: float = float(ring_radii[r_idx])
+		var round_k: float = float(ring_roundness[r_idx])
+		for i in range(segs + 1):
+			var theta := (float(i % segs) / float(segs)) * TAU
+			var cx := cos(theta)
+			var cz := sin(theta)
+			var max_c := maxf(absf(cx), absf(cz))
+			var sq_p := Vector2(cx / max_c, cz / max_c) * rad_h
+			var cir_p := Vector2(cx, cz) * (rad_h * 1.12)
+			var wp := sq_p.lerp(cir_p, round_k)
+
+			var wy: float
+			var vcol: Color
+			if r_idx == 0:
+				# Flush slightly beneath terrain rim so ZERO seam or void ever peeks through!
+				wy = sample_terrain_height(clampf(wp.x, -inner_half + 0.5, inner_half - 0.5), clampf(wp.y, -inner_half + 0.5, inner_half - 0.5)) - 0.24
+				vcol = Color(0.26, 0.46, 0.24)
+			elif r_idx == 1:
+				var edge_h := sample_terrain_height(clampf(wp.x, -inner_half + 1.0, inner_half - 1.0), clampf(wp.y, -inner_half + 1.0, inner_half - 1.0))
+				var undul := 5.8 + 4.4 * sin(theta * 7.0 + 0.6) + 2.8 * cos(theta * 13.0 - 0.4)
+				wy = maxf(0.4, edge_h) + undul
+				vcol = Color(0.20, 0.40, 0.24)
+			elif r_idx == 2:
+				var r2 := 21.0 + 10.5 * sin(theta * 5.0 - 0.9) + 6.5 * cos(theta * 11.0 + 1.2) + 3.2 * sin(theta * 19.0)
+				wy = maxf(10.0, r2)
+				vcol = Color(0.21, 0.38, 0.36)
+			elif r_idx == 3:
+				var r3 := 41.0 + 16.0 * sin(theta * 6.0 + 1.4) + 10.5 * cos(theta * 13.0 - 0.8) + 5.5 * absf(sin(theta * 9.0 + 0.3))
+				wy = maxf(24.0, r3)
+				var snow3 := smoothstep(50.0, 64.0, wy)
+				vcol = Color(0.28, 0.40, 0.56).lerp(Color(0.92, 0.94, 0.99), snow3)
+			elif r_idx == 4:
+				var r4 := 56.0 + 22.0 * sin(theta * 4.0 - 0.5) + 14.0 * cos(theta * 9.0 + 2.1) + 9.0 * absf(cos(theta * 15.0))
+				wy = maxf(36.0, r4)
+				var snow4 := smoothstep(54.0, 70.0, wy)
+				vcol = Color(0.40, 0.49, 0.66).lerp(Color(0.95, 0.96, 1.0), snow4)
+			else:
+				# Outer curtain drops beneath horizon so no sky gap can ever peek underneath
+				wy = -24.0
+				vcol = Color(0.48, 0.56, 0.70)
+
+			pts[i] = Vector3(wp.x, wy, wp.y)
+			cols[i] = vcol
+		rings_pts.append(pts)
+		rings_cols.append(cols)
+
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var sides := [
-		[Vector2(-inner_half, -inner_half), Vector2(inner_half, -inner_half), Vector2(0, -1)],
-		[Vector2(inner_half, -inner_half), Vector2(inner_half, inner_half), Vector2(1, 0)],
-		[Vector2(inner_half, inner_half), Vector2(-inner_half, inner_half), Vector2(0, 1)],
-		[Vector2(-inner_half, inner_half), Vector2(-inner_half, -inner_half), Vector2(-1, 0)],
-	]
-	var depth := outer_half - inner_half
-	for side in sides:
-		var a: Vector2 = side[0]
-		var b: Vector2 = side[1]
-		var out_dir: Vector2 = side[2]
+	for r_idx in range(ring_count - 1):
+		var cur_pts: PackedVector3Array = rings_pts[r_idx]
+		var nxt_pts: PackedVector3Array = rings_pts[r_idx + 1]
+		var cur_cols: PackedColorArray = rings_cols[r_idx]
+		var nxt_cols: PackedColorArray = rings_cols[r_idx + 1]
+		var v0_uv := float(r_idx) / float(ring_count - 1)
+		var v1_uv := float(r_idx + 1) / float(ring_count - 1)
 		for i in range(segs):
-			var t0 := float(i) / float(segs)
-			var t1 := float(i + 1) / float(segs)
-			var p0 := a.lerp(b, t0)
-			var p1 := a.lerp(b, t1)
-			var y0 := sample_terrain_height(p0.x, p0.y)
-			var y1 := sample_terrain_height(p1.x, p1.y)
+			var u0 := float(i) / float(segs)
+			var u1 := float(i + 1) / float(segs)
+			# CW top-down winding -> upward/inward face normals toward valley & sun
+			st.set_color(cur_cols[i]); st.set_uv(Vector2(u0, v0_uv)); st.add_vertex(cur_pts[i])
+			st.set_color(nxt_cols[i]); st.set_uv(Vector2(u0, v1_uv)); st.add_vertex(nxt_pts[i])
+			st.set_color(cur_cols[i + 1]); st.set_uv(Vector2(u1, v0_uv)); st.add_vertex(cur_pts[i + 1])
 
-			var o0 := p0 + out_dir * depth
-			var o1 := p1 + out_dir * depth
-			# Push corner points diagonally outward so corners join cleanly
-			o0.x = clampf(o0.x * (outer_half / inner_half if absf(out_dir.x) < 0.5 else 1.0), -outer_half, outer_half)
-			o0.y = clampf(o0.y * (outer_half / inner_half if absf(out_dir.y) < 0.5 else 1.0), -outer_half, outer_half)
-			o1.x = clampf(o1.x * (outer_half / inner_half if absf(out_dir.x) < 0.5 else 1.0), -outer_half, outer_half)
-			o1.y = clampf(o1.y * (outer_half / inner_half if absf(out_dir.y) < 0.5 else 1.0), -outer_half, outer_half)
-
-			var my0 := 11.0 + 9.0 * sin(o0.x * 0.035 + o0.y * 0.028) + 5.0 * cos(o0.x * 0.06 - o0.y * 0.05)
-			var my1 := 11.0 + 9.0 * sin(o1.x * 0.035 + o1.y * 0.028) + 5.0 * cos(o1.x * 0.06 - o1.y * 0.05)
-
-			var v0 := Vector3(p0.x, y0 - 0.15, p0.y)
-			var v1 := Vector3(p1.x, y1 - 0.15, p1.y)
-			var v2 := Vector3(o1.x, my1, o1.y)
-			var v3 := Vector3(o0.x, my0, o0.y)
-
-			st.set_uv(Vector2(t0, 0.0)); st.add_vertex(v0)
-			st.set_uv(Vector2(t1, 0.0)); st.add_vertex(v1)
-			st.set_uv(Vector2(t1, 1.0)); st.add_vertex(v2)
-
-			st.set_uv(Vector2(t0, 0.0)); st.add_vertex(v0)
-			st.set_uv(Vector2(t1, 1.0)); st.add_vertex(v2)
-			st.set_uv(Vector2(t0, 1.0)); st.add_vertex(v3)
-
+			st.set_color(nxt_cols[i]); st.set_uv(Vector2(u0, v1_uv)); st.add_vertex(nxt_pts[i])
+			st.set_color(nxt_cols[i + 1]); st.set_uv(Vector2(u1, v1_uv)); st.add_vertex(nxt_pts[i + 1])
+			st.set_color(cur_cols[i + 1]); st.set_uv(Vector2(u1, v0_uv)); st.add_vertex(cur_pts[i + 1])
 	st.generate_normals()
-	var skirt := MeshInstance3D.new()
-	skirt.name = "HorizonMountainSkirt"
-	skirt.mesh = st.commit()
-	var smat := _factory.make_comic_material(Color(0.36, 0.47, 0.56), false, Color.WHITE, false, 0.94, 0.0)
-	skirt.material_override = smat
-	skirt.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_env_root.add_child(skirt)
+
+	var mountain_mat := StandardMaterial3D.new()
+	mountain_mat.vertex_color_use_as_albedo = true
+	mountain_mat.roughness = 0.96
+	mountain_mat.metallic = 0.0
+	mountain_mat.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
+	mountain_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+
+	var alps_mi := MeshInstance3D.new()
+	alps_mi.name = "JapaneseAlpsHorizon"
+	alps_mi.mesh = st.commit()
+	alps_mi.material_override = mountain_mat
+	alps_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	horizon_root.add_child(alps_mi)
+
+	# 2. Iconic Snow-Capped Mount Fuji (Fuji-san) rising gracefully on the NNW horizon (y ≈ 115m)
+	var fuji_st := SurfaceTool.new()
+	fuji_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var f_rings := 14
+	var f_segs := 40
+	var f_base_r := 132.0
+	var f_height := 118.0
+	var f_pts: Array = []
+	var f_cols: Array = []
+	for ri in range(f_rings + 1):
+		var t := float(ri) / float(f_rings) # 0=base, 1=summit crater rim
+		var r := lerpf(f_base_r, 11.5, pow(t, 0.86))
+		var base_y := f_height * pow(t, 1.48)
+		var rpts := PackedVector3Array()
+		var rcols := PackedColorArray()
+		rpts.resize(f_segs + 1)
+		rcols.resize(f_segs + 1)
+		for si in range(f_segs + 1):
+			var ang := (float(si % f_segs) / float(f_segs)) * TAU
+			var flute := sin(ang * 9.0) * 1.8 * (1.0 - t * 0.65) + cos(ang * 15.0) * 1.1 * t
+			var rr := r + flute * 2.2
+			var yy := base_y + (cos(ang * 5.0) * 1.6 if ri == f_rings else flute * 0.45)
+			rpts[si] = Vector3(cos(ang) * rr, yy, sin(ang) * rr)
+			var snow_line := 66.0 + sin(ang * 7.0) * 7.5 + cos(ang * 11.0) * 4.2
+			var snow_k := smoothstep(snow_line - 6.0, snow_line + 8.0, yy)
+			var slope_col := Color(0.24, 0.34, 0.54).lerp(Color(0.36, 0.45, 0.66), clampf(t * 1.1, 0.0, 1.0))
+			rcols[si] = slope_col.lerp(Color(0.97, 0.98, 1.0), snow_k)
+		f_pts.append(rpts)
+		f_cols.append(rcols)
+	for ri in range(f_rings):
+		var rp0: PackedVector3Array = f_pts[ri]
+		var rp1: PackedVector3Array = f_pts[ri + 1]
+		var rc0: PackedColorArray = f_cols[ri]
+		var rc1: PackedColorArray = f_cols[ri + 1]
+		for si in range(f_segs):
+			fuji_st.set_color(rc0[si]); fuji_st.add_vertex(rp0[si])
+			fuji_st.set_color(rc0[si + 1]); fuji_st.add_vertex(rp0[si + 1])
+			fuji_st.set_color(rc1[si]); fuji_st.add_vertex(rp1[si])
+
+			fuji_st.set_color(rc0[si + 1]); fuji_st.add_vertex(rp0[si + 1])
+			fuji_st.set_color(rc1[si + 1]); fuji_st.add_vertex(rp1[si + 1])
+			fuji_st.set_color(rc1[si]); fuji_st.add_vertex(rp1[si])
+	# Gentle volcanic summit caldera cap
+	var top_p: PackedVector3Array = f_pts[f_rings]
+	var top_c: PackedColorArray = f_cols[f_rings]
+	var center_pt := Vector3(0.0, f_height - 3.5, 0.0)
+	var center_col := Color(0.86, 0.90, 0.96)
+	for si in range(f_segs):
+		fuji_st.set_color(top_c[si]); fuji_st.add_vertex(top_p[si])
+		fuji_st.set_color(top_c[si + 1]); fuji_st.add_vertex(top_p[si + 1])
+		fuji_st.set_color(center_col); fuji_st.add_vertex(center_pt)
+	fuji_st.generate_normals()
+
+	var fuji_mi := MeshInstance3D.new()
+	fuji_mi.name = "MountFujiPeak"
+	fuji_mi.mesh = fuji_st.commit()
+	fuji_mi.position = Vector3(-195.0, -4.0, -255.0)
+	fuji_mi.material_override = mountain_mat
+	fuji_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	horizon_root.add_child(fuji_mi)
+
+	# 3. 16 Billowing White-Gold Kasumi Mountain Mist Ribbons blanketing valley perimeter & river exits
+	var kimg := Image.create(96, 32, false, Image.FORMAT_RGBA8)
+	for py in range(32):
+		var v := (float(py) + 0.5) / 32.0 * 2.0 - 1.0
+		for px in range(96):
+			var u := (float(px) + 0.5) / 96.0 * 2.0 - 1.0
+			var ell := sqrt(u * u * 0.92 + v * v * 1.15)
+			var puff := 0.78 + 0.22 * sin(u * 6.5 + v * 2.4) * cos(u * 4.2 - v * 3.8)
+			var a := pow(clampf(1.0 - ell, 0.0, 1.0), 1.65) * puff
+			kimg.set_pixel(px, py, Color(1.0, 0.98, 0.94, clampf(a, 0.0, 1.0)))
+	var kasumi_tex := ImageTexture.create_from_image(kimg)
+
+	var kasumi_mat := StandardMaterial3D.new()
+	kasumi_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	kasumi_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	kasumi_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	kasumi_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	kasumi_mat.albedo_texture = kasumi_tex
+	kasumi_mat.albedo_color = Color(0.98, 0.96, 0.92, 0.38)
+	kasumi_mat.render_priority = 1
+
+	var kasumi_plane := PlaneMesh.new()
+	kasumi_plane.size = Vector2(96.0, 34.0)
+	for ki in range(16):
+		var k_ang := (float(ki) / 16.0) * TAU + 0.14
+		var kx := cos(k_ang)
+		var kz := sin(k_ang)
+		var km := maxf(absf(kx), absf(kz))
+		var k_dist := inner_half + (14.0 if ki % 2 == 0 else 28.0)
+		var k_pos := Vector3((kx / km) * k_dist, 4.5 + float(ki % 3) * 3.2, (kz / km) * k_dist)
+		var k_mi := MeshInstance3D.new()
+		k_mi.name = "KasumiMist_%d" % ki
+		k_mi.mesh = kasumi_plane
+		k_mi.material_override = kasumi_mat
+		k_mi.position = k_pos
+		k_mi.rotation = Vector3(deg_to_rad(14.0), atan2(-kx, -kz), 0.0)
+		k_mi.scale = Vector3(1.0 + float(ki % 3) * 0.25, 1.0, 1.0 + float((ki + 1) % 2) * 0.22)
+		k_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		horizon_root.add_child(k_mi)
 
 
 func _bind_terrain_4k_textures(mat: ShaderMaterial) -> void:
@@ -878,9 +1072,10 @@ func _bind_terrain_4k_textures(mat: ShaderMaterial) -> void:
 
 func _build_hokusai_water() -> void:
 	var plane := PlaneMesh.new()
-	plane.size = Vector2(world_size, world_size)
-	plane.subdivide_width = 76
-	plane.subdivide_depth = 76
+	# Extend river water seamlessly beneath perimeter foothills & Kasumi mist (ZERO exposed water cut-off!)
+	plane.size = Vector2(world_size + 76.0, world_size + 76.0)
+	plane.subdivide_width = 80
+	plane.subdivide_depth = 80
 
 	water_mat = ShaderMaterial.new()
 	water_mat.shader = load(SHADER_WATER) as Shader
@@ -1323,90 +1518,8 @@ func _build_ambient_valley_details() -> void:
 		rmmi.visibility_range_end = 98.0
 		details_root.add_child(rmmi)
 
-	# 3. Soaring Japanese Red-Crowned Cranes (Tsuru, 7 birds) gliding gracefully high across y = 24..34m!
-	var crane_mat := StandardMaterial3D.new()
-	crane_mat.albedo_color = Color(0.98, 0.96, 0.93)
-	crane_mat.roughness = 0.68
-	var tip_mat := StandardMaterial3D.new()
-	tip_mat.albedo_color = Color(0.10, 0.10, 0.14)
-	tip_mat.roughness = 0.78
-	var crown_mat := StandardMaterial3D.new()
-	crown_mat.albedo_color = Color(0.92, 0.14, 0.12)
-	crown_mat.roughness = 0.52
-
-	# Sculpted origami/ukiyo-e crane body (torso + outstretched slender neck + trailing legs)
-	var body_st := SurfaceTool.new()
-	body_st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var bcap := CapsuleMesh.new(); bcap.radius = 0.13; bcap.height = 0.92; bcap.radial_segments = 6; bcap.rings = 3
-	body_st.append_from(bcap, 0, Transform3D(Basis(Vector3.RIGHT, deg_to_rad(90.0)), Vector3.ZERO))
-	var neck := CylinderMesh.new(); neck.top_radius = 0.045; neck.bottom_radius = 0.08; neck.height = 0.68; neck.radial_segments = 6
-	body_st.append_from(neck, 0, Transform3D(Basis(Vector3.RIGHT, deg_to_rad(84.0)), Vector3(0.0, 0.04, 0.72)))
-	var legs := CylinderMesh.new(); legs.top_radius = 0.028; legs.bottom_radius = 0.022; legs.height = 0.72; legs.radial_segments = 5
-	body_st.append_from(legs, 0, Transform3D(Basis(Vector3.RIGHT, deg_to_rad(92.0)), Vector3(0.0, -0.02, -0.74)))
-	body_st.generate_normals()
-	var crane_body_mesh := body_st.commit()
-	crane_body_mesh.surface_set_material(0, crane_mat)
-
-	var crown_st := SurfaceTool.new()
-	crown_st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var cr_sph := SphereMesh.new(); cr_sph.radius = 0.075; cr_sph.height = 0.11; cr_sph.radial_segments = 6; cr_sph.rings = 4
-	crown_st.append_from(cr_sph, 0, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.10, 1.04)))
-	crown_st.generate_normals()
-	crown_st.commit(crane_body_mesh)
-	crane_body_mesh.surface_set_material(1, crown_mat)
-
-	# Unified swept origami wing mesh (white inner wing + charcoal primary feathers on surface 1)
-	var make_wing_mesh := func(side_sign: float) -> ArrayMesh:
-		var wst := SurfaceTool.new()
-		wst.begin(Mesh.PRIMITIVE_TRIANGLES)
-		var iw := BoxMesh.new(); iw.size = Vector3(1.18, 0.04, 0.44)
-		wst.append_from(iw, 0, Transform3D(Basis(Vector3.UP, side_sign * -0.14), Vector3(side_sign * 0.58, 0.0, -0.04)))
-		wst.generate_normals()
-		var wm := wst.commit()
-		wm.surface_set_material(0, crane_mat)
-		var tst := SurfaceTool.new()
-		tst.begin(Mesh.PRIMITIVE_TRIANGLES)
-		var ow := BoxMesh.new(); ow.size = Vector3(0.46, 0.036, 0.34)
-		tst.append_from(ow, 0, Transform3D(Basis(Vector3.UP, side_sign * -0.26), Vector3(side_sign * 1.32, 0.0, -0.16)))
-		tst.generate_normals()
-		tst.commit(wm)
-		wm.surface_set_material(1, tip_mat)
-		return wm
-
-	var wing_l_mesh: ArrayMesh = make_wing_mesh.call(-1.0)
-	var wing_r_mesh: ArrayMesh = make_wing_mesh.call(1.0)
-
-	for ci in range(7):
-		var croot := Node3D.new()
-		croot.name = "ValleyCrane_%d" % ci
-		var body := MeshInstance3D.new()
-		body.mesh = crane_body_mesh
-		body.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		croot.add_child(body)
-
-		var wl := Node3D.new(); wl.position = Vector3(-0.08, 0.02, 0.0)
-		var wl_mi := MeshInstance3D.new()
-		wl_mi.mesh = wing_l_mesh
-		wl_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		wl.add_child(wl_mi)
-		croot.add_child(wl)
-
-		var wr := Node3D.new(); wr.position = Vector3(0.08, 0.02, 0.0)
-		var wr_mi := MeshInstance3D.new()
-		wr_mi.mesh = wing_r_mesh
-		wr_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		wr.add_child(wr_mi)
-		croot.add_child(wr)
-
-		details_root.add_child(croot)
-		_cranes.append({
-			"node": croot, "wl": wl, "wr": wr,
-			"center": Vector3(rng.randf_range(-72.0, 72.0), rng.randf_range(24.0, 34.0), rng.randf_range(-72.0, 72.0)),
-			"radius": rng.randf_range(28.0, 62.0),
-			"speed": rng.randf_range(0.13, 0.22) * (1.0 if ci % 2 == 0 else -1.0),
-			"phase": rng.randf_range(0.0, TAU),
-			"flap_speed": rng.randf_range(3.8, 5.1),
-		})
+	# 3. Soaring Japanese Red-Crowned Cranes (Tsuru, 7 birds) — real sculpted prop_crane.tscn if present, else feathered curved-wing mesh!
+	_build_ambient_cranes(details_root, rng)
 
 	# 3b. Drifting Hokusai River Mist Ribbons (8 soft translucent mist planes hovering above rivers!)
 	var mist_w := 64
@@ -1477,16 +1590,16 @@ func _build_ambient_valley_details() -> void:
 			"phase": rng.randf_range(0.0, TAU),
 		})
 
-	# 3c. 4 Sweeping Translucent White Ghost-of-Tsushima Guiding-Wind Ribbons (only 4 draw calls!)
+	# 3c. 12 True World-Space Valley Wind Ribbons gliding across the 3D terrain (ZERO camera attachment!)
 	var wtex_w := 64
 	var wtex_h := 16
 	var wimg := Image.create(wtex_w, wtex_h, false, Image.FORMAT_RGBA8)
 	for py in range(wtex_h):
 		var v := (float(py) + 0.5) / float(wtex_h) * 2.0 - 1.0
-		var cross_a := pow(clampf(1.0 - absf(v), 0.0, 1.0), 1.65)
+		var cross_a := pow(clampf(1.0 - absf(v), 0.0, 1.0), 1.85)
 		for px in range(wtex_w):
 			var u := (float(px) + 0.5) / float(wtex_w)
-			var along_a := smoothstep(0.0, 0.22, u) * (1.0 - smoothstep(0.58, 1.0, u))
+			var along_a := smoothstep(0.0, 0.24, u) * (1.0 - smoothstep(0.56, 1.0, u))
 			var wisp := 0.80 + 0.20 * sin(u * 14.0)
 			wimg.set_pixel(px, py, Color(1.0, 1.0, 1.0, clampf(cross_a * along_a * wisp, 0.0, 1.0)))
 	var wind_ribbon_tex := ImageTexture.create_from_image(wimg)
@@ -1502,15 +1615,14 @@ func _build_ambient_valley_details() -> void:
 			var z1 := (u1 - 0.5) * length
 			var x0 := sin(u0 * TAU * 1.15) * wave_amp
 			var x1 := sin(u1 * TAU * 1.15) * wave_amp
-			var y0 := sin(u0 * PI * 1.6) * (wave_amp * 0.42)
-			var y1 := sin(u1 * PI * 1.6) * (wave_amp * 0.42)
-			var hw0 := width * (0.35 + 0.65 * sin(u0 * PI))
-			var hw1 := width * (0.35 + 0.65 * sin(u1 * PI))
-			# Ribbon twists slightly so it reads cleanly from RTS isometric camera angle
-			var a0 := Vector3(x0 - hw0 * 0.72, y0 - hw0 * 0.38, z0)
-			var b0 := Vector3(x0 + hw0 * 0.72, y0 + hw0 * 0.38, z0)
-			var a1 := Vector3(x1 - hw1 * 0.72, y1 - hw1 * 0.38, z1)
-			var b1 := Vector3(x1 + hw1 * 0.72, y1 + hw1 * 0.38, z1)
+			var y0 := sin(u0 * PI * 1.6) * (wave_amp * 0.38)
+			var y1 := sin(u1 * PI * 1.6) * (wave_amp * 0.38)
+			var hw0 := width * (0.32 + 0.68 * sin(u0 * PI))
+			var hw1 := width * (0.32 + 0.68 * sin(u1 * PI))
+			var a0 := Vector3(x0 - hw0 * 0.72, y0 - hw0 * 0.35, z0)
+			var b0 := Vector3(x0 + hw0 * 0.72, y0 + hw0 * 0.35, z0)
+			var a1 := Vector3(x1 - hw1 * 0.72, y1 - hw1 * 0.35, z1)
+			var b1 := Vector3(x1 + hw1 * 0.72, y1 + hw1 * 0.35, z1)
 			st.set_uv(Vector2(u0, 0.0)); st.add_vertex(a0)
 			st.set_uv(Vector2(u0, 1.0)); st.add_vertex(b0)
 			st.set_uv(Vector2(u1, 1.0)); st.add_vertex(b1)
@@ -1519,32 +1631,35 @@ func _build_ambient_valley_details() -> void:
 			st.set_uv(Vector2(u1, 0.0)); st.add_vertex(a1)
 		return st.commit()
 
-	var ribbon_mesh_a: ArrayMesh = make_wind_ribbon_mesh.call(14.5, 0.24, 0.68)
-	var ribbon_mesh_b: ArrayMesh = make_wind_ribbon_mesh.call(11.5, 0.18, 0.52)
-	for wi in range(4):
+	var ribbon_mesh_a: ArrayMesh = make_wind_ribbon_mesh.call(16.0, 0.20, 0.72)
+	var ribbon_mesh_b: ArrayMesh = make_wind_ribbon_mesh.call(12.5, 0.15, 0.54)
+	for wi in range(12):
 		var rmat := StandardMaterial3D.new()
 		rmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		rmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		rmat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
 		rmat.cull_mode = BaseMaterial3D.CULL_DISABLED
 		rmat.albedo_texture = wind_ribbon_tex
-		rmat.albedo_color = Color(0.96, 0.98, 1.0, 0.34)
+		rmat.albedo_color = Color(0.97, 0.99, 1.0, 0.28)
 		rmat.render_priority = 4
 		var rnode := MeshInstance3D.new()
-		rnode.name = "GuidingWindRibbon_%d" % wi
+		rnode.name = "ValleyWindRibbon_%d" % wi
 		rnode.mesh = ribbon_mesh_a if (wi % 2 == 0) else ribbon_mesh_b
 		rnode.material_override = rmat
 		rnode.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		rnode.visibility_range_end = 165.0
+		rnode.visibility_range_end = 190.0
 		details_root.add_child(rnode)
+		# Distributed across the entire 3D valley [-132, +132], traveling freely along _wind_dir
+		var wx := rng.randf_range(-132.0, 132.0)
+		var wz := rng.randf_range(-132.0, 132.0)
 		_wind_ribbons.append({
 			"node": rnode,
 			"mat": rmat,
-			"cycle_dur": rng.randf_range(5.4, 7.8),
-			"phase": float(wi) * 0.25,
-			"lateral": rng.randf_range(-24.0, 24.0),
-			"height_off": rng.randf_range(2.4, 6.2),
-			"span": rng.randf_range(46.0, 64.0),
+			"world_pos": Vector2(wx, wz),
+			"speed": rng.randf_range(9.0, 14.5),
+			"phase": rng.randf_range(0.0, TAU),
+			"height_off": rng.randf_range(1.8, 4.5),
+			"base_alpha": rng.randf_range(0.22, 0.34),
 		})
 
 	# 4. Lightweight pooled footstep / hoof dust puffs MultiMesh (adds grounded motion weight!)
@@ -1569,37 +1684,227 @@ func _build_ambient_valley_details() -> void:
 	details_root.add_child(_dust_mm)
 
 
+func _build_ambient_cranes(details_root: Node3D, rng: RandomNumberGenerator) -> void:
+	const CRANE_SCENE_PATH := "res://assets/scenes/nature_props/prop_crane.tscn"
+	if ResourceLoader.exists(CRANE_SCENE_PATH):
+		var crane_packed := ResourceLoader.load(CRANE_SCENE_PATH) as PackedScene
+		if crane_packed != null:
+			for ci in range(7):
+				var croot := crane_packed.instantiate() as Node3D
+				if croot == null:
+					continue
+				croot.name = "ValleyCrane_%d" % ci
+				croot.scale = Vector3.ONE * rng.randf_range(0.95, 1.25)
+				var cap: AnimationPlayer = null
+				var stack: Array[Node] = [croot]
+				while not stack.is_empty():
+					var cur: Node = stack.pop_back()
+					if cur is MeshInstance3D:
+						(cur as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+					elif cur is AnimationPlayer and cap == null:
+						cap = cur as AnimationPlayer
+					elif cur is AnimationTree:
+						(cur as AnimationTree).active = false
+					for ch in cur.get_children():
+						stack.append(ch)
+				details_root.add_child(croot)
+				if cap != null:
+					var fly_clip := "Fly" if cap.has_animation("Fly") else (cap.get_animation_list()[0] if not cap.get_animation_list().is_empty() else "")
+					if not fly_clip.is_empty():
+						var anim := cap.get_animation(fly_clip)
+						if anim != null:
+							anim.loop_mode = Animation.LOOP_LINEAR
+						cap.play(fly_clip)
+						if anim != null and anim.length > 0.1:
+							cap.seek(fmod(float(ci) * 0.43, anim.length), true)
+						cap.speed_scale = rng.randf_range(0.88, 1.16)
+				_cranes.append({
+					"node": croot, "wl": null, "wr": null, "has_anim_clip": true,
+					"center": Vector3(rng.randf_range(-78.0, 78.0), rng.randf_range(24.0, 35.0), rng.randf_range(-78.0, 78.0)),
+					"radius": rng.randf_range(30.0, 66.0),
+					"speed": rng.randf_range(0.13, 0.21) * (1.0 if ci % 2 == 0 else -1.0),
+					"phase": rng.randf_range(0.0, TAU),
+					"flap_speed": rng.randf_range(3.6, 4.8),
+				})
+			return
+
+	# Sleek sculpted feathered Red-Crowned Crane (Tsuru) fallback — tapered curved airfoil wings, S-neck, pointed beak (ZERO boxes!)
+	var crane_mat := _factory.make_comic_material(Color(0.98, 0.96, 0.93), false, Color.WHITE, false, 0.88, 0.0)
+	var tip_mat := _factory.make_comic_material(Color(0.09, 0.09, 0.13), false, Color.WHITE, false, 0.88, 0.0)
+	var crown_mat := _factory.make_comic_material(Color(0.92, 0.14, 0.12), false, Color.WHITE, false, 0.85, 0.0)
+	var beak_mat := _factory.make_comic_material(Color(0.76, 0.62, 0.26), false, Color.WHITE, false, 0.85, 0.0)
+
+	# 1. Aerodynamic teardrop torso + graceful S-curved neck + head
+	var body_st := SurfaceTool.new()
+	body_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var torso := SphereMesh.new(); torso.radius = 0.16; torso.height = 0.96; torso.radial_segments = 10; torso.rings = 6
+	body_st.append_from(torso, 0, Transform3D(Basis(Vector3.RIGHT, deg_to_rad(90.0)).scaled(Vector3(1.0, 1.0, 0.78)), Vector3(0.0, 0.0, 0.02)))
+	var neck_a := CylinderMesh.new(); neck_a.top_radius = 0.058; neck_a.bottom_radius = 0.092; neck_a.height = 0.36; neck_a.radial_segments = 8
+	body_st.append_from(neck_a, 0, Transform3D(Basis(Vector3.RIGHT, deg_to_rad(78.0)), Vector3(0.0, 0.05, 0.56)))
+	var neck_b := CylinderMesh.new(); neck_b.top_radius = 0.044; neck_b.bottom_radius = 0.058; neck_b.height = 0.38; neck_b.radial_segments = 8
+	body_st.append_from(neck_b, 0, Transform3D(Basis(Vector3.RIGHT, deg_to_rad(94.0)), Vector3(0.0, 0.09, 0.90)))
+	var head := SphereMesh.new(); head.radius = 0.068; head.height = 0.15; head.radial_segments = 8; head.rings = 5
+	body_st.append_from(head, 0, Transform3D(Basis(Vector3.RIGHT, deg_to_rad(90.0)), Vector3(0.0, 0.09, 1.12)))
+	body_st.generate_normals()
+	var crane_body_mesh := body_st.commit()
+	crane_body_mesh.surface_set_material(0, crane_mat)
+
+	# Surface 1: Vermilion red crown cap
+	var crown_st := SurfaceTool.new()
+	crown_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var cr_sph := SphereMesh.new(); cr_sph.radius = 0.052; cr_sph.height = 0.07; cr_sph.radial_segments = 8; cr_sph.rings = 4
+	crown_st.append_from(cr_sph, 0, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.145, 1.11)))
+	crown_st.generate_normals()
+	crown_st.commit(crane_body_mesh)
+	crane_body_mesh.surface_set_material(1, crown_mat)
+
+	# Surface 2: Slender pointed beak
+	var beak_st := SurfaceTool.new()
+	beak_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var bk := CylinderMesh.new(); bk.top_radius = 0.004; bk.bottom_radius = 0.028; bk.height = 0.28; bk.radial_segments = 6
+	beak_st.append_from(bk, 0, Transform3D(Basis(Vector3.RIGHT, deg_to_rad(92.0)), Vector3(0.0, 0.08, 1.32)))
+	beak_st.generate_normals()
+	beak_st.commit(crane_body_mesh)
+	crane_body_mesh.surface_set_material(2, beak_mat)
+
+	# Surface 3: Charcoal tail plumes + twin trailing slender legs
+	var tail_st := SurfaceTool.new()
+	tail_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var tail_cone := CylinderMesh.new(); tail_cone.top_radius = 0.12; tail_cone.bottom_radius = 0.03; tail_cone.height = 0.42; tail_cone.radial_segments = 7
+	tail_st.append_from(tail_cone, 0, Transform3D(Basis(Vector3.RIGHT, deg_to_rad(90.0)).scaled(Vector3(1.15, 1.0, 0.32)), Vector3(0.0, 0.01, -0.58)))
+	for leg_x in [-0.045, 0.045]:
+		var leg := CylinderMesh.new(); leg.top_radius = 0.016; leg.bottom_radius = 0.011; leg.height = 0.78; leg.radial_segments = 5
+		tail_st.append_from(leg, 0, Transform3D(Basis(Vector3.RIGHT, deg_to_rad(93.0)), Vector3(leg_x, -0.04, -0.82)))
+	tail_st.generate_normals()
+	tail_st.commit(crane_body_mesh)
+	crane_body_mesh.surface_set_material(3, tip_mat)
+
+	# 2. Tapered cambered multi-segment curved feathered wings (white covert arch + black splayed primary feathers)
+	var make_feathered_wing := func(side_sign: float) -> ArrayMesh:
+		var stations := [
+			# [span_x, camber_y, lead_z, trail_z, thick]
+			[0.04, 0.01, 0.24, -0.34, 0.045],
+			[0.36, 0.09, 0.28, -0.32, 0.036],
+			[0.74, 0.13, 0.22, -0.28, 0.026],
+			[1.12, 0.08, 0.08, -0.26, 0.018],
+			[1.46, -0.02, -0.08, -0.30, 0.012],
+			[1.76, -0.09, -0.24, -0.36, 0.008],
+		]
+		var add_segment := func(st: SurfaceTool, a: Array, b: Array) -> void:
+			var x0 := side_sign * float(a[0]); var y0 := float(a[1]); var lz0 := float(a[2]); var tz0 := float(a[3]); var th0 := float(a[4])
+			var x1 := side_sign * float(b[0]); var y1 := float(b[1]); var lz1 := float(b[2]); var tz1 := float(b[3]); var th1 := float(b[4])
+			var a_lt := Vector3(x0, y0 + th0, lz0); var a_tt := Vector3(x0, y0 + th0 * 0.3, tz0)
+			var b_lt := Vector3(x1, y1 + th1, lz1); var b_tt := Vector3(x1, y1 + th1 * 0.3, tz1)
+			var a_lb := Vector3(x0, y0 - th0 * 0.5, lz0); var a_tb := Vector3(x0, y0 - th0 * 0.2, tz0)
+			var b_lb := Vector3(x1, y1 - th1 * 0.5, lz1); var b_tb := Vector3(x1, y1 - th1 * 0.2, tz1)
+			# Upper camber surface
+			st.add_vertex(a_lt); st.add_vertex(b_lt); st.add_vertex(a_tt)
+			st.add_vertex(b_lt); st.add_vertex(b_tt); st.add_vertex(a_tt)
+			# Lower camber surface
+			st.add_vertex(a_lb); st.add_vertex(a_tb); st.add_vertex(b_lb)
+			st.add_vertex(b_lb); st.add_vertex(a_tb); st.add_vertex(b_tb)
+			# Leading edge cap
+			st.add_vertex(a_lt); st.add_vertex(a_lb); st.add_vertex(b_lt)
+			st.add_vertex(b_lt); st.add_vertex(a_lb); st.add_vertex(b_lb)
+
+		# White inner-to-mid feathered arch (stations 0..3)
+		var wst := SurfaceTool.new()
+		wst.begin(Mesh.PRIMITIVE_TRIANGLES)
+		for i in range(3):
+			add_segment.call(wst, stations[i], stations[i + 1])
+		wst.generate_normals()
+		var wm := wst.commit()
+		wm.surface_set_material(0, crane_mat)
+
+		# Charcoal-black outer swept primaries + 3 splayed feather tip plumes (stations 3..5)
+		var pst := SurfaceTool.new()
+		pst.begin(Mesh.PRIMITIVE_TRIANGLES)
+		for i in range(3, stations.size() - 1):
+			add_segment.call(pst, stations[i], stations[i + 1])
+		for fi in range(3):
+			var f_off := float(fi) * 0.085
+			var fx0 := side_sign * (1.68 + float(fi) * 0.03)
+			var fx1 := side_sign * (1.98 - float(fi) * 0.07)
+			var fy0 := -0.08 - float(fi) * 0.015
+			var fy1 := -0.11 - float(fi) * 0.02
+			var fz0 := -0.22 - f_off
+			var fz1 := -0.34 - f_off * 1.15
+			pst.add_vertex(Vector3(fx0, fy0 + 0.006, fz0 + 0.03))
+			pst.add_vertex(Vector3(fx1, fy1, fz1))
+			pst.add_vertex(Vector3(fx0, fy0 - 0.004, fz0 - 0.03))
+		pst.generate_normals()
+		pst.commit(wm)
+		wm.surface_set_material(1, tip_mat)
+		return wm
+
+	var wing_l_mesh: ArrayMesh = make_feathered_wing.call(-1.0)
+	var wing_r_mesh: ArrayMesh = make_feathered_wing.call(1.0)
+
+	for ci in range(7):
+		var croot := Node3D.new()
+		croot.name = "ValleyCrane_%d" % ci
+		var body := MeshInstance3D.new()
+		body.mesh = crane_body_mesh
+		body.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		croot.add_child(body)
+
+		var wl := Node3D.new(); wl.position = Vector3(-0.08, 0.04, 0.02)
+		var wl_mi := MeshInstance3D.new()
+		wl_mi.mesh = wing_l_mesh
+		wl_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		wl.add_child(wl_mi)
+		croot.add_child(wl)
+
+		var wr := Node3D.new(); wr.position = Vector3(0.08, 0.04, 0.02)
+		var wr_mi := MeshInstance3D.new()
+		wr_mi.mesh = wing_r_mesh
+		wr_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		wr.add_child(wr_mi)
+		croot.add_child(wr)
+
+		details_root.add_child(croot)
+		_cranes.append({
+			"node": croot, "wl": wl, "wr": wr, "has_anim_clip": false,
+			"center": Vector3(rng.randf_range(-74.0, 74.0), rng.randf_range(24.0, 35.0), rng.randf_range(-74.0, 74.0)),
+			"radius": rng.randf_range(30.0, 64.0),
+			"speed": rng.randf_range(0.13, 0.21) * (1.0 if ci % 2 == 0 else -1.0),
+			"phase": rng.randf_range(0.0, TAU),
+			"flap_speed": rng.randf_range(3.6, 4.9),
+		})
+
+
 func _build_sakura_petals() -> void:
+	# Poetic, airy Miyazaki drifting sakura petals (750 max on Ultra — graceful film atmosphere, never confetti clutter!)
 	_sakura_particles = GPUParticles3D.new()
-	_sakura_particles.name = "SakuraPetals10K"
-	_sakura_particles.amount = 10000
-	_sakura_particles.lifetime = 11.0
+	_sakura_particles.name = "SakuraPetalsMiyazaki"
+	_sakura_particles.amount = 750
+	_sakura_particles.lifetime = 10.5
 	_sakura_particles.preprocess = 3.0
-	_sakura_particles.visibility_aabb = AABB(Vector3(-155, -2, -155), Vector3(310, 42, 310))
-	_sakura_particles.position = Vector3(0.0, 24.0, 0.0)
+	_sakura_particles.visibility_aabb = AABB(Vector3(-155, -2, -155), Vector3(310, 34, 310))
+	_sakura_particles.position = Vector3(0.0, 14.5, 0.0)
 
 	var pmat := ParticleProcessMaterial.new()
 	pmat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
-	pmat.emission_box_extents = Vector3(135.0, 7.0, 135.0)
-	pmat.direction = Vector3(0.85, -0.40, 0.35)
+	pmat.emission_box_extents = Vector3(135.0, 4.5, 135.0)
+	pmat.direction = Vector3(0.85, -0.34, 0.35)
 	pmat.spread = 32.0
 	pmat.initial_velocity_min = 1.6
-	pmat.initial_velocity_max = 3.8
-	pmat.gravity = Vector3(0.55, -1.05, 0.25)
+	pmat.initial_velocity_max = 3.6
+	pmat.gravity = Vector3(0.55, -0.82, 0.25)
 	pmat.turbulence_enabled = true
-	pmat.turbulence_noise_strength = 1.4
-	pmat.turbulence_noise_scale = 3.5
-	pmat.angular_velocity_min = -180.0
-	pmat.angular_velocity_max = 180.0
-	pmat.scale_min = 0.70
-	pmat.scale_max = 1.45
-	pmat.color = Color(1.0, 0.76, 0.87)
+	pmat.turbulence_noise_strength = 1.35
+	pmat.turbulence_noise_scale = 3.6
+	pmat.angular_velocity_min = -165.0
+	pmat.angular_velocity_max = 165.0
+	pmat.scale_min = 0.78
+	pmat.scale_max = 1.18
+	pmat.color = Color(1.0, 0.78, 0.88, 0.88)
 	pmat.collision_mode = ParticleProcessMaterial.COLLISION_RIGID
-	pmat.collision_bounce = 0.28
+	pmat.collision_bounce = 0.22
 	_sakura_particles.process_material = pmat
 
 	var quad := QuadMesh.new()
-	quad.size = Vector2(0.24, 0.26)
+	quad.size = Vector2(0.16, 0.18)
 	var petal_sh := load("res://shaders/sakura_petal.gdshader") as Shader
 	if petal_sh != null:
 		var smat := ShaderMaterial.new()
@@ -1608,8 +1913,9 @@ func _build_sakura_petals() -> void:
 	else:
 		var dmat := StandardMaterial3D.new()
 		dmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		dmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		dmat.cull_mode = BaseMaterial3D.CULL_DISABLED
-		dmat.albedo_color = Color(1.0, 0.78, 0.88)
+		dmat.albedo_color = Color(1.0, 0.78, 0.88, 0.85)
 		quad.material = dmat
 	_sakura_particles.draw_pass_1 = quad
 	_env_root.add_child(_sakura_particles)
@@ -1621,11 +1927,11 @@ func _build_sakura_petals() -> void:
 	col.position = Vector3(0.0, -0.2, 0.0)
 	_env_root.add_child(col)
 
-	# 2. Sibling Red Japanese Maple (Momiji) leaves (~18% of sakura count, 1 draw call!)
+	# 2. Sibling Red Japanese Maple (Momiji) leaves (tasteful & sparse ~110 on Ultra, 1 draw call!)
 	var maple_tex := _make_maple_leaf_tex(64)
 	_maple_particles = GPUParticles3D.new()
 	_maple_particles.name = "MomijiMapleLeaves"
-	_maple_particles.amount = 1800
+	_maple_particles.amount = 110
 	_maple_particles.lifetime = 11.5
 	_maple_particles.preprocess = 3.0
 	_maple_particles.visibility_aabb = AABB(Vector3(-155, -2, -155), Vector3(310, 32, 310))
@@ -1635,25 +1941,25 @@ func _build_sakura_petals() -> void:
 	var mpm := ParticleProcessMaterial.new()
 	mpm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
 	mpm.emission_box_extents = Vector3(135.0, 4.5, 135.0)
-	mpm.direction = Vector3(0.88, -0.36, 0.42)
+	mpm.direction = Vector3(0.88, -0.34, 0.42)
 	mpm.spread = 34.0
 	mpm.initial_velocity_min = 1.5
-	mpm.initial_velocity_max = 3.6
-	mpm.gravity = Vector3(0.62, -1.15, 0.30)
+	mpm.initial_velocity_max = 3.4
+	mpm.gravity = Vector3(0.62, -0.95, 0.30)
 	mpm.turbulence_enabled = true
-	mpm.turbulence_noise_strength = 1.5
-	mpm.turbulence_noise_scale = 3.2
-	mpm.angular_velocity_min = -210.0
-	mpm.angular_velocity_max = 210.0
-	mpm.scale_min = 0.62
-	mpm.scale_max = 1.08
+	mpm.turbulence_noise_strength = 1.45
+	mpm.turbulence_noise_scale = 3.4
+	mpm.angular_velocity_min = -195.0
+	mpm.angular_velocity_max = 195.0
+	mpm.scale_min = 0.65
+	mpm.scale_max = 1.05
 	mpm.color = Color(0.95, 0.24, 0.14)
 	mpm.collision_mode = ParticleProcessMaterial.COLLISION_RIGID
-	mpm.collision_bounce = 0.22
+	mpm.collision_bounce = 0.20
 	_maple_particles.process_material = mpm
 
 	var mquad := QuadMesh.new()
-	mquad.size = Vector2(0.24, 0.24)
+	mquad.size = Vector2(0.20, 0.20)
 	var mmat := StandardMaterial3D.new()
 	mmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -1665,11 +1971,11 @@ func _build_sakura_petals() -> void:
 	_maple_particles.draw_pass_1 = mquad
 	_env_root.add_child(_maple_particles)
 
-	# 3. Sibling Jade Bamboo leaves (~14% of sakura count, 1 draw call!)
+	# 3. Sibling Jade Bamboo leaves (tasteful & sparse ~85 on Ultra, 1 draw call!)
 	var bamboo_tex := _make_bamboo_leaf_tex(64)
 	_bamboo_particles = GPUParticles3D.new()
 	_bamboo_particles.name = "BambooLeaves"
-	_bamboo_particles.amount = 1400
+	_bamboo_particles.amount = 85
 	_bamboo_particles.lifetime = 10.5
 	_bamboo_particles.preprocess = 3.0
 	_bamboo_particles.visibility_aabb = AABB(Vector3(-155, -2, -155), Vector3(310, 32, 310))
@@ -1679,25 +1985,25 @@ func _build_sakura_petals() -> void:
 	var bpm := ParticleProcessMaterial.new()
 	bpm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
 	bpm.emission_box_extents = Vector3(135.0, 4.2, 135.0)
-	bpm.direction = Vector3(0.92, -0.32, 0.46)
+	bpm.direction = Vector3(0.92, -0.30, 0.46)
 	bpm.spread = 28.0
 	bpm.initial_velocity_min = 1.9
-	bpm.initial_velocity_max = 4.2
-	bpm.gravity = Vector3(0.75, -0.92, 0.35)
+	bpm.initial_velocity_max = 4.0
+	bpm.gravity = Vector3(0.75, -0.82, 0.35)
 	bpm.turbulence_enabled = true
 	bpm.turbulence_noise_strength = 1.25
 	bpm.turbulence_noise_scale = 3.6
-	bpm.angular_velocity_min = -140.0
-	bpm.angular_velocity_max = 140.0
-	bpm.scale_min = 0.60
-	bpm.scale_max = 1.05
+	bpm.angular_velocity_min = -135.0
+	bpm.angular_velocity_max = 135.0
+	bpm.scale_min = 0.62
+	bpm.scale_max = 1.02
 	bpm.color = Color(0.28, 0.78, 0.36)
 	bpm.collision_mode = ParticleProcessMaterial.COLLISION_RIGID
 	bpm.collision_bounce = 0.18
 	_bamboo_particles.process_material = bpm
 
 	var bquad := QuadMesh.new()
-	bquad.size = Vector2(0.12, 0.32)
+	bquad.size = Vector2(0.10, 0.26)
 	var bmat := StandardMaterial3D.new()
 	bmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	bmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -1785,7 +2091,7 @@ func _make_bamboo_leaf_tex(res: int) -> ImageTexture:
 func _build_night_fireflies() -> void:
 	_fireflies = GPUParticles3D.new()
 	_fireflies.name = "KaguraFireflies"
-	_fireflies.amount = 650
+	_fireflies.amount = 420
 	_fireflies.lifetime = 6.5
 	_fireflies.visibility_aabb = AABB(Vector3(-140, 0, -140), Vector3(280, 16, 280))
 	_fireflies.position = Vector3(0.0, 3.2, 0.0)
@@ -1794,21 +2100,45 @@ func _build_night_fireflies() -> void:
 	var pm := ParticleProcessMaterial.new()
 	pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
 	pm.emission_box_extents = Vector3(120.0, 2.8, 120.0)
-	pm.gravity = Vector3(0.0, 0.12, 0.0)
+	pm.gravity = Vector3(0.0, 0.10, 0.0)
 	pm.turbulence_enabled = true
 	pm.turbulence_noise_strength = 1.6
-	pm.color = Color(1.0, 0.92, 0.42)
+	pm.scale_min = 0.65
+	pm.scale_max = 1.35
+	pm.color = Color(1.0, 0.92, 0.44)
 	_fireflies.process_material = pm
 
+	# Smooth circular radial-glow firefly orb texture (ZERO square quads!)
+	var fsz := 32
+	var fimg := Image.create(fsz, fsz, false, Image.FORMAT_RGBA8)
+	var fhalf := float(fsz) * 0.5
+	for py in range(fsz):
+		var dy := (float(py) + 0.5 - fhalf) / fhalf
+		for px in range(fsz):
+			var dx := (float(px) + 0.5 - fhalf) / fhalf
+			var r := sqrt(dx * dx + dy * dy)
+			var core := exp(-r * r * 11.0)
+			var halo := pow(clampf(1.0 - r, 0.0, 1.0), 2.2) * 0.55
+			var a := clampf(core + halo, 0.0, 1.0) * (1.0 - smoothstep(0.86, 1.0, r))
+			var cr := lerpf(1.0, 1.0, core)
+			var cg := lerpf(0.84, 0.99, core)
+			var cb := lerpf(0.28, 0.78, core)
+			fimg.set_pixel(px, py, Color(cr, cg, cb, a))
+	var ftex := ImageTexture.create_from_image(fimg)
+
 	var q := QuadMesh.new()
-	q.size = Vector2(0.18, 0.18)
+	q.size = Vector2(0.28, 0.28)
 	var qm := StandardMaterial3D.new()
 	qm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	qm.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
-	qm.albedo_color = Color(1.0, 0.94, 0.50)
+	qm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	qm.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	qm.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	qm.albedo_texture = ftex
+	qm.albedo_color = Color(1.0, 0.95, 0.55, 1.0)
 	qm.emission_enabled = true
-	qm.emission = Color(1.0, 0.86, 0.32)
-	qm.emission_energy_multiplier = 4.2
+	qm.emission = Color(1.0, 0.88, 0.36)
+	qm.emission_energy_multiplier = 2.8
 	q.material = qm
 	_fireflies.draw_pass_1 = q
 	_env_root.add_child(_fireflies)
@@ -1863,7 +2193,7 @@ func _build_resource_multimeshes() -> void:
 					mmi_c.multimesh = mm_c
 					mmi_c.custom_aabb = box_aabb
 					mmi_c.visibility_range_begin = 0.0
-					mmi_c.visibility_range_end = 260.0
+					mmi_c.visibility_range_end = 92.0
 					mmi_c.visibility_range_begin_margin = 0.0
 					mmi_c.visibility_range_end_margin = 0.0
 					mmi_c.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
@@ -1879,7 +2209,7 @@ func _build_resource_multimeshes() -> void:
 					mmi_f.name = "ResFar_%d_%d_%d" % [kind_i, cx, cz]
 					mmi_f.multimesh = mm_f
 					mmi_f.custom_aabb = box_aabb
-					mmi_f.visibility_range_begin = 260.0
+					mmi_f.visibility_range_begin = 92.0
 					mmi_f.visibility_range_begin_margin = 0.0
 					mmi_f.visibility_range_end = 360.0
 					mmi_f.visibility_range_end_margin = 0.0
@@ -1964,8 +2294,9 @@ func _extract_prefab_mesh_or_fallback(prefab_name: String, shape: String, col: C
 					combined.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrs)
 					var mat := mi.get_active_material(s)
 					if mat != null:
-						# Strip redundant inverted-hull next_pass on MultiMesh resources (cuts ~60+ draw calls; Sobel + grazing ink rim handles outlines cleanly!)
-						if mat is ShaderMaterial and mat.next_pass != null:
+						# Preserve bold Vagabond/Okami Sumi-e ink hulls on close-up _LOD2 trees & ALL resource outcrops!
+						# Only strip inverted-hull next_pass on distant >100m _LOD3 forest canopies to keep GPU fast.
+						if prefer_suffix == "_LOD3" and mat is ShaderMaterial and mat.next_pass != null:
 							var clean_mat := mat.duplicate() as ShaderMaterial
 							clean_mat.next_pass = null
 							mat = clean_mat
@@ -2042,6 +2373,43 @@ func _strip_bamboo_base_ring(src_arrs: Array) -> Array:
 	return arrs
 
 
+func _make_sumie_enso_ring_tex(res: int, subtle_team: bool) -> ImageTexture:
+	# Procedurally painted Japanese calligraphic Sumi-e Enso (円相) brush circle
+	var img := Image.create(res, res, false, Image.FORMAT_RGBA8)
+	var half := float(res) * 0.5
+	for py in range(res):
+		var dy := (float(py) + 0.5 - half) / half
+		for px in range(res):
+			var dx := (float(px) + 0.5 - half) / half
+			var r := sqrt(dx * dx + dy * dy)
+			if r > 0.99 or r < 0.45:
+				continue
+			var ang := fposmod(atan2(dy, dx) + TAU, TAU)
+			var t := ang / TAU
+			# Hand-painted gentle radial organic wobble
+			var r_center := (0.80 if subtle_team else 0.78) + 0.020 * sin(ang * 2.0 + 0.6) + 0.012 * cos(ang * 3.0 - 0.4)
+			# Brush pressure: rich start tapering smoothly into dry-brush bristles near stroke end
+			var width := (0.042 if subtle_team else 0.072) * (1.12 - 0.42 * t + 0.14 * sin(ang * 4.0))
+			var d_ring := absf(r - r_center)
+			var core := 1.0 - smoothstep(width * 0.48, width * 1.18, d_ring)
+			var glow := exp(-pow(d_ring / (width * 2.1), 2.0)) * (0.22 if subtle_team else 0.34)
+			# Dry-brush calligraphic bristle grain near stroke edges & tail
+			var bristle := 0.84 + 0.16 * sin(r * 78.0 + ang * 3.0) * cos(ang * 17.0)
+			# Subtle artistic Enso opening gap on selection ring (closed gentle ring on subtle team ring)
+			var gap_mask := 1.0
+			if not subtle_team:
+				var head_fade := smoothstep(0.015, 0.085, t)
+				var tail_fade := 1.0 - smoothstep(0.88, 0.965, t)
+				gap_mask = head_fade * tail_fade
+			var a := clampf((core * bristle + glow) * gap_mask, 0.0, 1.0)
+			if a > 0.005:
+				# Bright calligraphic center with soft outer glow
+				var lum := lerpf(0.88, 1.0, core)
+				img.set_pixel(px, py, Color(lum, lum, lum, a))
+	img.generate_mipmaps()
+	return ImageTexture.create_from_image(img)
+
+
 func _build_batched_overlays_and_projectiles() -> void:
 	# 1. Batched Projectiles MultiMesh
 	var pmesh := BoxMesh.new()
@@ -2066,18 +2434,20 @@ func _build_batched_overlays_and_projectiles() -> void:
 	_proj_mm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_entities_root.add_child(_proj_mm)
 
-	# 2. Batched Selection Ground Rings MultiMesh
-	var rmesh := TorusMesh.new()
-	rmesh.inner_radius = 0.84
-	rmesh.outer_radius = 1.0
-	rmesh.rings = 20
-	rmesh.ring_segments = 6
+	# 2. Batched Calligraphic Sumi-e Enso (円相) Selection Ground Rings (replaces clunky solid TorusMesh!)
+	var enso_tex := _make_sumie_enso_ring_tex(128, false)
+	var team_enso_tex := _make_sumie_enso_ring_tex(96, true)
+
+	var rmesh := PlaneMesh.new()
+	rmesh.size = Vector2(2.35, 2.35)
 	var rmat := StandardMaterial3D.new()
 	rmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	rmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	rmat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	rmat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	rmat.albedo_texture = enso_tex
 	rmat.vertex_color_use_as_albedo = true
-	rmat.emission_enabled = true
-	rmat.emission = Color(1.0, 0.90, 0.42)
-	rmat.emission_energy_multiplier = 2.0
+	rmat.render_priority = 2
 	rmesh.material = rmat
 
 	var rmm := MultiMesh.new()
@@ -2093,17 +2463,16 @@ func _build_batched_overlays_and_projectiles() -> void:
 	_sel_ring_mm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_entities_root.add_child(_sel_ring_mm)
 
-	# 2b. Batched Permanent Subtle Team Ground Rings (combat unit clan readability!)
-	var tmesh := TorusMesh.new()
-	tmesh.inner_radius = 0.89
-	tmesh.outer_radius = 1.0
-	tmesh.rings = 24
-	tmesh.ring_segments = 6
+	# 2b. Batched Permanent Delicate Sumi-e Clan Ground Rings (subtle readable clan brush-wash!)
+	var tmesh := PlaneMesh.new()
+	tmesh.size = Vector2(2.15, 2.15)
 	var tmat := StandardMaterial3D.new()
 	tmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	tmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	tmat.vertex_color_use_as_albedo = true
 	tmat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	tmat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	tmat.albedo_texture = team_enso_tex
+	tmat.vertex_color_use_as_albedo = true
 	tmat.render_priority = -1
 	tmesh.material = tmat
 
@@ -2176,6 +2545,7 @@ func _build_batched_overlays_and_projectiles() -> void:
 	_hp_bar_mm.multimesh = hmm
 	_hp_bar_mm.extra_cull_margin = 500.0
 	_hp_bar_mm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_hp_bar_mm.visible = false # Replaced by crisp 2D UnitHealthOverlay (CanvasLayer after Sobel!)
 	_entities_root.add_child(_hp_bar_mm)
 
 	var bgmesh := BoxMesh.new()
@@ -2197,6 +2567,7 @@ func _build_batched_overlays_and_projectiles() -> void:
 	_hp_bg_mm.multimesh = bgmm
 	_hp_bg_mm.extra_cull_margin = 500.0
 	_hp_bg_mm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_hp_bg_mm.visible = false # Replaced by crisp 2D UnitHealthOverlay
 	_entities_root.add_child(_hp_bg_mm)
 
 
@@ -2428,25 +2799,43 @@ func _configure_anim_loops(ap: AnimationPlayer) -> void:
 			anim.loop_mode = Animation.LOOP_NONE
 
 
-func _compute_locomotion_speed_scale(ap: AnimationPlayer, clip: String, move_speed: float) -> float:
+func _compute_locomotion_speed_scale(ap: AnimationPlayer, clip: String, move_speed: float, unit_kind: int = -1) -> float:
+	if ap == null or clip.is_empty():
+		return 1.0
+	if move_speed <= 0.20:
+		return 1.0
+	var base_move_speed: float = 3.8
+	if unit_kind >= 0 and unit_kind < units_meta.size():
+		base_move_speed = maxf(1.2, float((units_meta[unit_kind] as Dictionary).get("move_speed", 3.8)))
+	elif clip == "Run" or clip == "Fly":
+		base_move_speed = 5.0
+	# Natural 1:1 stride-matched speed without Benny-Hill acceleration!
+	return clampf(move_speed / base_move_speed, 0.78, 1.28)
+
+
+func _compute_combat_anim_speed_scale(ap: AnimationPlayer, clip: String, unit_kind: int) -> float:
 	if ap == null or clip.is_empty():
 		return 1.0
 	var anim_res := ap.get_animation(clip)
-	var clip_len: float = anim_res.length if (anim_res != null and anim_res.length > 0.05) else 1.0
-	var ref_speed: float = 5.4 if (clip == "Run" or clip == "Fly") else 3.2
-	var base_cycle: float = 0.72 if (clip == "Run" or clip == "Fly") else 1.02
-	var vel_ratio: float = clampf(move_speed / ref_speed, 0.68, 1.65) if move_speed > 0.15 else 1.0
-	var ideal_cycle: float = clampf(base_cycle / vel_ratio, 0.48, 1.18)
-	return clampf(clip_len / ideal_cycle, 0.85, 1.55)
+	var clip_len: float = anim_res.length if (anim_res != null and anim_res.length > 0.08) else 0.85
+	var rate: float = float(UNIT_ATTACK_RATES.get(unit_kind, 1.5))
+	var target_dur: float
+	if unit_kind == 9: # Ozutsu siege cannon
+		target_dur = 1.05
+	elif unit_kind in [3, 7, 10, 13, 14, 16, 17]: # Archers, Teppo, Tanegashima, Jonin, Yamabushi, Dzumamoto, Shiro
+		target_dur = 0.82
+	else:
+		target_dur = clampf(rate * 0.56, 0.52, 0.95)
+	return clampf(clip_len / maxf(target_dur, 0.25), 0.75, 2.0)
 
 
-func _resolve_anim_clip(ap: AnimationPlayer, anim_id: int, move_speed: float) -> String:
+func _resolve_anim_clip(ap: AnimationPlayer, anim_id: int, move_speed: float, loco_moving: bool = false) -> String:
 	if ap == null:
 		return ""
 	var desired: String = ANIM_STATE_NAMES[anim_id] if anim_id >= 0 and anim_id < ANIM_STATE_NAMES.size() else "Idle"
-	# If simulation reports Idle while entity is visibly moving, drive Walk/Run cleanly!
-	if anim_id == 0 and move_speed > 0.35:
-		desired = "Run" if move_speed > 3.8 else "Walk"
+	# Hysteresis-gated Walk/Run fallback (eliminates Idle<->Walk jitter and moonwalking on stop!)
+	if anim_id == 0 and loco_moving:
+		desired = "Run" if move_speed > 4.2 else "Walk"
 	# Preserve Sprint 2 upright villager safeguard: Villager Forage/Butcher clips pitch 90deg horizontal on Blender root;
 	# remap cleanly to upright Build/Farm so ZERO villagers lie face-down while foraging berries!
 	if desired == "Forage" or desired == "Butcher":
@@ -2467,6 +2856,25 @@ func _resolve_anim_clip(ap: AnimationPlayer, anim_id: int, move_speed: float) ->
 		return "Idle"
 	var list := ap.get_animation_list()
 	return str(list[0]) if not list.is_empty() else ""
+
+
+func _on_vfx_toast_notice(msg: String) -> void:
+	if msg.is_empty():
+		return
+	toast_notice.emit(msg)
+	# Route cleanly to sibling RtsHud (prefers show_toast if present, else calligraphic callout banner!)
+	var parent_n := get_parent()
+	if parent_n == null:
+		return
+	var hud := parent_n.get_node_or_null("RtsHud")
+	if hud == null:
+		return
+	if hud.has_method("show_toast"):
+		hud.call("show_toast", msg)
+	else:
+		var cb: Variant = hud.get("_calligraphy_banner")
+		if cb != null and cb.has_method("show_callout"):
+			cb.call("show_callout", "報", msg, "", Color(0.96, 0.72, 0.24), 2.8, false)
 
 
 # =============================================================================
@@ -2490,7 +2898,7 @@ func _poll_and_sync_snapshot(delta: float) -> void:
 		if snap.is_empty():
 			if not events.is_empty() and vfx_manager != null:
 				var sm0 := get_node_or_null("/root/SoundManager")
-				vfx_manager.process_events(events, sm0, Callable(self, "_lookup_unit_event_info"))
+				vfx_manager.process_events(events, sm0, Callable(self, "_lookup_unit_event_info"), local_team)
 			var early_fog_ver: int = int(nm.latest_remote_fog_version)
 			if early_fog_ver != _last_fog_version and early_fog_ver >= 0:
 				var early_fog: PackedByteArray = nm.latest_remote_fog
@@ -2530,10 +2938,10 @@ func _poll_and_sync_snapshot(delta: float) -> void:
 	if not lp.is_empty():
 		_local_player_age = int(lp.get("age", 1))
 
-	# Drain simulation events -> VFX & Japanese procedural Audio (enriched with live attacker class & yaw!)
+	# Drain simulation events -> VFX & Japanese procedural Audio (enriched with live attacker class, yaw & local_team!)
 	if not events.is_empty() and vfx_manager != null:
 		var sm := get_node_or_null("/root/SoundManager")
-		vfx_manager.process_events(events, sm, Callable(self, "_lookup_unit_event_info"))
+		vfx_manager.process_events(events, sm, Callable(self, "_lookup_unit_event_info"), local_team)
 
 	# Sync persistent hero VFX (Lava Fissures & Descending Solar Suns)
 	if vfx_manager != null:
@@ -2659,6 +3067,9 @@ func _sync_units(snap: Dictionary) -> void:
 	var being_possessed_arr: PackedInt32Array = snap.get("unit_being_possessed_by", PackedInt32Array())
 	var stances: PackedInt32Array = snap.get("unit_stances", PackedInt32Array())
 	var formations: PackedInt32Array = snap.get("unit_formations", PackedInt32Array())
+	var hero_levels: PackedInt32Array = snap.get("unit_hero_levels", PackedInt32Array())
+	var hero_manas: PackedFloat32Array = snap.get("unit_hero_mana", PackedFloat32Array())
+	var hero_max_manas: PackedFloat32Array = snap.get("unit_hero_max_mana", PackedFloat32Array())
 
 	var focus := _get_focus_world_pos()
 	var gs := get_node_or_null("/root/GameSettings")
@@ -2683,8 +3094,11 @@ func _sync_units(snap: Dictionary) -> void:
 			rec["joro_morph"] = 1.0 if (fl & FLAG_JOROGUMO_MUTATED) != 0 else 0.0
 			_unit_pool[uid] = rec
 			var garrisoned_init := (fl & FLAG_GARRISONED) != 0
-			var fog_ok := (team == local_team) or reveal_all or _is_world_pos_visible_fog(pos.x, pos.z)
-			if not garrisoned_init and fog_ok and _dist_xz(pos, focus) <= 150.0:
+			var is_neutral_civil := (team == 5 or team == 8)
+			var fog_ok := (team == local_team) or reveal_all or (
+				_is_world_pos_explored_fog(pos.x, pos.z) if is_neutral_civil else _is_world_pos_visible_fog(pos.x, pos.z)
+			)
+			if not garrisoned_init and fog_ok and _dist_xz(pos, focus) <= 72.0:
 				_materialize_unit_visual(rec)
 		else:
 			rec = _unit_pool[uid]
@@ -2711,6 +3125,9 @@ func _sync_units(snap: Dictionary) -> void:
 		rec["being_possessed_by"] = being_possessed_arr[i] if i < being_possessed_arr.size() else -1
 		rec["stance"] = stances[i] if i < stances.size() else 0
 		rec["formation"] = formations[i] if i < formations.size() else 0
+		rec["hero_level"] = hero_levels[i] if i < hero_levels.size() else 0
+		rec["hero_mana"] = hero_manas[i] if i < hero_manas.size() else 0.0
+		rec["hero_max_mana"] = hero_max_manas[i] if i < hero_max_manas.size() else 0.0
 
 		var garrisoned := (fl & FLAG_GARRISONED) != 0
 		rec["garrisoned"] = garrisoned
@@ -2735,8 +3152,8 @@ func _sync_units(snap: Dictionary) -> void:
 			_spawn_dust_puff(pos, 1.35 if is_cav else 0.72)
 			_dust_spawn_cd = 0.09 if is_cav else 0.16
 
-		# Apply unit animation & runtime gameplay mesh/bone hooks (only if materialized)
-		if unode != null:
+		# Apply unit animation & runtime gameplay mesh/bone hooks (only when visible — re-synced instantly upon entering view!)
+		if unode != null and unode.visible:
 			_apply_unit_runtime_hooks(rec, kind, anim_id, fl, team)
 
 	# Despawn dead/removed units -> Cinematic 1.25s Death Queue + Sumi-e ink puff (capped at 24 corpses)
@@ -2810,11 +3227,19 @@ func _is_world_pos_explored_fog(wx: float, wz: float) -> bool:
 	return fog_bytes[gz * n + gx] >= 1
 
 
+func _is_sphere_in_frustum(planes: Array[Plane], center: Vector3, pad_radius: float) -> bool:
+	for pl in planes:
+		if pl.distance_to(center) > pad_radius:
+			return false
+	return true
+
+
 func _cull_units_staggered() -> void:
 	var cam := get_viewport().get_camera_3d()
 	if cam == null:
 		return
 	var cam_pos := cam.global_position
+	var frustum_planes: Array[Plane] = cam.get_frustum()
 	var gs := get_node_or_null("/root/GameSettings")
 	var reveal_all: bool = bool(gs.reveal_map) if gs != null else false
 	var is_stress: bool = gs != null and str(gs.mode) == "StressTest400"
@@ -2825,18 +3250,16 @@ func _cull_units_staggered() -> void:
 
 	# Evaluate visibility for ALL units, buildings, and animals every frame (ZERO staggered zoom pop-in/out!)
 	for rec in _unit_pool.values():
-		spawns_left = _evaluate_unit_cull(rec, cam, cam_pos, reveal_all, spawns_left, is_stress)
+		spawns_left = _evaluate_unit_cull(rec, frustum_planes, cam_pos, reveal_all, spawns_left, is_stress)
 
 	for brec in _bldg_pool.values():
 		var bpos: Vector3 = brec["pos"]
 		var bteam: int = int(brec["team"])
 		var b_fog_ok := (bteam == local_team) or reveal_all or _is_world_pos_explored_fog(bpos.x, bpos.z)
 		var bd := cam_pos.distance_to(bpos)
-		var max_bd := 210.0 if is_stress else 245.0
-		var b_in_view := b_fog_ok and (bd < max_bd) and (
-			bd < 36.0
-			or cam.is_position_in_frustum(bpos + Vector3(0.0, 2.8, 0.0))
-			or cam.is_position_in_frustum(bpos)
+		# 22m sphere-padded frustum guarantees ZERO roof/wall pop-out on screen edges (2x wider than a Castle!) while culling far behind-camera buildings in StressTest400!
+		var b_in_view := b_fog_ok and (bd <= 265.0) and (
+			bd < 55.0 or _is_sphere_in_frustum(frustum_planes, bpos + Vector3(0.0, 2.8, 0.0), 22.0)
 		)
 		var bnode: Node3D = brec["node"]
 		if bnode == null:
@@ -2851,7 +3274,8 @@ func _cull_units_staggered() -> void:
 		var apos: Vector3 = arec["target_pos"]
 		var a_fog_ok := reveal_all or _is_world_pos_visible_fog(apos.x, apos.z)
 		var ad := cam_pos.distance_to(apos)
-		var avis := a_fog_ok and (ad < 195.0) and (ad < 26.0 or cam.is_position_in_frustum(apos + Vector3(0.0, 1.0, 0.0)))
+		# 16m sphere-padded frustum culling guarantees ZERO pop-out on screen edges while skipping off-screen skeletal skinning!
+		var avis := a_fog_ok and (ad <= 220.0) and (ad < 34.0 or _is_sphere_in_frustum(frustum_planes, apos, 16.0))
 		var anode: Node3D = arec["node"]
 		if anode == null:
 			if avis and spawns_left > 0:
@@ -2873,7 +3297,7 @@ func _cull_units_staggered() -> void:
 			at.active = false
 		var aap: AnimationPlayer = arec.get("anim_player", null)
 		if aap != null:
-			var a_pause := (not avis) or (ad >= 145.0)
+			var a_pause := (not avis) or (ad >= 135.0)
 			if a_pause != bool(arec.get("anim_paused", false)):
 				arec["anim_paused"] = a_pause
 				if a_pause:
@@ -2885,19 +3309,21 @@ func _cull_units_staggered() -> void:
 						aap.play(aclip, 0.14)
 
 
-func _evaluate_unit_cull(rec: Dictionary, cam: Camera3D, cam_pos: Vector3, reveal_all: bool, spawns_left: int = 14, is_stress: bool = false) -> int:
+func _evaluate_unit_cull(rec: Dictionary, frustum_planes: Array[Plane], cam_pos: Vector3, reveal_all: bool, spawns_left: int = 14, is_stress: bool = false) -> int:
 	var garrisoned: bool = bool(rec["garrisoned"])
 	var pos: Vector3 = rec["target_pos"]
 	var team: int = int(rec["team"])
 	var is_focal: bool = bool(rec.get("is_focal_star", false))
+	var is_neutral_civil: bool = (team == 5 or team == 8) # NeutralEdoia (5) & Peaceful Peasants (8) remain visible in explored areas!
 
-	var fog_vis := (team == local_team) or reveal_all or _is_world_pos_visible_fog(pos.x, pos.z)
+	var fog_vis := (team == local_team) or reveal_all or (
+		_is_world_pos_explored_fog(pos.x, pos.z) if is_neutral_civil else _is_world_pos_visible_fog(pos.x, pos.z)
+	)
 	var d := cam_pos.distance_to(pos)
-	var max_d := (190.0 if is_focal else 165.0) if is_stress else 210.0
-	var guard_d := 32.0 if is_focal else 26.0
-	var in_view := (not garrisoned) and fog_vis and (d < max_d) and (
-		d < guard_d
-		or cam.is_position_in_frustum(pos + Vector3(0.0, 1.2, 0.0))
+	var max_d := (195.0 if is_focal else 165.0) if is_stress else 255.0
+	# 16m sphere-padded frustum guarantees ZERO screen-edge pop-out while skipping off-screen 400-unit skeletal CPU skinning!
+	var in_view := (not garrisoned) and fog_vis and (d <= max_d) and (
+		d < 36.0 or _is_sphere_in_frustum(frustum_planes, pos + Vector3(0.0, 1.2, 0.0), 16.0)
 	)
 
 	var node: Node3D = rec["node"]
@@ -2917,6 +3343,7 @@ func _evaluate_unit_cull(rec: Dictionary, cam: Camera3D, cam_pos: Vector3, revea
 		node.position = pos
 		node.rotation.y = float(rec["target_rot"])
 		rec["prev_world_pos"] = pos
+		_apply_unit_runtime_hooks(rec, int(rec["kind"]), int(rec["anim"]), int(rec["flags"]), team)
 
 	# Distance-gated shadows on distant regular soldiers in StressTest400 (> 68m) to keep DrawCalls <= 1050
 	if is_stress and not is_focal:
@@ -3116,8 +3543,8 @@ func _materialize_unit_visual(rec: Dictionary) -> void:
 	var gs := get_node_or_null("/root/GameSettings")
 	var is_stress: bool = gs != null and str(gs.mode) == "StressTest400"
 	var drop_lod0: bool = (not is_focal_star) and is_stress
-	# In 400+ unit StressTest, regular soldiers rely on Sobel + Okami grazing ink rim (cuts ~450 draw calls);
-	# Heroes, Demons, Daimyo & Selected/Hovered entities ALWAYS keep bold inverted-hull next_pass!
+	# Preserve bold Vagabond / Okami Sumi-e ink hulls on ALL units in Skirmish/Training & ALL Heroes/Demons/Daimyo;
+	# in 400+ StressTest ONLY, generic mass infantry use Sobel + Okami grazing ink rim to stay locked at 60+ FPS!
 	var strip_hull: bool = (not is_focal_star) and is_stress
 
 	var node := _factory.instantiate_unit(mname, kind, tcol, rad, sc)
@@ -3211,9 +3638,9 @@ func _materialize_unit_visual(rec: Dictionary) -> void:
 		if is_instance_valid(fn):
 			fn.free()
 
-	# Attach runtime SpringBoneSimulator3D wind physics for capes, cloaks, hagoromo, whiskers, ribbons & tails
+	# Attach runtime SpringBoneSimulator3D ONLY on pure decorative bones that do NOT fight NLA Walk/Run tracks!
 	if skeleton != null and spring_sims.is_empty():
-		_attach_runtime_spring_bones(skeleton, spring_sims, is_focal_star or (not is_stress))
+		_attach_runtime_spring_bones(skeleton, anim_player, spring_sims, is_focal_star or (not is_stress))
 
 	# Resolve real Skeleton3D bone hooks (SolarHalo, OrbRing, Jaw, ForearmL, SoulOrbit, MonRing)
 	var bone_hooks: Dictionary = {}
@@ -3345,25 +3772,46 @@ func _materialize_unit_visual(rec: Dictionary) -> void:
 	_apply_unit_runtime_hooks(rec, kind, int(rec["anim"]), int(rec["flags"]), team)
 
 
-func _attach_runtime_spring_bones(skeleton: Skeleton3D, spring_sims: Array, allow_attach: bool) -> void:
+func _bone_has_nla_rotation_track(ap: AnimationPlayer, bone_name: String) -> bool:
+	if ap == null or bone_name.is_empty():
+		return false
+	var suffix := ":" + bone_name
+	for aname in ap.get_animation_list():
+		var short_n := String(aname).get_slice("/", String(aname).get_slice_count("/") - 1)
+		if short_n != "Walk" and short_n != "Run" and short_n != "Fly" and short_n != "Idle":
+			continue
+		var anim := ap.get_animation(aname)
+		if anim == null:
+			continue
+		var tcount := anim.get_track_count()
+		for ti in range(tcount):
+			var ttype := anim.track_get_type(ti)
+			if ttype != Animation.TYPE_ROTATION_3D and ttype != Animation.TYPE_POSITION_3D:
+				continue
+			var tpath := String(anim.track_get_path(ti))
+			if tpath.ends_with(suffix):
+				return true
+	return false
+
+
+func _attach_runtime_spring_bones(skeleton: Skeleton3D, anim_player: AnimationPlayer, spring_sims: Array, allow_attach: bool) -> void:
 	if not allow_attach or skeleton == null:
 		return
+	# Strictly pure decorative un-animated secondary chains (NEVER cape/cloak/skirt/tail bones fighting NLA Walk/Run tracks!)
 	var specs := [
-		["cape1", "cape3", 1.25, 0.28, 0.42, 0.05],
-		["Cloak1", "Cloak2", 1.20, 0.26, 0.40, 0.05],
-		["Hagoromo_L", "Hagoromo_L", 0.95, 0.22, 0.16, 0.03],
-		["Hagoromo_R", "Hagoromo_R", 0.95, 0.22, 0.16, 0.03],
-		["WhiskerL", "WhiskerL", 0.90, 0.18, 0.12, 0.03],
-		["WhiskerR", "WhiskerR", 0.90, 0.18, 0.12, 0.03],
-		["Tail1", "Tail4", 1.45, 0.28, 0.18, 0.06],
-		["Tail_1", "Tail_3", 1.30, 0.26, 0.20, 0.05],
-		["RibbonL", "RibbonL", 1.00, 0.22, 0.26, 0.03],
-		["RibbonR", "RibbonR", 1.00, 0.22, 0.26, 0.03],
-		["HairBack", "HairBack", 1.15, 0.24, 0.34, 0.03],
-		["HairL", "HairL", 1.15, 0.24, 0.34, 0.03],
-		["HairR", "HairR", 1.15, 0.24, 0.34, 0.03],
-		["SkirtBack", "SkirtBack", 1.20, 0.26, 0.40, 0.04],
-		["SkirtFront", "SkirtFront", 1.20, 0.26, 0.40, 0.04],
+		["Spring_Sashimono", "Spring_Sashimono", 2.4, 0.45, 0.24, 0.03],
+		["Spring_Ribbon", "Spring_Ribbon", 2.4, 0.45, 0.24, 0.03],
+		["Spring_Whisker", "Spring_Whisker", 2.4, 0.45, 0.16, 0.03],
+		["Spring_Hagoromo", "Spring_Hagoromo", 2.4, 0.45, 0.18, 0.03],
+		["Hagoromo_L", "Hagoromo_L", 2.4, 0.45, 0.18, 0.03],
+		["Hagoromo_R", "Hagoromo_R", 2.4, 0.45, 0.18, 0.03],
+		["WhiskerL", "WhiskerL", 2.4, 0.45, 0.14, 0.03],
+		["WhiskerR", "WhiskerR", 2.4, 0.45, 0.14, 0.03],
+		["RibbonL", "RibbonL", 2.4, 0.45, 0.24, 0.03],
+		["RibbonR", "RibbonR", 2.4, 0.45, 0.24, 0.03],
+		["HairBack", "HairBack", 2.4, 0.45, 0.28, 0.03],
+		["HairL", "HairL", 2.4, 0.45, 0.28, 0.03],
+		["HairR", "HairR", 2.4, 0.45, 0.28, 0.03],
 	]
 	var valid_chains: Array = []
 	for sp in specs:
@@ -3372,8 +3820,10 @@ func _attach_runtime_spring_bones(skeleton: Skeleton3D, spring_sims: Array, allo
 		var ridx := skeleton.find_bone(rname)
 		if ridx < 0:
 			continue
+		if _bone_has_nla_rotation_track(anim_player, rname):
+			continue
 		var eidx := skeleton.find_bone(ename)
-		if eidx < 0:
+		if eidx < 0 or _bone_has_nla_rotation_track(anim_player, ename):
 			ename = rname
 		valid_chains.append([rname, ename, float(sp[2]), float(sp[3]), float(sp[4]), float(sp[5])])
 	if valid_chains.is_empty():
@@ -3395,7 +3845,7 @@ func _attach_runtime_spring_bones(skeleton: Skeleton3D, spring_sims: Array, allo
 		sim.set_radius(ci, float(ch[5]))
 		if rname == ename:
 			sim.set_extend_end_bone(ci, true)
-			sim.set_end_bone_length(ci, 0.24)
+			sim.set_end_bone_length(ci, 0.22)
 	sim.active = false
 	spring_sims.append(sim)
 
@@ -3508,21 +3958,24 @@ func _apply_unit_runtime_hooks(rec: Dictionary, kind: int, anim_id: int, fl: int
 				rec["attack_combo_parity"] = next_p
 			if int(rec.get("attack_combo_parity", 0)) == 1:
 				eff_anim_id = 5
-		var clip := _resolve_anim_clip(ap, eff_anim_id, move_speed)
+		var loco_moving: bool = bool(rec.get("loco_moving", move_speed > 0.65))
+		var clip := _resolve_anim_clip(ap, eff_anim_id, move_speed, loco_moving)
 		if not clip.is_empty():
 			var prev_clip := str(rec.get("last_clip", ""))
 			if clip != prev_clip or not ap.is_playing():
 				rec["last_clip"] = clip
 				rec["last_anim"] = anim_id
-				ap.play(clip, 0.14)
+				ap.play(clip, 0.16)
 				# Attack / Attack2 onset -> class-specific forward lunge / recoil + weapon strike VFX!
 				if (clip == "Attack" or clip == "Attack2") and prev_anim_id != anim_id:
 					_trigger_melee_attack_juice(rec, kind, clip == "Attack2")
 			elif (clip == "Attack" or clip == "Attack2") and float(rec.get("attack_fx_cd", 0.0)) <= 0.0:
 				_trigger_melee_attack_juice(rec, kind, clip == "Attack2")
 
-			if clip == "Walk" or clip == "Run" or clip == "Fly":
-				ap.speed_scale = _compute_locomotion_speed_scale(ap, clip, move_speed)
+			if clip == "Walk" or clip == "Run" or clip == "Fly" or clip == "Carry":
+				ap.speed_scale = _compute_locomotion_speed_scale(ap, clip, move_speed, kind)
+			elif clip == "Attack" or clip == "Attack2" or clip.begins_with("Cast"):
+				ap.speed_scale = _compute_combat_anim_speed_scale(ap, clip, kind)
 			elif clip == "Idle":
 				ap.speed_scale = 0.94 + fmod(float(int(rec["id"])) * 0.037, 0.12)
 			else:
@@ -3746,14 +4199,17 @@ func _sync_buildings(snap: Dictionary) -> void:
 
 		var constructed := (fl & 1) != 0
 		var was_constructed := bool(rec.get("was_constructed", constructed))
-		# Smooth construction rise-from-earth visual
-		var y_scale := 1.0 if constructed else clampf(0.18 + prog * 0.82, 0.18, 1.0)
-		node.scale = Vector3(1.0, y_scale, 1.0)
+		# NEVER squish building Y-scale! Keep uniform base_scale on ModelRoot & smoothly rise out of earth during construction!
+		node.scale = Vector3.ONE
 		node.position = pos
 		node.rotation.y = rot
+		var mroot: Node3D = rec.get("model_root", null)
+		if mroot != null and is_instance_valid(mroot):
+			var mh: float = float(rec.get("model_height", 4.0))
+			mroot.position.y = 0.0 if constructed else (-mh * (1.0 - clampf(prog, 0.0, 1.0)) * 0.88)
 
-		# Construction Bamboo Scaffolding & Era III/IV Architectural Crowns!
-		_sync_building_scaffolding_and_era(rec, constructed, was_constructed, y_scale, pos, team, kind)
+		# Construction Bamboo Scaffolding (non-scaled sibling grounded at y = 0) & Era III/IV Architectural Crowns!
+		_sync_building_scaffolding_and_era(rec, constructed, was_constructed, prog, pos, team, kind)
 		rec["was_constructed"] = constructed
 
 		# Highlight hull outline on selected/hovered building (lazy override!)
@@ -3822,11 +4278,15 @@ func _materialize_building_visual(rec: Dictionary) -> void:
 	node.name = "Building_%d" % bid
 	node.position = pos
 	node.rotation.y = rot
+	node.scale = Vector3.ONE
 	var fl: int = int(rec["flags"])
 	var prog: float = float(rec["progress"])
 	var constructed := (fl & 1) != 0
-	var y_scale := 1.0 if constructed else clampf(0.18 + prog * 0.82, 0.18, 1.0)
-	node.scale = Vector3(1.0, y_scale, 1.0)
+	var base_sc: float = float(node.get_meta("base_scale", 1.0))
+	var model_h: float = float(node.get_meta("model_height", 4.0))
+	var mroot: Node3D = node.get_node_or_null("ModelRoot") as Node3D
+	if mroot != null:
+		mroot.position.y = 0.0 if constructed else (-model_h * (1.0 - clampf(prog, 0.0, 1.0)) * 0.88)
 	node.set_meta("entity_type", "building")
 	node.set_meta("entity_id", bid)
 	_entities_root.add_child(node)
@@ -3849,9 +4309,8 @@ func _materialize_building_visual(rec: Dictionary) -> void:
 				var mat := mi.get_active_material(s)
 				if mat is ShaderMaterial:
 					var smat := mat as ShaderMaterial
-					# Strip redundant inverted-hull next_pass on unselected buildings (Sobel + Sumi-e rim outlines crisply;
-					# glowing highlight hull re-attaches automatically on hover/selection!)
-					var shared_mat := _get_shared_team_material(smat, team, tcol, true)
+					# Preserve bold Vagabond / Okami Sumi-e inverted-hull outlines on ALL buildings!
+					var shared_mat := _get_shared_team_material(smat, team, tcol, false)
 					if shared_mat != smat:
 						mi.set_surface_override_material(s, shared_mat)
 					mesh_surfaces.append([mi, s, shared_mat])
@@ -3862,6 +4321,9 @@ func _materialize_building_visual(rec: Dictionary) -> void:
 			stack.append(ch)
 
 	rec["node"] = node
+	rec["model_root"] = mroot
+	rec["base_scale"] = base_sc
+	rec["model_height"] = model_h
 	rec["gate_l"] = gate_l
 	rec["gate_r"] = gate_r
 	rec["mesh_surfaces"] = mesh_surfaces
@@ -3871,7 +4333,7 @@ func _materialize_building_visual(rec: Dictionary) -> void:
 	rec["era_crown_node"] = null
 	rec["era_crown_stage"] = 0
 
-	_sync_building_scaffolding_and_era(rec, constructed, constructed, y_scale, pos, team, kind)
+	_sync_building_scaffolding_and_era(rec, constructed, constructed, prog, pos, team, kind)
 
 
 func _strip_attachment_colliders_and_hull(root: Node, team: int, tcol: Color) -> void:
@@ -3889,7 +4351,7 @@ func _strip_attachment_colliders_and_hull(root: Node, team: int, tcol: Color) ->
 			for s in range(scount):
 				var mat := mi.get_active_material(s)
 				if mat is ShaderMaterial:
-					var shared_mat := _get_shared_team_material(mat as ShaderMaterial, team, tcol, true)
+					var shared_mat := _get_shared_team_material(mat as ShaderMaterial, team, tcol, false)
 					if shared_mat != mat:
 						mi.set_surface_override_material(s, shared_mat)
 		for ch in cur.get_children():
@@ -3899,11 +4361,31 @@ func _strip_attachment_colliders_and_hull(root: Node, team: int, tcol: Color) ->
 			fn.free()
 
 
+func _measure_node_min_y(root: Node3D) -> float:
+	var has_any := false
+	var min_y := 0.0
+	var stack: Array = [[root, Transform3D.IDENTITY]]
+	while not stack.is_empty():
+		var item: Array = stack.pop_back()
+		var cur: Node = item[0]
+		var xf: Transform3D = item[1]
+		if cur is Node3D and cur != root:
+			xf = xf * (cur as Node3D).transform
+		if cur is MeshInstance3D and (cur as MeshInstance3D).mesh != null:
+			var ab := xf * (cur as MeshInstance3D).mesh.get_aabb()
+			if not has_any or ab.position.y < min_y:
+				min_y = ab.position.y
+				has_any = true
+		for ch in cur.get_children():
+			stack.append([ch, xf])
+	return min_y if has_any else 0.0
+
+
 func _sync_building_scaffolding_and_era(
 	rec: Dictionary,
 	constructed: bool,
 	was_constructed: bool,
-	y_scale: float,
+	_prog: float,
 	pos: Vector3,
 	team: int,
 	kind: int
@@ -3914,7 +4396,7 @@ func _sync_building_scaffolding_and_era(
 	var tcol := get_team_color(team)
 	var rad: float = float(rec["radius"])
 
-	# 1. Bamboo Construction Scaffolding while building is under construction (buildProgress < 1.0)
+	# 1. Bamboo Construction Scaffolding as a NON-SCALED sibling directly under building root grounded cleanly at y = 0!
 	var scaf: Node3D = rec.get("scaffold_node", null)
 	if not constructed:
 		if scaf == null or not is_instance_valid(scaf):
@@ -3924,14 +4406,16 @@ func _sync_building_scaffolding_and_era(
 				if scaf != null:
 					scaf.name = "ConstructionScaffolding"
 					_strip_attachment_colliders_and_hull(scaf, team, tcol)
+					if not _scaf_min_y_measured:
+						_scaf_min_y_cache = _measure_node_min_y(scaf)
+						_scaf_min_y_measured = true
+					var horiz_sc := clampf(rad / 2.25, 0.55, 2.05)
+					var vert_sc := clampf(float(rec.get("model_height", 3.6)) / 4.2, 0.65, 1.45)
+					scaf.scale = Vector3(horiz_sc, vert_sc, horiz_sc)
+					# Ground poles dead-flush on earth (y = 0) with ZERO rubber-band Y-division!
+					scaf.position = Vector3(0.0, -_scaf_min_y_cache * vert_sc, 0.0)
 					node.add_child(scaf)
 					rec["scaffold_node"] = scaf
-		if scaf != null and is_instance_valid(scaf):
-			var horiz_sc := clampf(rad / 2.25, 0.55, 2.05)
-			var vert_sc := clampf(rad / 2.6, 0.65, 1.45) / maxf(0.18, y_scale)
-			scaf.scale = Vector3(horiz_sc, vert_sc, horiz_sc)
-			# bldg_scaffolding AABB bottom is -3.627 -> offset so poles rest firmly on earth
-			scaf.position = Vector3(0.0, 3.45 * vert_sc, 0.0)
 	else:
 		if scaf != null and is_instance_valid(scaf):
 			scaf.queue_free()
@@ -3982,7 +4466,10 @@ func _sync_building_scaffolding_and_era(
 					cinst.position = crown_pos
 					cinst.scale = crown_scale
 					_strip_attachment_colliders_and_hull(cinst, team, tcol)
-					node.add_child(cinst)
+					var crown_parent: Node3D = rec.get("model_root", node)
+					if crown_parent == null or not is_instance_valid(crown_parent):
+						crown_parent = node
+					crown_parent.add_child(cinst)
 					rec["era_crown_node"] = cinst
 					if _initial_era_synced and cur_stage < want_stage and vfx_manager != null and node.visible:
 						vfx_manager.spawn_era_upgrade_burst(pos)
@@ -4300,6 +4787,86 @@ func _sync_projectiles(snap: Dictionary) -> void:
 	mm.visible_instance_count = count
 
 
+var _treasure_chest_mesh: ArrayMesh = null
+var _treasure_glint_tex: ImageTexture = null
+
+
+func _get_or_build_treasure_chest_mesh() -> ArrayMesh:
+	if _treasure_chest_mesh != null:
+		return _treasure_chest_mesh
+	# Sculpted Japanese Lacquered Koban Treasure Chest (Tansu / Hasamibako) with arched lid & gold clasps!
+	var lacquer_mat := _factory.make_comic_material(Color(0.24, 0.08, 0.06), false, Color.WHITE, false, 0.36, 0.14)
+	var gold_mat := _factory.make_comic_material(Color(0.95, 0.76, 0.22), false, Color.WHITE, false, 0.24, 0.85, Color(1.0, 0.82, 0.28), 0.35)
+	var crimson_mat := _factory.make_comic_material(Color(0.84, 0.14, 0.12), false, Color.WHITE, false, 0.65, 0.04)
+
+	# Surface 0: Dark cedar-lacquer chest body + arched curved lid + corner feet
+	var body_st := SurfaceTool.new()
+	body_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var base_box := BoxMesh.new(); base_box.size = Vector3(1.16, 0.56, 0.78)
+	body_st.append_from(base_box, 0, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.32, 0.0)))
+	# 4 short carved wooden feet
+	for fx in [-0.50, 0.50]:
+		for fz in [-0.31, 0.31]:
+			var ft := BoxMesh.new(); ft.size = Vector3(0.14, 0.08, 0.14)
+			body_st.append_from(ft, 0, Transform3D(Basis.IDENTITY, Vector3(fx, 0.04, fz)))
+	# Arched curved top lid (half-cylinder along X)
+	var lid := CylinderMesh.new(); lid.top_radius = 0.39; lid.bottom_radius = 0.39; lid.height = 1.20; lid.radial_segments = 10
+	body_st.append_from(lid, 0, Transform3D(Basis(Vector3.FORWARD, deg_to_rad(90.0)).scaled(Vector3(0.55, 1.0, 1.0)), Vector3(0.0, 0.58, 0.0)))
+	body_st.generate_normals()
+	var m := body_st.commit()
+	m.surface_set_material(0, lacquer_mat)
+
+	# Surface 1: Burnished gold ironwork bands, corner clasps, handles & front kamon lockplate
+	var gold_st := SurfaceTool.new()
+	gold_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for bx in [-0.42, 0.42]:
+		var strap := BoxMesh.new(); strap.size = Vector3(0.09, 0.60, 0.82)
+		gold_st.append_from(strap, 0, Transform3D(Basis.IDENTITY, Vector3(bx, 0.33, 0.0)))
+		var arch_band := CylinderMesh.new(); arch_band.top_radius = 0.415; arch_band.bottom_radius = 0.415; arch_band.height = 0.095; arch_band.radial_segments = 10
+		gold_st.append_from(arch_band, 0, Transform3D(Basis(Vector3.FORWARD, deg_to_rad(90.0)).scaled(Vector3(0.56, 1.0, 1.0)), Vector3(bx, 0.58, 0.0)))
+	var rim_band := BoxMesh.new(); rim_band.size = Vector3(1.22, 0.06, 0.84)
+	gold_st.append_from(rim_band, 0, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.58, 0.0)))
+	# Front circular kamon lockplate & latch
+	var lockplate := CylinderMesh.new(); lockplate.top_radius = 0.14; lockplate.bottom_radius = 0.14; lockplate.height = 0.05; lockplate.radial_segments = 10
+	gold_st.append_from(lockplate, 0, Transform3D(Basis(Vector3.RIGHT, deg_to_rad(90.0)), Vector3(0.0, 0.54, 0.40)))
+	gold_st.generate_normals()
+	gold_st.commit(m)
+	m.surface_set_material(1, gold_mat)
+
+	# Surface 2: Crimson braided silk tie cord across lid
+	var cord_st := SurfaceTool.new()
+	cord_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var cord := BoxMesh.new(); cord.size = Vector3(0.065, 0.10, 0.85)
+	cord_st.append_from(cord, 0, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.77, 0.0)))
+	var knot := SphereMesh.new(); knot.radius = 0.085; knot.height = 0.12; knot.radial_segments = 8; knot.rings = 4
+	cord_st.append_from(knot, 0, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.82, 0.0)))
+	cord_st.generate_normals()
+	cord_st.commit(m)
+	m.surface_set_material(2, crimson_mat)
+
+	_treasure_chest_mesh = m
+	return _treasure_chest_mesh
+
+
+func _get_or_build_treasure_glint_tex() -> ImageTexture:
+	if _treasure_glint_tex != null:
+		return _treasure_glint_tex
+	var sz := 32
+	var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+	var h := float(sz) * 0.5
+	for py in range(sz):
+		var dy := (float(py) + 0.5 - h) / h
+		for px in range(sz):
+			var dx := (float(px) + 0.5 - h) / h
+			var r := sqrt(dx * dx + dy * dy)
+			var star := exp(-absf(dx) * 8.0 - absf(dy) * 1.8) + exp(-absf(dy) * 8.0 - absf(dx) * 1.8)
+			var halo := exp(-r * r * 6.5) * 0.75
+			var a := clampf((star * 0.65 + halo) * (1.0 - smoothstep(0.82, 1.0, r)), 0.0, 1.0)
+			img.set_pixel(px, py, Color(1.0, 0.92, 0.48, a))
+	_treasure_glint_tex = ImageTexture.create_from_image(img)
+	return _treasure_glint_tex
+
+
 func _sync_treasures(snap: Dictionary) -> void:
 	var treas: Array = snap.get("treasures", [])
 	var gs := get_node_or_null("/root/GameSettings")
@@ -4313,14 +4880,34 @@ func _sync_treasures(snap: Dictionary) -> void:
 		seen[tid] = true
 		var pos: Vector3 = t.get("pos", Vector3.ZERO)
 		if not _treasure_pool.has(tid):
+			var root := Node3D.new()
+			root.name = "TreasureChest_%d" % tid
 			var chest := MeshInstance3D.new()
-			var bm := BoxMesh.new(); bm.size = Vector3(1.1, 0.75, 0.8)
-			chest.mesh = bm
-			chest.material_override = _factory.make_comic_material(Color(0.98, 0.78, 0.20), false, Color.WHITE, false, 0.28, 0.78, Color(1.0, 0.82, 0.26), 1.4)
-			chest.position = pos + Vector3(0, 0.38, 0)
-			chest.rotation.y = float(t.get("rotation", 0.0))
-			_entities_root.add_child(chest)
-			_treasure_pool[tid] = chest
+			chest.mesh = _get_or_build_treasure_chest_mesh()
+			chest.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+			root.add_child(chest)
+
+			# Subtle floating golden starlight glint so chests read crisply without looking like yellow blocks!
+			var glint := MeshInstance3D.new()
+			var gq := QuadMesh.new(); gq.size = Vector2(0.75, 0.75)
+			var gmat := StandardMaterial3D.new()
+			gmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			gmat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+			gmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			gmat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+			gmat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+			gmat.albedo_texture = _get_or_build_treasure_glint_tex()
+			gmat.albedo_color = Color(1.0, 0.92, 0.48, 0.78)
+			gq.material = gmat
+			glint.mesh = gq
+			glint.position = Vector3(0.0, 1.15, 0.0)
+			glint.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			root.add_child(glint)
+
+			root.position = pos
+			root.rotation.y = float(t.get("rotation", 0.0))
+			_entities_root.add_child(root)
+			_treasure_pool[tid] = root
 		var tnode: Node3D = _treasure_pool[tid]
 		if tnode != null and is_instance_valid(tnode):
 			tnode.visible = reveal_all or _is_world_pos_explored_fog(pos.x, pos.z)
@@ -4419,12 +5006,27 @@ func _interpolate_entities(delta: float) -> void:
 			tgt_pos.y -= 0.45
 
 		var prev_wpos: Vector3 = rec.get("prev_world_pos", node.position)
-		node.position = node.position.lerp(tgt_pos, smooth_alpha)
-		# Measure live horizontal velocity v_horiz & smoothly match Walk/Run/Fly speed_scale (0.85..1.55)
+		# Direct tick-interpolated XZ placement (ZERO double-lerp moonwalk!); only smooth vertical Y & elevation!
+		node.position = Vector3(tgt_pos.x, lerpf(node.position.y, tgt_pos.y, smooth_alpha), tgt_pos.z)
+		# Measure live horizontal velocity v_horiz & apply 0.18s Walk<->Idle hysteresis (zero stop-skating or jitter!)
 		var v_horiz_inst := Vector2(node.position.x - prev_wpos.x, node.position.z - prev_wpos.z).length() * inv_dt
-		var v_horiz := lerpf(float(rec.get("vel_horiz", 0.0)), clampf(v_horiz_inst, 0.0, 14.0), 1.0 - exp(-10.0 * delta))
+		var v_horiz := lerpf(float(rec.get("vel_horiz", 0.0)), clampf(v_horiz_inst, 0.0, 14.0), 1.0 - exp(-12.0 * delta))
 		rec["vel_horiz"] = v_horiz
 		rec["prev_world_pos"] = node.position
+
+		var sim_spd: float = float(rec.get("move_speed", 0.0))
+		var eff_vel := maxf(v_horiz, sim_spd)
+		var was_moving: bool = bool(rec.get("loco_moving", false))
+		var idle_hold: float = float(rec.get("idle_hold_timer", 0.0))
+		if anim_id == 1 or anim_id == 2 or anim_id == 3 or anim_id == 12 or eff_vel > 0.65:
+			was_moving = true
+			idle_hold = 0.0
+		elif eff_vel < 0.25:
+			idle_hold += delta
+			if idle_hold >= 0.18:
+				was_moving = false
+		rec["loco_moving"] = was_moving
+		rec["idle_hold_timer"] = idle_hold
 
 		# Sprint 3B: Terrain-aware Footprints/Hoofprints/Clawprints, River Ford Splashes & Footstep Audio (< 46m)
 		if (not is_flying) and v_horiz > 0.35 and kind != 16 and kind != 18 and vfx_manager != null:
@@ -4463,8 +5065,8 @@ func _interpolate_entities(delta: float) -> void:
 		var ap: AnimationPlayer = rec["anim_player"]
 		if ap != null and not bool(rec["anim_paused"]):
 			var cur_clip: String = str(rec.get("last_clip", ""))
-			if cur_clip == "Walk" or cur_clip == "Run" or cur_clip == "Fly":
-				var target_spd := _compute_locomotion_speed_scale(ap, cur_clip, maxf(v_horiz, float(rec.get("move_speed", 0.0))))
+			if cur_clip == "Walk" or cur_clip == "Run" or cur_clip == "Fly" or cur_clip == "Carry":
+				var target_spd := _compute_locomotion_speed_scale(ap, cur_clip, eff_vel, kind)
 				ap.speed_scale = lerpf(ap.speed_scale, target_spd, 1.0 - exp(-9.0 * delta))
 
 		var r0: float = float(rec.get("prev_sim_rot", rec["target_rot"]))
@@ -4717,10 +5319,12 @@ func _update_living_world(delta: float) -> void:
 		lt.light_energy = maxf(0.4, float(ld["base"]) + float(ld["amp"]) * flick)
 	_living_lights = alive_lights
 
-	# 3. Live Global Guiding-Wind Vector synchronized across SpringBones, Guiding-Wind Ribbons & Falling Leaves!
+	# 3. Live Global Guiding-Wind Vector synchronized across Miyazaki Cloud Shadows, SpringBones, World-Space Wind Ribbons & Falling Leaves!
 	var wind_angle := 0.52 + 0.34 * sin(_sim_time * 0.16) + 0.14 * cos(_sim_time * 0.41)
 	var wind_gust := 0.85 + 0.35 * sin(_sim_time * 1.15)
 	_wind_dir = Vector3(cos(wind_angle), 0.0, sin(wind_angle)).normalized()
+	if terrain_mat != null:
+		terrain_mat.set_shader_parameter("cloud_wind_dir", Vector2(_wind_dir.x, _wind_dir.z))
 	var spring_wind := Vector3(
 		_wind_dir.x * 0.28 * wind_gust + sin(_sim_time * 1.7) * 0.12,
 		-1.0,
@@ -4736,35 +5340,46 @@ func _update_living_world(delta: float) -> void:
 				for si in range(scnt):
 					sb.set_gravity_direction(si, spring_wind)
 
-	# 3b. 4 Sweeping Translucent White Ghost-of-Tsushima Guiding-Wind Ribbons aligned to live _wind_dir
-	var focus_w := _get_focus_world_pos()
-	var wind_right := Vector3(-_wind_dir.z, 0.0, _wind_dir.x)
+	# 3b. 12 True World-Space Valley Wind Ribbons gliding freely over 3D hills & rivers (ZERO camera attachment!)
 	var wind_yaw := atan2(_wind_dir.x, _wind_dir.z)
+	const WIND_WRAP := 138.0
 	for wr in _wind_ribbons:
 		var rnode: MeshInstance3D = wr["node"]
 		var rmat: StandardMaterial3D = wr["mat"]
 		if not is_instance_valid(rnode) or rmat == null:
 			continue
-		var dur: float = float(wr["cycle_dur"])
-		var u: float = fposmod((_sim_time / dur) + float(wr["phase"]), 1.0)
-		var span: float = float(wr["span"])
-		var along: float = lerpf(-span * 0.5, span * 0.5, u)
-		var lat: float = float(wr["lateral"]) + sin(u * TAU + float(wr["phase"]) * 6.0) * 2.4
-		var p_xz := focus_w + _wind_dir * along + wind_right * lat
-		var gy := maxf(0.0, sample_terrain_height(p_xz.x, p_xz.z))
-		var wy := gy + float(wr["height_off"]) + sin(u * PI * 2.0) * 0.85
-		rnode.position = Vector3(p_xz.x, wy, p_xz.z)
-		rnode.rotation = Vector3(0.0, wind_yaw, sin(u * TAU) * 0.10)
-		var env_a := smoothstep(0.0, 0.18, u) * (1.0 - smoothstep(0.76, 1.0, u))
-		rmat.albedo_color = Color(0.96, 0.98, 1.0, 0.34 * env_a)
+		var wpos: Vector2 = wr["world_pos"]
+		var wspd: float = float(wr["speed"]) * wind_gust
+		wpos.x += _wind_dir.x * wspd * delta
+		wpos.y += _wind_dir.z * wspd * delta
+		if wpos.x > WIND_WRAP:
+			wpos.x -= WIND_WRAP * 2.0
+		elif wpos.x < -WIND_WRAP:
+			wpos.x += WIND_WRAP * 2.0
+		if wpos.y > WIND_WRAP:
+			wpos.y -= WIND_WRAP * 2.0
+		elif wpos.y < -WIND_WRAP:
+			wpos.y += WIND_WRAP * 2.0
+		wr["world_pos"] = wpos
+		var ph: float = float(wr["phase"])
+		var gy := maxf(0.2, sample_terrain_height(wpos.x, wpos.y))
+		var wy := gy + float(wr["height_off"]) + sin(_sim_time * 1.35 + ph) * 0.72
+		rnode.position = Vector3(wpos.x, wy, wpos.y)
+		rnode.rotation = Vector3(0.0, wind_yaw, sin(_sim_time * 1.6 + ph) * 0.08)
+		# Smooth wrap-edge alpha fade so streams dissolve gracefully at valley borders
+		var edge_x := 1.0 - smoothstep(WIND_WRAP - 22.0, WIND_WRAP, absf(wpos.x))
+		var edge_z := 1.0 - smoothstep(WIND_WRAP - 22.0, WIND_WRAP, absf(wpos.y))
+		var pulse := 0.78 + 0.22 * sin(_sim_time * 0.85 + ph)
+		var base_a: float = float(wr.get("base_alpha", 0.28))
+		rmat.albedo_color = Color(0.97, 0.99, 1.0, base_a * edge_x * edge_z * pulse)
 
 	# 3c. Gently steer drifting Sakura / Momiji Maple / Bamboo leaf emitters with live _wind_dir
 	if _sakura_particles != null and _sakura_particles.process_material is ParticleProcessMaterial:
-		(_sakura_particles.process_material as ParticleProcessMaterial).gravity = Vector3(_wind_dir.x * 0.65 * wind_gust, -1.05, _wind_dir.z * 0.65 * wind_gust)
+		(_sakura_particles.process_material as ParticleProcessMaterial).gravity = Vector3(_wind_dir.x * 0.65 * wind_gust, -0.82, _wind_dir.z * 0.65 * wind_gust)
 	if _maple_particles != null and _maple_particles.process_material is ParticleProcessMaterial:
-		(_maple_particles.process_material as ParticleProcessMaterial).gravity = Vector3(_wind_dir.x * 0.72 * wind_gust, -1.15, _wind_dir.z * 0.72 * wind_gust)
+		(_maple_particles.process_material as ParticleProcessMaterial).gravity = Vector3(_wind_dir.x * 0.72 * wind_gust, -0.95, _wind_dir.z * 0.72 * wind_gust)
 	if _bamboo_particles != null and _bamboo_particles.process_material is ParticleProcessMaterial:
-		(_bamboo_particles.process_material as ParticleProcessMaterial).gravity = Vector3(_wind_dir.x * 0.84 * wind_gust, -0.92, _wind_dir.z * 0.84 * wind_gust)
+		(_bamboo_particles.process_material as ParticleProcessMaterial).gravity = Vector3(_wind_dir.x * 0.84 * wind_gust, -0.82, _wind_dir.z * 0.84 * wind_gust)
 
 	# 4. Cinematic 1.25s Death Queue (gentle sink into Sumi-e ink + clean free)
 	if not _dying_pool.is_empty():
@@ -4788,7 +5403,7 @@ func _update_living_world(delta: float) -> void:
 			still_dying.append(drec)
 		_dying_pool = still_dying
 
-	# 5. Soaring Japanese Red-Crowned Cranes (Tsuru) gliding high across y = 24..34m
+	# 5. Soaring Japanese Red-Crowned Cranes (Tsuru) gliding high across y = 24..35m
 	for cr in _cranes:
 		var cnode: Node3D = cr["node"]
 		if not is_instance_valid(cnode):
@@ -4803,11 +5418,15 @@ func _update_living_world(delta: float) -> void:
 		var tangent := Vector3(-sin(ang), 0.0, cos(ang)) * signf(float(cr["speed"]))
 		cnode.rotation.y = atan2(tangent.x, tangent.z)
 		cnode.rotation.z = -0.18 * signf(float(cr["speed"]))
-		var flap_wave := sin(_sim_time * float(cr["flap_speed"]) + float(cr["phase"]))
-		var glide_env := clampf(0.30 + 0.70 * sin(_sim_time * 0.72 + float(cr["phase"])), 0.12, 1.0)
-		var wing_ang := flap_wave * 0.50 * glide_env
-		(cr["wl"] as Node3D).rotation.z = wing_ang
-		(cr["wr"] as Node3D).rotation.z = -wing_ang
+		if not bool(cr.get("has_anim_clip", false)):
+			var wl_node: Node3D = cr["wl"]
+			var wr_node: Node3D = cr["wr"]
+			if wl_node != null and wr_node != null:
+				var flap_wave := sin(_sim_time * float(cr["flap_speed"]) + float(cr["phase"]))
+				var glide_env := clampf(0.28 + 0.72 * sin(_sim_time * 0.72 + float(cr["phase"])), 0.12, 1.0)
+				var wing_ang := flap_wave * 0.48 * glide_env
+				wl_node.rotation.z = wing_ang
+				wr_node.rotation.z = -wing_ang
 
 	# 6. Drifting Hokusai River Mist Ribbons (gliding above river water, peaking at Dawn/Sunset/Night!)
 	for mr in _mist_ribbons:
@@ -4953,42 +5572,32 @@ func find_local_unit_cluster_center() -> Vector3:
 
 
 func _update_selection_and_hp_overlays() -> void:
-	if _sel_ring_mm == null or _hp_bar_mm == null:
+	if _sel_ring_mm == null:
 		return
 	var rmm := _sel_ring_mm.multimesh
 	var tmm: MultiMesh = _team_ring_mm.multimesh if _team_ring_mm != null else null
 	var csmm: MultiMesh = _contact_shadow_mm.multimesh if _contact_shadow_mm != null else null
-	var hmm := _hp_bar_mm.multimesh
-	var bgmm: MultiMesh = _hp_bg_mm.multimesh if _hp_bg_mm != null else null
 	var r_idx := 0
 	var t_idx := 0
 	var cs_idx := 0
-	var h_idx := 0
-	var bg_idx := 0
 
-	var cam := get_viewport().get_camera_3d()
-	var cam_yaw := cam.global_rotation.y if cam != null else 0.0
-	var hp_basis := Basis(Vector3.UP, cam_yaw)
 	var shadow_col := Color(0.08, 0.09, 0.18, 0.42)
-	var hp_bg_col := Color(0.06, 0.05, 0.10, 0.86)
+	var sel_set: Dictionary = {}
+	for su in selected_unit_ids:
+		sel_set[su] = true
 
-	for uid_var in _unit_pool.keys():
+	for uid_var in _unit_pool:
 		var uid: int = int(uid_var)
 		var rec: Dictionary = _unit_pool[uid]
 		var node: Node3D = rec["node"]
 		if node == null or not node.visible:
 			continue
-		var is_sel: bool = selected_unit_ids.has(uid)
+		var is_sel: bool = sel_set.has(uid)
 		var is_hov: bool = hovered_entity_type == "unit" and hovered_entity_id == uid
-		var hp: float = float(rec["hp"])
-		var max_hp: float = float(rec["max_hp"])
-		var ratio := clampf(hp / maxf(1.0, max_hp), 0.0, 1.0)
 		var base_rad: float = float(rec["radius"])
 		var rad: float = maxf(0.55, base_rad * 1.25)
 		var team: int = int(rec["team"])
 		var kind: int = int(rec["kind"])
-		var anim_id: int = int(rec.get("anim", 0))
-		var is_attacking: bool = anim_id in [4, 5, 13, 14, 15, 20, 21, 22]
 		var ground_y: float = float((rec["target_pos"] as Vector3).y)
 
 		# 1. Soft indigo contact AO shadow disc directly beneath every visible unit
@@ -4999,42 +5608,30 @@ func _update_selection_and_hp_overlays() -> void:
 			csmm.set_instance_color(cs_idx, shadow_col)
 			cs_idx += 1
 
-		# 2. Permanent subtle team-colored ground ring under ALL visible combat units
+		# 2. Permanent delicate calligraphic Sumi-e clan brush ring under visible combat units
 		if tmm != null and kind != 0 and t_idx < tmm.instance_count:
-			var tpos := Vector3(node.position.x, ground_y + 0.09, node.position.z)
-			var trad := maxf(0.52, base_rad * 1.18)
-			tmm.set_instance_transform(t_idx, Transform3D(Basis.IDENTITY.scaled(Vector3(trad, 0.22, trad)), tpos))
+			var tpos := Vector3(node.position.x, ground_y + 0.08, node.position.z)
+			var trad := maxf(0.56, base_rad * 1.18)
+			tmm.set_instance_transform(t_idx, Transform3D(Basis.IDENTITY.scaled(Vector3(trad, 1.0, trad)), tpos))
 			if is_sel:
-				var sel_c := Color(1.0, 0.88, 0.34, 0.92) if team == local_team else Color(1.0, 0.24, 0.18, 0.92)
+				var sel_c := Color(0.98, 0.85, 0.38, 0.72) if team == local_team else Color(0.96, 0.24, 0.18, 0.72)
 				tmm.set_instance_color(t_idx, sel_c)
 			else:
 				var tcol := get_team_color(team)
-				tmm.set_instance_color(t_idx, Color(tcol.r, tcol.g, tcol.b, 0.52))
+				tmm.set_instance_color(t_idx, Color(tcol.r, tcol.g, tcol.b, 0.36))
 			t_idx += 1
 
-		# 3. Crisp bright selection / hover outer ring
+		# 3. Calligraphic Sumi-e Enso (円相) selection / hover brush circle
 		if (is_sel or is_hov) and r_idx < rmm.instance_count:
-			var pos := Vector3(node.position.x, ground_y + 0.14, node.position.z)
-			rmm.set_instance_transform(r_idx, Transform3D(Basis.IDENTITY.scaled(Vector3(rad, 1.0, rad)), pos))
+			var pos := Vector3(node.position.x, ground_y + 0.12, node.position.z)
+			var enso_rot := _sim_time * 0.42 + float(uid) * 0.73
+			var enso_pulse := 1.0 + 0.03 * sin(_sim_time * 3.2 + float(uid))
+			var enso_r := rad * enso_pulse
+			rmm.set_instance_transform(r_idx, Transform3D(Basis(Vector3.UP, enso_rot).scaled(Vector3(enso_r, 1.0, enso_r)), pos))
 			var is_ally := team == local_team
-			var rcol := Color(1.0, 0.86, 0.28) if (is_sel and is_ally) else (Color(1.0, 0.24, 0.18) if is_sel else Color(1.0, 0.96, 0.72))
+			var rcol := Color(0.98, 0.84, 0.34, 0.92) if (is_sel and is_ally) else (Color(0.96, 0.24, 0.18, 0.92) if is_sel else Color(1.0, 0.95, 0.78, 0.74))
 			rmm.set_instance_color(r_idx, rcol)
 			r_idx += 1
-
-		# 4. Floating HP bar + dark backing plate for damaged, selected, OR actively attacking units
-		if (is_sel or ratio < 0.99 or is_attacking) and h_idx < hmm.instance_count:
-			var fill_r := maxf(0.08, ratio)
-			var hpos := node.position + Vector3(0.0, 2.55 * float(rec["base_scale"]), 0.0)
-			var fill_pos := hpos - hp_basis.x * (0.575 * (1.0 - fill_r))
-			hmm.set_instance_transform(h_idx, Transform3D(hp_basis.scaled(Vector3(fill_r, 1.0, 1.0)), fill_pos))
-			var hcol := Color(0.24, 0.92, 0.36) if ratio > 0.5 else (Color(0.98, 0.76, 0.16) if ratio > 0.25 else Color(0.95, 0.18, 0.16))
-			hmm.set_instance_color(h_idx, hcol)
-			h_idx += 1
-			if bgmm != null and bg_idx < bgmm.instance_count:
-				var bg_pos := hpos - hp_basis.z * 0.05
-				bgmm.set_instance_transform(bg_idx, Transform3D(hp_basis, bg_pos))
-				bgmm.set_instance_color(bg_idx, hp_bg_col)
-				bg_idx += 1
 
 	# Contact AO shadows under every visible animal / yokai
 	if csmm != null:
@@ -5055,9 +5652,6 @@ func _update_selection_and_hp_overlays() -> void:
 			continue
 		var is_sel: bool = (selected_building_id == bid)
 		var is_hov: bool = hovered_entity_type == "building" and hovered_entity_id == bid
-		var hp: float = float(rec["hp"])
-		var max_hp: float = float(rec["max_hp"])
-		var ratio := clampf(hp / maxf(1.0, max_hp), 0.0, 1.0)
 		var base_rad: float = float(rec["radius"])
 		var rad: float = maxf(1.5, base_rad * 1.15)
 		var bpos: Vector3 = rec["pos"]
@@ -5070,33 +5664,22 @@ func _update_selection_and_hp_overlays() -> void:
 			cs_idx += 1
 
 		if (is_sel or is_hov) and r_idx < rmm.instance_count:
-			rmm.set_instance_transform(r_idx, Transform3D(Basis.IDENTITY.scaled(Vector3(rad, 1.0, rad)), bpos + Vector3(0, 0.18, 0)))
+			var b_rot := _sim_time * 0.25 + float(bid) * 0.5
+			rmm.set_instance_transform(r_idx, Transform3D(Basis(Vector3.UP, b_rot).scaled(Vector3(rad, 1.0, rad)), bpos + Vector3(0, 0.14, 0)))
 			var is_ally := int(rec["team"]) == local_team
-			rmm.set_instance_color(r_idx, Color(1.0, 0.86, 0.28) if is_ally else Color(1.0, 0.25, 0.18))
+			var b_rcol := Color(0.98, 0.84, 0.34, 0.90) if (is_sel and is_ally) else (Color(0.96, 0.24, 0.18, 0.90) if is_sel else Color(1.0, 0.95, 0.78, 0.70))
+			rmm.set_instance_color(r_idx, b_rcol)
 			r_idx += 1
 
-		if (is_sel or ratio < 0.99) and h_idx < hmm.instance_count:
-			var fill_r := maxf(0.06, ratio)
-			var bhpos := bpos + Vector3(0.0, 5.2, 0.0)
-			var bfill_pos := bhpos - hp_basis.x * (1.38 * (1.0 - fill_r))
-			hmm.set_instance_transform(h_idx, Transform3D(hp_basis.scaled(Vector3(fill_r * 2.4, 1.4, 1.0)), bfill_pos))
-			var hcol := Color(0.24, 0.92, 0.36) if ratio > 0.5 else Color(0.95, 0.24, 0.18)
-			hmm.set_instance_color(h_idx, hcol)
-			h_idx += 1
-			if bgmm != null and bg_idx < bgmm.instance_count:
-				var bbg_pos := bhpos - hp_basis.z * 0.05
-				bgmm.set_instance_transform(bg_idx, Transform3D(hp_basis.scaled(Vector3(2.4, 1.4, 1.0)), bbg_pos))
-				bgmm.set_instance_color(bg_idx, hp_bg_col)
-				bg_idx += 1
-
 	rmm.visible_instance_count = r_idx
-	hmm.visible_instance_count = h_idx
 	if tmm != null:
 		tmm.visible_instance_count = t_idx
 	if csmm != null:
 		csmm.visible_instance_count = cs_idx
-	if bgmm != null:
-		bgmm.visible_instance_count = bg_idx
+	if _hp_bar_mm != null and _hp_bar_mm.multimesh != null:
+		_hp_bar_mm.multimesh.visible_instance_count = 0
+	if _hp_bg_mm != null and _hp_bg_mm.multimesh != null:
+		_hp_bg_mm.multimesh.visible_instance_count = 0
 
 
 func set_selection(unit_ids: PackedInt32Array, building_id: int) -> void:

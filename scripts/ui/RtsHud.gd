@@ -67,19 +67,19 @@ const SANDBOX_UNIT_CATEGORIES := [
 ]
 
 const KITSUNE_MILESTONES := [
-	{ "tier": 500, "title": "+400 Золота + 2 Ямабуси",   "sub": "При падении <500: −400 золота в долг, отряды уходят врагу (павшие воины воскресают на стороне врага)" },
-	{ "tier": 400, "title": "+20% урон и реген 2 HP/с",  "sub": "Священная аура армии · при падении <400 аура отключается" },
-	{ "tier": 300, "title": "3 Монаха Сохэя в дар",      "sub": "При падении <300: отряды уходят врагу (павшие воины воскресают на стороне врага)" },
-	{ "tier": 200, "title": "+28% скорость добычи",      "sub": "Благодать урожая · при падении <200 бонус отключается" },
-	{ "tier": 100, "title": "+250 Пищи и +200 Дерева",   "sub": "При падении <100: ресурсы изымаются обратно вплоть до отрицательного долга" },
+	{ "tier": 500, "title": "+400 Золота и 2 Ямабуси",   "sub": "Ниже 500: −400 золота и переход дара врагу" },
+	{ "tier": 400, "title": "+20% урон и реген 2 HP/с",  "sub": "Священная аура армии · ниже 400 отключается" },
+	{ "tier": 300, "title": "3 Монаха Сохэя в дар",      "sub": "Ниже 300: отряды переходят на сторону врага" },
+	{ "tier": 200, "title": "+28% скорость добычи",      "sub": "Благодать урожая · ниже 200 отключается" },
+	{ "tier": 100, "title": "+250 Риса и +200 Дерева",   "sub": "Ниже 100: ресурсы изымаются обратно в долг" },
 ]
 
 const ONI_MILESTONES := [
-	{ "tier": 500, "title": "+450 Золота + 2 Акадзонаэ", "sub": "При падении <500: −450 золота в долг, отряды уходят врагу (павшие воины воскресают на стороне врага)" },
-	{ "tier": 400, "title": "+35% урон демонам",         "sub": "Кровавая мощь только у демонов · при падении <400 бонус отключается" },
-	{ "tier": 300, "title": "3 Багровых Самурая",        "sub": "При падении <300: отряды уходят врагу (павшие воины воскресают на стороне врага)" },
-	{ "tier": 200, "title": "Казармы Демонов (鬼兵舎)",   "sub": "Открывает Казармы Демонов и +15% урона демонам · при падении <200 постройка блокируется" },
-	{ "tier": 100, "title": "+250 Золота и +150 Камня",  "sub": "При падении <100: ресурсы изымаются обратно вплоть до отрицательного долга" },
+	{ "tier": 500, "title": "+450 Золота и 2 Акадзонаэ", "sub": "Ниже 500: −450 золота и переход дара врагу" },
+	{ "tier": 400, "title": "+35% урон демонам",         "sub": "Кровавая мощь демонов · ниже 400 отключается" },
+	{ "tier": 300, "title": "3 Багровых Самурая",        "sub": "Ниже 300: отряды переходят на сторону врага" },
+	{ "tier": 200, "title": "Казармы Демонов · 鬼兵舎",   "sub": "Открывает Казармы Демонов и +15% урона демонам" },
+	{ "tier": 100, "title": "+250 Золота и +150 Камня",  "sub": "Ниже 100: ресурсы изымаются обратно в долг" },
 ]
 
 const SPEEDS := [1.0, 1.5, 2.0]
@@ -107,6 +107,10 @@ const COL_RES_FOOD := Color(0.95, 0.69, 0.29, 1.0)
 const COL_RES_GOLD := Color(0.99, 0.84, 0.26, 1.0)
 const COL_RES_STONE := Color(0.67, 0.75, 0.83, 1.0)
 
+const HUD_H_MIN := 124.0
+const HUD_H_MAX := 320.0
+const HUD_H_DEFAULT := 196.0
+
 var world: WorldController
 var cam_input: RtsCameraInput
 
@@ -114,9 +118,24 @@ var _root: Control
 var _minimap: MinimapView
 var _settings_modal: SettingsModal
 
-# Responsive panels
+# Resizable bottom HUD shell & widgets
+var _hud_bottom_height: float = HUD_H_DEFAULT
+var _hud_resizing: bool = false
+var _hud_resize_start_y: float = 0.0
+var _hud_resize_start_h: float = HUD_H_DEFAULT
+var _bottom_shell: VBoxContainer
+var _resize_bar_row: HBoxContainer
+var _resize_grip_lbl: Label
+var _minimap_frame: PanelContainer
+var _center_scroll_wrap: HBoxContainer
 var _center_dock: PanelContainer
+var _sel_pane: VBoxContainer
+var _brush_card: PanelContainer
+var _brush_medallions_row: HBoxContainer
+var _brush_ring_controls: Array[Control] = []
+var _brush_icon_frames: Array[PanelContainer] = []
 var _karma_modal: Control
+var _karma_scroll_wrap: Control
 var _karma_scroll_card: PanelContainer
 
 # Top floating pill bar widgets
@@ -219,10 +238,10 @@ var _local_unit_formation: Dictionary = {}
 var _hud_target_mode: String = ""
 var _hud_target_bid: int = -1
 
-# Training Sandbox Spawner widgets
+# Training Sandbox Spawner widgets (STARTS COLLAPSED for 100% open sunlit battlefield!)
 var _sandbox_toggle_btn: Button
 var _sandbox_panel: PanelContainer
-var _sandbox_expanded: bool = true
+var _sandbox_expanded: bool = false
 var _sandbox_team: int = 0
 var _sandbox_batch_count: int = 1
 var _sandbox_cat_idx: int = 0
@@ -272,7 +291,7 @@ var _prev_oni_tier: int = 0
 
 var _ui_accum: float = 0.0
 var _hud_visible: bool = true
-var _perf_visible: bool = true
+var _perf_visible: bool = false
 var _paused_by_modal: bool = false
 
 
@@ -283,19 +302,32 @@ func setup(p_world: WorldController, p_cam: RtsCameraInput) -> void:
 
 	_cache_sim_method_arities()
 
+	# Restore persisted HUD bottom height & perf overlay visibility (default: 196px, perf OFF!)
+	var gs := get_node_or_null("/root/GameSettings")
+	if gs != null:
+		var saved_h: Variant = gs.get("hud_bottom_height")
+		if saved_h != null:
+			_hud_bottom_height = clampf(float(saved_h), HUD_H_MIN, HUD_H_MAX)
+		elif Engine.has_meta("knk_hud_bottom_height"):
+			_hud_bottom_height = clampf(float(Engine.get_meta("knk_hud_bottom_height")), HUD_H_MIN, HUD_H_MAX)
+		var saved_perf: Variant = gs.get("show_perf_overlay")
+		if saved_perf != null:
+			_perf_visible = bool(saved_perf)
+		elif Engine.has_meta("knk_show_perf"):
+			_perf_visible = bool(Engine.get_meta("knk_show_perf"))
+
 	_root = Control.new()
 	_root.name = "HudRoot"
 	_root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_root.theme = JapaneseUiTheme.create_master_theme()
 	_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_root)
 
 	_build_top_resource_pill_bar()
 	_build_left_karma_card()
-	_build_bottom_minimap()
+	_build_bottom_resizable_shell()
 	_build_multiplayer_chat_overlay()
-	_build_bottom_center_dock()
 	_build_hero_and_clan_quick_strip()
-	_build_bottom_brush_card()
 	_build_telemetry_panel()
 	_build_mode_and_quest_banners()
 
@@ -315,7 +347,16 @@ func setup(p_world: WorldController, p_cam: RtsCameraInput) -> void:
 	_settings_modal.return_to_menu_requested.connect(_on_return_to_menu)
 	_settings_modal.restart_requested.connect(_on_restart_match)
 	_settings_modal.reveal_map_toggled.connect(_on_reveal_toggled)
+	_settings_modal.perf_overlay_toggled.connect(_set_perf_visibility)
+	_settings_modal.hud_height_changed.connect(func(h: float) -> void: _set_hud_bottom_height(h, false))
 	add_child(_settings_modal)
+
+	if gs != null and gs.has_signal("perf_overlay_changed") and not gs.is_connected("perf_overlay_changed", _on_gs_perf_overlay_changed):
+		gs.connect("perf_overlay_changed", _on_gs_perf_overlay_changed)
+	if cam_input.has_signal("toast_notice") and not cam_input.is_connected("toast_notice", _on_toast_notice):
+		cam_input.connect("toast_notice", _on_toast_notice)
+	if world.has_signal("toast_notice") and not world.is_connected("toast_notice", _on_toast_notice):
+		world.connect("toast_notice", _on_toast_notice)
 
 	world.selection_changed.connect(_on_selection_changed)
 	world.time_phase_changed.connect(_on_time_phase_changed)
@@ -332,18 +373,28 @@ func setup(p_world: WorldController, p_cam: RtsCameraInput) -> void:
 	var vp := get_viewport()
 	if vp != null and not vp.size_changed.is_connected(_update_responsive_layout):
 		vp.size_changed.connect(_update_responsive_layout)
-	_update_responsive_layout()
+	_set_hud_bottom_height(_hud_bottom_height, true)
+	_set_perf_visibility(_perf_visible)
 
 	_refresh_selection_and_commands(true)
 	_refresh_hud_live()
 
-	var gs := get_node_or_null("/root/GameSettings")
+	# QA CLI visual inspection flags (--open-karma / --open-pause)
+	var open_pause_qa := false
+	for arg in OS.get_cmdline_user_args():
+		if arg == "--open-pause":
+			open_pause_qa = true
 	if gs != null and bool(gs.get("qa_open_karma")):
 		open_karma_modal()
+	elif open_pause_qa:
+		toggle_pause_modal()
 
 
 func _exit_tree() -> void:
 	_unbind_network_manager()
+	var gs := get_node_or_null("/root/GameSettings")
+	if gs != null and gs.has_signal("perf_overlay_changed") and gs.is_connected("perf_overlay_changed", _on_gs_perf_overlay_changed):
+		gs.disconnect("perf_overlay_changed", _on_gs_perf_overlay_changed)
 
 
 func _process(delta: float) -> void:
@@ -509,6 +560,20 @@ func _unhandled_input(event: InputEvent) -> void:
 				return
 
 
+func _set_hud_bottom_height(new_h: float, sync_settings: bool = true) -> void:
+	_hud_bottom_height = clampf(round(new_h), HUD_H_MIN, HUD_H_MAX)
+	Engine.set_meta("knk_hud_bottom_height", _hud_bottom_height)
+	var gs := get_node_or_null("/root/GameSettings")
+	if gs != null:
+		if gs.has_method("set_hud_bottom_height"):
+			gs.call("set_hud_bottom_height", _hud_bottom_height)
+		elif gs.get("hud_bottom_height") != null:
+			gs.set("hud_bottom_height", _hud_bottom_height)
+	if sync_settings and _settings_modal != null and _settings_modal.has_method("set_hud_height_external"):
+		_settings_modal.set_hud_height_external(_hud_bottom_height)
+	_update_responsive_layout()
+
+
 func _update_responsive_layout() -> void:
 	var vp := get_viewport()
 	if vp == null:
@@ -517,37 +582,74 @@ func _update_responsive_layout() -> void:
 	if sz.x <= 10.0 or sz.y <= 10.0:
 		return
 
-	# Center dock: 920px wide at 1440px+ (26px clean gutter to 220px wings on 1440x900!), clamps down cleanly below 1440
-	if _center_dock != null:
-		var max_dock_w: float = maxf(760.0, sz.x - 492.0)
-		var dock_w: float = clampf(max_dock_w, 760.0, 920.0)
-		var half_w: float = round(dock_w * 0.5)
-		_center_dock.offset_left = -half_w
-		_center_dock.offset_right = half_w
-		if _hero_quick_strip != null:
-			_hero_quick_strip.offset_left = -half_w
-			_hero_quick_strip.offset_right = half_w
+	var h: float = clampf(_hud_bottom_height, HUD_H_MIN, HUD_H_MAX)
+	var grip_h: float = 24.0
+	var bottom_pad: float = 10.0
 
-	# Karma Scroll Modal responsive sizing
+	# Unified Resizable Bottom Shell (12px safe inset -> ZERO clipping at 1280x720, 1920x1080, 2055x1080, 2560x1440!)
+	if _bottom_shell != null:
+		_bottom_shell.offset_left = 12.0
+		_bottom_shell.offset_right = -12.0
+		_bottom_shell.offset_bottom = -bottom_pad
+		_bottom_shell.offset_top = -(bottom_pad + h + grip_h)
+
+	# Responsive Square Minimap Scroll
+	var map_side: float = clampf(h, 124.0, minf(256.0, sz.x * 0.19))
+	if _minimap_frame != null:
+		_minimap_frame.custom_minimum_size = Vector2(map_side, h)
+
+	# Responsive Celestial Brush Inkwell Width + Enso Medallion Scale
+	var brush_w: float = clampf(h * 1.32, 224.0, minf(296.0, sz.x * 0.22))
+	if _brush_card != null:
+		_brush_card.custom_minimum_size = Vector2(brush_w, h)
+	var ring_sz: float = clampf(h * 0.34, 48.0, 72.0)
+	var icon_sz: float = clampf(ring_sz - 12.0, 34.0, 56.0)
+	for rc in _brush_ring_controls:
+		if is_instance_valid(rc):
+			rc.custom_minimum_size = Vector2(ring_sz, ring_sz)
+	for ifr in _brush_icon_frames:
+		if is_instance_valid(ifr):
+			ifr.custom_minimum_size = Vector2(icon_sz, icon_sz)
+
+	# Responsive Center Command Scroll Selection Pane & Portrait Scaling
+	if _sel_pane != null:
+		var sel_w: float = clampf((sz.x - map_side - brush_w - 96.0) * 0.34, 244.0, 326.0)
+		_sel_pane.custom_minimum_size = Vector2(sel_w, 0.0)
+	if _sel_portrait_frame != null:
+		var p_sz: float = clampf(h * 0.34, 50.0, 72.0)
+		_sel_portrait_frame.custom_minimum_size = Vector2(p_sz, p_sz)
+
+	# Hero & Idle Villager Medallion Strip floats cleanly right above the drag handle!
+	if _hero_quick_strip != null:
+		var strip_half: float = clampf((sz.x - map_side - brush_w - 96.0) * 0.5, 280.0, 480.0)
+		_hero_quick_strip.offset_left = -strip_half
+		_hero_quick_strip.offset_right = strip_half
+		_hero_quick_strip.offset_bottom = -(bottom_pad + h + grip_h + 6.0)
+		_hero_quick_strip.offset_top = -(bottom_pad + h + grip_h + 60.0)
+
+	# Karma Scroll Modal responsive sizing (always fits cleanly with carved scroll rollers!)
 	if _karma_scroll_card != null:
-		var mw: float = clampf(sz.x - 64.0, 820.0, 1040.0)
-		var mh: float = clampf(sz.y - 64.0, 560.0, 680.0)
+		var mw: float = clampf(sz.x - 120.0, 820.0, 1080.0)
+		var mh: float = clampf(sz.y - 84.0, 580.0, 720.0)
 		_karma_scroll_card.custom_minimum_size = Vector2(mw, mh)
 
-	# Keep Training Sandbox Panel clear of top pill bar (54px) and Bottom-Right Brush Card (234px)
+	# Keep Training Sandbox Panel clear of top ribbon (70px) and dynamic bottom HUD
 	if _sandbox_panel != null:
-		var avail_h: float = clampf(sz.y - 352.0, 290.0, 480.0)
-		_sandbox_panel.offset_bottom = 98.0 + avail_h
+		var avail_h: float = clampf(sz.y - (bottom_pad + h + grip_h + 124.0), 260.0, 500.0)
+		_sandbox_panel.offset_bottom = 110.0 + avail_h
 
-	# Keep multiplayer [Enter] Chat clear of Left Karma Card on compact 900p heights
+	# Keep multiplayer [Enter] Chat cleanly above the resizable Minimap
 	if _chat_root != null:
-		var chat_x: float = 136.0 if sz.y < 960.0 else 14.0
+		var chat_x: float = 136.0 if sz.y < 960.0 else 12.0
+		var chat_bot: float = -(bottom_pad + h + grip_h + 12.0)
 		_chat_root.offset_left = chat_x
 		_chat_root.offset_right = chat_x + 360.0
+		_chat_root.offset_bottom = chat_bot
+		_chat_root.offset_top = chat_bot - 124.0
 
 	# Shift Quest Banner cleanly if Training Sandbox occupies top-right
 	if _quest_banner != null and _is_training_mode():
-		var right_shift: float = -470.0 if (_sandbox_panel != null and _sandbox_panel.visible) else -206.0
+		var right_shift: float = -476.0 if (_sandbox_panel != null and _sandbox_panel.visible) else -192.0
 		_quest_banner.offset_left = right_shift - 320.0
 		_quest_banner.offset_right = right_shift
 
@@ -650,37 +752,23 @@ func _make_icon_rect(icon_path: String, sz: Vector2) -> TextureRect:
 
 func _make_ink_icon_badge(
 	icon_path: String,
-	badge_sz: float = 28.0,
-	icon_sz: float = 20.0,
-	border_col: Color = COL_GOLD_SOFT,
+	badge_sz: float = 44.0,
+	icon_sz: float = 38.0,
+	border_col: Color = COL_GOLD_LINE,
 	is_circle: bool = false,
 	dimmed: bool = false
 ) -> Dictionary:
-	var frame := PanelContainer.new()
-	frame.custom_minimum_size = Vector2(badge_sz, badge_sz)
-	frame.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	frame.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var rad: int = int(badge_sz * 0.5) if is_circle else 6
-	var pad: int = maxi(2, int((badge_sz - icon_sz) * 0.5))
-	var fst := _make_lacquer_style(COL_LACQUER_DEEP, border_col, rad, 1, pad, pad)
-	frame.add_theme_stylebox_override("panel", fst)
-
-	var tr := _make_icon_rect(icon_path, Vector2(icon_sz, icon_sz))
-	tr.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	tr.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	if dimmed:
-		tr.modulate = Color(0.54, 0.50, 0.46, 0.65)
-	frame.add_child(tr)
-	return { "frame": frame, "icon": tr }
+	# Authentic warm aged washi woodblock print portrait medallion (eliminates harsh white icon stickers!)
+	var tex := _load_icon(icon_path) if not icon_path.is_empty() else null
+	return JapaneseUiTheme.make_woodblock_portrait(tex, badge_sz, icon_sz, border_col, is_circle, dimmed)
 
 
 func _make_compact_btn(
 	label: String,
 	icon_path: String = "",
-	min_sz: Vector2 = Vector2(72, 30),
+	min_sz: Vector2 = Vector2(76, 32),
 	accent: Color = COL_LACQUER_CARD,
-	font_sz: int = 12,
+	font_sz: int = 13,
 	active: bool = false,
 	allow_clip: bool = false
 ) -> Button:
@@ -694,8 +782,11 @@ func _make_compact_btn(
 			b.icon = tex
 			b.expand_icon = true
 			b.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	_apply_button_styles(b, accent, COL_GOLD_LINE if active else COL_GOLD_SOFT, 6, 1, 8, 4, active)
-	b.add_theme_font_size_override("font_size", font_sz)
+	_apply_button_styles(b, accent, COL_GOLD_LINE if active else COL_GOLD_SOFT, 6, 1, 10, 4, active)
+	var bf := JapaneseUiTheme.get_ui_bold_font()
+	if bf != null:
+		b.add_theme_font_override("font", bf)
+	b.add_theme_font_size_override("font_size", maxi(font_sz, 12))
 	return b
 
 
@@ -707,24 +798,23 @@ func _make_cost_pills_row(
 ) -> HFlowContainer:
 	var row := HFlowContainer.new()
 	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	row.add_theme_constant_override("h_separation", 5)
-	row.add_theme_constant_override("v_separation", 1)
+	row.add_theme_constant_override("h_separation", 6)
+	row.add_theme_constant_override("v_separation", 2)
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 	if not override_text.is_empty():
 		var lbl := Label.new()
 		lbl.text = override_text
-		lbl.add_theme_font_size_override("font_size", 10)
-		lbl.add_theme_color_override("font_color", override_col)
+		JapaneseUiTheme.style_ui_bold_label(lbl, 12, override_col)
 		lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		row.add_child(lbl)
 		return row
 
 	var specs := [
-		{ "k": "wood",  "col": COL_RES_WOOD,  "txt": Color(0.86, 0.71, 0.54) },
-		{ "k": "food",  "col": COL_RES_FOOD,  "txt": Color(0.97, 0.82, 0.50) },
-		{ "k": "gold",  "col": COL_RES_GOLD,  "txt": Color(0.99, 0.89, 0.44) },
-		{ "k": "stone", "col": COL_RES_STONE, "txt": Color(0.79, 0.84, 0.90) },
+		{ "k": "wood",  "col": COL_RES_WOOD,  "txt": Color(0.92, 0.78, 0.58) },
+		{ "k": "food",  "col": COL_RES_FOOD,  "txt": Color(0.99, 0.85, 0.52) },
+		{ "k": "gold",  "col": COL_RES_GOLD,  "txt": Color(1.00, 0.91, 0.46) },
+		{ "k": "stone", "col": COL_RES_STONE, "txt": Color(0.84, 0.89, 0.96) },
 	]
 
 	var any_cost: bool = false
@@ -738,19 +828,18 @@ func _make_cost_pills_row(
 		chip.mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 		var dot := Panel.new()
-		dot.custom_minimum_size = Vector2(6.0, 6.0)
+		dot.custom_minimum_size = Vector2(7.0, 7.0)
 		dot.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		var dst := StyleBoxFlat.new()
 		dst.bg_color = sp["col"] as Color
-		dst.set_corner_radius_all(3)
+		dst.set_corner_radius_all(4)
 		dot.add_theme_stylebox_override("panel", dst)
 		chip.add_child(dot)
 
 		var num := Label.new()
 		num.text = str(amt)
-		num.add_theme_font_size_override("font_size", 10)
-		num.add_theme_color_override("font_color", sp["txt"] as Color)
+		JapaneseUiTheme.style_ui_bold_label(num, 12, sp["txt"] as Color)
 		num.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		chip.add_child(num)
 		row.add_child(chip)
@@ -759,8 +848,8 @@ func _make_cost_pills_row(
 		var pop_c: int = int(meta.get("pop_cost", 0))
 		if pop_c > 0:
 			var plbl := Label.new()
-			plbl.text = "· %d нас." % pop_c
-			plbl.add_theme_font_size_override("font_size", 9)
+			plbl.text = "· %d" % pop_c
+			plbl.add_theme_font_size_override("font_size", 11)
 			plbl.add_theme_color_override("font_color", COL_MUTED)
 			plbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			row.add_child(plbl)
@@ -768,7 +857,7 @@ func _make_cost_pills_row(
 	if not any_cost:
 		var flbl := Label.new()
 		flbl.text = "Без затрат"
-		flbl.add_theme_font_size_override("font_size", 10)
+		flbl.add_theme_font_size_override("font_size", 12)
 		flbl.add_theme_color_override("font_color", COL_MUTED)
 		flbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		row.add_child(flbl)
@@ -780,7 +869,7 @@ func _make_cmd_tile(
 	title: String,
 	subtitle: String,
 	icon_path: String,
-	min_sz: Vector2 = Vector2(132, 60),
+	min_sz: Vector2 = Vector2(154, 66),
 	accent: Color = COL_LACQUER_CARD,
 	disabled: bool = false,
 	active: bool = false,
@@ -790,24 +879,24 @@ func _make_cmd_tile(
 	hotkey_tag: String = ""
 ) -> Button:
 	var b := Button.new()
-	b.custom_minimum_size = min_sz
+	b.custom_minimum_size = Vector2(min_sz.x, maxf(min_sz.y, 62.0))
 	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	b.disabled = disabled
-	_apply_button_styles(b, accent, COL_GOLD_LINE if active else COL_GOLD_SOFT, 6, 1, 6, 4, active)
+	_apply_button_styles(b, accent, COL_GOLD_LINE if active else COL_GOLD_SOFT, 7, 1, 7, 5, active)
 
 	var hb := HBoxContainer.new()
 	hb.set_anchors_preset(Control.PRESET_FULL_RECT)
-	hb.offset_left = 6
-	hb.offset_right = -6
-	hb.offset_top = 4
-	hb.offset_bottom = -4
-	hb.add_theme_constant_override("separation", 6)
+	hb.offset_left = 7
+	hb.offset_right = -7
+	hb.offset_top = 5
+	hb.offset_bottom = -5
+	hb.add_theme_constant_override("separation", 8)
 	hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	b.add_child(hb)
 
 	if not icon_path.is_empty():
-		var bsz: float = 30.0 if min_sz.y < 52.0 else 34.0
-		var isz: float = 22.0 if min_sz.y < 52.0 else 26.0
+		var bsz: float = 48.0 if b.custom_minimum_size.y >= 62.0 else 40.0
+		var isz: float = bsz - 6.0
 		var badge := _make_ink_icon_badge(icon_path, bsz, isz, COL_GOLD_LINE if active else COL_GOLD_SOFT, false, disabled)
 		hb.add_child(badge["frame"])
 
@@ -818,22 +907,23 @@ func _make_cmd_tile(
 	vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hb.add_child(vb)
 
-	var title_text: String = ("%s %s" % [hotkey_tag, title]) if not hotkey_tag.is_empty() else title
 	var t_lbl := Label.new()
-	t_lbl.text = title_text
+	t_lbl.text = title
 	t_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	t_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	t_lbl.clip_text = false
 	t_lbl.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
-	t_lbl.add_theme_font_size_override("font_size", 11)
+	JapaneseUiTheme.style_ui_bold_label(
+		t_lbl, 13,
+		Color(0.60, 0.56, 0.50, 0.78) if disabled else (COL_GOLD_BRIGHT if active else COL_HEADING)
+	)
 	t_lbl.add_theme_constant_override("line_spacing", -1)
-	t_lbl.add_theme_color_override("font_color", Color(0.56, 0.52, 0.47, 0.78) if disabled else (COL_GOLD_BRIGHT if active else COL_HEADING))
 	t_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	vb.add_child(t_lbl)
 
 	if not cost_meta.is_empty():
 		var override_txt: String = subtitle if disabled else ""
-		var override_c: Color = Color(0.84, 0.44, 0.38, 0.94) if disabled else sub_color
+		var override_c: Color = Color(0.92, 0.52, 0.44, 0.96) if disabled else sub_color
 		vb.add_child(_make_cost_pills_row(cost_meta, override_txt, override_c, include_pop))
 	elif not subtitle.is_empty():
 		var s_lbl := Label.new()
@@ -842,11 +932,29 @@ func _make_cmd_tile(
 		s_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		s_lbl.clip_text = false
 		s_lbl.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
-		s_lbl.add_theme_font_size_override("font_size", 10)
+		s_lbl.add_theme_font_size_override("font_size", 12)
 		s_lbl.add_theme_constant_override("line_spacing", -1)
-		s_lbl.add_theme_color_override("font_color", Color(0.78, 0.44, 0.38, 0.90) if disabled else sub_color)
+		s_lbl.add_theme_color_override("font_color", Color(0.88, 0.48, 0.42, 0.94) if disabled else sub_color)
 		s_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		vb.add_child(s_lbl)
+
+	# Quiet corner shortcut tag (never jammed into the title!)
+	if not hotkey_tag.is_empty():
+		var clean_hk := hotkey_tag.replace("[", "").replace("]", "").strip_edges()
+		var hk_lbl := Label.new()
+		hk_lbl.text = clean_hk
+		hk_lbl.anchor_left = 1.0
+		hk_lbl.anchor_right = 1.0
+		hk_lbl.anchor_top = 0.0
+		hk_lbl.anchor_bottom = 0.0
+		hk_lbl.offset_left = -24.0
+		hk_lbl.offset_right = -5.0
+		hk_lbl.offset_top = 3.0
+		hk_lbl.offset_bottom = 17.0
+		hk_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		JapaneseUiTheme.style_ui_bold_label(hk_lbl, 10, Color(0.95, 0.84, 0.50, 0.78))
+		hk_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		b.add_child(hk_lbl)
 
 	return b
 
@@ -886,7 +994,7 @@ func _make_hairline_h(col: Color = COL_GOLD_SOFT) -> ColorRect:
 
 
 # =============================================================================
-# 2. Floating Sumi-Lacquer Top Resource Pill Bar
+# 2. Hand-Painted Sumi-Wash Top Resource Ribbon (36px Transparent Watercolor Icons)
 # =============================================================================
 
 func _build_top_resource_pill_bar() -> void:
@@ -896,84 +1004,81 @@ func _build_top_resource_pill_bar() -> void:
 	bar.anchor_right = 1.0
 	bar.anchor_top = 0.0
 	bar.anchor_bottom = 0.0
-	bar.offset_left = 14.0
-	bar.offset_right = -14.0
+	bar.offset_left = 12.0
+	bar.offset_right = -12.0
 	bar.offset_top = 6.0
-	bar.offset_bottom = 56.0
+	bar.offset_bottom = 66.0
 	bar.mouse_filter = Control.MOUSE_FILTER_STOP
-	bar.add_theme_stylebox_override("panel", JapaneseUiTheme.make_urushi_panel(18, 6, Color(1.0, 1.0, 1.0, 0.96), false))
+	bar.add_theme_stylebox_override("panel", JapaneseUiTheme.make_sumi_top_ribbon(22, 6, Color(1.0, 1.0, 1.0, 0.96)))
 	_root.add_child(bar)
 
 	var hbox := HBoxContainer.new()
-	hbox.add_theme_constant_override("separation", 12)
+	hbox.add_theme_constant_override("separation", 18)
 	bar.add_child(hbox)
 
-	_lbl_wood = _add_res_chip(hbox, "icons/tech_bamboo_forestry.png", "ДЕРЕВО", "Дерево и бамбук", Color(0.86, 0.72, 0.54), COL_RES_WOOD)
-	_lbl_food = _add_res_chip(hbox, "icons/tech_rice_harvest.png", "РИС", "Рис и продовольствие", Color(0.98, 0.84, 0.50), COL_RES_FOOD)
-	_lbl_gold = _add_res_chip(hbox, "icons/tech_market_koban.png", "ЗОЛОТО", "Золото Кобан", Color(0.99, 0.87, 0.36), COL_RES_GOLD)
-	_lbl_stone = _add_res_chip(hbox, "icons/tech_stone_base.png", "КАМЕНЬ", "Камень Исигаки", Color(0.80, 0.85, 0.92), COL_RES_STONE)
-	_lbl_pop = _add_res_chip(hbox, "icons/bldg_jp_house.png", "НАСЕЛЕНИЕ", "Население / Лимит", COL_HEADING, COL_GOLD_SOFT)
-	_lbl_spirit = _add_res_chip(hbox, "icons/tech_shinto_blessing.png", "ДУХ", "Дух Ками для Кисти Аматэрасу", COL_SPIRIT, Color(0.365, 0.882, 0.855, 0.55))
+	_lbl_wood = _add_res_chip(hbox, "wood", "Дерево", "Дерево и бамбук", Color(0.95, 0.80, 0.58))
+	_lbl_food = _add_res_chip(hbox, "rice", "Рис", "Рис и продовольствие", Color(1.00, 0.88, 0.54))
+	_lbl_gold = _add_res_chip(hbox, "gold", "Золото", "Золото Кобан", Color(1.00, 0.90, 0.38))
+	_lbl_stone = _add_res_chip(hbox, "stone", "Камень", "Камень Исигаки", Color(0.86, 0.91, 0.97))
+	_lbl_pop = _add_res_chip(hbox, "pop", "Люди", "Население и лимит", COL_HEADING)
+	_lbl_spirit = _add_res_chip(hbox, "spirit", "Дух", "Дух Ками для Небесной Кисти", COL_SPIRIT)
 
 	var spacer := Control.new()
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hbox.add_child(spacer)
 
-	# Compact Live Multiplayer Ping Pill (visible when NetworkManager.is_in_game())
+	# Compact Live Multiplayer Ping Pill (visible ONLY in multiplayer matches)
 	_net_ping_pill = PanelContainer.new()
 	_net_ping_pill.name = "MultiplayerPingPill"
 	_net_ping_pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_net_ping_pill.visible = _is_net_in_game()
-	_net_ping_pill.add_theme_stylebox_override("panel", _make_lacquer_style(COL_LACQUER_DEEP, COL_GOLD_LINE, 8, 1, 9, 3))
+	_net_ping_pill.add_theme_stylebox_override("panel", _make_lacquer_style(COL_LACQUER_DEEP, COL_GOLD_LINE, 8, 1, 10, 4))
 	hbox.add_child(_net_ping_pill)
 
 	_net_ping_lbl = Label.new()
-	_net_ping_lbl.text = "● LAN · 0 ms · Отлично"
-	_net_ping_lbl.add_theme_font_size_override("font_size", 11)
-	_net_ping_lbl.add_theme_color_override("font_color", Color(0.30, 0.90, 0.56))
+	_net_ping_lbl.text = "● LAN · 0 ms"
+	JapaneseUiTheme.style_ui_bold_label(_net_ping_lbl, 13, Color(0.30, 0.90, 0.56))
 	_net_ping_pill.add_child(_net_ping_lbl)
 
-	# Compact Age Pill
+	# Era Medallion Pill
 	var age_pill := PanelContainer.new()
 	age_pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	age_pill.add_theme_stylebox_override("panel", _make_lacquer_style(COL_LACQUER_DEEP, COL_GOLD_SOFT, 8, 1, 8, 3))
+	age_pill.add_theme_stylebox_override("panel", _make_lacquer_style(Color(0.08, 0.068, 0.092, 0.90), COL_GOLD_LINE, 8, 1, 10, 4))
 	hbox.add_child(age_pill)
 
 	var era_box := HBoxContainer.new()
-	era_box.add_theme_constant_override("separation", 6)
+	era_box.add_theme_constant_override("separation", 8)
 	age_pill.add_child(era_box)
 
-	var era_badge := _make_ink_icon_badge("icons/age_feudal.png", 24.0, 18.0, COL_GOLD_LINE, true)
+	var era_badge := _make_ink_icon_badge("icons/age_feudal.png", 32.0, 26.0, COL_GOLD_LINE, true)
 	_era_icon = era_badge["icon"] as TextureRect
 	era_box.add_child(era_badge["frame"])
 
 	_lbl_era = Label.new()
 	_lbl_era.text = "I · 弥生 Яёй"
-	_lbl_era.add_theme_font_size_override("font_size", 13)
-	_lbl_era.add_theme_color_override("font_color", COL_GOLD_BRIGHT)
+	JapaneseUiTheme.style_display_label(_lbl_era, 15, COL_GOLD_BRIGHT, false)
 	era_box.add_child(_lbl_era)
 
 	hbox.add_child(_make_hairline_v(COL_GOLD_SOFT))
 
 	_lbl_timer = Label.new()
 	_lbl_timer.text = "00:00"
-	_lbl_timer.custom_minimum_size = Vector2(44.0, 0.0)
+	_lbl_timer.custom_minimum_size = Vector2(54.0, 0.0)
 	_lbl_timer.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_lbl_timer.add_theme_font_size_override("font_size", 13)
-	_lbl_timer.add_theme_color_override("font_color", COL_HEADING)
+	JapaneseUiTheme.style_ui_bold_label(_lbl_timer, 16, COL_HEADING, true)
 	hbox.add_child(_lbl_timer)
 
-	_btn_pause = _make_compact_btn("⏸", "", Vector2(32, 28), COL_LACQUER_CARD, 12, false, false)
-	_btn_pause.tooltip_text = "Пауза / Продолжить симуляцию"
+	_btn_pause = _make_compact_btn("Пауза", "", Vector2(68, 34), COL_LACQUER_CARD, 14, false, false)
+	_btn_pause.tooltip_text = "Пауза / Продолжить"
 	_btn_pause.pressed.connect(_toggle_sim_pause)
 	hbox.add_child(_btn_pause)
 
-	_btn_speed = _make_compact_btn("1.0x", "", Vector2(48, 28), COL_LACQUER_CARD, 12, false, false)
-	_btn_speed.tooltip_text = "Скорость игры (1.0x / 1.5x / 2.0x)"
+	_btn_speed = _make_compact_btn("1.0x", "", Vector2(54, 34), COL_LACQUER_CARD, 14, false, false)
+	_btn_speed.tooltip_text = "Скорость игры"
 	_btn_speed.pressed.connect(_cycle_speed)
 	hbox.add_child(_btn_speed)
 
-	_btn_time = _make_compact_btn("День", "", Vector2(74, 28), COL_LACQUER_CARD, 12, false, false)
+	_btn_time = _make_compact_btn("День", "", Vector2(76, 34), COL_LACQUER_CARD, 14, false, false)
 	_btn_time.tooltip_text = "Сменить время суток [T]"
 	_btn_time.pressed.connect(func() -> void:
 		world.cycle_time_of_day()
@@ -981,46 +1086,47 @@ func _build_top_resource_pill_bar() -> void:
 	)
 	hbox.add_child(_btn_time)
 
-	var perf_btn := _make_compact_btn("FPS [F3]", "", Vector2(72, 28), COL_LACQUER_CARD, 11, false, false)
-	perf_btn.tooltip_text = "Показать / скрыть телеметрию [F3]"
-	perf_btn.pressed.connect(_toggle_perf_visibility)
-	hbox.add_child(perf_btn)
-
-	var pause_btn := _make_compact_btn("Меню [Esc]", "", Vector2(98, 28), COL_VERMILION_BG, 12, false, false)
-	JapaneseUiTheme.apply_hanko_button(pause_btn, 10, 4, Color.WHITE, true)
-	pause_btn.tooltip_text = "Настройки и пауза [Esc]"
+	# Clean vermilion Menu button (NO FPS button clutter, NO [Esc] bracket clutter!)
+	var pause_btn := _make_compact_btn("Меню", "", Vector2(92, 36), COL_VERMILION_BG, 15, false, false)
+	JapaneseUiTheme.apply_hanko_button(pause_btn, 14, 5, Color.WHITE, true)
+	pause_btn.tooltip_text = "Пауза и настройки [Esc]"
 	pause_btn.pressed.connect(toggle_pause_modal)
 	hbox.add_child(pause_btn)
 
 
-func _add_res_chip(parent: Control, icon_path: String, short_name: String, tooltip: String, val_col: Color, ring_col: Color) -> Label:
+func _add_res_chip(parent: Control, res_key: String, label_ru: String, tooltip: String, val_col: Color) -> Label:
 	var hb := HBoxContainer.new()
 	hb.tooltip_text = tooltip
 	hb.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	hb.add_theme_constant_override("separation", 6)
+	hb.add_theme_constant_override("separation", 8)
 
-	var badge := _make_ink_icon_badge(icon_path, 28.0, 18.0, Color(ring_col.r, ring_col.g, ring_col.b, 0.58), true)
-	hb.add_child(badge["frame"])
+	# Large 36x36 transparent hand-painted watercolor icon directly on the dark sumi ribbon!
+	var tr := TextureRect.new()
+	tr.texture = JapaneseUiTheme.load_resource_icon(res_key)
+	tr.custom_minimum_size = Vector2(36.0, 36.0)
+	tr.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hb.add_child(tr)
 
 	var tv := VBoxContainer.new()
 	tv.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	tv.add_theme_constant_override("separation", -2)
+	tv.add_theme_constant_override("separation", -3)
 	tv.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hb.add_child(tv)
 
-	var cap := Label.new()
-	cap.text = short_name
-	cap.add_theme_font_size_override("font_size", 8)
-	cap.add_theme_color_override("font_color", COL_MUTED)
-	cap.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	tv.add_child(cap)
-
 	var lbl := Label.new()
 	lbl.text = "0"
-	lbl.add_theme_font_size_override("font_size", 13)
-	lbl.add_theme_color_override("font_color", val_col)
+	JapaneseUiTheme.style_ui_bold_label(lbl, 21, val_col, true)
 	lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	tv.add_child(lbl)
+
+	var cap := Label.new()
+	cap.text = label_ru
+	JapaneseUiTheme.style_ui_bold_label(cap, 12, Color(0.84, 0.80, 0.72, 0.94), false)
+	cap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tv.add_child(cap)
 
 	parent.add_child(hb)
 	return lbl
@@ -1034,12 +1140,12 @@ func _build_left_karma_card() -> void:
 	var card := PanelContainer.new()
 	card.name = "KarmaInteractiveCard"
 	card.set_anchors_preset(Control.PRESET_CENTER_LEFT)
-	card.offset_left = 14
-	card.offset_right = 128
-	card.offset_top = -176
-	card.offset_bottom = 176
+	card.offset_left = 12
+	card.offset_right = 136
+	card.offset_top = -182
+	card.offset_bottom = 178
 	card.mouse_filter = Control.MOUSE_FILTER_STOP
-	card.add_theme_stylebox_override("panel", JapaneseUiTheme.make_urushi_panel(12, 12, Color(1.0, 1.0, 1.0, 0.96)))
+	card.add_theme_stylebox_override("panel", JapaneseUiTheme.make_urushi_panel(12, 12, Color(1.0, 1.0, 1.0, 0.95)))
 	_root.add_child(card)
 
 	var vb := VBoxContainer.new()
@@ -1048,13 +1154,13 @@ func _build_left_karma_card() -> void:
 	vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	card.add_child(vb)
 
-	# Dual emblems top row with clean spacing + dark ink circular framing
+	# Dual warm woodblock circular emblems
 	var icons_row := HBoxContainer.new()
 	icons_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	icons_row.add_theme_constant_override("separation", 14)
+	icons_row.add_theme_constant_override("separation", 12)
 	icons_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var k_emblem := _make_ink_icon_badge("icons/yokai_kitsune.png", 34.0, 24.0, COL_KITSUNE, true)
-	var o_emblem := _make_ink_icon_badge("icons/yokai_oni.png", 34.0, 24.0, COL_ONI, true)
+	var k_emblem := _make_ink_icon_badge("icons/yokai_kitsune.png", 38.0, 32.0, COL_KITSUNE, true)
+	var o_emblem := _make_ink_icon_badge("icons/yokai_oni.png", 38.0, 32.0, COL_ONI, true)
 	icons_row.add_child(k_emblem["frame"])
 	icons_row.add_child(o_emblem["frame"])
 	vb.add_child(icons_row)
@@ -1066,12 +1172,11 @@ func _build_left_karma_card() -> void:
 	bars_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	vb.add_child(bars_row)
 
-	var track_h: float = 158.0
+	var track_h: float = 152.0
 	_karma_k_fill_mini = _build_vertical_karma_track(bars_row, 16.0, track_h, COL_KITSUNE, Color(0.92, 0.74, 0.30, 0.65))
 
-	# Clean center tick mark numbers (400 / 300 / 200 / 100) aligned to track notches
 	var scale_col := Control.new()
-	scale_col.custom_minimum_size = Vector2(26.0, track_h)
+	scale_col.custom_minimum_size = Vector2(30.0, track_h)
 	scale_col.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	bars_row.add_child(scale_col)
 
@@ -1090,16 +1195,15 @@ func _build_left_karma_card() -> void:
 		tlbl.anchor_right = 1.0
 		tlbl.anchor_top = float(ts["frac"])
 		tlbl.anchor_bottom = float(ts["frac"])
-		tlbl.offset_top = -7.0
-		tlbl.offset_bottom = 7.0
-		tlbl.add_theme_font_size_override("font_size", 9)
-		tlbl.add_theme_color_override("font_color", COL_MUTED)
+		tlbl.offset_top = -8.0
+		tlbl.offset_bottom = 8.0
+		JapaneseUiTheme.style_ui_bold_label(tlbl, 11, COL_IVORY)
 		tlbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		scale_col.add_child(tlbl)
 
 	_karma_o_fill_mini = _build_vertical_karma_track(bars_row, 16.0, track_h, COL_ONI, Color(0.86, 0.24, 0.24, 0.65))
 
-	# Live numeric scores row
+	# Crisp live numeric scores row
 	var scores_row := HBoxContainer.new()
 	scores_row.alignment = BoxContainer.ALIGNMENT_CENTER
 	scores_row.add_theme_constant_override("separation", 14)
@@ -1109,50 +1213,44 @@ func _build_left_karma_card() -> void:
 	_karma_k_lbl_mini = Label.new()
 	_karma_k_lbl_mini.text = "0"
 	_karma_k_lbl_mini.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_karma_k_lbl_mini.custom_minimum_size = Vector2(30, 0)
-	_karma_k_lbl_mini.add_theme_font_size_override("font_size", 12)
-	_karma_k_lbl_mini.add_theme_color_override("font_color", COL_KITSUNE)
+	_karma_k_lbl_mini.custom_minimum_size = Vector2(34, 0)
+	JapaneseUiTheme.style_ui_bold_label(_karma_k_lbl_mini, 14, COL_KITSUNE)
 	_karma_k_lbl_mini.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	scores_row.add_child(_karma_k_lbl_mini)
 
 	_karma_o_lbl_mini = Label.new()
 	_karma_o_lbl_mini.text = "0"
 	_karma_o_lbl_mini.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_karma_o_lbl_mini.custom_minimum_size = Vector2(30, 0)
-	_karma_o_lbl_mini.add_theme_font_size_override("font_size", 12)
-	_karma_o_lbl_mini.add_theme_color_override("font_color", COL_ONI)
+	_karma_o_lbl_mini.custom_minimum_size = Vector2(34, 0)
+	JapaneseUiTheme.style_ui_bold_label(_karma_o_lbl_mini, 14, COL_ONI)
 	_karma_o_lbl_mini.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	scores_row.add_child(_karma_o_lbl_mini)
 
 	_karma_tier_lbl = Label.new()
 	_karma_tier_lbl.text = "Баланс"
 	_karma_tier_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_karma_tier_lbl.add_theme_font_size_override("font_size", 10)
-	_karma_tier_lbl.add_theme_color_override("font_color", COL_MUTED)
+	JapaneseUiTheme.style_ui_bold_label(_karma_tier_lbl, 12, COL_IVORY)
 	_karma_tier_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	vb.add_child(_karma_tier_lbl)
 
-	# Bottom gold pill caption "Свиток [K]"
 	var cap_box := PanelContainer.new()
 	cap_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	cap_box.add_theme_stylebox_override("panel", _make_lacquer_style(Color(0.16, 0.13, 0.07, 0.92), COL_GOLD_LINE, 5, 1, 6, 3))
+	cap_box.add_theme_stylebox_override("panel", _make_lacquer_style(Color(0.18, 0.14, 0.07, 0.94), COL_GOLD_LINE, 5, 1, 8, 3))
 	vb.add_child(cap_box)
 
 	var cap_lbl := Label.new()
-	cap_lbl.text = "Свиток [K]"
+	cap_lbl.text = "Свиток · K"
 	cap_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	cap_lbl.add_theme_font_size_override("font_size", 10)
-	cap_lbl.add_theme_color_override("font_color", COL_GOLD_BRIGHT)
+	JapaneseUiTheme.style_ui_bold_label(cap_lbl, 12, COL_GOLD_BRIGHT)
 	cap_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	cap_box.add_child(cap_lbl)
 
-	# Full-card interactive clickable overlay button with subtle gold hover ring
 	var hit := Button.new()
 	hit.name = "KarmaCardHitButton"
 	hit.set_anchors_preset(Control.PRESET_FULL_RECT)
 	hit.focus_mode = Control.FOCUS_NONE
 	hit.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	hit.tooltip_text = "Открыть Свиток Кармы: Богиня Кицунэ ↔ Демон Они [K]"
+	hit.tooltip_text = "Открыть Свиток Кармы [K]"
 
 	var n_st := StyleBoxFlat.new()
 	n_st.bg_color = Color(0.0, 0.0, 0.0, 0.0)
@@ -1224,124 +1322,165 @@ func _build_vertical_karma_track(parent: Control, w: float, h: float, fill_col: 
 
 
 # =============================================================================
-# 4. Symmetrical Bottom Baseline: Minimap | Centered Command Dock | Brush Card
+# 4. Resizable Bottom HUD Shell: Drag Handle + Minimap | Jiku Scroll Dock | Enso Brush
 # =============================================================================
 
-func _build_bottom_minimap() -> void:
-	var frame := PanelContainer.new()
-	frame.name = "BottomLeftMinimap"
-	frame.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
-	frame.offset_left = 14
-	frame.offset_right = 234
-	frame.offset_top = -234
-	frame.offset_bottom = -14
-	frame.mouse_filter = Control.MOUSE_FILTER_STOP
-	frame.add_theme_stylebox_override("panel", JapaneseUiTheme.make_minimap_frame(11))
-	_root.add_child(frame)
+func _build_bottom_resizable_shell() -> void:
+	_bottom_shell = VBoxContainer.new()
+	_bottom_shell.name = "ResizableBottomHudShell"
+	_bottom_shell.anchor_left = 0.0
+	_bottom_shell.anchor_right = 1.0
+	_bottom_shell.anchor_top = 1.0
+	_bottom_shell.anchor_bottom = 1.0
+	_bottom_shell.offset_left = 12.0
+	_bottom_shell.offset_right = -12.0
+	_bottom_shell.offset_top = -(10.0 + _hud_bottom_height + 24.0)
+	_bottom_shell.offset_bottom = -10.0
+	_bottom_shell.add_theme_constant_override("separation", 3)
+	_bottom_shell.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_root.add_child(_bottom_shell)
+
+	# --- Tactile Burnished-Gold Drag Resize Bar (▲ ═══ ▼ + − / + quick buttons) ---
+	_resize_bar_row = HBoxContainer.new()
+	_resize_bar_row.name = "BottomHudResizeHandleRow"
+	_resize_bar_row.custom_minimum_size = Vector2(0.0, 21.0)
+	_resize_bar_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	_resize_bar_row.add_theme_constant_override("separation", 6)
+	_resize_bar_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_bottom_shell.add_child(_resize_bar_row)
+
+	var shrink_btn := _make_compact_btn("−", "", Vector2(28, 21), Color(0.11, 0.095, 0.13, 0.94), 13, false, false)
+	shrink_btn.tooltip_text = "Сжать нижнюю панель"
+	shrink_btn.pressed.connect(func() -> void:
+		_set_hud_bottom_height(_hud_bottom_height - 24.0, true)
+		_play_click()
+	)
+	_resize_bar_row.add_child(shrink_btn)
+
+	var grip := PanelContainer.new()
+	grip.name = "HudHeightDragGrip"
+	grip.custom_minimum_size = Vector2(188.0, 21.0)
+	grip.mouse_filter = Control.MOUSE_FILTER_STOP
+	grip.mouse_default_cursor_shape = Control.CURSOR_VSIZE
+	grip.tooltip_text = "Потяните вверх или вниз, чтобы изменить размер панели"
+	var grip_idle := _make_lacquer_style(Color(0.095, 0.082, 0.112, 0.94), COL_GOLD_LINE, 8, 1, 14, 1)
+	var grip_hot := _make_lacquer_style(Color(0.22, 0.17, 0.09, 0.98), COL_GOLD_BRIGHT, 8, 2, 14, 1)
+	grip.add_theme_stylebox_override("panel", grip_idle)
+	grip.mouse_entered.connect(func() -> void: grip.add_theme_stylebox_override("panel", grip_hot))
+	grip.mouse_exited.connect(func() -> void:
+		if not _hud_resizing:
+			grip.add_theme_stylebox_override("panel", grip_idle)
+	)
+	grip.gui_input.connect(func(ev: InputEvent) -> void:
+		if ev is InputEventMouseButton:
+			var mb := ev as InputEventMouseButton
+			if mb.button_index == MOUSE_BUTTON_LEFT:
+				if mb.pressed:
+					_hud_resizing = true
+					_hud_resize_start_y = mb.global_position.y
+					_hud_resize_start_h = _hud_bottom_height
+					grip.add_theme_stylebox_override("panel", grip_hot)
+					_resize_grip_lbl.text = "▲  %d пикс.  ▼" % int(round(_hud_bottom_height))
+				else:
+					_hud_resizing = false
+					grip.add_theme_stylebox_override("panel", grip_idle)
+					_resize_grip_lbl.text = "▲   ═══   ▼"
+				grip.accept_event()
+		elif ev is InputEventMouseMotion and _hud_resizing:
+			var mm := ev as InputEventMouseMotion
+			var dy: float = _hud_resize_start_y - mm.global_position.y
+			_set_hud_bottom_height(_hud_resize_start_h + dy, true)
+			_resize_grip_lbl.text = "▲  %d пикс.  ▼" % int(round(_hud_bottom_height))
+			grip.accept_event()
+	)
+	_resize_bar_row.add_child(grip)
+
+	_resize_grip_lbl = Label.new()
+	_resize_grip_lbl.text = "▲   ═══   ▼"
+	_resize_grip_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_resize_grip_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	JapaneseUiTheme.style_ui_bold_label(_resize_grip_lbl, 11, COL_GOLD_BRIGHT)
+	_resize_grip_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	grip.add_child(_resize_grip_lbl)
+
+	var expand_btn := _make_compact_btn("+", "", Vector2(28, 21), Color(0.11, 0.095, 0.13, 0.94), 13, false, false)
+	expand_btn.tooltip_text = "Растянуть нижнюю панель"
+	expand_btn.pressed.connect(func() -> void:
+		_set_hud_bottom_height(_hud_bottom_height + 24.0, true)
+		_play_click()
+	)
+	_resize_bar_row.add_child(expand_btn)
+
+	# --- Bottom 3-Column Row: Minimap | Center Jiku Scroll Dock | Celestial Brush Inkwell ---
+	var row := HBoxContainer.new()
+	row.name = "BottomHudColumns"
+	row.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	row.add_theme_constant_override("separation", 12)
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_bottom_shell.add_child(row)
+
+	# 1. Left Wing: Ornate Square Minimap Scroll
+	_minimap_frame = PanelContainer.new()
+	_minimap_frame.name = "BottomLeftMinimap"
+	_minimap_frame.custom_minimum_size = Vector2(_hud_bottom_height, _hud_bottom_height)
+	_minimap_frame.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_minimap_frame.mouse_filter = Control.MOUSE_FILTER_STOP
+	_minimap_frame.add_theme_stylebox_override("panel", JapaneseUiTheme.make_minimap_frame(10))
+	row.add_child(_minimap_frame)
 
 	_minimap = MinimapView.new()
 	_minimap.setup(world, cam_input)
-	_minimap.custom_minimum_size = Vector2(198.0, 198.0)
 	_minimap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_minimap.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	frame.add_child(_minimap)
+	_minimap_frame.add_child(_minimap)
 
+	# 2. Center Stage: Ornate Sumi-and-Gold Command Scroll flanked by Carved Cedar Jiku Rollers!
+	_center_scroll_wrap = HBoxContainer.new()
+	_center_scroll_wrap.name = "CenterCommandScrollWrap"
+	_center_scroll_wrap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_center_scroll_wrap.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_center_scroll_wrap.add_theme_constant_override("separation", -4)
+	row.add_child(_center_scroll_wrap)
 
-func _build_multiplayer_chat_overlay() -> void:
-	_chat_root = VBoxContainer.new()
-	_chat_root.name = "MultiplayerChatOverlay"
-	_chat_root.anchor_left = 0.0
-	_chat_root.anchor_right = 0.0
-	_chat_root.anchor_top = 1.0
-	_chat_root.anchor_bottom = 1.0
-	_chat_root.offset_left = 14.0
-	_chat_root.offset_right = 374.0
-	_chat_root.offset_top = -356.0
-	_chat_root.offset_bottom = -242.0
-	_chat_root.alignment = BoxContainer.ALIGNMENT_END
-	_chat_root.add_theme_constant_override("separation", 4)
-	_chat_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_chat_root.visible = _is_net_in_game()
-	_root.add_child(_chat_root)
+	_center_scroll_wrap.add_child(JapaneseUiTheme.make_jiku_roller(18.0))
 
-	_chat_log_panel = PanelContainer.new()
-	_chat_log_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_chat_log_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_chat_log_panel.modulate.a = 0.0
-	_chat_log_panel.add_theme_stylebox_override("panel", _make_lacquer_style(Color(0.05, 0.045, 0.065, 0.78), COL_GOLD_SOFT, 6, 1, 8, 5))
-	_chat_root.add_child(_chat_log_panel)
-
-	_chat_log = RichTextLabel.new()
-	_chat_log.bbcode_enabled = true
-	_chat_log.scroll_following = true
-	_chat_log.scroll_active = false
-	_chat_log.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_chat_log.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_chat_log.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_chat_log.add_theme_font_size_override("normal_font_size", 12)
-	_chat_log.add_theme_font_size_override("bold_font_size", 12)
-	_chat_log_panel.add_child(_chat_log)
-
-	_chat_input_panel = PanelContainer.new()
-	_chat_input_panel.visible = false
-	_chat_input_panel.mouse_filter = Control.MOUSE_FILTER_STOP
-	_chat_input_panel.add_theme_stylebox_override("panel", _make_lacquer_style(Color(0.06, 0.052, 0.08, 0.96), COL_GOLD_BRIGHT, 6, 1, 6, 4))
-	_chat_root.add_child(_chat_input_panel)
-
-	_chat_input = LineEdit.new()
-	_chat_input.placeholder_text = "Чат: введите сообщение... [Enter] · [Esc] отмена"
-	_chat_input.max_length = 240
-	_chat_input.add_theme_font_size_override("font_size", 12)
-	_chat_input.add_theme_color_override("font_color", COL_HEADING)
-	_chat_input.text_submitted.connect(_on_chat_text_submitted)
-	_chat_input.gui_input.connect(func(ev: InputEvent) -> void:
-		if ev is InputEventKey:
-			var ke := ev as InputEventKey
-			if ke.pressed and not ke.echo and ke.keycode == KEY_ESCAPE:
-				_close_chat_input()
-				get_viewport().set_input_as_handled()
-	)
-	_chat_input_panel.add_child(_chat_input)
-
-
-func _build_bottom_center_dock() -> void:
 	_center_dock = PanelContainer.new()
 	_center_dock.name = "BottomCenterCommandDock"
-	_center_dock.anchor_left = 0.5
-	_center_dock.anchor_right = 0.5
-	_center_dock.anchor_top = 1.0
-	_center_dock.anchor_bottom = 1.0
-	_center_dock.offset_left = -460
-	_center_dock.offset_right = 460
-	_center_dock.offset_top = -234
-	_center_dock.offset_bottom = -14
+	_center_dock.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_center_dock.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_center_dock.mouse_filter = Control.MOUSE_FILTER_STOP
-	_center_dock.add_theme_stylebox_override("panel", JapaneseUiTheme.make_urushi_panel(14, 12, Color(1.0, 1.0, 1.0, 0.96)))
-	_root.add_child(_center_dock)
+	_center_dock.add_theme_stylebox_override("panel", JapaneseUiTheme.make_urushi_panel(14, 10, Color(1.0, 1.0, 1.0, 0.97)))
+	_center_scroll_wrap.add_child(_center_dock)
 
+	_center_scroll_wrap.add_child(JapaneseUiTheme.make_jiku_roller(18.0))
+
+	_populate_center_command_dock()
+
+	# 3. Right Wing: Celestial Brush Inkwell with 3 Circular Enso Medallions
+	_build_bottom_brush_inkwell(row)
+
+
+func _populate_center_command_dock() -> void:
 	var main_row := HBoxContainer.new()
-	main_row.add_theme_constant_override("separation", 10)
+	main_row.add_theme_constant_override("separation", 12)
 	_center_dock.add_child(main_row)
 
-	# --- Left Sub-Pane (304px): Selection Portrait, Full Wrapped Title/Role, Vitals, Stats & Full Lore ---
-	var sel_pane := VBoxContainer.new()
-	sel_pane.name = "SelectionInfoPane"
-	sel_pane.custom_minimum_size = Vector2(304.0, 0.0)
-	sel_pane.add_theme_constant_override("separation", 5)
-	main_row.add_child(sel_pane)
+	# --- Left Sub-Pane: Woodblock Portrait, Full Wrapped Title/Role, Vitals, Stats & Readable Lore ---
+	_sel_pane = VBoxContainer.new()
+	_sel_pane.name = "SelectionInfoPane"
+	_sel_pane.custom_minimum_size = Vector2(304.0, 0.0)
+	_sel_pane.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_sel_pane.add_theme_constant_override("separation", 5)
+	main_row.add_child(_sel_pane)
 
 	var head_row := HBoxContainer.new()
 	head_row.add_theme_constant_override("separation", 10)
-	sel_pane.add_child(head_row)
+	_sel_pane.add_child(head_row)
 
-	_sel_portrait_frame = PanelContainer.new()
-	_sel_portrait_frame.custom_minimum_size = Vector2(66.0, 66.0)
-	_sel_portrait_frame.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	_sel_portrait_frame.add_theme_stylebox_override("panel", _make_lacquer_style(COL_LACQUER_DEEP, COL_GOLD_LINE, 6, 1, 3, 3))
+	var p_badge := _make_ink_icon_badge("icons/civ_oda.png", 64.0, 56.0, COL_GOLD_LINE, false, false)
+	_sel_portrait_frame = p_badge["frame"] as PanelContainer
+	_sel_portrait = p_badge["icon"] as TextureRect
 	head_row.add_child(_sel_portrait_frame)
-
-	_sel_portrait = _make_icon_rect("icons/civ_oda.png", Vector2(58, 58))
-	_sel_portrait_frame.add_child(_sel_portrait)
 
 	var head_v := VBoxContainer.new()
 	head_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1349,37 +1488,33 @@ func _build_bottom_center_dock() -> void:
 	head_v.add_theme_constant_override("separation", 2)
 	head_row.add_child(head_v)
 
-	# Full wrapped Name label (NEVER truncates 'Дзумамото · Посланник Солнца'!)
 	_sel_name_lbl = Label.new()
 	_sel_name_lbl.text = "Клан Сэнгоку"
 	_sel_name_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_sel_name_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_sel_name_lbl.clip_text = false
 	_sel_name_lbl.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
-	_sel_name_lbl.add_theme_font_size_override("font_size", 13)
+	JapaneseUiTheme.style_display_label(_sel_name_lbl, 16, COL_GOLD_BRIGHT, false)
 	_sel_name_lbl.add_theme_constant_override("line_spacing", -1)
-	_sel_name_lbl.add_theme_color_override("font_color", COL_HEADING)
 	head_v.add_child(_sel_name_lbl)
 
-	# Full wrapped Role / Clan Subtitle label (NEVER truncates 'строй ас...'!)
 	_sel_role_lbl = Label.new()
 	_sel_role_lbl.text = "Ками но Куни"
 	_sel_role_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_sel_role_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_sel_role_lbl.clip_text = false
 	_sel_role_lbl.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
-	_sel_role_lbl.add_theme_font_size_override("font_size", 10)
+	_sel_role_lbl.add_theme_font_size_override("font_size", 12)
 	_sel_role_lbl.add_theme_constant_override("line_spacing", -1)
 	_sel_role_lbl.add_theme_color_override("font_color", COL_MUTED)
 	head_v.add_child(_sel_role_lbl)
 
-	# Live HP Bar with centered crisp HP / MaxHP text
 	_sel_hp_wrap = Control.new()
-	_sel_hp_wrap.custom_minimum_size = Vector2(0.0, 15.0)
+	_sel_hp_wrap.custom_minimum_size = Vector2(0.0, 17.0)
 	_sel_hp_wrap.visible = false
 	head_v.add_child(_sel_hp_wrap)
 
-	_sel_hp_bar = _make_progress_bar(Color(0.20, 0.72, 0.36, 0.96), COL_LACQUER_DEEP, 15.0, false)
+	_sel_hp_bar = _make_progress_bar(Color(0.20, 0.72, 0.36, 0.96), COL_LACQUER_DEEP, 17.0, false)
 	_sel_hp_bar.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_sel_hp_fill_sb = _sel_hp_bar.get_theme_stylebox("fill") as StyleBoxFlat
 	_sel_hp_wrap.add_child(_sel_hp_bar)
@@ -1388,17 +1523,15 @@ func _build_bottom_center_dock() -> void:
 	_sel_hp_text.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_sel_hp_text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_sel_hp_text.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_sel_hp_text.add_theme_font_size_override("font_size", 10)
-	_sel_hp_text.add_theme_color_override("font_color", Color(0.99, 0.98, 0.94))
+	JapaneseUiTheme.style_ui_bold_label(_sel_hp_text, 11, Color(0.99, 0.98, 0.94), true)
 	_sel_hp_wrap.add_child(_sel_hp_text)
 
-	# Live Hero Mana & Level Bar (visible when an Altar Hero is selected)
 	_sel_mana_wrap = Control.new()
-	_sel_mana_wrap.custom_minimum_size = Vector2(0.0, 14.0)
+	_sel_mana_wrap.custom_minimum_size = Vector2(0.0, 15.0)
 	_sel_mana_wrap.visible = false
 	head_v.add_child(_sel_mana_wrap)
 
-	_sel_mana_bar = _make_progress_bar(COL_MANA, COL_LACQUER_DEEP, 14.0, false)
+	_sel_mana_bar = _make_progress_bar(COL_MANA, COL_LACQUER_DEEP, 15.0, false)
 	_sel_mana_bar.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_sel_mana_wrap.add_child(_sel_mana_bar)
 
@@ -1406,54 +1539,48 @@ func _build_bottom_center_dock() -> void:
 	_sel_mana_text.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_sel_mana_text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_sel_mana_text.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_sel_mana_text.add_theme_font_size_override("font_size", 9)
-	_sel_mana_text.add_theme_color_override("font_color", Color(0.95, 0.98, 1.0))
+	JapaneseUiTheme.style_ui_bold_label(_sel_mana_text, 10, Color(0.95, 0.98, 1.0), true)
 	_sel_mana_wrap.add_child(_sel_mana_text)
 
-	# Compact tabular stat pills row
 	_sel_pills_row = HBoxContainer.new()
 	_sel_pills_row.add_theme_constant_override("separation", 4)
 	_sel_pills_row.visible = false
-	sel_pane.add_child(_sel_pills_row)
+	_sel_pane.add_child(_sel_pills_row)
 
-	# Building production queue progress strip
 	_sel_queue_box = VBoxContainer.new()
 	_sel_queue_box.add_theme_constant_override("separation", 2)
 	_sel_queue_box.visible = false
-	sel_pane.add_child(_sel_queue_box)
+	_sel_pane.add_child(_sel_queue_box)
 
 	_sel_queue_lbl = Label.new()
-	_sel_queue_lbl.add_theme_font_size_override("font_size", 10)
-	_sel_queue_lbl.add_theme_color_override("font_color", COL_SPIRIT)
+	JapaneseUiTheme.style_ui_bold_label(_sel_queue_lbl, 12, COL_SPIRIT)
 	_sel_queue_box.add_child(_sel_queue_lbl)
 
-	_sel_queue_bar = _make_progress_bar(COL_GOLD_BRIGHT, COL_LACQUER_DEEP, 7.0, false)
+	_sel_queue_bar = _make_progress_bar(COL_GOLD_BRIGHT, COL_LACQUER_DEEP, 8.0, false)
 	_sel_queue_box.add_child(_sel_queue_bar)
 
-	# ALWAYS-VISIBLE full Russian unit/building description
 	_sel_desc_scroll = ScrollContainer.new()
 	_sel_desc_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_sel_desc_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	sel_pane.add_child(_sel_desc_scroll)
+	_sel_pane.add_child(_sel_desc_scroll)
 
 	_sel_desc_lbl = Label.new()
 	_sel_desc_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_sel_desc_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_sel_desc_lbl.add_theme_font_size_override("font_size", 11)
+	_sel_desc_lbl.add_theme_font_size_override("font_size", 13)
 	_sel_desc_lbl.add_theme_color_override("font_color", COL_IVORY)
-	_sel_desc_lbl.add_theme_constant_override("line_spacing", 1)
+	_sel_desc_lbl.add_theme_constant_override("line_spacing", 2)
 	_sel_desc_scroll.add_child(_sel_desc_lbl)
 
-	# Multi-selection concise summary + clickable portrait badges grid
 	_sel_multi_box = VBoxContainer.new()
 	_sel_multi_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_sel_multi_box.add_theme_constant_override("separation", 5)
 	_sel_multi_box.visible = false
-	sel_pane.add_child(_sel_multi_box)
+	_sel_pane.add_child(_sel_multi_box)
 
 	_sel_multi_summary = Label.new()
 	_sel_multi_summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_sel_multi_summary.add_theme_font_size_override("font_size", 11)
+	_sel_multi_summary.add_theme_font_size_override("font_size", 12)
 	_sel_multi_summary.add_theme_color_override("font_color", COL_IVORY)
 	_sel_multi_box.add_child(_sel_multi_summary)
 
@@ -1468,20 +1595,234 @@ func _build_bottom_center_dock() -> void:
 	_sel_multi_grid.add_theme_constant_override("v_separation", 5)
 	multi_scroll.add_child(_sel_multi_grid)
 
-	# Vertical burnished-gold hairline divider
-	main_row.add_child(_make_hairline_v(COL_GOLD_SOFT))
+	main_row.add_child(_make_hairline_v(COL_GOLD_LINE))
 
-	# --- Right Sub-Pane (~580px): Categorized Command Matrix ---
+	# --- Right Sub-Pane: Scrollable Categorized Command Matrix (scales effortlessly 124..320px!) ---
+	var cmd_scroll := ScrollContainer.new()
+	cmd_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	cmd_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	cmd_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	main_row.add_child(cmd_scroll)
+
 	_cmd_host = VBoxContainer.new()
 	_cmd_host.name = "CategorizedCommandDeck"
 	_cmd_host.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_cmd_host.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_cmd_host.add_theme_constant_override("separation", 5)
-	main_row.add_child(_cmd_host)
+	_cmd_host.add_theme_constant_override("separation", 6)
+	cmd_scroll.add_child(_cmd_host)
+
+
+func _build_bottom_brush_inkwell(parent: Control) -> void:
+	_brush_card = PanelContainer.new()
+	_brush_card.name = "BottomRightCelestialBrush"
+	_brush_card.custom_minimum_size = Vector2(258.0, _hud_bottom_height)
+	_brush_card.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_brush_card.mouse_filter = Control.MOUSE_FILTER_STOP
+	_brush_card.add_theme_stylebox_override("panel", JapaneseUiTheme.make_urushi_panel(12, 10, Color(1.0, 1.0, 1.0, 0.97)))
+	parent.add_child(_brush_card)
+
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 6)
+	_brush_card.add_child(vb)
+
+	var hrow := HBoxContainer.new()
+	hrow.add_theme_constant_override("separation", 6)
+	vb.add_child(hrow)
+
+	var title := Label.new()
+	title.text = "Кисть Аматэрасу"
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	JapaneseUiTheme.style_display_label(title, 15, COL_GOLD_BRIGHT, false)
+	hrow.add_child(title)
+
+	_brush_spirit_lbl = Label.new()
+	_brush_spirit_lbl.text = "60/150"
+	JapaneseUiTheme.style_ui_bold_label(_brush_spirit_lbl, 14, COL_SPIRIT)
+	hrow.add_child(_brush_spirit_lbl)
+
+	_brush_spirit_bar = _make_progress_bar(COL_SPIRIT, COL_LACQUER_DEEP, 8.0, false)
+	_brush_spirit_bar.max_value = 150.0
+	_brush_spirit_bar.value = 60.0
+	vb.add_child(_brush_spirit_bar)
+
+	# 3 Circular Enso Calligraphy Medallions side-by-side (brush_medallion_ring.png!)
+	_brush_medallions_row = HBoxContainer.new()
+	_brush_medallions_row.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_brush_medallions_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	_brush_medallions_row.add_theme_constant_override("separation", 6)
+	vb.add_child(_brush_medallions_row)
+
+	_brush_btns.clear()
+	_brush_status_lbls.clear()
+	_brush_ring_controls.clear()
+	_brush_icon_frames.clear()
+
+	var defs := [
+		{ "key": "bloom",   "hk": "5", "name": "Цветение", "cost": 40, "icon": "icons/brush_bloom.png",   "ring": Color(0.95, 0.62, 0.76, 1.0), "fallback_desc": "Пробуждает лепестки сакуры и мгновенно исцеляет союзников." },
+		{ "key": "thunder", "hk": "6", "name": "Гроза",    "cost": 65, "icon": "icons/brush_thunder.png", "ring": Color(0.98, 0.84, 0.36, 1.0), "fallback_desc": "Обрушивает небесную грозу на врагов и постройки." },
+		{ "key": "gale",    "hk": "7", "name": "Вихрь",    "cost": 50, "icon": "icons/brush_gale.png",    "ring": Color(0.42, 0.92, 0.88, 1.0), "fallback_desc": "Ускоряет движение и темп атаки союзников потоком ветра." },
+	]
+	var enso_tex := JapaneseUiTheme.load_ui_tex("brush_medallion_ring.png")
+
+	for i in range(defs.size()):
+		var d: Dictionary = defs[i]
+		var bkey: String = str(d["key"])
+		var bcost: int = int(d["cost"])
+		var bdesc: String = str(d["fallback_desc"])
+		for bm in world.brush_meta:
+			if str(bm.get("key", "")) == bkey:
+				bdesc = str(bm.get("description", bdesc))
+				bcost = int(bm.get("spirit_cost", bcost))
+				break
+
+		var col_v := VBoxContainer.new()
+		col_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		col_v.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		col_v.alignment = BoxContainer.ALIGNMENT_CENTER
+		col_v.add_theme_constant_override("separation", 3)
+		_brush_medallions_row.add_child(col_v)
+
+		var btn := Button.new()
+		btn.custom_minimum_size = Vector2(64.0, 64.0)
+		btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		btn.focus_mode = Control.FOCUS_NONE
+		btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		btn.tooltip_text = "%s · %d Духа [%s]\n%s" % [str(d["name"]), bcost, str(d["hk"]), bdesc]
+		var empty_sb := StyleBoxEmpty.new()
+		btn.add_theme_stylebox_override("normal", empty_sb)
+		btn.add_theme_stylebox_override("hover", empty_sb)
+		btn.add_theme_stylebox_override("pressed", empty_sb)
+		btn.add_theme_stylebox_override("focus", empty_sb)
+		btn.add_theme_stylebox_override("disabled", empty_sb)
+		JapaneseUiTheme.attach_button_juice(btn, 1.08, 0.94)
+		col_v.add_child(btn)
+		_brush_ring_controls.append(btn)
+
+		# Hand-painted golden Enso inkwell ring
+		var ring_rect := TextureRect.new()
+		ring_rect.texture = enso_tex
+		ring_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+		ring_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		ring_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		ring_rect.modulate = (d["ring"] as Color).lerp(Color.WHITE, 0.45)
+		ring_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		btn.add_child(ring_rect)
+
+		# Warm circular woodblock icon nestled cleanly inside the Enso ring
+		var icon_center := CenterContainer.new()
+		icon_center.set_anchors_preset(Control.PRESET_FULL_RECT)
+		icon_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		btn.add_child(icon_center)
+
+		var badge := _make_ink_icon_badge(str(d["icon"]), 46.0, 38.0, d["ring"] as Color, true, false)
+		icon_center.add_child(badge["frame"])
+		_brush_icon_frames.append(badge["frame"] as PanelContainer)
+
+		# Crisp corner key badge (5 / 6 / 7)
+		var hk_pill := PanelContainer.new()
+		hk_pill.anchor_left = 1.0
+		hk_pill.anchor_right = 1.0
+		hk_pill.anchor_top = 0.0
+		hk_pill.anchor_bottom = 0.0
+		hk_pill.offset_left = -20.0
+		hk_pill.offset_right = 2.0
+		hk_pill.offset_top = -2.0
+		hk_pill.offset_bottom = 17.0
+		hk_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		hk_pill.add_theme_stylebox_override("panel", _make_lacquer_style(Color(0.08, 0.06, 0.09, 0.96), COL_GOLD_BRIGHT, 9, 1, 2, 0))
+		btn.add_child(hk_pill)
+
+		var hk_lbl := Label.new()
+		hk_lbl.text = str(d["hk"])
+		hk_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		hk_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		JapaneseUiTheme.style_ui_bold_label(hk_lbl, 11, COL_GOLD_BRIGHT)
+		hk_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		hk_pill.add_child(hk_lbl)
+
+		var nl := Label.new()
+		nl.text = str(d["name"])
+		nl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		JapaneseUiTheme.style_ui_bold_label(nl, 12, COL_HEADING)
+		nl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		col_v.add_child(nl)
+
+		var sl := Label.new()
+		sl.text = "%d Духа" % bcost
+		sl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		JapaneseUiTheme.style_ui_bold_label(sl, 11, COL_SPIRIT)
+		sl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		col_v.add_child(sl)
+
+		var cap_bkey: String = bkey
+		btn.pressed.connect(func() -> void:
+			_cancel_hud_target_mode()
+			cam_input.start_brush_mode(cap_bkey)
+			_play_click()
+		)
+		_brush_btns.append(btn)
+		_brush_status_lbls.append(sl)
+
+
+func _build_multiplayer_chat_overlay() -> void:
+	_chat_root = VBoxContainer.new()
+	_chat_root.name = "MultiplayerChatOverlay"
+	_chat_root.anchor_left = 0.0
+	_chat_root.anchor_right = 0.0
+	_chat_root.anchor_top = 1.0
+	_chat_root.anchor_bottom = 1.0
+	_chat_root.offset_left = 12.0
+	_chat_root.offset_right = 372.0
+	_chat_root.offset_top = -356.0
+	_chat_root.offset_bottom = -242.0
+	_chat_root.alignment = BoxContainer.ALIGNMENT_END
+	_chat_root.add_theme_constant_override("separation", 4)
+	_chat_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_chat_root.visible = _is_net_in_game()
+	_root.add_child(_chat_root)
+
+	_chat_log_panel = PanelContainer.new()
+	_chat_log_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_chat_log_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_chat_log_panel.modulate.a = 0.0
+	_chat_log_panel.add_theme_stylebox_override("panel", _make_lacquer_style(Color(0.05, 0.045, 0.065, 0.80), COL_GOLD_SOFT, 6, 1, 8, 5))
+	_chat_root.add_child(_chat_log_panel)
+
+	_chat_log = RichTextLabel.new()
+	_chat_log.bbcode_enabled = true
+	_chat_log.scroll_following = true
+	_chat_log.scroll_active = false
+	_chat_log.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_chat_log.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_chat_log.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_chat_log.add_theme_font_size_override("normal_font_size", 13)
+	_chat_log.add_theme_font_size_override("bold_font_size", 13)
+	_chat_log_panel.add_child(_chat_log)
+
+	_chat_input_panel = PanelContainer.new()
+	_chat_input_panel.visible = false
+	_chat_input_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	_chat_input_panel.add_theme_stylebox_override("panel", _make_lacquer_style(Color(0.06, 0.052, 0.08, 0.96), COL_GOLD_BRIGHT, 6, 1, 8, 5))
+	_chat_root.add_child(_chat_input_panel)
+
+	_chat_input = LineEdit.new()
+	_chat_input.placeholder_text = "Сообщение союзникам и сопернику..."
+	_chat_input.max_length = 240
+	_chat_input.add_theme_font_size_override("font_size", 13)
+	_chat_input.add_theme_color_override("font_color", COL_HEADING)
+	_chat_input.text_submitted.connect(_on_chat_text_submitted)
+	_chat_input.gui_input.connect(func(ev: InputEvent) -> void:
+		if ev is InputEventKey:
+			var ke := ev as InputEventKey
+			if ke.pressed and not ke.echo and ke.keycode == KEY_ESCAPE:
+				_close_chat_input()
+				get_viewport().set_input_as_handled()
+	)
+	_chat_input_panel.add_child(_chat_input)
 
 
 func _build_hero_and_clan_quick_strip() -> void:
-	# Sleek non-blocking medallion strip docked cleanly above BottomCenterCommandDock
 	_hero_quick_strip = HBoxContainer.new()
 	_hero_quick_strip.name = "HeroAndClanQuickStrip"
 	_hero_quick_strip.anchor_left = 0.5
@@ -1496,22 +1837,20 @@ func _build_hero_and_clan_quick_strip() -> void:
 	_hero_quick_strip.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_root.add_child(_hero_quick_strip)
 
-	# 1. Idle Villager Quick Medallion (with live idle counter pill & [.] hotkey)
 	_quick_idle_btn = Button.new()
 	_quick_idle_btn.name = "IdleVillagerMedallion"
-	_quick_idle_btn.custom_minimum_size = Vector2(54.0, 52.0)
-	_quick_idle_btn.tooltip_text = "Свободные крестьяне [.]\nКлик — выбрать и перейти к свободному рабочему"
+	_quick_idle_btn.custom_minimum_size = Vector2(54.0, 54.0)
+	_quick_idle_btn.tooltip_text = "Свободные крестьяне [.]"
 	JapaneseUiTheme.apply_urushi_button(_quick_idle_btn, Color.WHITE, 4, 4, false, true)
 	_quick_idle_btn.pressed.connect(_macro_select_idle_villager)
 	_hero_quick_strip.add_child(_quick_idle_btn)
 
-	var v_ic := _make_icon_rect("icons/unit_villager.png", Vector2(34.0, 34.0))
-	v_ic.set_anchors_preset(Control.PRESET_CENTER)
-	v_ic.offset_left = -17.0
-	v_ic.offset_right = 17.0
-	v_ic.offset_top = -17.0
-	v_ic.offset_bottom = 17.0
-	_quick_idle_btn.add_child(v_ic)
+	var v_center := CenterContainer.new()
+	v_center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	v_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_quick_idle_btn.add_child(v_center)
+	var v_badge := _make_ink_icon_badge("icons/unit_villager.png", 42.0, 36.0, COL_GOLD_LINE, false, false)
+	v_center.add_child(v_badge["frame"])
 
 	_quick_idle_badge = PanelContainer.new()
 	_quick_idle_badge.anchor_left = 1.0
@@ -1519,9 +1858,9 @@ func _build_hero_and_clan_quick_strip() -> void:
 	_quick_idle_badge.anchor_top = 0.0
 	_quick_idle_badge.anchor_bottom = 0.0
 	_quick_idle_badge.offset_left = -22.0
-	_quick_idle_badge.offset_right = 2.0
+	_quick_idle_badge.offset_right = 3.0
 	_quick_idle_badge.offset_top = -3.0
-	_quick_idle_badge.offset_bottom = 14.0
+	_quick_idle_badge.offset_bottom = 16.0
 	_quick_idle_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_quick_idle_badge.add_theme_stylebox_override("panel", _make_lacquer_style(Color(0.76, 0.19, 0.14, 0.96), COL_GOLD_BRIGHT, 8, 1, 4, 0))
 	_quick_idle_btn.add_child(_quick_idle_badge)
@@ -1530,26 +1869,10 @@ func _build_hero_and_clan_quick_strip() -> void:
 	_quick_idle_badge_lbl.text = "0"
 	_quick_idle_badge_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_quick_idle_badge_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_quick_idle_badge_lbl.add_theme_font_size_override("font_size", 10)
-	_quick_idle_badge_lbl.add_theme_color_override("font_color", Color(1.0, 0.96, 0.86))
+	JapaneseUiTheme.style_ui_bold_label(_quick_idle_badge_lbl, 11, Color(1.0, 0.96, 0.86))
 	_quick_idle_badge_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_quick_idle_badge.add_child(_quick_idle_badge_lbl)
 
-	var v_hk := Label.new()
-	v_hk.text = "[.]"
-	v_hk.anchor_left = 0.0
-	v_hk.anchor_top = 1.0
-	v_hk.anchor_bottom = 1.0
-	v_hk.offset_left = 4.0
-	v_hk.offset_top = -14.0
-	v_hk.offset_right = 22.0
-	v_hk.offset_bottom = -1.0
-	v_hk.add_theme_font_size_override("font_size", 9)
-	v_hk.add_theme_color_override("font_color", COL_GOLD_BRIGHT)
-	v_hk.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_quick_idle_btn.add_child(v_hk)
-
-	# 2. Live Legendary Hero Portrait Medallions Host ([F4] quick select & jump!)
 	_quick_hero_host = HBoxContainer.new()
 	_quick_hero_host.name = "LegendaryHeroMedallions"
 	_quick_hero_host.add_theme_constant_override("separation", 8)
@@ -1557,133 +1880,26 @@ func _build_hero_and_clan_quick_strip() -> void:
 	_hero_quick_strip.add_child(_quick_hero_host)
 
 
-func _build_bottom_brush_card() -> void:
-	var card := PanelContainer.new()
-	card.name = "BottomRightCelestialBrush"
-	card.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	card.offset_left = -234
-	card.offset_right = -14
-	card.offset_top = -234
-	card.offset_bottom = -14
-	card.mouse_filter = Control.MOUSE_FILTER_STOP
-	card.add_theme_stylebox_override("panel", JapaneseUiTheme.make_urushi_panel(12, 12, Color(1.0, 1.0, 1.0, 0.96)))
-	_root.add_child(card)
-
-	var vb := VBoxContainer.new()
-	vb.add_theme_constant_override("separation", 5)
-	card.add_child(vb)
-
-	var hrow := HBoxContainer.new()
-	hrow.add_theme_constant_override("separation", 4)
-	vb.add_child(hrow)
-
-	var title := Label.new()
-	title.text = "КИСТЬ АМАТЭРАСУ"
-	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	title.add_theme_font_size_override("font_size", 11)
-	title.add_theme_color_override("font_color", COL_GOLD_BRIGHT)
-	hrow.add_child(title)
-
-	_brush_spirit_lbl = Label.new()
-	_brush_spirit_lbl.text = "60/150"
-	_brush_spirit_lbl.add_theme_font_size_override("font_size", 11)
-	_brush_spirit_lbl.add_theme_color_override("font_color", COL_SPIRIT)
-	hrow.add_child(_brush_spirit_lbl)
-
-	vb.add_child(JapaneseUiTheme.make_brush_divider(5.0, Color(0.98, 0.86, 0.48, 0.78)))
-
-	_brush_spirit_bar = _make_progress_bar(COL_SPIRIT, COL_LACQUER_DEEP, 8.0, false)
-	_brush_spirit_bar.max_value = 150.0
-	_brush_spirit_bar.value = 60.0
-	vb.add_child(_brush_spirit_bar)
-
-	var defs := [
-		{ "key": "bloom",   "badge": "[5] Цветение", "cost": 40, "icon": "icons/brush_bloom.png",   "col": Color(0.20, 0.09, 0.14, 0.94), "ring": Color(0.94, 0.56, 0.72, 0.65), "fallback_desc": "Пробуждает лепестки сакуры и мгновенно исцеляет союзников в области." },
-		{ "key": "thunder", "badge": "[6] Гроза",    "cost": 65, "icon": "icons/brush_thunder.png", "col": Color(0.11, 0.13, 0.22, 0.94), "ring": Color(0.95, 0.78, 0.30, 0.65), "fallback_desc": "Обрушивает небесную грозу, нанося духовный урон врагам и постройкам." },
-		{ "key": "gale",    "badge": "[7] Вихрь",    "cost": 50, "icon": "icons/brush_gale.png",    "col": Color(0.08, 0.17, 0.17, 0.94), "ring": Color(0.36, 0.88, 0.85, 0.65), "fallback_desc": "Окружает союзников потоком ветра, ускоряя передвижение и темп атаки." },
-	]
-
-	for i in range(defs.size()):
-		var d: Dictionary = defs[i]
-		var bkey: String = str(d["key"])
-		var bcost: int = int(d["cost"])
-		var bdesc: String = str(d["fallback_desc"])
-		for bm in world.brush_meta:
-			if str(bm.get("key", "")) == bkey:
-				bdesc = str(bm.get("description", bdesc))
-				bcost = int(bm.get("spirit_cost", bcost))
-				break
-
-		var btn := Button.new()
-		btn.custom_minimum_size = Vector2(0.0, 48.0)
-		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		btn.size_flags_vertical = Control.SIZE_EXPAND_FILL
-		btn.tooltip_text = "%s (%d Духа)\n%s" % [str(d["badge"]), bcost, bdesc]
-		_apply_button_styles(btn, d["col"] as Color, COL_GOLD_SOFT, 6, 1, 6, 4)
-
-		var row := HBoxContainer.new()
-		row.set_anchors_preset(Control.PRESET_FULL_RECT)
-		row.offset_left = 7
-		row.offset_right = -7
-		row.offset_top = 4
-		row.offset_bottom = -4
-		row.add_theme_constant_override("separation", 8)
-		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		btn.add_child(row)
-
-		var badge := _make_ink_icon_badge(str(d["icon"]), 32.0, 22.0, d["ring"] as Color, true)
-		row.add_child(badge["frame"])
-
-		var tv := VBoxContainer.new()
-		tv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		tv.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		tv.add_theme_constant_override("separation", 1)
-		tv.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		row.add_child(tv)
-
-		var nl := Label.new()
-		nl.text = str(d["badge"])
-		nl.add_theme_font_size_override("font_size", 12)
-		nl.add_theme_color_override("font_color", COL_HEADING)
-		nl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		tv.add_child(nl)
-
-		var sl := Label.new()
-		sl.text = "Готово · %d Духа" % bcost
-		sl.add_theme_font_size_override("font_size", 10)
-		sl.add_theme_color_override("font_color", COL_SPIRIT)
-		sl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		tv.add_child(sl)
-
-		var cap_bkey: String = bkey
-		btn.pressed.connect(func() -> void:
-			_cancel_hud_target_mode()
-			cam_input.start_brush_mode(cap_bkey)
-			_play_click()
-		)
-		vb.add_child(btn)
-		_brush_btns.append(btn)
-		_brush_status_lbls.append(sl)
-
-
 # =============================================================================
-# 5. Full Centered Kitsune <-> Oni Scroll Modal ([K])
+# 5. Ultra-Readable Sunlit Cream Washi Karma Scroll Modal ([K])
+#    Dead-centered (fade-only reveal!), flanked by carved cedar Jiku rollers,
+#    with bold dark Sumi ink (#1A130E) on sunlit cream/tinted parchment plaques.
 # =============================================================================
 
 func _build_karma_scroll_modal() -> void:
 	_karma_modal = Control.new()
 	_karma_modal.name = "KitsuneOniKarmaModal"
 	_karma_modal.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_karma_modal.theme = JapaneseUiTheme.create_master_theme()
 	_karma_modal.visible = false
 	_karma_modal.mouse_filter = Control.MOUSE_FILTER_STOP
 	add_child(_karma_modal)
 
-	# Click-outside dark backdrop
 	var backdrop := Button.new()
 	backdrop.set_anchors_preset(Control.PRESET_FULL_RECT)
 	backdrop.focus_mode = Control.FOCUS_NONE
 	var bd_st := StyleBoxFlat.new()
-	bd_st.bg_color = Color(0.02, 0.018, 0.024, 0.80)
+	bd_st.bg_color = Color(0.025, 0.022, 0.036, 0.78)
 	backdrop.add_theme_stylebox_override("normal", bd_st)
 	backdrop.add_theme_stylebox_override("hover", bd_st)
 	backdrop.add_theme_stylebox_override("pressed", bd_st)
@@ -1696,23 +1912,34 @@ func _build_karma_scroll_modal() -> void:
 	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_karma_modal.add_child(center)
 
+	# Flanked by vertical carved cedar scroll rollers (scroll_jiku_cap.png)
+	var scroll_wrap := HBoxContainer.new()
+	scroll_wrap.add_theme_constant_override("separation", -4)
+	scroll_wrap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	center.add_child(scroll_wrap)
+	_karma_scroll_wrap = scroll_wrap
+
+	scroll_wrap.add_child(JapaneseUiTheme.make_jiku_roller(26.0))
+
 	_karma_scroll_card = PanelContainer.new()
-	_karma_scroll_card.custom_minimum_size = Vector2(1000.0, 650.0)
+	_karma_scroll_card.custom_minimum_size = Vector2(1040.0, 680.0)
 	_karma_scroll_card.mouse_filter = Control.MOUSE_FILTER_STOP
-	_karma_scroll_card.add_theme_stylebox_override("panel", JapaneseUiTheme.make_washi_scroll(26, 20, Color.WHITE))
-	center.add_child(_karma_scroll_card)
+	_karma_scroll_card.add_theme_stylebox_override("panel", JapaneseUiTheme.make_washi_scroll(30, 22, Color.WHITE))
+	scroll_wrap.add_child(_karma_scroll_card)
+
+	scroll_wrap.add_child(JapaneseUiTheme.make_jiku_roller(26.0))
 
 	var root_v := VBoxContainer.new()
-	root_v.add_theme_constant_override("separation", 10)
+	root_v.add_theme_constant_override("separation", 12)
 	_karma_scroll_card.add_child(root_v)
 
-	# --- Washi Scroll Modal Header flanked by Hanko Wax Seals & Kitsune/Oni Kanji ---
+	# --- Sunlit Washi Header ---
 	var head := HBoxContainer.new()
-	head.add_theme_constant_override("separation", 10)
+	head.add_theme_constant_override("separation", 12)
 	root_v.add_child(head)
 
-	head.add_child(JapaneseUiTheme.make_hanko_stamp(Vector2(42.0, 42.0), -6.0))
-	head.add_child(_make_hanko_seal("狐", COL_KITSUNE, Color(0.22, 0.16, 0.06, 0.96)))
+	head.add_child(JapaneseUiTheme.make_hanko_stamp(Vector2(44.0, 44.0), -6.0))
+	head.add_child(_make_hanko_seal("狐", JapaneseUiTheme.COL_INDIGO_INK, Color(0.95, 0.90, 0.78, 0.98), JapaneseUiTheme.COL_INDIGO_INK))
 
 	var title_v := VBoxContainer.new()
 	title_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1720,31 +1947,29 @@ func _build_karma_scroll_modal() -> void:
 	head.add_child(title_v)
 
 	_karma_modal_title = Label.new()
-	_karma_modal_title.text = "БОГИНЯ КИЦУНЭ (0/500)  ↔  ДЕМОН ОНИ (0/500)"
+	_karma_modal_title.text = "Богиня Кицунэ  0 / 500   ↔   Демон Они  0 / 500"
 	_karma_modal_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_karma_modal_title.add_theme_font_size_override("font_size", 19)
-	_karma_modal_title.add_theme_color_override("font_color", JapaneseUiTheme.COL_SUMI_INK)
+	JapaneseUiTheme.style_display_label(_karma_modal_title, 22, JapaneseUiTheme.COL_SUMI_INK, false)
 	title_v.add_child(_karma_modal_title)
 
 	var sub := Label.new()
-	sub.text = "Два противоположных пути: возвышая одну силу, вы ослабляете другую"
+	sub.text = "Два пути Сэнгоку: возвышая одну силу, вы ослабляете другую"
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	sub.add_theme_font_size_override("font_size", 12)
-	sub.add_theme_color_override("font_color", JapaneseUiTheme.COL_SUMI_SUB)
+	JapaneseUiTheme.style_sumi_label(sub, 14, JapaneseUiTheme.COL_SUMI_SUB, false)
 	title_v.add_child(sub)
 
-	head.add_child(_make_hanko_seal("鬼", COL_ONI, Color(0.26, 0.07, 0.08, 0.96)))
-	head.add_child(JapaneseUiTheme.make_hanko_stamp(Vector2(42.0, 42.0), 6.0))
+	head.add_child(_make_hanko_seal("鬼", JapaneseUiTheme.COL_CRIMSON_INK, Color(0.97, 0.89, 0.86, 0.98), JapaneseUiTheme.COL_CRIMSON_INK))
+	head.add_child(JapaneseUiTheme.make_hanko_stamp(Vector2(44.0, 44.0), 6.0))
 
-	var close_btn := _make_compact_btn("✕ Закрыть [Esc]", "", Vector2(134, 34), COL_VERMILION_BG, 12, false, false)
-	JapaneseUiTheme.apply_hanko_button(close_btn, 12, 5, Color.WHITE, true)
+	var close_btn := _make_compact_btn("Закрыть", "", Vector2(116, 38), COL_VERMILION_BG, 14, false, false)
+	JapaneseUiTheme.apply_hanko_button(close_btn, 16, 6, Color.WHITE, true)
 	close_btn.pressed.connect(func() -> void:
 		close_karma_modal()
 		_play_click()
 	)
 	head.add_child(close_btn)
 
-	root_v.add_child(JapaneseUiTheme.make_brush_divider(10.0, Color(0.74, 0.44, 0.18, 0.92)))
+	root_v.add_child(JapaneseUiTheme.make_brush_divider(10.0, Color(0.68, 0.36, 0.14, 0.90)))
 
 	# --- 3-Column Triptych ---
 	var triptych := HBoxContainer.new()
@@ -1752,38 +1977,37 @@ func _build_karma_scroll_modal() -> void:
 	triptych.add_theme_constant_override("separation", 14)
 	root_v.add_child(triptych)
 
-	# Left Portrait: Goddess Kitsune
+	# Left Portrait: Goddess Kitsune on sunlit cream plaque
 	triptych.add_child(_make_karma_portrait_frame(
 		"res://assets/branding/art_kitsune.png",
 		"九尾の狐 · Путь Света",
 		"Богиня Кицунэ",
-		COL_GOLD_LINE,
-		Color(0.11, 0.09, 0.05, 0.94),
-		COL_KITSUNE
+		JapaneseUiTheme.COL_AMBER_INK,
+		Color(0.985, 0.955, 0.885, 0.98),
+		JapaneseUiTheme.COL_INDIGO_INK
 	))
 
-	# Center Stage: Dual Live Vertical Gauges + 5 Kitsune & 5 Oni Milestone Plaques
+	# Center Stage: Dual Live Vertical Gauges + 5 Kitsune & 5 Oni Bright Parchment Plaques
 	var stage := HBoxContainer.new()
 	stage.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	stage.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	stage.add_theme_constant_override("separation", 12)
 	triptych.add_child(stage)
 
-	# Kitsune Side: [Vertical Gauge] + [5 Plaques]
 	var k_side := HBoxContainer.new()
 	k_side.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	k_side.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	k_side.add_theme_constant_override("separation", 8)
 	stage.add_child(k_side)
 
-	var k_gauge_col := _make_modal_vertical_gauge(COL_KITSUNE, Color(0.86, 0.68, 0.28, 0.80))
+	var k_gauge_col := _make_modal_vertical_gauge(COL_KITSUNE, JapaneseUiTheme.COL_AMBER_INK)
 	k_side.add_child(k_gauge_col["root"])
 	_karma_modal_k_fill = k_gauge_col["fill"] as ColorRect
 
 	var k_stack := VBoxContainer.new()
 	k_stack.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	k_stack.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	k_stack.add_theme_constant_override("separation", 6)
+	k_stack.add_theme_constant_override("separation", 7)
 	k_side.add_child(k_stack)
 
 	_karma_k_plaques.clear()
@@ -1792,7 +2016,6 @@ func _build_karma_scroll_modal() -> void:
 		k_stack.add_child(plaque["panel"])
 		_karma_k_plaques.append(plaque)
 
-	# Oni Side: [5 Plaques] + [Vertical Gauge]
 	var o_side := HBoxContainer.new()
 	o_side.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	o_side.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -1802,7 +2025,7 @@ func _build_karma_scroll_modal() -> void:
 	var o_stack := VBoxContainer.new()
 	o_stack.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	o_stack.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	o_stack.add_theme_constant_override("separation", 6)
+	o_stack.add_theme_constant_override("separation", 7)
 	o_side.add_child(o_stack)
 
 	_karma_o_plaques.clear()
@@ -1811,33 +2034,33 @@ func _build_karma_scroll_modal() -> void:
 		o_stack.add_child(plaque["panel"])
 		_karma_o_plaques.append(plaque)
 
-	var o_gauge_col := _make_modal_vertical_gauge(COL_ONI, Color(0.84, 0.22, 0.22, 0.85))
+	var o_gauge_col := _make_modal_vertical_gauge(COL_ONI, JapaneseUiTheme.COL_CRIMSON_INK)
 	o_side.add_child(o_gauge_col["root"])
 	_karma_modal_o_fill = o_gauge_col["fill"] as ColorRect
 
-	# Right Portrait: Demon Oni
+	# Right Portrait: Demon Oni on sunlit rose-cream plaque
 	triptych.add_child(_make_karma_portrait_frame(
 		"res://assets/branding/art_oni.png",
 		"鬼王の道 · Путь Тьмы",
 		"Демон Они",
-		COL_ONI,
-		Color(0.13, 0.05, 0.06, 0.94),
-		COL_ONI
+		JapaneseUiTheme.COL_CRIMSON_INK,
+		Color(0.980, 0.935, 0.915, 0.98),
+		JapaneseUiTheme.COL_CRIMSON_INK
 	))
 
-	# --- Footer Rules Strip ---
+	# --- Ultra-Readable Warm Parchment Footer Rules Strip (dark Sumi ink on #EFE3C8!) ---
 	var footer := PanelContainer.new()
-	footer.add_theme_stylebox_override("panel", _make_lacquer_style(COL_LACQUER_DEEP, COL_GOLD_SOFT, 6, 1, 12, 8))
+	footer.add_theme_stylebox_override("panel", _make_lacquer_style(Color(0.925, 0.875, 0.772, 0.96), Color(0.58, 0.44, 0.24, 0.78), 7, 1, 14, 10))
 	root_v.add_child(footer)
 
 	var fv := VBoxContainer.new()
-	fv.add_theme_constant_override("separation", 4)
+	fv.add_theme_constant_override("separation", 5)
 	footer.add_child(fv)
 
 	var rule_lines := [
-		{ "prefix": "狐 Как растить Кицунэ: ", "col": COL_KITSUNE, "body": "выполнение квестов долины (+100..+120), помощь мирным хуторам (+28..+38), молитва на Алтаре (+24..+30), постройка Святилищ Дзиндзя (+35), найм Сохэев/Ямабуси (+15) и Дзумамото (+50)." },
-		{ "prefix": "鬼 Как растить Они: ", "col": COL_ONI, "body": "убийство вражеских крестьян (+18), разбой и разграбление мирных хуторов (+10..+18 Они / −Кицунэ), постройка Казарм Демонов (+20), призыв демонов (+6) и Демона Онидзюцу (+55)." },
-		{ "prefix": "律 Кара отступничества: ", "col": COL_GOLD_BRIGHT, "body": "рост одной шкалы снижает другую. При падении ниже рубежа дары изымаются обратно (ресурсы — вплоть до отрицательного долга, дарованные отряды переходят врагу, а павшие воины воскресают на стороне врага)." },
+		{ "prefix": "狐 Путь Кицунэ: ", "hex": "1e3e72", "body": "квесты долины (+100..+120), помощь хуторам (+28..+38), молитва на Алтаре (+24..+30), Святилища Дзиндзя (+35), Сохэи и Ямабуси (+15), Дзумамото (+50)." },
+		{ "prefix": "鬼 Путь Они: ", "hex": "8b1b12", "body": "убийство крестьян (+18), разграбление мирных хуторов (+10..+18), Казармы Демонов (+20), призыв демонов (+6) и Демон Онидзюцу (+55)." },
+		{ "prefix": "律 Равновесие: ", "hex": "6e4808", "body": "рост одной шкалы снижает другую. При падении ниже рубежа дары изымаются обратно, а дарованные отряды переходят на сторону врага." },
 	]
 	for rl in rule_lines:
 		var rlbl := RichTextLabel.new()
@@ -1845,24 +2068,26 @@ func _build_karma_scroll_modal() -> void:
 		rlbl.fit_content = true
 		rlbl.scroll_active = false
 		rlbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		rlbl.add_theme_font_size_override("normal_font_size", 11)
-		rlbl.add_theme_font_size_override("bold_font_size", 11)
-		var hex: String = (rl["col"] as Color).to_html(false)
-		rlbl.text = "[color=#%s][b]%s[/b][/color][color=#e3dac6]%s[/color]" % [hex, str(rl["prefix"]), str(rl["body"])]
+		rlbl.add_theme_font_size_override("normal_font_size", 13)
+		rlbl.add_theme_font_size_override("bold_font_size", 13)
+		rlbl.text = "[color=#%s][b]%s[/b][/color][color=#1a130e]%s[/color]" % [str(rl["hex"]), str(rl["prefix"]), str(rl["body"])]
 		fv.add_child(rlbl)
 
 
-func _make_hanko_seal(kanji: String, border_col: Color, bg_col: Color) -> PanelContainer:
+func _make_hanko_seal(kanji: String, border_col: Color, bg_col: Color, text_col: Color = COL_HEADING) -> PanelContainer:
 	var p := PanelContainer.new()
-	p.custom_minimum_size = Vector2(36.0, 36.0)
+	p.custom_minimum_size = Vector2(40.0, 40.0)
 	p.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	p.add_theme_stylebox_override("panel", _make_lacquer_style(bg_col, border_col, 6, 2, 2, 2))
+	p.add_theme_stylebox_override("panel", _make_lacquer_style(bg_col, border_col, 7, 2, 2, 2))
 	var l := Label.new()
 	l.text = kanji
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	l.add_theme_font_size_override("font_size", 18)
-	l.add_theme_color_override("font_color", COL_HEADING)
+	var kf := JapaneseUiTheme.get_kanji_font()
+	if kf != null:
+		l.add_theme_font_override("font", kf)
+	l.add_theme_font_size_override("font_size", 20)
+	l.add_theme_color_override("font_color", text_col)
 	p.add_child(l)
 	return p
 
@@ -1876,7 +2101,7 @@ func _make_karma_portrait_frame(
 	accent_col: Color
 ) -> PanelContainer:
 	var frame := PanelContainer.new()
-	frame.custom_minimum_size = Vector2(194.0, 0.0)
+	frame.custom_minimum_size = Vector2(186.0, 0.0)
 	frame.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	frame.add_theme_stylebox_override("panel", _make_lacquer_style(bg_col, border_col, 8, 2, 8, 8))
 
@@ -1886,10 +2111,10 @@ func _make_karma_portrait_frame(
 
 	var img_box := PanelContainer.new()
 	img_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	img_box.add_theme_stylebox_override("panel", _make_lacquer_style(Color(0.03, 0.028, 0.035, 0.96), border_col.darkened(0.25), 6, 1, 3, 3))
+	img_box.add_theme_stylebox_override("panel", _make_lacquer_style(Color(0.94, 0.89, 0.80, 0.98), border_col, 6, 1, 3, 3))
 	vb.add_child(img_box)
 
-	var tr := _make_icon_rect(art_path, Vector2(172, 240))
+	var tr := _make_icon_rect(art_path, Vector2(166, 236))
 	tr.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	tr.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
@@ -1898,15 +2123,13 @@ func _make_karma_portrait_frame(
 	var k_lbl := Label.new()
 	k_lbl.text = kanji_caption
 	k_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	k_lbl.add_theme_font_size_override("font_size", 13)
-	k_lbl.add_theme_color_override("font_color", accent_col)
+	JapaneseUiTheme.style_ui_bold_label(k_lbl, 14, accent_col)
 	vb.add_child(k_lbl)
 
 	var t_lbl := Label.new()
 	t_lbl.text = title_caption
 	t_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	t_lbl.add_theme_font_size_override("font_size", 11)
-	t_lbl.add_theme_color_override("font_color", COL_IVORY)
+	JapaneseUiTheme.style_sumi_label(t_lbl, 13, JapaneseUiTheme.COL_SUMI_SUB, true)
 	vb.add_child(t_lbl)
 
 	return frame
@@ -1914,15 +2137,14 @@ func _make_karma_portrait_frame(
 
 func _make_modal_vertical_gauge(fill_col: Color, border_col: Color) -> Dictionary:
 	var col := VBoxContainer.new()
-	col.custom_minimum_size = Vector2(28.0, 0.0)
+	col.custom_minimum_size = Vector2(30.0, 0.0)
 	col.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	col.add_theme_constant_override("separation", 3)
 
 	var top_tag := Label.new()
 	top_tag.text = "500"
 	top_tag.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	top_tag.add_theme_font_size_override("font_size", 11)
-	top_tag.add_theme_color_override("font_color", JapaneseUiTheme.COL_SUMI_INK)
+	JapaneseUiTheme.style_sumi_label(top_tag, 12, JapaneseUiTheme.COL_SUMI_INK, true)
 	col.add_child(top_tag)
 
 	var track := Panel.new()
@@ -1931,10 +2153,10 @@ func _make_modal_vertical_gauge(fill_col: Color, border_col: Color) -> Dictionar
 	track.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	track.clip_contents = true
 	var tst := StyleBoxFlat.new()
-	tst.bg_color = COL_LACQUER_DEEP
+	tst.bg_color = Color(0.86, 0.80, 0.69, 0.96)
 	tst.border_color = border_col
-	tst.set_border_width_all(1)
-	tst.set_corner_radius_all(4)
+	tst.set_border_width_all(2)
+	tst.set_corner_radius_all(5)
 	track.add_theme_stylebox_override("panel", tst)
 	col.add_child(track)
 
@@ -1952,7 +2174,7 @@ func _make_modal_vertical_gauge(fill_col: Color, border_col: Color) -> Dictionar
 
 	for frac in [0.2, 0.4, 0.6, 0.8]:
 		var mark := ColorRect.new()
-		mark.color = Color(0.98, 0.94, 0.82, 0.30)
+		mark.color = Color(0.24, 0.18, 0.12, 0.40)
 		mark.anchor_left = 0.0
 		mark.anchor_right = 1.0
 		mark.anchor_top = frac
@@ -1964,28 +2186,27 @@ func _make_modal_vertical_gauge(fill_col: Color, border_col: Color) -> Dictionar
 	var bot_tag := Label.new()
 	bot_tag.text = "0"
 	bot_tag.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	bot_tag.add_theme_font_size_override("font_size", 11)
-	bot_tag.add_theme_color_override("font_color", JapaneseUiTheme.COL_SUMI_SUB)
+	JapaneseUiTheme.style_sumi_label(bot_tag, 12, JapaneseUiTheme.COL_SUMI_SUB, true)
 	col.add_child(bot_tag)
 
 	return { "root": col, "fill": fill }
 
 
 func _make_karma_milestone_plaque(tier: int, title: String, sub: String, is_kitsune: bool) -> Dictionary:
+	# Bright warm cream/tinted parchment plaques with bold dark sumi ink (#1A130E) — ZERO dark-on-dark mud!
 	var p := PanelContainer.new()
 	p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	p.size_flags_vertical = Control.SIZE_EXPAND_FILL
 
-	var lit_bd: Color = COL_KITSUNE if is_kitsune else COL_ONI
-	var idle_st := _make_lacquer_style(Color(0.145, 0.125, 0.132, 0.95), Color(0.46, 0.39, 0.31, 0.78), 6, 1, 9, 5)
-	var next_bg: Color = Color(0.165, 0.130, 0.068, 0.97) if is_kitsune else Color(0.185, 0.072, 0.078, 0.97)
-	var next_bd: Color = Color(lit_bd.r, lit_bd.g, lit_bd.b, 0.85)
-	var next_st := _make_lacquer_style(next_bg, next_bd, 6, 2, 9, 5)
+	var accent_ink: Color = JapaneseUiTheme.COL_INDIGO_INK if is_kitsune else JapaneseUiTheme.COL_CRIMSON_INK
+	var idle_bg: Color = Color(0.955, 0.916, 0.835, 0.96) if is_kitsune else Color(0.955, 0.905, 0.875, 0.96)
+	var idle_st := _make_lacquer_style(idle_bg, Color(0.58, 0.47, 0.32, 0.65), 7, 1, 10, 6)
 
-	var lit_bg: Color = Color(0.245, 0.185, 0.068, 0.96) if is_kitsune else Color(0.275, 0.075, 0.085, 0.96)
-	var lit_st := _make_lacquer_style(lit_bg, lit_bd, 6, 2, 9, 5)
-	lit_st.shadow_color = Color(lit_bd.r, lit_bd.g, lit_bd.b, 0.28)
-	lit_st.shadow_size = 8
+	var next_bg: Color = Color(0.992, 0.968, 0.900, 1.0) if is_kitsune else Color(0.992, 0.935, 0.912, 1.0)
+	var next_st := _make_lacquer_style(next_bg, accent_ink, 7, 2, 10, 6)
+
+	var lit_bg: Color = Color(0.995, 0.945, 0.775, 1.0) if is_kitsune else Color(0.990, 0.875, 0.845, 1.0)
+	var lit_st := _make_lacquer_style(lit_bg, accent_ink, 7, 2, 10, 6)
 	p.add_theme_stylebox_override("panel", idle_st)
 
 	var vb := VBoxContainer.new()
@@ -1994,13 +2215,12 @@ func _make_karma_milestone_plaque(tier: int, title: String, sub: String, is_kits
 	p.add_child(vb)
 
 	var top := HBoxContainer.new()
-	top.add_theme_constant_override("separation", 6)
+	top.add_theme_constant_override("separation", 7)
 	vb.add_child(top)
 
 	var mark := Label.new()
 	mark.text = str(tier)
-	mark.add_theme_font_size_override("font_size", 12)
-	mark.add_theme_color_override("font_color", lit_bd)
+	JapaneseUiTheme.style_ui_bold_label(mark, 15, accent_ink)
 	top.add_child(mark)
 
 	var t_lbl := Label.new()
@@ -2009,35 +2229,30 @@ func _make_karma_milestone_plaque(tier: int, title: String, sub: String, is_kits
 	t_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	t_lbl.clip_text = false
 	t_lbl.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
-	t_lbl.add_theme_font_size_override("font_size", 11)
-	t_lbl.add_theme_color_override("font_color", COL_HEADING)
+	JapaneseUiTheme.style_sumi_label(t_lbl, 14, JapaneseUiTheme.COL_SUMI_INK, true)
 	top.add_child(t_lbl)
 
-	# Next achievable tier badge
 	var next_pill := PanelContainer.new()
 	next_pill.visible = false
 	next_pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	next_pill.add_theme_stylebox_override("panel", _make_lacquer_style(Color(lit_bd.r * 0.35, lit_bd.g * 0.30, lit_bd.b * 0.22, 0.92), lit_bd, 4, 1, 5, 1))
+	next_pill.add_theme_stylebox_override("panel", _make_lacquer_style(accent_ink, accent_ink, 5, 1, 6, 1))
 	top.add_child(next_pill)
 
 	var next_lbl := Label.new()
-	next_lbl.text = "СЛЕДУЮЩИЙ РУБЕЖ"
-	next_lbl.add_theme_font_size_override("font_size", 8)
-	next_lbl.add_theme_color_override("font_color", COL_GOLD_BRIGHT if is_kitsune else Color(1.0, 0.72, 0.68))
+	next_lbl.text = "ДАЛЕЕ"
+	JapaneseUiTheme.style_ui_bold_label(next_lbl, 10, Color(1.0, 0.97, 0.90))
 	next_pill.add_child(next_lbl)
 
 	var chk := Label.new()
 	chk.text = "✓"
 	chk.visible = false
-	chk.add_theme_font_size_override("font_size", 13)
-	chk.add_theme_color_override("font_color", lit_bd)
+	JapaneseUiTheme.style_ui_bold_label(chk, 16, accent_ink)
 	top.add_child(chk)
 
 	var s_lbl := Label.new()
 	s_lbl.text = sub
 	s_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	s_lbl.add_theme_font_size_override("font_size", 10)
-	s_lbl.add_theme_color_override("font_color", COL_MUTED)
+	JapaneseUiTheme.style_sumi_label(s_lbl, 12, JapaneseUiTheme.COL_SUMI_SUB, false)
 	vb.add_child(s_lbl)
 
 	return {
@@ -2049,7 +2264,7 @@ func _make_karma_milestone_plaque(tier: int, title: String, sub: String, is_kits
 		"idle_st": idle_st,
 		"next_st": next_st,
 		"lit_st": lit_st,
-		"lit_col": lit_bd,
+		"accent_ink": accent_ink,
 	}
 
 
@@ -2058,14 +2273,8 @@ func open_karma_modal() -> void:
 		return
 	_karma_modal.visible = true
 	_refresh_karma_modal_from_lp(world.get_local_player_dict() if world != null else {})
-	if _karma_scroll_card != null and is_inside_tree():
-		_karma_scroll_card.call_deferred("set", "pivot_offset", _karma_scroll_card.size * 0.5)
-		_karma_scroll_card.scale = Vector2(0.95, 0.95)
-		_karma_scroll_card.modulate.a = 0.0
-		var tw := create_tween()
-		tw.set_parallel(true)
-		tw.tween_property(_karma_scroll_card, "scale", Vector2.ONE, 0.20).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
-		tw.tween_property(_karma_scroll_card, "modulate:a", 1.0, 0.16).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	# Fade-only centered reveal — ZERO scale pivot offset bug!
+	JapaneseUiTheme.reveal_modal_centered(_karma_scroll_wrap if _karma_scroll_wrap != null else _karma_scroll_card, 0.16)
 
 
 func close_karma_modal() -> void:
@@ -2089,7 +2298,6 @@ func _refresh_karma_modal_from_lp(lp: Dictionary) -> void:
 	var k_int: int = int(round(k_val))
 	var o_int: int = int(round(o_val))
 
-	# Update Left Interactive Karma Card
 	if _karma_k_fill_mini != null:
 		_karma_k_fill_mini.anchor_top = 1.0 - clampf(k_val / 500.0, 0.0, 1.0)
 	if _karma_o_fill_mini != null:
@@ -2100,21 +2308,20 @@ func _refresh_karma_modal_from_lp(lp: Dictionary) -> void:
 		_karma_o_lbl_mini.text = str(o_int)
 	if _karma_tier_lbl != null:
 		if k_val >= 100.0:
-			_karma_tier_lbl.text = "Кицунэ ★"
+			_karma_tier_lbl.text = "狐 Кицунэ"
 			_karma_tier_lbl.add_theme_color_override("font_color", COL_KITSUNE)
 		elif o_val >= 200.0:
-			_karma_tier_lbl.text = "Они ★"
+			_karma_tier_lbl.text = "鬼 Они"
 			_karma_tier_lbl.add_theme_color_override("font_color", COL_ONI)
 		elif o_val >= 100.0:
 			_karma_tier_lbl.text = "Тень Они"
 			_karma_tier_lbl.add_theme_color_override("font_color", Color(0.92, 0.48, 0.44))
 		else:
 			_karma_tier_lbl.text = "Баланс"
-			_karma_tier_lbl.add_theme_color_override("font_color", COL_MUTED)
+			_karma_tier_lbl.add_theme_color_override("font_color", COL_IVORY)
 
-	# Update Full Karma Scroll Modal
 	if _karma_modal_title != null:
-		_karma_modal_title.text = "БОГИНЯ КИЦУНЭ (%d/500)  ↔  ДЕМОН ОНИ (%d/500)" % [k_int, o_int]
+		_karma_modal_title.text = "Богиня Кицунэ  %d / 500   ↔   Демон Они  %d / 500" % [k_int, o_int]
 	if _karma_modal_k_fill != null:
 		_karma_modal_k_fill.anchor_top = 1.0 - clampf(k_val / 500.0, 0.0, 1.0)
 	if _karma_modal_o_fill != null:
@@ -2124,8 +2331,7 @@ func _refresh_karma_modal_from_lp(lp: Dictionary) -> void:
 	_apply_karma_plaque_states(_karma_o_plaques, o_val, false)
 
 
-func _apply_karma_plaque_states(plaques: Array[Dictionary], score: float, is_kitsune: bool) -> void:
-	# Determine the lowest unreached tier (next achievable tier)
+func _apply_karma_plaque_states(plaques: Array[Dictionary], score: float, _is_kitsune: bool) -> void:
 	var next_tier: int = -1
 	for pq in plaques:
 		var t: int = int(pq["tier"])
@@ -2139,6 +2345,7 @@ func _apply_karma_plaque_states(plaques: Array[Dictionary], score: float, is_kit
 		var chk := pq["check"] as Label
 		var npill := pq["next_pill"] as PanelContainer
 		var title_lbl := pq["title"] as Label
+		var accent_ink: Color = pq["accent_ink"] as Color
 		var reached: bool = score >= float(t)
 		var is_next: bool = (not reached) and (t == next_tier)
 
@@ -2147,73 +2354,73 @@ func _apply_karma_plaque_states(plaques: Array[Dictionary], score: float, is_kit
 			panel.modulate = Color(1.0, 1.0, 1.0, 1.0)
 			chk.visible = true
 			npill.visible = false
-			title_lbl.add_theme_color_override("font_color", COL_GOLD_BRIGHT if is_kitsune else Color(1.0, 0.72, 0.68))
+			title_lbl.add_theme_color_override("font_color", accent_ink)
 		elif is_next:
 			panel.add_theme_stylebox_override("panel", pq["next_st"] as StyleBoxFlat)
 			panel.modulate = Color(1.0, 1.0, 1.0, 1.0)
 			chk.visible = false
 			npill.visible = true
-			title_lbl.add_theme_color_override("font_color", COL_HEADING)
+			title_lbl.add_theme_color_override("font_color", JapaneseUiTheme.COL_SUMI_INK)
 		else:
 			panel.add_theme_stylebox_override("panel", pq["idle_st"] as StyleBoxFlat)
-			panel.modulate = Color(0.92, 0.90, 0.88, 0.94)
+			panel.modulate = Color(0.96, 0.94, 0.90, 0.94)
 			chk.visible = false
 			npill.visible = false
-			title_lbl.add_theme_color_override("font_color", Color(0.82, 0.78, 0.70))
+			title_lbl.add_theme_color_override("font_color", JapaneseUiTheme.COL_SUMI_INK)
 
 
 # =============================================================================
-# 6. Training Sandbox Spawner Panel («Песочница · Тренировка» + [F2] + x1/x5)
+# 6. Training Sandbox Spawner Panel (STARTS COLLAPSED for 100% Open Battlefield!)
 # =============================================================================
 
 func _build_training_sandbox_panel() -> void:
-	_sandbox_toggle_btn = _make_compact_btn("Песочница [F2] ▾", "icons/age_sengoku.png", Vector2(188, 32), Color(0.16, 0.13, 0.08, 0.95), 12, true, false)
-	JapaneseUiTheme.apply_urushi_button(_sandbox_toggle_btn, Color(1.06, 0.98, 0.84), 10, 4, true, true)
+	_sandbox_expanded = false
+	_sandbox_toggle_btn = _make_compact_btn("Песочница ▸", "icons/age_sengoku.png", Vector2(168, 36), Color(0.16, 0.13, 0.08, 0.95), 14, true, false)
+	JapaneseUiTheme.apply_urushi_button(_sandbox_toggle_btn, Color(1.06, 0.98, 0.84), 12, 5, true, true)
 	_sandbox_toggle_btn.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	_sandbox_toggle_btn.offset_left = -202
-	_sandbox_toggle_btn.offset_right = -14
-	_sandbox_toggle_btn.offset_top = 62
-	_sandbox_toggle_btn.offset_bottom = 94
-	_sandbox_toggle_btn.tooltip_text = "Свернуть / развернуть панель песочницы [F2]"
+	_sandbox_toggle_btn.offset_left = -180
+	_sandbox_toggle_btn.offset_right = -12
+	_sandbox_toggle_btn.offset_top = 72
+	_sandbox_toggle_btn.offset_bottom = 108
+	_sandbox_toggle_btn.tooltip_text = "Открыть или свернуть панель тренировки [F2]"
 	_sandbox_toggle_btn.pressed.connect(_toggle_sandbox_panel)
 	_root.add_child(_sandbox_toggle_btn)
 
 	_sandbox_panel = PanelContainer.new()
 	_sandbox_panel.name = "TrainingSandboxPanel"
 	_sandbox_panel.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	_sandbox_panel.offset_left = -460
-	_sandbox_panel.offset_right = -14
-	_sandbox_panel.offset_top = 98
-	_sandbox_panel.offset_bottom = 556
+	_sandbox_panel.offset_left = -466
+	_sandbox_panel.offset_right = -12
+	_sandbox_panel.offset_top = 112
+	_sandbox_panel.offset_bottom = 560
+	_sandbox_panel.visible = false
 	_sandbox_panel.mouse_filter = Control.MOUSE_FILTER_STOP
-	_sandbox_panel.add_theme_stylebox_override("panel", JapaneseUiTheme.make_urushi_panel(14, 12, Color(1.0, 1.0, 1.0, 0.96)))
+	_sandbox_panel.add_theme_stylebox_override("panel", JapaneseUiTheme.make_urushi_panel(14, 12, Color(1.0, 1.0, 1.0, 0.97)))
 	_root.add_child(_sandbox_panel)
 
 	var vb := VBoxContainer.new()
-	vb.add_theme_constant_override("separation", 6)
+	vb.add_theme_constant_override("separation", 7)
 	_sandbox_panel.add_child(vb)
 
-	# Header
 	var hdr := HBoxContainer.new()
 	vb.add_child(hdr)
 	var h_lbl := Label.new()
-	h_lbl.text = "ПЕСОЧНИЦА · ТРЕНИРОВКА"
+	h_lbl.text = "Песочница"
 	h_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	h_lbl.add_theme_font_size_override("font_size", 12)
-	h_lbl.add_theme_color_override("font_color", COL_GOLD_BRIGHT)
+	JapaneseUiTheme.style_display_label(h_lbl, 16, COL_GOLD_BRIGHT, false)
 	hdr.add_child(h_lbl)
 	var h_hint := Label.new()
-	h_hint.text = "[F2] свернуть · спавн в центре"
-	h_hint.add_theme_font_size_override("font_size", 10)
+	h_hint.text = "Спавн в центре экрана"
+	h_hint.add_theme_font_size_override("font_size", 12)
 	h_hint.add_theme_color_override("font_color", COL_MUTED)
 	hdr.add_child(h_hint)
 
-	# Team toggle + x1 / x5 batch multiplier row
+	# Clean Ally / Enemy + x1 / x5 row (ZERO parenthetical clutter!)
 	var team_row := HBoxContainer.new()
-	team_row.add_theme_constant_override("separation", 5)
+	team_row.add_theme_constant_override("separation", 6)
 	vb.add_child(team_row)
 
-	_sandbox_team_ally_btn = _make_compact_btn("Свой (Синие)", "", Vector2(0, 28), Color(0.10, 0.18, 0.34, 0.94), 11, true, false)
+	_sandbox_team_ally_btn = _make_compact_btn("Союзник", "", Vector2(0, 32), Color(0.10, 0.18, 0.34, 0.94), 13, true, false)
 	_sandbox_team_ally_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_sandbox_team_ally_btn.pressed.connect(func() -> void:
 		_sandbox_team = 0
@@ -2222,7 +2429,7 @@ func _build_training_sandbox_panel() -> void:
 	)
 	team_row.add_child(_sandbox_team_ally_btn)
 
-	_sandbox_team_enemy_btn = _make_compact_btn("Враг (Красные)", "", Vector2(0, 28), Color(0.32, 0.10, 0.12, 0.94), 11, false, false)
+	_sandbox_team_enemy_btn = _make_compact_btn("Враг", "", Vector2(0, 32), Color(0.32, 0.10, 0.12, 0.94), 13, false, false)
 	_sandbox_team_enemy_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_sandbox_team_enemy_btn.pressed.connect(func() -> void:
 		_sandbox_team = 1
@@ -2231,8 +2438,8 @@ func _build_training_sandbox_panel() -> void:
 	)
 	team_row.add_child(_sandbox_team_enemy_btn)
 
-	_sandbox_batch_1_btn = _make_compact_btn("×1", "", Vector2(40, 28), COL_LACQUER_CARD, 11, true, false)
-	_sandbox_batch_1_btn.tooltip_text = "Спавнить по 1 юниту"
+	_sandbox_batch_1_btn = _make_compact_btn("×1", "", Vector2(44, 32), COL_LACQUER_CARD, 13, true, false)
+	_sandbox_batch_1_btn.tooltip_text = "Призывать по 1 воину"
 	_sandbox_batch_1_btn.pressed.connect(func() -> void:
 		_sandbox_batch_count = 1
 		_refresh_sandbox_team_and_batch_buttons()
@@ -2240,8 +2447,8 @@ func _build_training_sandbox_panel() -> void:
 	)
 	team_row.add_child(_sandbox_batch_1_btn)
 
-	_sandbox_batch_5_btn = _make_compact_btn("×5", "", Vector2(40, 28), COL_LACQUER_CARD, 11, false, false)
-	_sandbox_batch_5_btn.tooltip_text = "Спавнить сразу по 5 юнитов"
+	_sandbox_batch_5_btn = _make_compact_btn("×5", "", Vector2(44, 32), COL_LACQUER_CARD, 13, false, false)
+	_sandbox_batch_5_btn.tooltip_text = "Призывать сразу по 5 воинов"
 	_sandbox_batch_5_btn.pressed.connect(func() -> void:
 		_sandbox_batch_count = 5
 		_refresh_sandbox_team_and_batch_buttons()
@@ -2376,7 +2583,7 @@ func _toggle_sandbox_panel() -> void:
 		return
 	_sandbox_expanded = not _sandbox_expanded
 	_sandbox_panel.visible = _sandbox_expanded
-	_sandbox_toggle_btn.text = "Песочница [F2] ▾" if _sandbox_expanded else "Песочница [F2] ▸"
+	_sandbox_toggle_btn.text = "Песочница ▾" if _sandbox_expanded else "Песочница ▸"
 	_update_responsive_layout()
 	_play_click()
 
@@ -2415,7 +2622,7 @@ func _rebuild_sandbox_unit_grid() -> void:
 		var uicon: String = str(umeta.get("icon_path", "icons/unit_samurai.png"))
 		var stat_sub: String = "HP %d · АТК %.0f" % [int(umeta.get("hp", 0)), float(umeta.get("attack", 0))]
 		var accent := Color(0.18, 0.09, 0.11, 0.94) if _sandbox_cat_idx == 3 else (Color(0.19, 0.14, 0.08, 0.94) if _sandbox_cat_idx == 2 else COL_LACQUER_CARD)
-		var btn := _make_cmd_tile(uname, stat_sub, uicon, Vector2(196, 52), accent, false, false, COL_MUTED)
+		var btn := _make_cmd_tile(uname, stat_sub, uicon, Vector2(204, 64), accent, false, false, COL_MUTED)
 		btn.tooltip_text = "%s\n%s\n%s" % [uname, stat_sub, str(umeta.get("description", ""))]
 		var cap_ukey: String = ukey
 		btn.pressed.connect(func() -> void:
@@ -2558,13 +2765,14 @@ func _call_sim_method_safe(method_names: Array, arg_variants: Array) -> bool:
 
 func _build_telemetry_panel() -> void:
 	_perf_panel = PanelContainer.new()
-	_perf_panel.position = Vector2(14, 60)
+	_perf_panel.position = Vector2(12, 72)
+	_perf_panel.visible = _perf_visible
 	_perf_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_perf_panel.add_theme_stylebox_override("panel", _make_lacquer_style(Color(0.048, 0.045, 0.052, 0.86), COL_GOLD_SOFT, 7, 1, 9, 6))
+	_perf_panel.add_theme_stylebox_override("panel", _make_lacquer_style(Color(0.048, 0.045, 0.052, 0.88), COL_GOLD_SOFT, 7, 1, 10, 6))
 	_root.add_child(_perf_panel)
 
 	_perf_lbl = Label.new()
-	_perf_lbl.add_theme_font_size_override("font_size", 11)
+	_perf_lbl.add_theme_font_size_override("font_size", 12)
 	_perf_lbl.add_theme_color_override("font_color", COL_IVORY)
 	_perf_panel.add_child(_perf_lbl)
 
@@ -2572,10 +2780,10 @@ func _build_telemetry_panel() -> void:
 func _build_mode_and_quest_banners() -> void:
 	_mode_banner = PanelContainer.new()
 	_mode_banner.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	_mode_banner.offset_left = -280
-	_mode_banner.offset_right = 280
-	_mode_banner.offset_top = 60
-	_mode_banner.offset_bottom = 94
+	_mode_banner.offset_left = -290
+	_mode_banner.offset_right = 290
+	_mode_banner.offset_top = 72
+	_mode_banner.offset_bottom = 108
 	_mode_banner.visible = false
 	_mode_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_mode_banner.add_theme_stylebox_override("panel", _make_lacquer_style(COL_VERMILION_BG, COL_GOLD_BRIGHT, 7, 1, 14, 6))
@@ -2584,15 +2792,14 @@ func _build_mode_and_quest_banners() -> void:
 	_mode_lbl = Label.new()
 	_mode_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_mode_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_mode_lbl.add_theme_font_size_override("font_size", 13)
-	_mode_lbl.add_theme_color_override("font_color", COL_HEADING)
+	JapaneseUiTheme.style_ui_bold_label(_mode_lbl, 14, COL_HEADING)
 	_mode_banner.add_child(_mode_lbl)
 
 	_quest_banner = PanelContainer.new()
 	_quest_banner.set_anchors_preset(Control.PRESET_TOP_RIGHT)
 	_quest_banner.offset_left = -346
-	_quest_banner.offset_right = -14
-	_quest_banner.offset_top = 60
+	_quest_banner.offset_right = -12
+	_quest_banner.offset_top = 72
 	_quest_banner.custom_minimum_size = Vector2(320.0, 0.0)
 	_quest_banner.visible = false
 	_quest_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -2601,7 +2808,7 @@ func _build_mode_and_quest_banners() -> void:
 
 	_quest_lbl = Label.new()
 	_quest_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_quest_lbl.add_theme_font_size_override("font_size", 12)
+	_quest_lbl.add_theme_font_size_override("font_size", 13)
 	_quest_lbl.add_theme_color_override("font_color", COL_IVORY)
 	_quest_banner.add_child(_quest_lbl)
 
@@ -2681,7 +2888,7 @@ func _refresh_hud_live() -> void:
 
 	var is_paused_sim: bool = bool(snap.get("paused", false))
 	if _btn_pause != null and not _paused_by_modal:
-		_btn_pause.text = "▶" if is_paused_sim else "⏸"
+		_btn_pause.text = "Пуск" if is_paused_sim else "Пауза"
 
 	var lp := world.get_local_player_dict()
 	if not lp.is_empty():
@@ -2717,15 +2924,17 @@ func _refresh_hud_live() -> void:
 		for i in range(mini(3, _brush_btns.size())):
 			var cd_v: float = cds[i]
 			var need_sp: bool = (not free_brush) and (spirit_v < costs[i])
-			_brush_btns[i].disabled = cd_v > 0.1 or need_sp
+			var is_dis := cd_v > 0.1 or need_sp
+			_brush_btns[i].disabled = is_dis
+			_brush_btns[i].modulate = Color(0.60, 0.58, 0.62, 0.72) if is_dis else Color.WHITE
 			if cd_v > 0.1:
-				_brush_status_lbls[i].text = "КД %.0fс" % cd_v
+				_brush_status_lbls[i].text = "%.0f сек" % cd_v
 				_brush_status_lbls[i].add_theme_color_override("font_color", COL_GOLD_BRIGHT)
 			elif need_sp:
-				_brush_status_lbls[i].text = "Нужно %.0f Духа" % costs[i]
-				_brush_status_lbls[i].add_theme_color_override("font_color", Color(0.84, 0.44, 0.42))
+				_brush_status_lbls[i].text = "%.0f Духа" % costs[i]
+				_brush_status_lbls[i].add_theme_color_override("font_color", Color(0.92, 0.48, 0.44))
 			else:
-				_brush_status_lbls[i].text = ("Готово · Бесплатно" if free_brush else "Готово · %.0f Духа" % costs[i])
+				_brush_status_lbls[i].text = ("Свободно" if free_brush else "%.0f Духа" % costs[i])
 				_brush_status_lbls[i].add_theme_color_override("font_color", COL_SPIRIT)
 
 		# Victory / Defeat check
@@ -3056,17 +3265,18 @@ func _refresh_selection_and_commands(force_rebuild_cmds: bool) -> void:
 
 func _make_multi_unit_badge(uid: int, meta: Dictionary, hp_ratio: float) -> Button:
 	var b := Button.new()
-	b.custom_minimum_size = Vector2(48.0, 48.0)
-	b.tooltip_text = "%s (%d%% HP)\nКлик — сфокусировать на бойце" % [str(meta.get("name", "Воин")), int(round(hp_ratio * 100.0))]
-	_apply_button_styles(b, COL_LACQUER_DEEP, COL_GOLD_SOFT, 5, 1, 2, 2)
+	b.custom_minimum_size = Vector2(54.0, 54.0)
+	b.tooltip_text = "%s · %d%% HP\nКлик — выбрать бойца" % [str(meta.get("name", "Воин")), int(round(hp_ratio * 100.0))]
+	_apply_button_styles(b, COL_LACQUER_DEEP, COL_GOLD_LINE, 6, 1, 2, 2)
 
-	var ic := _make_icon_rect(str(meta.get("icon_path", "icons/unit_samurai.png")), Vector2(36, 36))
-	ic.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	ic.offset_left = -18
-	ic.offset_right = 18
-	ic.offset_top = 3
-	ic.offset_bottom = 39
-	b.add_child(ic)
+	var pbox := _make_ink_icon_badge(str(meta.get("icon_path", "icons/unit_samurai.png")), 42.0, 38.0, COL_GOLD_SOFT, false, false)
+	var pframe := pbox["frame"] as PanelContainer
+	pframe.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	pframe.offset_left = -21
+	pframe.offset_right = 21
+	pframe.offset_top = 3
+	pframe.offset_bottom = 45
+	b.add_child(pframe)
 
 	var bar_bg := ColorRect.new()
 	bar_bg.color = Color(0.05, 0.05, 0.07, 0.95)
@@ -3311,7 +3521,7 @@ func _build_cmd_military_deck(lp: Dictionary, is_hero: bool, has_stealth: bool, 
 			shb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			sb.add_child(shb)
 
-			var sbadge := _make_ink_icon_badge("", 32.0, 24.0, COL_GOLD_LINE if is_ult else COL_GOLD_SOFT, false)
+			var sbadge := _make_ink_icon_badge("", 40.0, 34.0, COL_GOLD_LINE if is_ult else COL_GOLD_SOFT, false)
 			shb.add_child(sbadge["frame"])
 			var sic := sbadge["icon"] as TextureRect
 
@@ -3323,29 +3533,46 @@ func _build_cmd_military_deck(lp: Dictionary, is_hero: bool, has_stealth: bool, 
 			shb.add_child(svb)
 
 			var stl := Label.new()
-			stl.text = "[%d] Навык" % (si + 1)
+			stl.text = "Навык %d" % (si + 1)
 			stl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			stl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			stl.clip_text = false
 			stl.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
-			stl.add_theme_font_size_override("font_size", 11)
+			JapaneseUiTheme.style_ui_bold_label(stl, 13, COL_GOLD_BRIGHT if is_ult else COL_HEADING)
 			stl.add_theme_constant_override("line_spacing", -1)
-			stl.add_theme_color_override("font_color", COL_GOLD_BRIGHT if is_ult else COL_HEADING)
 			stl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			svb.add_child(stl)
 
 			var scd := Label.new()
 			scd.text = "Готово"
-			scd.add_theme_font_size_override("font_size", 10)
-			scd.add_theme_color_override("font_color", COL_SPIRIT)
+			JapaneseUiTheme.style_ui_bold_label(scd, 11, COL_SPIRIT)
 			scd.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			svb.add_child(scd)
+
+			# Quiet corner hotkey badge (1..4)
+			var shk := Label.new()
+			shk.text = str(si + 1)
+			shk.anchor_left = 1.0
+			shk.anchor_right = 1.0
+			shk.anchor_top = 0.0
+			shk.anchor_bottom = 0.0
+			shk.offset_left = -20.0
+			shk.offset_right = -5.0
+			shk.offset_top = 2.0
+			shk.offset_bottom = 16.0
+			shk.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+			JapaneseUiTheme.style_ui_bold_label(shk, 11, COL_GOLD_BRIGHT)
+			shk.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			sb.add_child(shk)
 
 			var cap_slot: int = si
 			sb.pressed.connect(func() -> void:
 				if _active_hero_id >= 0:
 					_cancel_hud_target_mode()
-					cam_input.start_hero_skill(_active_hero_id, cap_slot)
+					if cam_input.has_method("try_trigger_hero_skill"):
+						cam_input.call("try_trigger_hero_skill", cap_slot)
+					else:
+						cam_input.start_hero_skill(_active_hero_id, cap_slot)
 					_play_click()
 			)
 			skill_row.add_child(sb)
@@ -3556,8 +3783,15 @@ func _update_hero_skill_bar_live(hero_id: int, meta: Dictionary) -> void:
 		_sel_mana_bar.value = clampf(mana, 0.0, max_mana)
 		_sel_mana_text.text = "Ур. %d · Мана %d / %d" % [lvl, int(mana), int(max_mana)]
 
-	# Update Hero Skill Buttons ([1]..[4]) with cooldown sweep & mana cost badges
+	# Update Hero Skill Buttons ([1]..[4]) with cooldown progress curtain, mana & active targeting glow!
 	var cds: PackedFloat32Array = world.sim_bridge.GetUnitHeroCooldowns(hero_id) if (world.sim_bridge != null and not _is_net_client()) else PackedFloat32Array([0.0, 0.0, 0.0, 0.0])
+	var active_target_slot: int = -1
+	if cam_input != null:
+		if cam_input.has_method("get_active_hero_skill_slot"):
+			active_target_slot = int(cam_input.call("get_active_hero_skill_slot"))
+		elif cam_input.input_mode == RtsCameraInput.InputMode.HERO_SKILL and cam_input.pending_hero_id == hero_id:
+			active_target_slot = cam_input.pending_hero_slot
+
 	var skills: Array = meta.get("skills", [])
 	for i in range(mini(4, mini(skills.size(), _hero_skill_btns.size()))):
 		var sk: Dictionary = skills[i]
@@ -3566,9 +3800,9 @@ func _update_hero_skill_bar_live(hero_id: int, meta: Dictionary) -> void:
 		var max_cd: float = maxf(1.0, float(sk.get("cooldown", 15.0)))
 		var mcost: float = float(sk.get("mana_cost", 0.0))
 		var short_nm: String = str(sk.get("short_label", sk.get("name", "Навык")))
-		_hero_skill_title_lbls[i].text = "[%d] %s" % [i + 1, short_nm]
-		btn.tooltip_text = "[%d] %s (%s)\nМана: %.0f | Перезарядка: %.0fс\n%s" % [
-			i + 1, str(sk.get("name", "")), str(sk.get("kanji", "")), mcost, max_cd, str(sk.get("desc", ""))
+		_hero_skill_title_lbls[i].text = short_nm
+		btn.tooltip_text = "%s · %s [%d]\nМана: %.0f | Перезарядка: %.0f сек\n%s" % [
+			str(sk.get("name", "")), str(sk.get("kanji", "")), i + 1, mcost, max_cd, str(sk.get("desc", ""))
 		]
 		var tex := _load_icon(str(sk.get("icon_path", "")))
 		if tex != null:
@@ -3576,9 +3810,18 @@ func _update_hero_skill_bar_live(hero_id: int, meta: Dictionary) -> void:
 
 		var no_mana: bool = mana < mcost
 		var on_cd: bool = cd_v > 0.1
+		var is_targeting: bool = (active_target_slot == i) and not on_cd and not no_mana
 		btn.disabled = on_cd or no_mana
 
-		# Visual cooldown sweep curtain
+		# Highlight currently targeted hero skill slot with luminous gold border
+		var prev_tgt: bool = bool(btn.get_meta("_skill_tgt_glow", false))
+		if prev_tgt != is_targeting:
+			btn.set_meta("_skill_tgt_glow", is_targeting)
+			var is_ult: bool = (i == 3)
+			var base_acc := Color(0.22, 0.10, 0.12, 0.95) if is_ult else Color(0.10, 0.11, 0.16, 0.95)
+			_apply_button_styles(btn, base_acc, COL_GOLD_LINE if is_ult else COL_GOLD_SOFT, 6, 1, 5, 4, is_targeting)
+
+		# Visual cooldown progress curtain
 		if i < _hero_skill_sweeps.size():
 			var sw := _hero_skill_sweeps[i]
 			sw.visible = on_cd
@@ -3586,13 +3829,16 @@ func _update_hero_skill_bar_live(hero_id: int, meta: Dictionary) -> void:
 				sw.anchor_bottom = clampf(cd_v / max_cd, 0.0, 1.0)
 
 		if on_cd:
-			_hero_skill_cd_lbls[i].text = "КД %.0fс" % cd_v
+			_hero_skill_cd_lbls[i].text = "%.1f сек" % cd_v if cd_v < 5.0 else "%.0f сек" % cd_v
+			_hero_skill_cd_lbls[i].add_theme_color_override("font_color", COL_GOLD_BRIGHT)
+		elif is_targeting:
+			_hero_skill_cd_lbls[i].text = "Выбор цели"
 			_hero_skill_cd_lbls[i].add_theme_color_override("font_color", COL_GOLD_BRIGHT)
 		elif no_mana:
 			_hero_skill_cd_lbls[i].text = "%.0f МП" % mcost
-			_hero_skill_cd_lbls[i].add_theme_color_override("font_color", Color(0.88, 0.42, 0.40))
+			_hero_skill_cd_lbls[i].add_theme_color_override("font_color", Color(0.92, 0.46, 0.42))
 		else:
-			_hero_skill_cd_lbls[i].text = ("Бесплатно" if mcost <= 0.1 else "%.0f МП" % mcost)
+			_hero_skill_cd_lbls[i].text = ("Свободно" if mcost <= 0.1 else "%.0f МП" % mcost)
 			_hero_skill_cd_lbls[i].add_theme_color_override("font_color", COL_SPIRIT)
 
 
@@ -3803,15 +4049,14 @@ func _build_cmd_idle_macro_deck() -> void:
 	_cmd_host.add_child(hdr_row)
 
 	var hdr := Label.new()
-	hdr.text = "МАКРО-УПРАВЛЕНИЕ КЛАНОМ"
+	hdr.text = "Управление кланом"
 	hdr.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	hdr.add_theme_font_size_override("font_size", 11)
-	hdr.add_theme_color_override("font_color", COL_GOLD_BRIGHT)
+	JapaneseUiTheme.style_display_label(hdr, 14, COL_GOLD_BRIGHT, false)
 	hdr_row.add_child(hdr)
 
 	var khint := Label.new()
-	khint.text = "WASD — камера · QE — вращение"
-	khint.add_theme_font_size_override("font_size", 10)
+	khint.text = "WASD — камера  ·  QE — поворот"
+	khint.add_theme_font_size_override("font_size", 12)
 	khint.add_theme_color_override("font_color", COL_MUTED)
 	hdr_row.add_child(khint)
 
@@ -3823,35 +4068,31 @@ func _build_cmd_idle_macro_deck() -> void:
 	var grid := GridContainer.new()
 	grid.columns = 2
 	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	grid.add_theme_constant_override("h_separation", 10)
-	grid.add_theme_constant_override("v_separation", 10)
+	grid.add_theme_constant_override("h_separation", 8)
+	grid.add_theme_constant_override("v_separation", 8)
 	wrap.add_child(grid)
 
-	# 1. Свободный крестьянин [.]
-	var idle_v_btn := _make_cmd_tile("Свободный крестьянин [.]", "Найти и выбрать свободного рабочего", "icons/unit_villager.png", Vector2(240, 68), COL_LACQUER_CARD, false, false, COL_MUTED)
+	var idle_v_btn := _make_cmd_tile("Свободный крестьянин", "Найти свободного рабочего", "icons/unit_villager.png", Vector2(220, 66), COL_LACQUER_CARD, false, false, COL_MUTED, {}, false, ".")
 	idle_v_btn.pressed.connect(func() -> void:
 		_macro_select_idle_villager()
 	)
 	grid.add_child(idle_v_btn)
 	_idle_vill_sub_lbl = _find_tile_subtitle_label(idle_v_btn)
 
-	# 2. Вся армия [,]
-	var army_btn := _make_cmd_tile("Вся армия [,]", "Выбрать все боевые отряды клана", "icons/unit_samurai.png", Vector2(240, 68), Color(0.16, 0.11, 0.12, 0.94), false, false, COL_MUTED)
+	var army_btn := _make_cmd_tile("Вся армия", "Выбрать боевые отряды", "icons/unit_samurai.png", Vector2(220, 66), Color(0.16, 0.11, 0.12, 0.94), false, false, COL_MUTED, {}, false, ",")
 	army_btn.pressed.connect(func() -> void:
 		_macro_select_all_military()
 	)
 	grid.add_child(army_btn)
 	_army_sub_lbl = _find_tile_subtitle_label(army_btn)
 
-	# 3. К усадьбе [H]
-	var home_b := _make_cmd_tile("К усадьбе [H]", "Перейти к Главной усадьбе клана", "icons/bldg_jp_tc.png", Vector2(240, 68), COL_LACQUER_CARD)
+	var home_b := _make_cmd_tile("Главная усадьба", "Перейти к центру клана", "icons/bldg_jp_tc.png", Vector2(220, 66), COL_LACQUER_CARD, false, false, COL_MUTED, {}, false, "H")
 	home_b.pressed.connect(func() -> void:
 		_macro_jump_to_town_center()
 	)
 	grid.add_child(home_b)
 
-	# 4. Свиток Кармы [K]
-	var karma_b := _make_cmd_tile("Свиток Кармы [K]", "Богиня Кицунэ ↔ Демон Они", "icons/yokai_kitsune.png", Vector2(240, 68), Color(0.15, 0.12, 0.07, 0.94), false, false, COL_KITSUNE)
+	var karma_b := _make_cmd_tile("Свиток Кармы", "Кицунэ и Демон Они", "icons/yokai_kitsune.png", Vector2(220, 66), Color(0.15, 0.12, 0.07, 0.94), false, false, COL_KITSUNE, {}, false, "K")
 	karma_b.pressed.connect(func() -> void:
 		toggle_karma_modal()
 		_play_click()
@@ -4571,8 +4812,8 @@ func _toggle_sim_pause() -> void:
 	if world != null and world.sim_bridge != null:
 		world.sim_bridge.SetPaused(_user_paused)
 	if _btn_pause != null:
-		_btn_pause.text = "▶" if _user_paused else "⏸"
-		_apply_button_styles(_btn_pause, COL_LACQUER_CARD, COL_GOLD_SOFT, 6, 1, 6, 4, _user_paused)
+		_btn_pause.text = "Пуск" if _user_paused else "Пауза"
+		_apply_button_styles(_btn_pause, COL_LACQUER_CARD, COL_GOLD_SOFT, 6, 1, 8, 4, _user_paused)
 	_play_click()
 
 
@@ -4605,7 +4846,7 @@ func toggle_pause_modal() -> void:
 			_paused_by_modal = true
 			if world != null and world.sim_bridge != null:
 				world.sim_bridge.SetPaused(true)
-		_settings_modal.open_modal()
+		_settings_modal.open_pause_menu()
 
 
 func _on_settings_closed() -> void:
@@ -4643,9 +4884,38 @@ func _toggle_hud_visibility() -> void:
 	_root.visible = _hud_visible
 
 
+func _on_gs_perf_overlay_changed(on: bool) -> void:
+	_perf_visible = on
+	if _perf_panel != null:
+		_perf_panel.visible = _perf_visible
+	if _settings_modal != null and _settings_modal.has_method("set_perf_overlay_external"):
+		_settings_modal.set_perf_overlay_external(_perf_visible)
+
+
+func _on_toast_notice(msg: String, accent: Color = COL_GOLD_BRIGHT) -> void:
+	if _calligraphy_banner != null and not msg.strip_edges().is_empty():
+		_calligraphy_banner.show_callout("報", msg.strip_edges(), "", accent, 1.5, false)
+
+
 func _toggle_perf_visibility() -> void:
-	_perf_visible = not _perf_visible
-	_perf_panel.visible = _perf_visible
+	_set_perf_visibility(not _perf_visible)
+
+
+func _set_perf_visibility(on: bool) -> void:
+	_perf_visible = on
+	if _perf_panel != null:
+		_perf_panel.visible = _perf_visible
+	Engine.set_meta("knk_show_perf", _perf_visible)
+	var gs := get_node_or_null("/root/GameSettings")
+	if gs != null:
+		var cur_gs: Variant = gs.get("show_perf_overlay")
+		if cur_gs == null or bool(cur_gs) != _perf_visible:
+			if gs.has_method("set_show_perf_overlay"):
+				gs.call("set_show_perf_overlay", _perf_visible)
+			elif cur_gs != null:
+				gs.set("show_perf_overlay", _perf_visible)
+	if _settings_modal != null and _settings_modal.has_method("set_perf_overlay_external"):
+		_settings_modal.set_perf_overlay_external(_perf_visible)
 
 
 func _play_click() -> void:

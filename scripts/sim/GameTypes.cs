@@ -457,6 +457,7 @@ namespace KamisOfSengoku.Sim
         DemonSuuibaLeap = 76,
         DemonSuuibaBloodNova = 77,
         DemonFeastKill = 78,
+        ToastNotice = 79,
     }
 
     public struct Vec2
@@ -1591,7 +1592,7 @@ namespace KamisOfSengoku.Sim
             "farm_occupied", "karma_shift", "peasant_plunder", "demon_possess_start", "demon_possess",
             "demon_possess_emerge", "demon_jorogumo_morph", "demon_jorogumo_impale", "demon_jorogumo_eat",
             "demon_poison_tick", "demon_ondeko_dance", "demon_ondeko_spin", "demon_suuiba_leap",
-            "demon_suuiba_blood_nova", "demon_feast_kill",
+            "demon_suuiba_blood_nova", "demon_feast_kill", "toast_notice",
         };
 
         static EnumCodec()

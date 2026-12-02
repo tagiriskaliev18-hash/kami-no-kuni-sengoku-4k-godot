@@ -350,8 +350,8 @@ namespace KamisOfSengoku.Sim
                 new HeroSkillMeta
                 {
                     Slot = 1, Hotkey = "2", Name = "Орда Терракоты", NameEn = "Terracotta Horde", Kanji = "陶軍",
-                    ShortLabel = "Терракота", IconPath = "icons/skill_terracotta_horde.png", ManaCost = 80f, Cooldown = 28f,
-                    Desc = "Ударяет по земле — из трещин восстают 10 терракотовых статуй. У статуй по очереди вспыхивают золотые глаза, и они оживают в бою (32с, без лимита населения)."
+                    ShortLabel = "Терракота", IconPath = "icons/skill_terracotta_horde.png", ManaCost = 80f, Cooldown = 120f,
+                    Desc = "Ударяет по земле — из трещин восстают 10 терракотовых статуй. У статуй по очереди вспыхивают золотые глаза, и они оживают в бою (32с, КД 120с, макс. 1 армия на всю карту)."
                 },
                 new HeroSkillMeta
                 {
@@ -835,12 +835,12 @@ namespace KamisOfSengoku.Sim
                 Kind = UnitKind.HeroShiro, IsAltarHero = true, HeroPrimaryAttr = HeroPrimaryAttr.Steel,
                 Name = "Широ · Всадник Дракона", NameEn = "Shiro & Dragon Kansai",
                 Description = "Воин-лучник Широ верхом на драконе Кансае (макс. 1 Герой, III эпоха). Скиллы: Небесный Взлёт, Пламя Кансая, Град Стрел, Разъединение с Драконом.",
-                Hp = 560f, Attack = 18f, DamageType = DamageType.Pierce, ArmorClasses = ArmorClass.Hero | ArmorClass.Archer | ArmorClass.Cavalry,
+                Hp = 560f, Attack = 36f, DamageType = DamageType.Pierce, ArmorClasses = ArmorClass.Hero | ArmorClass.Archer | ArmorClass.Cavalry,
                 MeleeArmor = 3f, PierceArmor = 3f, Range = 7.4f, AttackRate = 1.35f, HitTiming = 0.36f, MoveSpeed = 4.85f, Los = 22f,
                 Cost = new Resources(80, 160, 220, 40), TrainTime = 28f, AgeReq = 3, TrainedAt = BuildingKind.HeroAltar, PopCost = 3,
                 ModelName = "unit_hero_shiro", IconPath = "icons/unit_hero_shiro.png", Scale = 1.02f, Radius = 1.15f,
                 ProjectileKind = ProjectileKind.ShiroArrow, ProjectileSpeed = 28.0f, RegenPerSec = 2.2f, AuraRadius = 8.5f
-            }.WithBonus(BonusTarget.Infantry, 3f).WithBonus(BonusTarget.Archer, 3f));
+            }.WithBonus(BonusTarget.Infantry, 6f).WithBonus(BonusTarget.Archer, 6f));
 
             // ==================== 4 PLAYABLE DEMONS (MAX 5 EACH) ====================
             SetU(new UnitStats
@@ -888,12 +888,12 @@ namespace KamisOfSengoku.Sim
             {
                 Kind = UnitKind.KansaiDragon, Name = "Дракон Кансай", NameEn = "Dragon Kansai (Unleashed)",
                 Description = "Освобождённый на 12 секунд японский дракон Широ. Парит над преградами и жжёт врагов сплеш-огнём.",
-                Hp = 340f, Attack = 22f, DamageType = DamageType.Spirit, ArmorClasses = ArmorClass.Hero,
+                Hp = 340f, Attack = 44f, DamageType = DamageType.Spirit, ArmorClasses = ArmorClass.Hero,
                 MeleeArmor = 3f, PierceArmor = 3f, Range = 4.8f, AttackRate = 1.25f, HitTiming = 0.35f, MoveSpeed = 6.4f, Los = 22f,
                 Cost = default, TrainTime = 1f, AgeReq = 1, TrainedAt = BuildingKind.HeroAltar, PopCost = 0,
                 ModelName = "unit_hero_shiro", IconPath = "icons/skill_dragon_split.png", Scale = 1.02f, Radius = 1.05f,
                 ProjectileKind = ProjectileKind.DragonFireball, ProjectileSpeed = 19.5f, SplashRadius = 2.5f
-            }.WithBonus(BonusTarget.Infantry, 4f).WithBonus(BonusTarget.Building, 6f));
+            }.WithBonus(BonusTarget.Infantry, 8f).WithBonus(BonusTarget.Building, 12f));
 
             SetU(new UnitStats
             {
@@ -975,7 +975,7 @@ namespace KamisOfSengoku.Sim
                 Kind = BuildingKind.TownCenter, Name = "Главная усадьба", NameEn = "Town Center (Yashiki)",
                 Description = "Сердце владения клана. Принимает все ресурсы, обучает крестьян, открывает эпохи и укрывает гарнизон.",
                 Hp = 2400f, MeleeArmor = 3f, PierceArmor = 6f, FootprintRadius = 4.5f, GridW = 4, GridH = 4,
-                Cost = new Resources(275, 0, 0, 100), BuildTime = 85f, AgeReq = 1, PopProvide = 5,
+                Cost = new Resources(275, 0, 0, 100), BuildTime = 85f, AgeReq = 1, PopProvide = 8,
                 Attack = 6f, Range = 14f, AttackRate = 2.0f, ArrowCount = 3, GarrisonCap = 15,
                 DropoffKinds = new[] { ResourceKind.Wood, ResourceKind.Food, ResourceKind.Gold, ResourceKind.Stone },
                 TrainableUnits = new[] { UnitKind.Villager },

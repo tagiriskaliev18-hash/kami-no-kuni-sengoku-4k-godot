@@ -40,17 +40,17 @@ uniform float wind_amp : hint_range(0.0, 0.35) = 0.06;
 uniform float wind_speed : hint_range(0.1, 6.0) = 2.0;
 
 group_uniforms comic_shading;
-uniform vec3 shadow_tint_color : source_color = vec3(0.30, 0.34, 0.58); // Luminous royal-indigo Ukiyo-e shadow
-uniform vec3 rim_light_color : source_color = vec3(1.0, 0.93, 0.72);   // Warm golden sunlit rim
+uniform vec3 shadow_tint_color : source_color = vec3(0.36, 0.44, 0.68); // Luminous Miyazaki cobalt-indigo shadow (never muddy!)
+uniform vec3 rim_light_color : source_color = vec3(1.0, 0.91, 0.62);   // Radiant golden sunlit rim
 uniform vec3 sss_color : source_color = vec3(1.0, 0.74, 0.84);         // Translucent sakura/wing glow
-uniform float cel_softness : hint_range(0.005, 0.25) = 0.048;
-uniform float brush_wobble : hint_range(0.0, 0.25) = 0.095;
-uniform float hatch_strength : hint_range(0.0, 1.0) = 0.22;
+uniform float cel_softness : hint_range(0.005, 0.25) = 0.036;
+uniform float brush_wobble : hint_range(0.0, 0.25) = 0.105;
+uniform float hatch_strength : hint_range(0.0, 1.0) = 0.34;
 uniform float halftone_strength : hint_range(0.0, 1.0) = 0.12;
-uniform float cavity_ink_strength : hint_range(0.0, 1.0) = 0.42;
-uniform float rim_strength : hint_range(0.0, 2.0) = 0.55;
+uniform float cavity_ink_strength : hint_range(0.0, 1.0) = 0.54;
+uniform float rim_strength : hint_range(0.0, 2.0) = 0.85;
 uniform float sss_strength : hint_range(0.0, 2.0) = 0.0;
-uniform float pigment_vibrance : hint_range(0.8, 1.6) = 1.16;
+uniform float pigment_vibrance : hint_range(0.8, 1.6) = 1.20;
 
 varying vec3 v_world_pos;
 varying vec3 v_world_norm;
@@ -181,22 +181,22 @@ void fragment() {
 	float dark_guard = mix(0.45, 1.0, smoothstep(0.04, 0.22, clamped_lum));
 	float ink_total = 0.0;
 
-	float cavity_dist = mix(1.0, 0.35, smoothstep(22.0, 72.0, v_cam_dist));
-	float eff_cavity = min(cavity_ink_strength, 0.48);
+	float cavity_dist = mix(1.0, 0.44, smoothstep(26.0, 88.0, v_cam_dist));
+	float eff_cavity = min(cavity_ink_strength, 0.62);
 	float ink_crease = (1.0 - mask.r) * eff_cavity * mask.g * cavity_dist * dark_guard;
-	base_col = mix(base_col, vec3(0.018, 0.014, 0.028), clamp(ink_crease, 0.0, 0.46));
+	base_col = mix(base_col, vec3(0.018, 0.014, 0.028), clamp(ink_crease, 0.0, 0.58));
 
 	if (!use_alpha_scissor) {
-		// 1. Crisp G-Pen interior crease inking across armor plates, robes, woodwork & stone
-		float g_pen = smoothstep(0.24, 0.58, length(fwidth(NORMAL)) * 1.35) * mix(0.48, 0.18, far_blend) * dark_guard;
+		// 1. Bold Vagabond / Takehiko Inoue G-Pen interior crease inking across armor plates, robes, woodwork & stone
+		float g_pen = smoothstep(0.20, 0.52, length(fwidth(NORMAL)) * 1.48) * mix(0.64, 0.26, far_blend) * dark_guard;
 
 		// 2. Bold Sumi-e calligraphy ink rim along grazing silhouettes (fwidth-stabilized)
 		float rim = 1.0 - clamp(abs(dot(NORMAL, VIEW)), 0.0, 1.0);
 		float rim_fw = clamp(fwidth(rim), 0.015, 0.16);
-		float ink_rim = smoothstep(0.60 - rim_fw * 0.5, 0.85 + rim_fw * 0.7, rim)
-			* (1.0 - smoothstep(0.10, 0.16, rim_fw) * 0.45) * 0.85 * dark_guard;
+		float ink_rim = smoothstep(0.58 - rim_fw * 0.5, 0.83 + rim_fw * 0.7, rim)
+			* (1.0 - smoothstep(0.10, 0.16, rim_fw) * 0.40) * 0.90 * dark_guard;
 
-		ink_total = clamp(max(g_pen, ink_rim), 0.0, 0.88);
+		ink_total = clamp(max(g_pen, ink_rim), 0.0, 0.92);
 		base_col = mix(base_col, vec3(0.018, 0.014, 0.028), ink_total);
 	}
 
@@ -239,45 +239,49 @@ void light() {
 	float brush = (brush_field - 0.5) * brush_wobble * (0.45 + 0.55 * detail_fade);
 	float lvl = ndotl * ATTENUATION + brush;
 
-	// Vivid 3-band Okami / Ukiyo-e graphic cel ramp with dry-brush terminator & luminous royal-indigo shadows
-	float band_mid = smoothstep(0.10 - cel_softness, 0.10 + cel_softness, lvl);
-	float band_hi = smoothstep(0.56 - cel_softness, 0.56 + cel_softness, lvl);
-	float deep_shadow = 1.0 - smoothstep(-0.34, 0.08, lvl);
+	// Vivid 3-band Miyazaki / Vagabond graphic cel ramp with luminous Ghibli cobalt-indigo shadows
+	float band_mid = smoothstep(0.08 - cel_softness, 0.08 + cel_softness, lvl);
+	float band_hi = smoothstep(0.52 - cel_softness, 0.52 + cel_softness, lvl);
+	float deep_shadow = 1.0 - smoothstep(-0.32, 0.08, lvl);
 
 	// Watercolor pigment pooling along shadow-to-light brush terminator
-	float pigment_edge = band_mid * (1.0 - smoothstep(0.14, 0.42, lvl));
-	vec3 shadow_col = mix(shadow_tint_color * 1.12, shadow_tint_color * 0.82, deep_shadow * 0.65);
-	vec3 mid_col = mix(vec3(1.03, 1.02, 0.99), vec3(0.98, 0.94, 1.05), pigment_edge * 0.30);
+	float pigment_edge = band_mid * (1.0 - smoothstep(0.12, 0.38, lvl));
+	vec3 shadow_col = mix(shadow_tint_color * 1.18, shadow_tint_color * 0.88, deep_shadow * 0.55);
+	vec3 mid_col = mix(vec3(1.04, 1.02, 0.98), vec3(0.96, 0.94, 1.06), pigment_edge * 0.32);
 	vec3 lit_band = mix(shadow_col, mid_col, band_mid);
-	lit_band = mix(lit_band, vec3(1.12, 1.08, 0.97), band_hi);
+	lit_band = mix(lit_band, vec3(1.16, 1.11, 0.96), band_hi);
 
-	// Restrained Sumi-e crosshatch (0.22) & Ben-Day screentone dots (0.12) in shadow bands
+	// Crisp Takehiko Inoue Vagabond dry-brush Sumi-e crosshatch & subtle screentone in shadow bands
 	float shadow_zone = 1.0 - band_mid;
 	float hatch_w = mask.b;
-	float eff_hatch = min(hatch_strength, 0.30);
+	float eff_hatch = min(hatch_strength, 0.42);
 	float eff_dots = min(halftone_strength, 0.18);
 	float hatch = sumi_crosshatch(v_world_pos, v_world_norm, deep_shadow, detail_fade) * eff_hatch * shadow_zone * hatch_w;
 	float dots = benday_dots(v_world_pos, v_world_norm, detail_fade) * eff_dots * (shadow_zone * (0.35 + 0.65 * deep_shadow)) * hatch_w;
-	lit_band *= (1.0 - clamp(hatch + dots * 0.55, 0.0, 0.32));
+	lit_band *= (1.0 - clamp(hatch + dots * 0.50, 0.0, 0.42));
 
 	// Subsurface Scattering / Backlit translucency
 	float sss_factor = pow(clamp(dot(VIEW, -LIGHT + NORMAL * 0.45), 0.0, 1.0), 2.5) * sss_strength * mask.a;
 	vec3 sss_contrib = sss_color * sss_factor * (0.35 + 0.65 * ATTENUATION);
 
-	// Warm golden sunlit rim highlight tucked cleanly inside the black calligraphy ink rim
+	// Strong radiant Miyazaki golden sunlit rim highlight tucked cleanly inside the black calligraphy ink rim
 	float rim_v = 1.0 - clamp(abs(dot(NORMAL, VIEW)), 0.0, 1.0);
-	float ink_rim_guard = use_alpha_scissor ? 0.0 : smoothstep(0.60, 0.84, rim_v);
-	float rim_mask = smoothstep(0.42, 0.66, rim_v) * (1.0 - ink_rim_guard)
-		* smoothstep(-0.08, 0.40, ndotl * ATTENUATION + 0.22) * max(0.24, v_world_norm.y);
+	float ink_rim_guard = use_alpha_scissor ? 0.0 : smoothstep(0.62, 0.85, rim_v);
+	float rim_mask = smoothstep(0.36, 0.64, rim_v) * (1.0 - ink_rim_guard)
+		* smoothstep(-0.12, 0.36, ndotl * ATTENUATION + 0.26) * max(0.28, v_world_norm.y);
 	vec3 rim = rim_light_color * rim_mask * rim_strength;
 
 	DIFFUSE_LIGHT += (ALBEDO * lit_band + sss_contrib + rim) * LIGHT_COLOR / PI;
 
-	// Stylized stepped comic specular highlight for katana steel & lacquered o-yoroi armor (suppressed on ink rims)
-	vec3 half_vec = normalize(LIGHT + VIEW);
-	float spec_pow = mix(16.0, 88.0, 1.0 - ROUGHNESS);
-	float spec = pow(max(dot(NORMAL, half_vec), 0.0), spec_pow);
-	float spec_step = smoothstep(0.44, 0.54, spec) * (1.0 - ROUGHNESS) * (1.0 - ink_rim_guard) * ATTENUATION;
-	vec3 spec_tint = mix(vec3(1.0), ALBEDO, METALLIC);
-	SPECULAR_LIGHT += LIGHT_COLOR * spec_tint * spec_step * (0.45 + METALLIC * 0.45);
+	// Stylized stepped comic specular highlight STRICTLY for steel blades, gold trim & lacquered armor (ROUGHNESS < 0.65)
+	// Completely suppressed on foliage, bark & matte surfaces (ZERO white plastic polka-dots on pine/maple/sakura canopies!)
+	if (!use_alpha_scissor && canopy_glow_strength <= 0.01 && ROUGHNESS < 0.68) {
+		vec3 half_vec = normalize(LIGHT + VIEW);
+		float glossy_mask = 1.0 - smoothstep(0.42, 0.66, ROUGHNESS);
+		float spec_pow = mix(24.0, 96.0, 1.0 - ROUGHNESS);
+		float spec = pow(max(dot(NORMAL, half_vec), 0.0), spec_pow);
+		float spec_step = smoothstep(0.46, 0.56, spec) * glossy_mask * (1.0 - ink_rim_guard) * ATTENUATION;
+		vec3 spec_tint = mix(vec3(1.0), ALBEDO, METALLIC);
+		SPECULAR_LIGHT += LIGHT_COLOR * spec_tint * spec_step * (0.42 + METALLIC * 0.48);
+	}
 }

@@ -92,15 +92,40 @@ var _chat_input: LineEdit
 var _copy_reset_timer: float = 0.0
 var _primary_ip_cached: String = "127.0.0.1"
 var _syncing_ui: bool = false
+var _modal_card: PanelContainer
+
+
+func _init() -> void:
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 
 func _ready() -> void:
-	set_anchors_preset(Control.PRESET_FULL_RECT)
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	theme = JapaneseUiTheme.create_master_theme()
 	visible = false
 	_build_ui()
 	_resolve_network_manager()
 	_refresh_network_strip()
 	_select_pre_tab(0)
+	var vp := get_viewport()
+	if vp != null and not vp.size_changed.is_connected(_sync_full_viewport_rect):
+		vp.size_changed.connect(_sync_full_viewport_rect)
+	_sync_full_viewport_rect()
+
+
+func _sync_full_viewport_rect() -> void:
+	var vp := get_viewport()
+	if vp != null:
+		var sz := vp.get_visible_rect().size
+		if sz.x > 10.0 and sz.y > 10.0:
+			anchor_left = 0.0
+			anchor_top = 0.0
+			anchor_right = 0.0
+			anchor_bottom = 0.0
+			position = Vector2.ZERO
+			size = sz
+			return
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 
 func _process(delta: float) -> void:
@@ -122,9 +147,12 @@ func set_network_manager(nm: Node) -> void:
 
 
 func open_modal() -> void:
+	_sync_full_viewport_rect()
 	_resolve_network_manager()
 	_refresh_network_strip()
 	visible = true
+	if _modal_card != null:
+		JapaneseUiTheme.reveal_modal_centered(_modal_card, 0.16)
 	if _nm != null:
 		if not _nm.is_multiplayer_active():
 			_nm.start_discovery()
@@ -189,18 +217,20 @@ func _disconnect_nm_signals() -> void:
 
 func _build_ui() -> void:
 	var dim := ColorRect.new()
-	dim.color = Color(0.03, 0.025, 0.06, 0.78)
+	dim.color = Color(0.028, 0.024, 0.045, 0.78)
 	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
 	add_child(dim)
 
 	var center := CenterContainer.new()
 	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(center)
 
 	var card := PanelContainer.new()
 	card.custom_minimum_size = Vector2(960.0, 640.0)
-	card.add_theme_stylebox_override("panel", _panel_style(COL_BG_LACQUER, COL_GOLD, 3, 10, 20))
+	card.add_theme_stylebox_override("panel", JapaneseUiTheme.make_urushi_panel(26, 22, Color(1.0, 1.0, 1.0, 0.98)))
 	center.add_child(card)
+	_modal_card = card
 
 	var root_v := VBoxContainer.new()
 	root_v.add_theme_constant_override("separation", 12)
@@ -208,23 +238,27 @@ func _build_ui() -> void:
 
 	# --- HEADER BAR ---
 	var hdr_row := HBoxContainer.new()
-	hdr_row.add_theme_constant_override("separation", 10)
+	hdr_row.add_theme_constant_override("separation", 12)
 	root_v.add_child(hdr_row)
 
-	var title_v := VBoxContainer.new()
-	title_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	title_v.add_theme_constant_override("separation", 2)
-	hdr_row.add_child(title_v)
-
-	var title := Label.new()
-	title.text = "戦 · СЕТЕВАЯ ИГРА (ENET UDP · RADMIN VPN / LAN / ПРЯМОЙ IP)"
-	title.add_theme_font_size_override("font_size", 21)
-	title.add_theme_color_override("font_color", COL_TEXT_GOLD)
-	title_v.add_child(title)
-
-	var close_btn := _make_btn("✕ Закрыть", Color(0.42, 0.16, 0.16), 116.0, 34.0)
+	var close_btn := _make_btn("← Назад", Color(0.24, 0.16, 0.22), 116.0, 38.0)
 	close_btn.pressed.connect(_on_close_pressed)
 	hdr_row.add_child(close_btn)
+
+	var title_h := HBoxContainer.new()
+	title_h.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title_h.alignment = BoxContainer.ALIGNMENT_CENTER
+	title_h.add_theme_constant_override("separation", 10)
+	hdr_row.add_child(title_h)
+
+	var title := Label.new()
+	title.text = "戦  ·  Сетевая игра"
+	JapaneseUiTheme.style_display_label(title, 25, COL_TEXT_GOLD, true)
+	title_h.add_child(title)
+
+	hdr_row.add_child(JapaneseUiTheme.make_hanko_stamp(Vector2(38.0, 38.0), 5.0))
+
+	root_v.add_child(JapaneseUiTheme.make_brush_divider(8.0, Color(1.0, 0.90, 0.56, 0.85)))
 
 	# --- TOP NETWORK STATUS STRIP ---
 	var strip := PanelContainer.new()
@@ -241,30 +275,28 @@ func _build_ui() -> void:
 
 	_net_badge_lbl = Label.new()
 	_net_badge_lbl.text = "● Radmin VPN"
-	_net_badge_lbl.add_theme_font_size_override("font_size", 14)
-	_net_badge_lbl.add_theme_color_override("font_color", Color(0.32, 0.90, 0.56))
+	JapaneseUiTheme.style_ui_bold_label(_net_badge_lbl, 14, Color(0.32, 0.90, 0.56))
 	strip_top.add_child(_net_badge_lbl)
 
 	_net_ip_lbl = Label.new()
 	_net_ip_lbl.text = "Ваш IP: 26.x.x.x:28960"
 	_net_ip_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_net_ip_lbl.add_theme_font_size_override("font_size", 15)
-	_net_ip_lbl.add_theme_color_override("font_color", COL_TEXT_WARM)
+	JapaneseUiTheme.style_ui_bold_label(_net_ip_lbl, 15, COL_TEXT_WARM)
 	strip_top.add_child(_net_ip_lbl)
 
 	_upnp_lbl = Label.new()
 	_upnp_lbl.text = ""
-	_upnp_lbl.add_theme_font_size_override("font_size", 12)
+	_upnp_lbl.add_theme_font_size_override("font_size", 13)
 	_upnp_lbl.add_theme_color_override("font_color", Color(0.68, 0.84, 1.0))
 	strip_top.add_child(_upnp_lbl)
 
-	_copy_ip_btn = _make_btn("Копировать IP", Color(0.20, 0.38, 0.56), 140.0, 30.0)
+	_copy_ip_btn = _make_btn("Копировать IP", Color(0.20, 0.38, 0.56), 146.0, 34.0)
 	_copy_ip_btn.pressed.connect(_on_copy_ip_pressed)
 	strip_top.add_child(_copy_ip_btn)
 
 	var tip_lbl := Label.new()
-	tip_lbl.text = "Лучший пинг: Radmin VPN (комнаты видны автоматически) или Tailscale (WireGuard P2P)"
-	tip_lbl.add_theme_font_size_override("font_size", 12)
+	tip_lbl.text = "Подключение через Radmin VPN, Tailscale или локальную сеть"
+	tip_lbl.add_theme_font_size_override("font_size", 13)
 	tip_lbl.add_theme_color_override("font_color", COL_TEXT_MUTED)
 	strip_v.add_child(tip_lbl)
 
@@ -278,12 +310,12 @@ func _build_ui() -> void:
 	tab_row.add_theme_constant_override("separation", 10)
 	_pre_lobby_root.add_child(tab_row)
 
-	_tab_host_btn = _make_btn("Создать комнату (Хост)", Color(0.56, 0.18, 0.16), 240.0, 40.0)
+	_tab_host_btn = _make_btn("Создать комнату", Color(0.56, 0.18, 0.16), 240.0, 42.0)
 	_tab_host_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_tab_host_btn.pressed.connect(func() -> void: _select_pre_tab(0))
 	tab_row.add_child(_tab_host_btn)
 
-	_tab_join_btn = _make_btn("Найти / Подключиться (Клиент)", Color(0.18, 0.36, 0.52), 240.0, 40.0)
+	_tab_join_btn = _make_btn("Найти и войти", Color(0.18, 0.36, 0.52), 240.0, 42.0)
 	_tab_join_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_tab_join_btn.pressed.connect(func() -> void: _select_pre_tab(1))
 	tab_row.add_child(_tab_join_btn)
@@ -301,9 +333,9 @@ func _build_ui() -> void:
 
 	# --- FOOTER STATUS LINE ---
 	_status_lbl = Label.new()
-	_status_lbl.text = "Готово к созданию комнаты или поиску в локальной сети / Radmin VPN."
-	_status_lbl.add_theme_font_size_override("font_size", 13)
-	_status_lbl.add_theme_color_override("font_color", Color(0.84, 0.88, 0.78))
+	_status_lbl.text = "Создайте комнату или выберите бой из списка ниже."
+	_status_lbl.add_theme_font_size_override("font_size", 14)
+	_status_lbl.add_theme_color_override("font_color", Color(0.86, 0.90, 0.80))
 	root_v.add_child(_status_lbl)
 
 
@@ -345,7 +377,7 @@ func _build_host_pane() -> void:
 	_host_civ_opt.select(0)
 	grid.add_child(_host_civ_opt)
 
-	grid.add_child(_mk_lbl("UDP порт (ENet):"))
+	grid.add_child(_mk_lbl("Сетевой порт:"))
 	_host_port_spin = SpinBox.new()
 	_host_port_spin.min_value = 1024
 	_host_port_spin.max_value = 65535
@@ -354,14 +386,14 @@ func _build_host_pane() -> void:
 	grid.add_child(_host_port_spin)
 
 	_host_upnp_check = CheckBox.new()
-	_host_upnp_check.text = "Включить авто-проброс порта UPnP (для прямой игры через Интернет без VPN)"
+	_host_upnp_check.text = "Автоматический проброс порта UPnP"
 	_host_upnp_check.button_pressed = false
 	pv.add_child(_host_upnp_check)
 
 	var note := Label.new()
 	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	note.text = "После создания комнаты друзья в вашей сети Radmin VPN или LAN увидят её автоматически во вкладке «Найти / Подключиться», либо смогут ввести ваш IP напрямую."
-	note.add_theme_font_size_override("font_size", 13)
+	note.text = "После создания комнаты друзья увидят её автоматически во вкладке «Найти и войти» или смогут подключиться по вашему IP."
+	note.add_theme_font_size_override("font_size", 14)
 	note.add_theme_color_override("font_color", COL_TEXT_MUTED)
 	pv.add_child(note)
 
@@ -369,9 +401,10 @@ func _build_host_pane() -> void:
 	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	pv.add_child(spacer)
 
-	var create_btn := _make_btn("Создать лобби", Color(0.64, 0.18, 0.14), 260.0, 46.0)
+	var create_btn := _make_btn("Создать комнату", Color(0.64, 0.18, 0.14), 260.0, 48.0)
 	create_btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	create_btn.add_theme_font_size_override("font_size", 17)
+	create_btn.add_theme_font_size_override("font_size", 18)
+	JapaneseUiTheme.apply_hanko_button(create_btn, 22, 8, Color.WHITE, true)
 	create_btn.pressed.connect(_on_create_lobby_pressed)
 	pv.add_child(create_btn)
 
@@ -413,10 +446,9 @@ func _build_join_pane() -> void:
 	disc_v.add_child(disc_hdr)
 
 	var dlbl := Label.new()
-	dlbl.text = "НАЙДЕННЫЕ КОМНАТЫ (RADMIN VPN / LAN · UDP 28961)"
+	dlbl.text = "Найденные комнаты"
 	dlbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	dlbl.add_theme_font_size_override("font_size", 14)
-	dlbl.add_theme_color_override("font_color", COL_TEXT_GOLD)
+	JapaneseUiTheme.style_display_label(dlbl, 16, COL_TEXT_GOLD, false)
 	disc_hdr.add_child(dlbl)
 
 	var refresh_btn := _make_btn("Обновить", Color(0.22, 0.34, 0.44), 104.0, 28.0)
@@ -611,7 +643,7 @@ func _build_active_lobby_pane() -> void:
 	_host_controls_box.add_child(_mk_lbl("Кланы:"))
 	_players_opt = OptionButton.new()
 	for pc in [2, 3, 4, 5]:
-		_players_opt.add_item("%d" % pc, pc)
+		_players_opt.add_item(JapaneseUiTheme.format_clan_count(pc), pc)
 	_players_opt.item_selected.connect(func(idx: int) -> void:
 		if not _syncing_ui and _nm != null:
 			_nm.set_map_player_count(_players_opt.get_item_id(idx))
@@ -663,8 +695,9 @@ func _build_active_lobby_pane() -> void:
 	_ready_btn.pressed.connect(_on_toggle_ready_pressed)
 	act_row.add_child(_ready_btn)
 
-	_launch_btn = _make_btn("⚔ Начать бой!", Color(0.72, 0.20, 0.14), 220.0, 44.0)
-	_launch_btn.add_theme_font_size_override("font_size", 17)
+	_launch_btn = _make_btn("Начать бой", Color(0.72, 0.20, 0.14), 220.0, 44.0)
+	_launch_btn.add_theme_font_size_override("font_size", 18)
+	JapaneseUiTheme.apply_hanko_button(_launch_btn, 20, 7, Color.WHITE, true)
 	_launch_btn.pressed.connect(_on_launch_pressed)
 	act_row.add_child(_launch_btn)
 
@@ -743,7 +776,7 @@ func _apply_lobby_state(state: Dictionary) -> void:
 
 	var bots_on := bool(state.get("ai_bots_enabled", true))
 	_toggle_ai_btn.visible = is_host
-	_toggle_ai_btn.text = "Убрать ИИ ботов" if bots_on else "ИИ боты: ВЫКЛ (Только PvP)"
+	_toggle_ai_btn.text = "Убрать ИИ ботов" if bots_on else "Только игроки"
 	_style_btn(_toggle_ai_btn, Color(0.46, 0.32, 0.14) if bots_on else Color(0.20, 0.46, 0.34))
 
 	var s_arr: Array = state.get("slots", [])
@@ -798,7 +831,7 @@ func _apply_lobby_state(state: Dictionary) -> void:
 	_launch_btn.visible = is_host
 	_launch_btn.disabled = not (_nm != null and _nm.can_launch_match())
 	_ready_btn.visible = not is_host
-	_ready_btn.text = "✓ Готов (Отменить)" if local_ready else "Готов к бою"
+	_ready_btn.text = "✓ Готов" if local_ready else "Готов к бою"
 	_style_btn(_ready_btn, Color(0.20, 0.54, 0.34) if local_ready else Color(0.34, 0.42, 0.20))
 
 	_syncing_ui = false

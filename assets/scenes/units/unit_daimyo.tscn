@@ -5268,12 +5268,12 @@ transitions = ["Start", "Idle", SubResource("AnimationNodeStateMachineTransition
 radius = 0.8123495
 height = 2.456422
 
-[node name="unit_daimyo" type="Node3D" unique_id=1686333872]
+[node name="unit_daimyo" type="Node3D" unique_id=422049597]
 
-[node name="Biped_hip" type="Node3D" parent="." unique_id=174998688]
+[node name="Biped_hip" type="Node3D" parent="." unique_id=1619951239]
 transform = Transform3D(0.45, 0, 0, 0, 0.45, 0, 0, 0, 0.45, 0, 0, 0)
 
-[node name="Skeleton3D" type="Skeleton3D" parent="Biped_hip" unique_id=2020938345]
+[node name="Skeleton3D" type="Skeleton3D" parent="Biped_hip" unique_id=585086227]
 bones/0/name = "hip"
 bones/0/parent = -1
 bones/0/rest = Transform3D(1, -6.394884e-14, -2.9802294e-07, -1.314435e-07, 0.89748156, -0.44105157, 2.6747023e-07, 0.44105163, 0.89748144, 0, 2.193881, -0.01808885)
@@ -5933,71 +5933,71 @@ bones/93/position = Vector3(-0.023183862, 0.23921032, 0.33796427)
 bones/93/rotation = Quaternion(0.94402057, -0.0025771938, 0.0011542983, 0.32987466)
 bones/93/scale = Vector3(1, 1.0000001, 1.0000006)
 
-[node name="prop-helmet" type="BoneAttachment3D" parent="Biped_hip/Skeleton3D" unique_id=852252306]
+[node name="prop-helmet" type="BoneAttachment3D" parent="Biped_hip/Skeleton3D" unique_id=1127284329]
 transform = Transform3D(0.9999999, 2.3282603e-09, 6.127196e-08, -6.097626e-08, 0.14284593, 0.98974454, -6.4477987e-09, -0.9897444, 0.14284605, 1.0205775e-09, 3.6930594, -0.07321444)
 bone_name = "prop-helmet"
 bone_idx = 28
 
-[node name="Cylinder_014" type="MeshInstance3D" parent="Biped_hip/Skeleton3D/prop-helmet" unique_id=325681826]
+[node name="Cylinder_014" type="MeshInstance3D" parent="Biped_hip/Skeleton3D/prop-helmet" unique_id=84557550]
 transform = Transform3D(0.9999999, 2.734596e-07, 8.147808e-10, 8.148787e-10, -3.5762804e-07, -0.9999997, -2.7345948e-07, 1.0000004, -3.5762778e-07, 4.8894417e-08, 0.025878802, 2.7939677e-07)
 mesh = SubResource("ArrayMesh_f5tut")
 
-[node name="Daimyo_KabutoHorns" type="MeshInstance3D" parent="Biped_hip/Skeleton3D/prop-helmet" unique_id=1033817885]
+[node name="Daimyo_KabutoHorns" type="MeshInstance3D" parent="Biped_hip/Skeleton3D/prop-helmet" unique_id=1358876973]
 transform = Transform3D(0.9999999, 2.734596e-07, 8.147808e-10, 8.148787e-10, -3.5762804e-07, -0.9999997, -2.7345948e-07, 1.0000004, -3.5762778e-07, 4.8894417e-08, 0.025878802, 2.7939677e-07)
 mesh = SubResource("ArrayMesh_1ud7n")
 
-[node name="prop-head" type="BoneAttachment3D" parent="Biped_hip/Skeleton3D" unique_id=725686396]
+[node name="prop-head" type="BoneAttachment3D" parent="Biped_hip/Skeleton3D" unique_id=2058341548]
 transform = Transform3D(0.99999994, -7.450936e-09, -6.0904085e-08, 6.134374e-08, 0.14284565, 0.9897446, 1.3256454e-09, -0.9897444, 0.14284556, -3.539012e-08, 3.773184, -0.026893323)
 bone_name = "prop-head"
 bone_idx = 29
 
-[node name="Cube_006" type="MeshInstance3D" parent="Biped_hip/Skeleton3D/prop-head" unique_id=573442011]
+[node name="Cube_006" type="MeshInstance3D" parent="Biped_hip/Skeleton3D/prop-head" unique_id=722432642]
 transform = Transform3D(1, 2.6938486e-07, -1.3972342e-09, -1.3967849e-09, -1.6689306e-06, -0.9999998, -2.693848e-07, 1.0000002, -1.6689298e-06, -5.12228e-09, 0.1300764, -1.2945384e-06)
 mesh = SubResource("ArrayMesh_xxnma")
 
-[node name="Daimyo_OniWarMask" type="MeshInstance3D" parent="Biped_hip/Skeleton3D/prop-head" unique_id=297616386]
+[node name="Daimyo_OniWarMask" type="MeshInstance3D" parent="Biped_hip/Skeleton3D/prop-head" unique_id=514814210]
 transform = Transform3D(1, 2.6938486e-07, -1.3972342e-09, -1.3967849e-09, -1.6689306e-06, -0.9999998, -2.693848e-07, 1.0000002, -1.6689298e-06, -5.12228e-09, 0.1300764, -1.2945384e-06)
 mesh = SubResource("ArrayMesh_hi8xu")
 
-[node name="prop-back" type="BoneAttachment3D" parent="Biped_hip/Skeleton3D" unique_id=565388106]
+[node name="prop-back" type="BoneAttachment3D" parent="Biped_hip/Skeleton3D" unique_id=334900891]
 transform = Transform3D(0.99999994, -2.7008365e-08, -6.3578035e-08, 5.8534116e-08, -0.1574052, 0.9875338, -3.6679005e-08, -0.9875337, -0.15740523, 1.8624635e-09, 3.0838838, -0.30645257)
 bone_name = "prop-back"
 bone_idx = 32
 
-[node name="Daimyo_KaguraRibbon" type="MeshInstance3D" parent="Biped_hip/Skeleton3D/prop-back" unique_id=1371572977]
-transform = Transform3D(1, 4.2126345e-07, 3.927563e-08, 3.927562e-08, 0, -1.0000002, -4.212634e-07, 1.0000001, -1.6545384e-14, -8.381887e-09, 0.563086, -2.2351742e-07)
+[node name="Daimyo_KaguraRibbon" type="MeshInstance3D" parent="Biped_hip/Skeleton3D/prop-back" unique_id=1422515798]
+transform = Transform3D(1, 4.2126345e-07, 3.927563e-08, 3.927562e-08, 0, -1.0000002, -4.212634e-07, 1.0000001, -1.6545384e-14, 0.0000, -0.0800, -0.0200)
 mesh = SubResource("ArrayMesh_o153i")
 
-[node name="Daimyo_TwinSashimono" type="MeshInstance3D" parent="Biped_hip/Skeleton3D/prop-back" unique_id=660277884]
-transform = Transform3D(1, 4.2126345e-07, 3.927563e-08, 3.927562e-08, 0, -1.0000002, -4.212634e-07, 1.0000001, -1.6545384e-14, -8.381887e-09, 0.563086, -2.2351742e-07)
+[node name="Daimyo_TwinSashimono" type="MeshInstance3D" parent="Biped_hip/Skeleton3D/prop-back" unique_id=1443764434]
+transform = Transform3D(1, 4.2126345e-07, 3.927563e-08, 3.927562e-08, 0, -1.0000002, -4.212634e-07, 1.0000001, -1.6545384e-14, 0.0000, 0.0200, -0.0400)
 mesh = SubResource("ArrayMesh_xld70")
 
-[node name="prop-weapon_R" type="BoneAttachment3D" parent="Biped_hip/Skeleton3D" unique_id=181450432]
+[node name="prop-weapon_R" type="BoneAttachment3D" parent="Biped_hip/Skeleton3D" unique_id=1393933227]
 transform = Transform3D(0.9990266, 0.032488182, -0.030120572, -0.030114593, 0.9966403, 0.076167166, 0.03249411, -0.075185254, 0.9966407, -0.8378074, 2.1622267, 0.18630415)
 bone_name = "prop-weapon_R"
 bone_idx = 73
 
-[node name="curved_dao" type="MeshInstance3D" parent="Biped_hip/Skeleton3D/prop-weapon_R" unique_id=766864148]
+[node name="curved_dao" type="MeshInstance3D" parent="Biped_hip/Skeleton3D/prop-weapon_R" unique_id=951098612]
 transform = Transform3D(1.2162097, 0.09587558, -1.3769577e-05, -1.321625e-05, 6.544534e-07, -1.28, -0.09587506, 1.2162163, 1.7742457e-06, -6.0535967e-09, 0.11982836, 2.0489097e-08)
 mesh = SubResource("ArrayMesh_hxtap")
 
-[node name="Cube_021" type="MeshInstance3D" parent="Biped_hip/Skeleton3D" unique_id=14780214]
+[node name="Cube_021" type="MeshInstance3D" parent="Biped_hip/Skeleton3D" unique_id=94418207]
 mesh = SubResource("ArrayMesh_vcnn1")
 skin = SubResource("Skin_cqff5")
 skeleton = NodePath("..")
 
-[node name="AnimationPlayer" type="AnimationPlayer" parent="." unique_id=2113661591]
+[node name="AnimationPlayer" type="AnimationPlayer" parent="." unique_id=157919075]
 libraries/ = SubResource("AnimationLibrary_rocda")
 
-[node name="AnimationTree" type="AnimationTree" parent="." unique_id=347628643]
+[node name="AnimationTree" type="AnimationTree" parent="." unique_id=1975119980]
 active = false
 tree_root = SubResource("AnimationNodeStateMachine_2k5oo")
 anim_player = NodePath("../AnimationPlayer")
 
-[node name="PickCollider" type="StaticBody3D" parent="." unique_id=170704301]
+[node name="PickCollider" type="StaticBody3D" parent="." unique_id=2008796086]
 collision_layer = 2
 collision_mask = 0
 
-[node name="Shape" type="CollisionShape3D" parent="PickCollider" unique_id=1952089763]
+[node name="Shape" type="CollisionShape3D" parent="PickCollider" unique_id=745730118]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.228211, -0.008664489)
 shape = SubResource("CapsuleShape3D_7g7kk")

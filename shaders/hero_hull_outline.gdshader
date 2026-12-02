@@ -13,12 +13,12 @@ render_mode cull_front, unshaded, fog_disabled;
 // =============================================================================
 
 uniform int highlight_mode : hint_range(0, 5) = 0;
-uniform float outline_scale : hint_range(0.2, 3.0) = 1.0;
-uniform float min_extrude : hint_range(0.002, 0.05) = 0.011;
-uniform float max_extrude : hint_range(0.02, 0.30) = 0.115;
+uniform float outline_scale : hint_range(0.2, 3.0) = 1.25;
+uniform float min_extrude : hint_range(0.002, 0.05) = 0.016;
+uniform float max_extrude : hint_range(0.02, 0.30) = 0.145;
 
 uniform bool use_custom_color = false;
-uniform vec3 custom_outline_color : source_color = vec3(0.045, 0.028, 0.068); // Authentic bold sumi-e ink
+uniform vec3 custom_outline_color : source_color = vec3(0.028, 0.020, 0.042); // Rich Vagabond / Okami Indian sumi-e ink
 uniform vec3 custom_pulse_color : source_color = vec3(1.0, 0.96, 0.76);
 uniform float custom_pulse_amount : hint_range(0.0, 1.0) = 0.0;
 uniform float custom_glow_boost : hint_range(0.5, 2.5) = 1.0;
@@ -77,8 +77,8 @@ void get_mode_spec(
 		breath_amp = 0.025;
 		glow_boost = 1.08;
 	} else {
-		// Authentic bold Japanese comic sumi-e ink silhouette
-		base_col = vec3(0.045, 0.028, 0.068);
+		// Rich Vagabond / Okami HD Indian sumi-e calligraphy ink silhouette
+		base_col = vec3(0.028, 0.020, 0.042);
 		pulse_col = base_col;
 		mode_scale = 1.0;
 		pulse_amt = 0.0;
@@ -107,20 +107,20 @@ void vertex() {
 	float _glow;
 	get_mode_spec(highlight_mode, _b_col, _p_col, mode_scale, _p_amt, breath_amp, _glow);
 
-	// Distance-compensated extrusion matching AssetManager.ts (crisp from 5m close-up to 95m tactical zoom)
+	// Distance-compensated bold calligraphic extrusion (unmistakable from 5m portrait to 95m RTS zoom)
 	vec4 mv_pos = MODELVIEW_MATRIX * vec4(VERTEX, 1.0);
 	float cam_dist = max(5.0, -mv_pos.z);
 	float dist_thick = cam_dist <= 55.0
-		? cam_dist * 0.00142
-		: 55.0 * 0.00142 + (cam_dist - 55.0) * 0.00102;
+		? cam_dist * 0.00192
+		: 55.0 * 0.00192 + (cam_dist - 55.0) * 0.00138;
 	float breath = 1.0 + breath_amp * sin(TIME * 4.2);
 	float px_scale = clamp(dist_thick, min_extrude, max_extrude) * outline_scale * mode_scale * breath;
 
-	// Expressive calligraphic fude brush-pressure taper (low-frequency world wave, zero shimmer)
+	// Expressive Takehiko Inoue fude brush-pressure taper (organic thick-to-thin ink strokes, zero shimmer)
 	float brush_pressure = clamp(
-		0.78 + 0.32 * sin(wp.x * 0.95 + wp.y * 1.45 + wp.z * 0.85) * cos(wp.y * 1.10 - wp.x * 0.72),
-		0.52,
-		1.18
+		0.76 + 0.36 * sin(wp.x * 0.95 + wp.y * 1.45 + wp.z * 0.85) * cos(wp.y * 1.10 - wp.x * 0.72),
+		0.50,
+		1.24
 	);
 
 	// Per-axis model scale compensation so thin limbs, pillars & scaled heroes get uniform world-space ink lines

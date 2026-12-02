@@ -10,6 +10,7 @@ extends Node
 
 signal graphics_preset_changed(preset_index: int)
 signal audio_settings_changed()
+signal perf_overlay_changed(enabled: bool)
 
 enum GraphicsPreset {
 	LOW = 0,
@@ -21,16 +22,16 @@ enum GraphicsPreset {
 const PRESET_SPECS := [
 	{
 		"index": 0,
-		"name": "Low (1080p · FSR 2.2 Performance)",
-		"name_ru": "Низкие (1080p · FSR 2.2 Производительность)",
+		"name": "Low",
+		"name_ru": "Низкие",
 		"scaling_mode": Viewport.SCALING_3D_MODE_FSR2,
-		"scaling_scale": 0.59,
-		"fsr_sharpness": 0.30,
+		"scaling_scale": 0.67,
+		"fsr_sharpness": 0.28,
 		"msaa": Viewport.MSAA_DISABLED,
 		"shadow_size": 2048,
 		"shadow_splits": DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS,
 		"shadow_quality": RenderingServer.SHADOW_QUALITY_SOFT_LOW,
-		"shadow_max_dist": 65.0,
+		"shadow_max_dist": 75.0,
 		"sdfgi": false,
 		"sdfgi_min_cell_size": 0.80,
 		"sdfgi_cascades": 3,
@@ -39,29 +40,29 @@ const PRESET_SPECS := [
 		"ssil": false,
 		"ssao": false,
 		"volumetric_fog": false,
-		"volumetric_fog_length": 110.0,
+		"volumetric_fog_length": 120.0,
 		"volumetric_fog_gi_inject": 0.0,
 		"god_rays": false,
 		"sobel_ink": false,
 		"pom_enabled": false,
 		"pom_steps": 4,
 		"water_refraction": 0.0,
-		"grass_ratio": 0.25,
-		"sakura_count": 500,
-		"vfx_particle_scale": 0.45,
+		"grass_ratio": 0.30,
+		"sakura_count": 150,
+		"vfx_particle_scale": 0.50,
 	},
 	{
 		"index": 1,
-		"name": "Medium (FSR 2.2 Quality · God Rays)",
-		"name_ru": "Средние (FSR 2.2 Качество · Лучи солнца)",
-		"scaling_mode": Viewport.SCALING_3D_MODE_FSR2,
-		"scaling_scale": 0.67,
-		"fsr_sharpness": 0.25,
-		"msaa": Viewport.MSAA_DISABLED,
+		"name": "Medium",
+		"name_ru": "Средние",
+		"scaling_mode": Viewport.SCALING_3D_MODE_BILINEAR,
+		"scaling_scale": 0.90,
+		"fsr_sharpness": 0.22,
+		"msaa": Viewport.MSAA_2X,
 		"shadow_size": 2048,
 		"shadow_splits": DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS,
 		"shadow_quality": RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM,
-		"shadow_max_dist": 85.0,
+		"shadow_max_dist": 105.0,
 		"sdfgi": false,
 		"sdfgi_min_cell_size": 0.72,
 		"sdfgi_cascades": 3,
@@ -70,77 +71,77 @@ const PRESET_SPECS := [
 		"ssil": false,
 		"ssao": true,
 		"volumetric_fog": true,
-		"volumetric_fog_length": 130.0,
-		"volumetric_fog_gi_inject": 0.45,
+		"volumetric_fog_length": 145.0,
+		"volumetric_fog_gi_inject": 0.0,
 		"god_rays": true,
 		"sobel_ink": true,
 		"pom_enabled": true,
 		"pom_steps": 6,
-		"water_refraction": 0.014,
-		"grass_ratio": 0.55,
-		"sakura_count": 2500,
-		"vfx_particle_scale": 0.75,
+		"water_refraction": 0.016,
+		"grass_ratio": 0.60,
+		"sakura_count": 300,
+		"vfx_particle_scale": 0.78,
 	},
 	{
 		"index": 2,
-		"name": "High (RTX-GI SDFGI + SSR + FSR 2.2 · 60+ FPS)",
-		"name_ru": "Высокие (Лучи SDFGI + SSR + FSR 2.2 · 60+ FPS)",
-		"scaling_mode": Viewport.SCALING_3D_MODE_FSR2,
-		"scaling_scale": 0.77,
-		"fsr_sharpness": 0.25,
-		"msaa": Viewport.MSAA_DISABLED,
+		"name": "High",
+		"name_ru": "Высокие",
+		"scaling_mode": Viewport.SCALING_3D_MODE_BILINEAR,
+		"scaling_scale": 1.0,
+		"fsr_sharpness": 0.22,
+		"msaa": Viewport.MSAA_2X,
 		"shadow_size": 4096,
 		"shadow_splits": DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS,
 		"shadow_quality": RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM,
-		"shadow_max_dist": 110.0,
-		"sdfgi": true,
-		"sdfgi_min_cell_size": 0.70,
+		"shadow_max_dist": 145.0,
+		"sdfgi": false,
+		"sdfgi_min_cell_size": 0.65,
 		"sdfgi_cascades": 4,
 		"ssr": true,
 		"ssr_max_steps": 24,
 		"ssil": false,
 		"ssao": true,
 		"volumetric_fog": true,
-		"volumetric_fog_length": 145.0,
-		"volumetric_fog_gi_inject": 1.0,
+		"volumetric_fog_length": 165.0,
+		"volumetric_fog_gi_inject": 0.0,
 		"god_rays": true,
 		"sobel_ink": true,
 		"pom_enabled": true,
 		"pom_steps": 8,
 		"water_refraction": 0.022,
 		"grass_ratio": 0.85,
-		"sakura_count": 6000,
+		"sakura_count": 520,
 		"vfx_particle_scale": 0.92,
 	},
 	{
 		"index": 3,
-		"name": "Ultra 4K Masterpiece (RTX-GI SDFGI + SSR + SSIL + FSR 2.2)",
-		"name_ru": "Ультра 4K Шедевр (Лучи SDFGI + SSR + SSIL + FSR 2.2)",
-		"scaling_mode": Viewport.SCALING_3D_MODE_FSR2,
-		"scaling_scale": 0.85,
-		"fsr_sharpness": 0.20,
-		"msaa": Viewport.MSAA_DISABLED,
+		"name": "Ultra",
+		"name_ru": "Ультра",
+		"scaling_mode": Viewport.SCALING_3D_MODE_BILINEAR,
+		"scaling_scale": 1.0,
+		"fsr_sharpness": 0.18,
+		"msaa": Viewport.MSAA_4X,
 		"shadow_size": 4096,
 		"shadow_splits": DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS,
 		"shadow_quality": RenderingServer.SHADOW_QUALITY_SOFT_HIGH,
-		"shadow_max_dist": 125.0,
-		"sdfgi": true,
+		"shadow_max_dist": 160.0,
+		"sdfgi": false,
 		"sdfgi_min_cell_size": 0.48,
 		"sdfgi_cascades": 4,
 		"ssr": true,
-		"ssr_max_steps": 40,
-		"ssil": true,
+		"ssr_max_steps": 32,
+		"ssil": false,
 		"ssao": true,
 		"volumetric_fog": true,
-		"volumetric_fog_length": 175.0,
-		"volumetric_fog_gi_inject": 1.1,
+		"volumetric_fog_length": 185.0,
+		"volumetric_fog_gi_inject": 0.0,
 		"god_rays": true,
 		"sobel_ink": true,
 		"pom_enabled": true,
-		"pom_steps": 12,
-		"water_refraction": 0.026,
+		"pom_steps": 10,
+		"water_refraction": 0.025,
 		"grass_ratio": 1.0,
-		"sakura_count": 10000,
+		"sakura_count": 750,
 		"vfx_particle_scale": 1.0,
 	},
 ]
@@ -156,15 +157,19 @@ var start_at_night: bool = false
 var target_scene: String = "res://scenes/main_battlefield.tscn"
 var next_scene: String = "res://scenes/main_menu.tscn"
 
-# Graphics & post-processing settings
-var graphics_preset: int = GraphicsPreset.HIGH
+# Graphics & post-processing settings (Default: Ultra Native 100% Crisp + MSAA, ZERO SDFGI squares!)
+var graphics_preset: int = GraphicsPreset.ULTRA_4K
 var sobel_ink_user_enabled: bool = true
 var rtx_gi_user_enabled: bool = true
-var fsr2_upscale_user_enabled: bool = true
+var sdfgi_experimental_user_enabled: bool = false
+var fsr2_upscale_user_enabled: bool = false
+var show_perf_overlay: bool = false
+var hud_bottom_height: float = 196.0
 
 # Audio settings
 var master_volume: float = 0.82
 var sfx_volume: float = 0.85
+var music_volume: float = 0.55
 var muted: bool = false
 
 # Universal QA screenshot & resolution CLI support
@@ -303,15 +308,27 @@ func set_rtx_gi_enabled(enabled: bool) -> void:
 	graphics_preset_changed.emit(graphics_preset)
 
 
+func set_sdfgi_experimental_enabled(enabled: bool) -> void:
+	sdfgi_experimental_user_enabled = enabled
+	graphics_preset_changed.emit(graphics_preset)
+
+
 func set_fsr2_upscale_enabled(enabled: bool) -> void:
 	fsr2_upscale_user_enabled = enabled
 	graphics_preset_changed.emit(graphics_preset)
 
 
-func set_audio_settings(p_master: float, p_sfx: float, p_muted: bool) -> void:
+func set_show_perf_overlay(enabled: bool) -> void:
+	show_perf_overlay = enabled
+	perf_overlay_changed.emit(enabled)
+
+
+func set_audio_settings(p_master: float, p_sfx: float, p_muted: bool, p_music: float = -1.0) -> void:
 	master_volume = clampf(p_master, 0.0, 1.0)
 	sfx_volume = clampf(p_sfx, 0.0, 1.0)
 	muted = p_muted
+	if p_music >= 0.0:
+		music_volume = clampf(p_music, 0.0, 1.0)
 	audio_settings_changed.emit()
 
 
@@ -339,14 +356,15 @@ func apply_to_scene(
 
 	if viewport != null:
 		if fsr2_upscale_user_enabled:
-			viewport.scaling_3d_mode = int(spec["scaling_mode"]) as Viewport.Scaling3DMode
-			viewport.scaling_3d_scale = float(spec["scaling_scale"])
-			viewport.fsr_sharpness = float(spec.get("fsr_sharpness", 0.25))
+			viewport.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR2
+			viewport.scaling_3d_scale = 0.77 if graphics_preset >= GraphicsPreset.HIGH else float(spec["scaling_scale"])
+			viewport.fsr_sharpness = float(spec.get("fsr_sharpness", 0.22))
 			viewport.msaa_3d = Viewport.MSAA_DISABLED
 		else:
-			viewport.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
-			viewport.scaling_3d_scale = 1.0
-			viewport.msaa_3d = Viewport.MSAA_2X
+			viewport.scaling_3d_mode = int(spec["scaling_mode"]) as Viewport.Scaling3DMode
+			viewport.scaling_3d_scale = float(spec["scaling_scale"])
+			viewport.fsr_sharpness = float(spec.get("fsr_sharpness", 0.22))
+			viewport.msaa_3d = int(spec["msaa"]) as Viewport.MSAA
 		RenderingServer.viewport_set_measure_render_time(viewport.get_viewport_rid(), true)
 
 	RenderingServer.directional_shadow_atlas_set_size(int(spec["shadow_size"]), true)
@@ -355,10 +373,12 @@ func apply_to_scene(
 	if sun != null:
 		sun.directional_shadow_mode = int(spec["shadow_splits"]) as DirectionalLight3D.ShadowMode
 		sun.directional_shadow_max_distance = float(spec["shadow_max_dist"])
-		sun.light_volumetric_fog_energy = 1.95 if (bool(spec["god_rays"]) and rtx_gi_user_enabled) else 0.0
+		sun.light_volumetric_fog_energy = 2.35 if (bool(spec["god_rays"]) and rtx_gi_user_enabled) else 0.0
 
 	if env != null:
-		env.sdfgi_enabled = bool(spec["sdfgi"]) and rtx_gi_user_enabled
+		# SDFGI is strictly opt-in experimental so grass/terrain NEVER exhibits blocky voxel squares or cascade seams!
+		var use_sdfgi := sdfgi_experimental_user_enabled and rtx_gi_user_enabled
+		env.sdfgi_enabled = use_sdfgi
 		env.sdfgi_cascades = int(spec.get("sdfgi_cascades", 4))
 		env.sdfgi_min_cell_size = float(spec["sdfgi_min_cell_size"])
 		env.sdfgi_use_occlusion = true
@@ -374,13 +394,13 @@ func apply_to_scene(
 		env.ssao_enabled = bool(spec["ssao"])
 		env.volumetric_fog_enabled = bool(spec["volumetric_fog"]) and (rtx_gi_user_enabled or graphics_preset >= 1)
 		env.volumetric_fog_length = float(spec["volumetric_fog_length"])
-		env.volumetric_fog_gi_inject = float(spec.get("volumetric_fog_gi_inject", 1.0)) if rtx_gi_user_enabled else 0.0
+		env.volumetric_fog_gi_inject = 0.85 if use_sdfgi else 0.0
 		env.volumetric_fog_temporal_reprojection_enabled = true
 
 	if sobel_mat != null:
 		var ink_on := bool(spec["sobel_ink"]) and sobel_ink_user_enabled
 		sobel_mat.set_shader_parameter("enable_ink_pass", ink_on)
-		sobel_mat.set_shader_parameter("outline_thickness", 1.62 if graphics_preset == GraphicsPreset.ULTRA_4K else 1.48)
+		sobel_mat.set_shader_parameter("outline_thickness", 2.02 if graphics_preset == GraphicsPreset.ULTRA_4K else 1.90)
 
 	if terrain_mat != null:
 		terrain_mat.set_shader_parameter("enable_pom", bool(spec["pom_enabled"]))

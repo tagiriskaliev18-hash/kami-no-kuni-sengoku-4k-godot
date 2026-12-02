@@ -123,20 +123,68 @@ func instantiate_unit(model_name: String, unit_kind: int, team_color: Color, rad
 
 func instantiate_building(model_name: String, bldg_kind: int, team_color: Color, radius: float) -> Node3D:
 	var packed := find_prefab(model_name)
-	var root: Node3D
+	var raw_inst: Node3D
 	if packed != null:
 		var inst := packed.instantiate()
 		if inst is Node3D:
-			root = inst as Node3D
+			raw_inst = inst as Node3D
 		else:
 			if inst != null:
 				inst.free()
-			root = _build_procedural_building(model_name, bldg_kind, team_color, radius)
+			raw_inst = _build_procedural_building(model_name, bldg_kind, team_color, radius)
 	else:
-		root = _build_procedural_building(model_name, bldg_kind, team_color, radius)
+		raw_inst = _build_procedural_building(model_name, bldg_kind, team_color, radius)
 
-	_ensure_pick_collider(root, maxf(1.4, radius), 4.6, true)
+	# Measure true horizontal mesh AABB span so Minka Houses (~4.0m) & all buildings match their gameplay footprint!
+	var aabb := _measure_hierarchy_aabb(raw_inst)
+	var span := maxf(aabb.size.x, aabb.size.z)
+	var base_scale := 1.0
+	if span > 0.1:
+		base_scale = clampf((radius * 1.90) / span, 0.38, 1.55)
+	var model_height := maxf(aabb.size.y * base_scale, 2.0)
+
+	var root := Node3D.new()
+	root.name = model_name
+	var model_root := Node3D.new()
+	model_root.name = "ModelRoot"
+	model_root.scale = Vector3.ONE * base_scale
+	model_root.add_child(raw_inst)
+	root.add_child(model_root)
+
+	root.set_meta("base_scale", base_scale)
+	root.set_meta("model_height", model_height)
+	root.set_meta("aabb_min_y", aabb.position.y * base_scale)
+
+	_ensure_pick_collider(root, maxf(1.4, radius), clampf(model_height, 2.6, 7.2), true)
 	return root
+
+
+func _measure_hierarchy_aabb(root: Node3D) -> AABB:
+	var has_any := false
+	var merged := AABB()
+	var stack: Array = [[root, Transform3D.IDENTITY]]
+	while not stack.is_empty():
+		var item: Array = stack.pop_back()
+		var cur: Node = item[0]
+		var parent_xf: Transform3D = item[1]
+		var cur_xf := parent_xf
+		if cur is Node3D and cur != root:
+			cur_xf = parent_xf * (cur as Node3D).transform
+		if cur is MeshInstance3D:
+			var mi := cur as MeshInstance3D
+			if mi.mesh != null:
+				var lb := mi.mesh.get_aabb()
+				var xf_box := cur_xf * lb
+				if not has_any:
+					merged = xf_box
+					has_any = true
+				else:
+					merged = merged.merge(xf_box)
+		for ch in cur.get_children():
+			stack.append([ch, cur_xf])
+	if not has_any:
+		return AABB(Vector3(-2.0, 0.0, -2.0), Vector3(4.0, 3.5, 4.0))
+	return merged
 
 
 func instantiate_animal(nature_kind: int) -> Node3D:

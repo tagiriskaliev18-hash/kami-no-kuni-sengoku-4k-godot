@@ -254,7 +254,7 @@ namespace KamisOfSengoku.Sim
         {
             public float X, Z, Radius;
             public int Count;
-            public float W0, W1, W2, W3; // sakura, bamboo, maple, pine
+            public NatureKind Species;
         }
 
         private sealed class TopologyLayout
@@ -489,16 +489,23 @@ namespace KamisOfSengoku.Sim
             return t;
         }
 
-        private static NatureKind PickTreeKind(ref Mulberry32 rng, float w0, float w1, float w2, float w3)
+        private static float GetSpeciesMinSpacing(NatureKind kind) => kind switch
         {
-            float r = rng.NextFloat() * (w0 + w1 + w2 + w3);
-            if (r < w0) return NatureKind.TreeSakura;
-            r -= w0;
-            if (r < w1) return NatureKind.TreeBamboo;
-            r -= w1;
-            if (r < w2) return NatureKind.TreeMaple;
-            return NatureKind.TreePine;
-        }
+            NatureKind.TreeSakura => 4.7f,
+            NatureKind.TreeBamboo => 3.1f,
+            NatureKind.TreeMaple => 4.9f,
+            NatureKind.TreePine => 4.9f,
+            _ => 4.6f,
+        };
+
+        private static float PickSpeciesScale(ref Mulberry32 rng, NatureKind kind) => kind switch
+        {
+            NatureKind.TreeSakura => 0.86f + rng.NextFloat() * 0.38f,
+            NatureKind.TreeBamboo => 0.88f + rng.NextFloat() * 0.34f,
+            NatureKind.TreeMaple => 0.88f + rng.NextFloat() * 0.38f,
+            NatureKind.TreePine => 0.90f + rng.NextFloat() * 0.38f,
+            _ => 0.90f + rng.NextFloat() * 0.30f,
+        };
 
         public static MapData Generate(int seed, int playerCount = 2)
         {
@@ -861,13 +868,13 @@ namespace KamisOfSengoku.Sim
 
                 groveCenters.Add(new GroveSpec
                 {
-                    X = bp.X - fwdX * 16f - rightX * 12f, Z = bp.Z - fwdZ * 16f - rightZ * 12f,
-                    Radius = 10f, Count = 16, W0 = 0.45f, W1 = 0.45f, W2 = 0.1f, W3 = 0f
+                    X = bp.X - fwdX * 17f - rightX * 13f, Z = bp.Z - fwdZ * 17f - rightZ * 13f,
+                    Radius = 12.5f, Count = 11, Species = NatureKind.TreeSakura
                 });
                 groveCenters.Add(new GroveSpec
                 {
-                    X = bp.X - fwdX * 15f + rightX * 14f, Z = bp.Z - fwdZ * 15f + rightZ * 14f,
-                    Radius = 10f, Count = 14, W0 = 0.4f, W1 = 0.35f, W2 = 0.25f, W3 = 0f
+                    X = bp.X - fwdX * 16f + rightX * 15f, Z = bp.Z - fwdZ * 16f + rightZ * 15f,
+                    Radius = 13.5f, Count = 12, Species = NatureKind.TreePine
                 });
 
                 if (TryFindValidSpotNear(bp.X + fwdX * 13.5f, bp.Z + fwdZ * 13.5f, out var tPos, 0.32f, 4f))
@@ -902,72 +909,83 @@ namespace KamisOfSengoku.Sim
                 }
             }
 
-            // 4.5. 9 Peaceful Rural Peasant Settlements
+            // 4.5. Living Miyazaki Rural Peasant Villages (2 closer central-valley hamlets + 5 scenic outer hamlets = 6-7 hamlets, 18-22 peaceful peasants!)
+            Vec2[] centralValleyAnchorsA = { new(-38, 36), new(-46, 28), new(-30, 46), new(-48, 42), new(-26, 52) };
+            Vec2[] centralValleyAnchorsB = { new(38, -36), new(46, -28), new(30, -46), new(48, -42), new(26, -52) };
             Vec2[] ruralAnchors =
             {
-                new(-112, 32), new(112, -32), new(-34, -112), new(34, 112),
-                new(-114, -48), new(114, 48), new(48, 114), new(-48, -114),
                 new(-64, 54), new(64, -54), new(-58, -56), new(58, 56),
-                new(-110, 108), new(110, -108), new(-108, -110), new(108, 110),
-                new(-16, 74), new(16, -74), new(-78, -6), new(78, 6), new(-6, -78), new(6, 78)
+                new(-112, 32), new(112, -32), new(-34, -112), new(34, 112),
+                new(-72, 42), new(72, -42), new(-62, -18), new(62, 18),
+                new(-24, -64), new(24, 64), new(-114, -48), new(114, 48),
+                new(48, 114), new(-48, -114), new(-16, 74), new(16, -74),
+                new(-78, -6), new(78, 6), new(-6, -78), new(6, 78)
             };
 
-            (bool isHomestead, string name, int farms, bool hasMill, int peasants)[] siteTemplates =
+            (bool isHomestead, bool isCentral, string name, int farms, bool hasMill, int peasants)[] siteTemplates =
             {
-                (true, "Хутор Тихой Реки", 2, true, 3),
-                (false, "Лесная хижина Сакуры", 0, false, 2),
-                (true, "Рисовая усадьба Долины", 2, false, 2),
-                (false, "Уединённый домик у рощи", 0, false, 1),
-                (true, "Дальнее хозяйство с амбаром", 2, true, 3),
-                (false, "Хижина на тропе бамбука", 0, false, 2),
-                (true, "Южная пашня крестьян", 1, false, 2),
-                (false, "Скромный кров у холмов", 0, false, 1),
-                (true, "Северное подворье долины", 1, false, 2),
+                (true,  true,  "Хутор у Сакуровой Переправы", 2, true,  4),
+                (true,  true,  "Усадьба Солнечного Брода",    2, true,  3),
+                (true,  false, "Хутор Тихой Реки",            2, true,  3),
+                (true,  false, "Рисовая усадьба Долины",      2, false, 3),
+                (true,  false, "Дальнее хозяйство с амбаром", 1, true,  3),
+                (false, false, "Лесная хижина Сакуры",        1, false, 3),
+                (false, false, "Хижина на тропе бамбука",     0, false, 3),
             };
 
-            bool IsSpotClearForPeasantSite(float cx, float cz, float minSpacing, float checkRad)
+            bool IsSpotClearForPeasantSite(float cx, float cz, float minSpacing, float checkRad, bool isCentral)
             {
-                if (MathF.Abs(cx) > half - 30f || MathF.Abs(cz) > half - 30f) return false;
-                if (topo.RiverDist(cx, cz) < 14.5f) return false;
-                if (IsTooCloseToSettlement(cx, cz, 26f, 20f)) return false;
-                if (Dist2D(cx, cz, topo.ShrineAnchor.X, topo.ShrineAnchor.Z) < 16f) return false;
-                if (IsOnRoadOrFord(cx, cz, 8.5f)) return false;
-                if (IsNearExisting(cx, cz, 7.5f)) return false;
+                float edgePad = isCentral ? 22f : 28f;
+                if (MathF.Abs(cx) > half - edgePad || MathF.Abs(cz) > half - edgePad) return false;
+                float minRiver = isCentral ? 10.5f : 13.5f;
+                if (topo.RiverDist(cx, cz) < minRiver) return false;
+                if (IsTooCloseToSettlement(cx, cz, isCentral ? 23f : 25f, isCentral ? 15f : 19f)) return false;
+                if (Dist2D(cx, cz, topo.ShrineAnchor.X, topo.ShrineAnchor.Z) < 14.5f) return false;
+                float centerRoadPad = isCentral ? 5.8f : 7.8f;
+                if (IsOnRoadOrFord(cx, cz, centerRoadPad)) return false;
+                if (IsNearExisting(cx, cz, isCentral ? 6.2f : 7.2f)) return false;
                 for (int i = 0; i < map.PeasantSettlements.Count; i++)
                     if (Dist2D(cx, cz, map.PeasantSettlements[i].Center.X, map.PeasantSettlements[i].Center.Z) < minSpacing) return false;
                 (float ox, float oz)[] probes = { (0, 0), (checkRad, 0), (-checkRad, 0), (0, checkRad), (0, -checkRad) };
+                float probeMinH = isCentral ? 0.30f : 0.36f;
+                float probeMinNy = isCentral ? 0.82f : 0.85f;
+                float probeRiver = isCentral ? 9.0f : 10.5f;
+                float probeRoad = isCentral ? 4.4f : 5.0f;
                 foreach (var (ox, oz) in probes)
                 {
                     float px = cx + ox, pz = cz + oz;
-                    if (!IsTerrainValidForSpawn(px, pz, 0.38f, 0.86f)) return false;
-                    if (topo.RiverDist(px, pz) < 11.0f) return false;
-                    if (IsOnRoadOrFord(px, pz, 5.2f)) return false;
-                    if (IsNearExisting(px, pz, 4.5f)) return false;
+                    if (!IsTerrainValidForSpawn(px, pz, probeMinH, probeMinNy)) return false;
+                    if (topo.RiverDist(px, pz) < probeRiver) return false;
+                    if (IsOnRoadOrFord(px, pz, probeRoad)) return false;
+                    if (IsNearExisting(px, pz, 4.2f)) return false;
                 }
                 return true;
             }
 
-            float[] spacings = { 34f, 26f, 20f };
+            float[] spacings = { 32f, 25f, 19f };
             for (int si = 0; si < siteTemplates.Length; si++)
             {
                 var tpl = siteTemplates[si];
-                float checkRad = tpl.isHomestead ? 6.2f : 3.2f;
+                float checkRad = tpl.isHomestead ? 5.8f : 3.2f;
                 bool foundCenter = false;
                 Vec2 center = default;
+                Vec2[] anchorPool = si == 0 ? centralValleyAnchorsA : si == 1 ? centralValleyAnchorsB : ruralAnchors;
+                float maxSearchR = tpl.isCentral ? 22f : 18f;
+
                 foreach (float spacing in spacings)
                 {
-                    for (int c = 0; c < ruralAnchors.Length && !foundCenter; c++)
+                    for (int c = 0; c < anchorPool.Length && !foundCenter; c++)
                     {
-                        var b = ruralAnchors[(si * 3 + c) % ruralAnchors.Length];
-                        for (float r = 0f; r <= 18f && !foundCenter; r += 3f)
+                        var b = tpl.isCentral ? anchorPool[c] : anchorPool[(si * 3 + c) % anchorPool.Length];
+                        for (float r = 0f; r <= maxSearchR && !foundCenter; r += 3f)
                         {
-                            int steps = r == 0f ? 1 : 8;
+                            int steps = r == 0f ? 1 : 10;
                             for (int s = 0; s < steps; s++)
                             {
-                                float ang = (s / (float)steps) * MathF.PI * 2f + rng.NextFloat() * 0.4f;
+                                float ang = (s / (float)steps) * MathF.PI * 2f + rng.NextFloat() * 0.35f;
                                 float cx = b.X + MathF.Cos(ang) * r;
                                 float cz = b.Z + MathF.Sin(ang) * r;
-                                if (IsSpotClearForPeasantSite(cx, cz, spacing, checkRad))
+                                if (IsSpotClearForPeasantSite(cx, cz, spacing, checkRad, tpl.isCentral))
                                 {
                                     center = new Vec2(cx, cz);
                                     foundCenter = true;
@@ -978,122 +996,246 @@ namespace KamisOfSengoku.Sim
                     }
                     if (foundCenter) break;
                 }
+                // Fallback to general rural anchors if a central anchor was blocked on a 5-player map
+                if (!foundCenter && tpl.isCentral)
+                {
+                    for (int c = 0; c < ruralAnchors.Length && !foundCenter; c++)
+                    {
+                        var b = ruralAnchors[(si * 5 + c) % ruralAnchors.Length];
+                        for (float r = 0f; r <= 18f && !foundCenter; r += 3f)
+                        {
+                            int steps = r == 0f ? 1 : 8;
+                            for (int s = 0; s < steps; s++)
+                            {
+                                float ang = (s / (float)steps) * MathF.PI * 2f;
+                                float cx = b.X + MathF.Cos(ang) * r;
+                                float cz = b.Z + MathF.Sin(ang) * r;
+                                if (IsSpotClearForPeasantSite(cx, cz, 22f, checkRad, true))
+                                {
+                                    center = new Vec2(cx, cz);
+                                    foundCenter = true;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
                 if (!foundCenter) continue;
 
                 float rot = rng.NextFloat() * MathF.PI * 2f;
                 float fX = MathF.Sin(rot), fZ = MathF.Cos(rot), rX = MathF.Cos(rot), rZ = -MathF.Sin(rot);
                 var ps = new PeasantSettlement { Id = si + 1, IsHomestead = tpl.isHomestead, Name = tpl.name, Center = center };
                 ps.Buildings.Add(new PeasantSettlementBuilding { Kind = BuildingKind.House, X = center.X, Z = center.Z, Rotation = rot });
-                if (tpl.isHomestead)
+                if (tpl.farms >= 2)
                 {
-                    if (tpl.farms >= 2)
-                    {
-                        float fx1 = center.X + fX * 5.4f - rX * 2.4f, fz1 = center.Z + fZ * 5.4f - rZ * 2.4f;
-                        if (IsTerrainValidForSpawn(fx1, fz1, 0.3f, 0.82f))
-                            ps.Buildings.Add(new PeasantSettlementBuilding { Kind = BuildingKind.Farm, X = fx1, Z = fz1, Rotation = rot });
-                        float fx2 = center.X + fX * 5.4f + rX * 3.4f, fz2 = center.Z + fZ * 5.4f + rZ * 3.4f;
-                        if (IsTerrainValidForSpawn(fx2, fz2, 0.3f, 0.82f))
-                            ps.Buildings.Add(new PeasantSettlementBuilding { Kind = BuildingKind.Farm, X = fx2, Z = fz2, Rotation = rot });
-                    }
-                    else
-                    {
-                        float fx1 = center.X + fX * 5.4f + rX * 0.6f, fz1 = center.Z + fZ * 5.4f + rZ * 0.6f;
-                        if (IsTerrainValidForSpawn(fx1, fz1, 0.3f, 0.82f))
-                            ps.Buildings.Add(new PeasantSettlementBuilding { Kind = BuildingKind.Farm, X = fx1, Z = fz1, Rotation = rot });
-                    }
-                    if (tpl.hasMill)
-                    {
-                        float mx = center.X - rX * 5.6f - fX * 0.8f, mz = center.Z - rZ * 5.6f - fZ * 0.8f;
-                        if (IsTerrainValidForSpawn(mx, mz, 0.3f, 0.84f))
-                            ps.Buildings.Add(new PeasantSettlementBuilding { Kind = BuildingKind.Mill, X = mx, Z = mz, Rotation = rot + MathF.PI * 0.5f });
-                    }
+                    float fx1 = center.X + fX * 5.4f - rX * 2.4f, fz1 = center.Z + fZ * 5.4f - rZ * 2.4f;
+                    if (IsTerrainValidForSpawn(fx1, fz1, 0.28f, 0.80f))
+                        ps.Buildings.Add(new PeasantSettlementBuilding { Kind = BuildingKind.Farm, X = fx1, Z = fz1, Rotation = rot });
+                    float fx2 = center.X + fX * 5.4f + rX * 3.4f, fz2 = center.Z + fZ * 5.4f + rZ * 3.4f;
+                    if (IsTerrainValidForSpawn(fx2, fz2, 0.28f, 0.80f))
+                        ps.Buildings.Add(new PeasantSettlementBuilding { Kind = BuildingKind.Farm, X = fx2, Z = fz2, Rotation = rot });
+                }
+                else if (tpl.farms == 1)
+                {
+                    float fx1 = center.X + fX * 5.2f + rX * 0.6f, fz1 = center.Z + fZ * 5.2f + rZ * 0.6f;
+                    if (IsTerrainValidForSpawn(fx1, fz1, 0.28f, 0.80f))
+                        ps.Buildings.Add(new PeasantSettlementBuilding { Kind = BuildingKind.Farm, X = fx1, Z = fz1, Rotation = rot });
+                }
+                if (tpl.hasMill)
+                {
+                    float mx = center.X - rX * 5.6f - fX * 0.8f, mz = center.Z - rZ * 5.6f - fZ * 0.8f;
+                    if (IsTerrainValidForSpawn(mx, mz, 0.28f, 0.82f))
+                        ps.Buildings.Add(new PeasantSettlementBuilding { Kind = BuildingKind.Mill, X = mx, Z = mz, Rotation = rot + MathF.PI * 0.5f });
                 }
 
                 for (int p = 0; p < tpl.peasants; p++)
                 {
-                    float pAng = rot + 0.7f + (p / (float)Math.Max(1, tpl.peasants)) * MathF.PI * 1.6f;
-                    float pRad = tpl.isHomestead ? 3.2f + (p % 2) * 1.1f : 2.9f + p * 0.7f;
+                    float pAng = rot + 0.65f + (p / (float)Math.Max(1, tpl.peasants)) * MathF.PI * 1.65f;
+                    float pRad = tpl.isHomestead ? 3.2f + (p % 2) * 1.25f : 2.9f + (p % 2) * 0.9f;
                     float px = center.X + MathF.Cos(pAng) * pRad;
                     float pz = center.Z + MathF.Sin(pAng) * pRad;
-                    var validP = TryFindValidSpotNear(px, pz, out var vp, 0.32f, 3.5f) ? vp : new Vec2(center.X + 2.4f, center.Z + 2.4f);
+                    var validP = TryFindValidSpotNear(px, pz, out var vp, 0.30f, 3.8f) ? vp : new Vec2(center.X + 2.4f, center.Z + 2.4f);
                     ps.PeasantSpawns.Add(new PeasantSpawnPoint { X = validP.X, Z = validP.Z, Rotation = pAng + MathF.PI });
                 }
                 map.PeasantSettlements.Add(ps);
             }
 
-            // 5. Scenic Forest Groves (~360 trees)
-            groveCenters.AddRange(new[]
-            {
-                new GroveSpec { X = -29, Z = 38, Radius = 13, Count = 18, W0 = 0.55f, W1 = 0.45f, W2 = 0f, W3 = 0f },
-                new GroveSpec { X = 29, Z = -38, Radius = 13, Count = 18, W0 = 0.55f, W1 = 0.45f, W2 = 0f, W3 = 0f },
-                new GroveSpec { X = -114, Z = 30, Radius = 16, Count = 24, W0 = 0.15f, W1 = 0.35f, W2 = 0.35f, W3 = 0.15f },
-                new GroveSpec { X = 114, Z = -30, Radius = 16, Count = 24, W0 = 0.15f, W1 = 0.35f, W2 = 0.35f, W3 = 0.15f },
-                new GroveSpec { X = -30, Z = -116, Radius = 15, Count = 22, W0 = 0.2f, W1 = 0.3f, W2 = 0.35f, W3 = 0.15f },
-                new GroveSpec { X = 30, Z = 116, Radius = 15, Count = 22, W0 = 0.2f, W1 = 0.3f, W2 = 0.35f, W3 = 0.15f },
-                new GroveSpec { X = -116, Z = 116, Radius = 16, Count = 24, W0 = 0.05f, W1 = 0.1f, W2 = 0.35f, W3 = 0.5f },
-                new GroveSpec { X = 116, Z = -116, Radius = 16, Count = 24, W0 = 0.05f, W1 = 0.1f, W2 = 0.35f, W3 = 0.5f },
-                new GroveSpec { X = -116, Z = -116, Radius = 16, Count = 22, W0 = 0.05f, W1 = 0.15f, W2 = 0.35f, W3 = 0.45f },
-                new GroveSpec { X = 116, Z = 116, Radius = 16, Count = 22, W0 = 0.05f, W1 = 0.15f, W2 = 0.35f, W3 = 0.45f },
-            });
+            // 5. Ecological Miyazaki Forest Groves (Pure-Species Biome Regions + Strict Poisson-Disk Spacing!)
+            var placedTrees = new List<(float x, float z, NatureKind kind)>(384);
+            int nonTreeResourceCount = map.InitialResources.Count;
 
-            foreach (var ps in map.PeasantSettlements)
+            bool IsEcologicalTreeSpotClear(float tx, float tz, NatureKind species, float basePad = 14.5f, float questPad = 12.5f, float roadPad = 4.6f)
             {
-                if (ps.IsHomestead) continue;
-                for (int ti = 0; ti < 3; ti++)
+                if (IsTooCloseToSettlement(tx, tz, basePad, questPad)) return false;
+                if (IsOnRoadOrFord(tx, tz, roadPad)) return false;
+                if (!IsTerrainValidForSpawn(tx, tz, 0.32f, 0.84f)) return false;
+                if (topo.RiverDist(tx, tz) < 8.5f) return false;
+
+                // Keep clear of mines, berries, and buildings
+                for (int i = 0; i < nonTreeResourceCount; i++)
                 {
-                    float ang = ti * 1.9f + rng.NextFloat() * 0.7f;
-                    float dist = 6.8f + rng.NextFloat() * 2.5f;
-                    float tx = ps.Center.X + MathF.Cos(ang) * dist;
-                    float tz = ps.Center.Z + MathF.Sin(ang) * dist;
-                    if (IsOnRoadOrFord(tx, tz, 4.2f) || !IsTerrainValidForSpawn(tx, tz, 0.3f, 0.85f) || IsNearExisting(tx, tz, 2.5f)) continue;
-                    map.InitialResources.Add(new InitialResourceSpawn
+                    var r = map.InitialResources[i];
+                    if (Dist2D(tx, tz, r.X, r.Z) < 3.4f) return false;
+                }
+                for (int i = 0; i < map.InitialBuildings.Count; i++)
+                {
+                    var b = map.InitialBuildings[i];
+                    if (Dist2D(tx, tz, b.X, b.Z) < 6.5f) return false;
+                }
+
+                // Strict Poisson-disk trunk spacing (same species) + wide ecological buffer between DIFFERENT species
+                float sameMin = GetSpeciesMinSpacing(species);
+                float sameMinSq = sameMin * sameMin;
+                const float crossSpeciesMin = 7.8f;
+                const float crossMinSq = crossSpeciesMin * crossSpeciesMin;
+
+                for (int i = 0; i < placedTrees.Count; i++)
+                {
+                    var pt = placedTrees[i];
+                    float dx = tx - pt.x;
+                    float dz = tz - pt.z;
+                    float dSq = dx * dx + dz * dz;
+                    float reqSq = pt.kind == species ? sameMinSq : crossMinSq;
+                    if (dSq < reqSq) return false;
+                }
+                return true;
+            }
+
+            void AddEcologicalTree(float tx, float tz, NatureKind species)
+            {
+                map.InitialResources.Add(new InitialResourceSpawn
+                {
+                    Kind = species,
+                    X = tx,
+                    Z = tz,
+                    Rotation = rng.NextFloat() * MathF.PI * 2f,
+                    Scale = PickSpeciesScale(ref rng, species),
+                    Amount = 100f
+                });
+                placedTrees.Add((tx, tz, species));
+            }
+
+            // 5a. Pure Hanami Sakura framing sunny Torii avenues, sacred shrines & peasant hamlet borders
+            for (int ti = 0; ti < map.ToriiSpots.Count; ti++)
+            {
+                var ts = map.ToriiSpots[ti];
+                float sideX = MathF.Cos(ts.Angle);
+                float sideZ = -MathF.Sin(ts.Angle);
+                float fwdX = MathF.Sin(ts.Angle);
+                float fwdZ = MathF.Cos(ts.Angle);
+                for (int s = -1; s <= 1; s += 2)
+                {
+                    for (int row = 0; row < 2; row++)
                     {
-                        Kind = ti % 2 == 0 ? NatureKind.TreeSakura : NatureKind.TreeBamboo,
-                        X = tx, Z = tz, Rotation = rng.NextFloat() * MathF.PI * 2f, Scale = 0.9f + rng.NextFloat() * 0.25f, Amount = 100f
-                    });
+                        float tx = ts.X + sideX * (s * (7.5f + row * 3.8f)) + fwdX * ((row - 0.5f) * 4.5f);
+                        float tz = ts.Z + sideZ * (s * (7.5f + row * 3.8f)) + fwdZ * ((row - 0.5f) * 4.5f);
+                        if (IsEcologicalTreeSpotClear(tx, tz, NatureKind.TreeSakura, 11.5f, 10.5f, 4.4f))
+                            AddEcologicalTree(tx, tz, NatureKind.TreeSakura);
+                    }
                 }
             }
 
-            int treeCount = 0;
+            for (int pi = 0; pi < map.PeasantSettlements.Count; pi++)
+            {
+                var ps = map.PeasantSettlements[pi];
+                // Sunny homesteads framed by pure Sakura; quiet riverside cottages sheltered by pure Bamboo
+                NatureKind villageTree = ps.IsHomestead ? NatureKind.TreeSakura : NatureKind.TreeBamboo;
+                int count = ps.IsHomestead ? 3 : 5;
+                for (int k = 0; k < count; k++)
+                {
+                    float ang = k * (MathF.PI * 2f / count) + rng.NextFloat() * 0.55f;
+                    float dist = (ps.IsHomestead ? 9.8f : 7.8f) + rng.NextFloat() * 2.8f;
+                    float tx = ps.Center.X + MathF.Cos(ang) * dist;
+                    float tz = ps.Center.Z + MathF.Sin(ang) * dist;
+                    if (IsEcologicalTreeSpotClear(tx, tz, villageTree, 12.5f, 11.0f, 4.4f))
+                        AddEcologicalTree(tx, tz, villageTree);
+                }
+            }
+
+            // 5b. Pure Bamboo Forests (Takebayashi) along cool riverbanks & moist hollows
+            for (int fi = 0; fi < topo.Fords.Count; fi++)
+            {
+                var f = topo.Fords[fi];
+                float bankX = -MathF.Cos(f.Angle);
+                float bankZ = MathF.Sin(f.Angle);
+                float roadX = MathF.Sin(f.Angle);
+                float roadZ = MathF.Cos(f.Angle);
+                for (int side = -1; side <= 1; side += 2)
+                {
+                    groveCenters.Add(new GroveSpec
+                    {
+                        X = f.X + bankX * (side * 22f) + roadX * (side * 14f),
+                        Z = f.Z + bankZ * (side * 22f) + roadZ * (side * 14f),
+                        Radius = 11.5f,
+                        Count = 15,
+                        Species = NatureKind.TreeBamboo
+                    });
+                }
+            }
+            groveCenters.Add(new GroveSpec { X = -24, Z = -22, Radius = 11.5f, Count = 15, Species = NatureKind.TreeBamboo });
+            groveCenters.Add(new GroveSpec { X = 24,  Z = 22,  Radius = 11.5f, Count = 15, Species = NatureKind.TreeBamboo });
+
+            // 5c. Pure Sunny Sakura Meadows (Hanami)
+            groveCenters.Add(new GroveSpec { X = -24, Z = 44, Radius = 13.0f, Count = 10, Species = NatureKind.TreeSakura });
+            groveCenters.Add(new GroveSpec { X = 24,  Z = -44, Radius = 13.0f, Count = 10, Species = NatureKind.TreeSakura });
+
+            // 5d. Pure Autumn Maple Slopes (Momiji) crowning hillsides & scenic overlooks
+            groveCenters.Add(new GroveSpec { X = -112, Z = 34,  Radius = 16.5f, Count = 14, Species = NatureKind.TreeMaple });
+            groveCenters.Add(new GroveSpec { X = 112,  Z = -34, Radius = 16.5f, Count = 14, Species = NatureKind.TreeMaple });
+            groveCenters.Add(new GroveSpec { X = -36,  Z = -112, Radius = 16.0f, Count = 13, Species = NatureKind.TreeMaple });
+            groveCenters.Add(new GroveSpec { X = 36,   Z = 112, Radius = 16.0f, Count = 13, Species = NatureKind.TreeMaple });
+            groveCenters.Add(new GroveSpec { X = -74,  Z = -18, Radius = 14.5f, Count = 11, Species = NatureKind.TreeMaple });
+            groveCenters.Add(new GroveSpec { X = 74,   Z = 18,  Radius = 14.5f, Count = 11, Species = NatureKind.TreeMaple });
+
+            // 5e. Pure Mountain Pine/Cedar Woods (Sugi/Matsu) along outer valley ridges & passes
+            groveCenters.Add(new GroveSpec { X = -118, Z = 118,  Radius = 18.0f, Count = 15, Species = NatureKind.TreePine });
+            groveCenters.Add(new GroveSpec { X = 118,  Z = -118, Radius = 18.0f, Count = 15, Species = NatureKind.TreePine });
+            groveCenters.Add(new GroveSpec { X = -118, Z = -118, Radius = 18.0f, Count = 15, Species = NatureKind.TreePine });
+            groveCenters.Add(new GroveSpec { X = 118,  Z = 118,  Radius = 18.0f, Count = 15, Species = NatureKind.TreePine });
+            groveCenters.Add(new GroveSpec { X = -124, Z = -42,  Radius = 16.0f, Count = 13, Species = NatureKind.TreePine });
+            groveCenters.Add(new GroveSpec { X = 124,  Z = 42,   Radius = 16.0f, Count = 13, Species = NatureKind.TreePine });
+
             foreach (var grove in groveCenters)
             {
                 int placed = 0;
                 int attempts = 0;
-                while (placed < grove.Count && attempts < grove.Count * 12)
+                int maxAttempts = grove.Count * 16;
+                while (placed < grove.Count && attempts < maxAttempts)
                 {
                     attempts++;
                     float angle = rng.NextFloat() * MathF.PI * 2f;
                     float dist = MathF.Sqrt(rng.NextFloat()) * grove.Radius;
                     float tx = grove.X + MathF.Cos(angle) * dist;
                     float tz = grove.Z + MathF.Sin(angle) * dist;
-                    if (IsTooCloseToSettlement(tx, tz, 14.5f, 12.5f) || IsOnRoadOrFord(tx, tz, 4.4f) ||
-                        !IsTerrainValidForSpawn(tx, tz, 0.3f, 0.85f) || IsNearExisting(tx, tz, 2.5f)) continue;
-                    map.InitialResources.Add(new InitialResourceSpawn
-                    {
-                        Kind = PickTreeKind(ref rng, grove.W0, grove.W1, grove.W2, grove.W3),
-                        X = tx, Z = tz, Rotation = rng.NextFloat() * MathF.PI * 2f, Scale = 0.85f + rng.NextFloat() * 0.35f, Amount = 100f
-                    });
+                    if (!IsEcologicalTreeSpotClear(tx, tz, grove.Species)) continue;
+                    AddEcologicalTree(tx, tz, grove.Species);
                     placed++;
-                    treeCount++;
                 }
             }
 
+            // 5f. Ecological Biome Fill Pass (strictly zoned by elevation, river proximity & rim — NEVER random species soup!)
             int fallbackAttempts = 0;
-            while (treeCount < 360 && fallbackAttempts < 1200)
+            while (placedTrees.Count < 305 && fallbackAttempts < 1400)
             {
                 fallbackAttempts++;
-                float tx = (rng.NextFloat() * 2f - 1f) * (half - 8f);
-                float tz = (rng.NextFloat() * 2f - 1f) * (half - 8f);
-                if (IsTooCloseToSettlement(tx, tz, 16f, 14f) || IsOnRoadOrFord(tx, tz, 5.2f) ||
-                    !IsTerrainValidForSpawn(tx, tz, 0.4f, 0.85f) || IsNearExisting(tx, tz, 3.0f)) continue;
+                float tx = (rng.NextFloat() * 2f - 1f) * (half - 9f);
+                float tz = (rng.NextFloat() * 2f - 1f) * (half - 9f);
                 float h = map.SampleHeight(tx, tz);
-                NatureKind kind = h > 3.2f ? NatureKind.TreePine : h > 2.2f ? NatureKind.TreeMaple :
-                    (rng.NextFloat() < 0.5f ? NatureKind.TreeSakura : NatureKind.TreeBamboo);
-                map.InitialResources.Add(new InitialResourceSpawn
-                {
-                    Kind = kind, X = tx, Z = tz, Rotation = rng.NextFloat() * MathF.PI * 2f, Scale = 0.85f + rng.NextFloat() * 0.35f, Amount = 100f
-                });
-                treeCount++;
+                float rDist = topo.RiverDist(tx, tz);
+                float rim = MathF.Max(MathF.Abs(tx), MathF.Abs(tz));
+
+                NatureKind kind;
+                if (h >= 2.45f || rim >= 108f)
+                    kind = NatureKind.TreePine;
+                else if (h >= 1.68f)
+                    kind = NatureKind.TreeMaple;
+                else if (rDist >= 9.5f && rDist <= 23.0f)
+                    kind = NatureKind.TreeBamboo;
+                else
+                    kind = NatureKind.TreeSakura;
+
+                if (!IsEcologicalTreeSpotClear(tx, tz, kind, 16f, 14f, 5.2f)) continue;
+                AddEcologicalTree(tx, tz, kind);
             }
 
             // Fox groups + Sacred White Wolf Amaterasu

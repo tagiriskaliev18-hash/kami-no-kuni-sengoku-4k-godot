@@ -13,23 +13,23 @@ uniform sampler2D normal_roughness_texture : hint_normal_roughness_texture, filt
 
 group_uniforms ink_outline;
 uniform bool enable_ink_pass = true;
-uniform vec3 ink_color : source_color = vec3(0.055, 0.042, 0.088); // Crisp sumi-e ink
-uniform float outline_thickness : hint_range(0.5, 4.0) = 1.55;
-uniform float depth_threshold : hint_range(0.01, 1.5) = 0.16;
-uniform float normal_threshold : hint_range(0.05, 2.5) = 0.92;
+uniform vec3 ink_color : source_color = vec3(0.030, 0.022, 0.048); // Crisp Vagabond / Okami Indian sumi-e ink
+uniform float outline_thickness : hint_range(0.5, 4.0) = 1.90;
+uniform float depth_threshold : hint_range(0.01, 1.5) = 0.095;
+uniform float normal_threshold : hint_range(0.05, 2.5) = 0.62;
 uniform float luma_threshold : hint_range(0.1, 2.0) = 1.15;
 uniform float luma_edge_weight : hint_range(0.0, 1.0) = 0.0;
-uniform float ink_opacity : hint_range(0.0, 1.0) = 0.78;
-uniform float fade_start : hint_range(20.0, 200.0) = 72.0;
-uniform float fade_end : hint_range(40.0, 300.0) = 155.0;
+uniform float ink_opacity : hint_range(0.0, 1.0) = 0.90;
+uniform float fade_start : hint_range(20.0, 200.0) = 88.0;
+uniform float fade_end : hint_range(40.0, 300.0) = 175.0;
 
 group_uniforms washi_and_grading;
-uniform float washi_grain_strength : hint_range(0.0, 0.12) = 0.014;
+uniform float washi_grain_strength : hint_range(0.0, 0.12) = 0.024;
 uniform bool enable_color_grading = true;
-uniform vec3 shadow_indigo_tint : source_color = vec3(0.14, 0.15, 0.28);
-uniform vec3 highlight_warm_tint : source_color = vec3(1.02, 0.995, 0.955);
-uniform float grading_strength : hint_range(0.0, 1.0) = 0.22;
-uniform float vibrance_boost : hint_range(0.8, 1.5) = 1.04;
+uniform vec3 shadow_indigo_tint : source_color = vec3(0.16, 0.22, 0.42);
+uniform vec3 highlight_warm_tint : source_color = vec3(1.045, 1.005, 0.935);
+uniform float grading_strength : hint_range(0.0, 1.0) = 0.28;
+uniform float vibrance_boost : hint_range(0.8, 1.5) = 1.08;
 
 void vertex() {
 	POSITION = vec4(VERTEX.xy, 1.0, 1.0);
@@ -120,7 +120,7 @@ void fragment() {
 		float depth_edge = smoothstep(adj_depth_thresh * 0.72, adj_depth_thresh * 1.48, depth_grad);
 
 		// 2. Crisp Architectural & Silhouette Normal Sobel (suppressed on flat upward terrain/roads)
-		float normal_dist_fade = 1.0 - smoothstep(26.0, 78.0, center_depth);
+		float normal_dist_fade = 1.0 - smoothstep(34.0, 96.0, center_depth);
 		float normal_edge = 0.0;
 		if (normal_dist_fade > 0.02 && flat_ground_suppress > 0.08) {
 			vec3 n_tl = sample_view_normal(o_tl);
@@ -135,20 +135,20 @@ void fragment() {
 			vec3 n_gx = -n_tl - 2.0 * n_ml - n_bl + n_tr + 2.0 * n_mr + n_br;
 			vec3 n_gy = -n_tl - 2.0 * n_tc - n_tr + n_bl + 2.0 * n_bc + n_br;
 			float normal_grad = sqrt(dot(n_gx, n_gx) + dot(n_gy, n_gy));
-			normal_edge = smoothstep(normal_threshold * 0.80, normal_threshold * 1.42, normal_grad)
-				* flat_ground_suppress * normal_dist_fade * 0.68;
+			normal_edge = smoothstep(normal_threshold * 0.72, normal_threshold * 1.32, normal_grad)
+				* flat_ground_suppress * normal_dist_fade * 0.84;
 		}
 
 		// Smooth atmospheric fade with distance
 		float dist_fade = 1.0 - smoothstep(eff_fade_start, eff_fade_end, center_depth);
-		float fude_var = 0.90 + 0.10 * value_noise(uv * vec2(140.0, 80.0));
+		float fude_var = 0.86 + 0.14 * value_noise(uv * vec2(150.0, 88.0));
 		float edge_mask = clamp(max(depth_edge, normal_edge), 0.0, 1.0) * dist_fade * ink_opacity * fude_var;
 
-		// Protect BOTH bright HDR spirit-fire/lanterns AND very dark lacquer/shadow areas from crushing black!
+		// Protect BOTH bright HDR spirit-fire/lanterns AND deep lacquer from over-darkening
 		float hdr_luma = dot(scene_col, vec3(0.299, 0.587, 0.114));
-		float glow_protect = 1.0 - smoothstep(1.15, 2.6, hdr_luma) * 0.85;
-		float dark_protect = mix(0.45, 1.0, smoothstep(0.03, 0.20, hdr_luma));
-		vec3 tinted_ink = mix(ink_color, scene_col * 0.22 + ink_color * 0.72, 0.28);
+		float glow_protect = 1.0 - smoothstep(1.25, 2.8, hdr_luma) * 0.82;
+		float dark_protect = mix(0.62, 1.0, smoothstep(0.02, 0.16, hdr_luma));
+		vec3 tinted_ink = mix(ink_color, scene_col * 0.16 + ink_color * 0.84, 0.20);
 		scene_col = mix(scene_col, tinted_ink, edge_mask * glow_protect * dark_protect);
 	}
 

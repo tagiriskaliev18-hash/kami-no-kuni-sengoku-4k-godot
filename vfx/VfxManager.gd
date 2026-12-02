@@ -1,6 +1,8 @@
 extends Node3D
 class_name VfxManager
 
+signal toast_notice(message: String)
+
 # =============================================================================
 # Kami no Kuni: Sengoku Legends 4K — Okami / Ukiyo-e / Sumi-e Stylized VFX Engine
 # Zero-allocation object-pooled GPU VFX, procedurally painted brush textures,
@@ -128,6 +130,59 @@ var _ono_font: SystemFont
 
 var _particle_scale: float = 0.9
 var _elapsed_time: float = 0.0
+var _sound_event_arg_count: int = -1
+
+const LOCAL_AUDIO_EVENTS := {
+	"arrow_fired": true,
+	"fire_arrow_fired": true,
+	"musket_fired": true,
+	"shuriken_fired": true,
+	"ozutsu_fired": true,
+	"melee_hit": true,
+	"parry_clash": true,
+	"iaido_crit": true,
+	"charge_impact": true,
+	"wood_chop": true,
+	"build_hammer": true,
+	"mine_hit": true,
+	"farm_gather": true,
+	"forage_gather": true,
+	"butcher_gather": true,
+	"unit_died": true,
+	"projectile_hit": true,
+	"demon_feast_kill": true,
+	"demon_jorogumo_eat": true,
+}
+
+
+const GLOBAL_PLAYER_AUDIO_EVENTS := {
+	"under_attack": true,
+	"unit_trained": true,
+	"tech_researched": true,
+	"building_complete": true,
+	"resource_dropoff": true,
+	"age_up": true,
+	"karma_shift": true,
+	"town_guard_bell": true,
+}
+
+const SPECIAL_STRIKE_DETAILS := {
+	"dragon_claw": true,
+	"fire_arrow": true,
+	"shuriken": true,
+	"musket": true,
+	"cannon": true,
+	"staff": true,
+	"kunai": true,
+	"spear": true,
+	"katana": true,
+	"bite": true,
+	"claws": true,
+	"wood": true,
+	"food": true,
+	"gold": true,
+	"stone": true,
+}
 
 
 func _ready() -> void:
@@ -153,13 +208,54 @@ func _on_preset_changed(_preset: int) -> void:
 # Public Simulation Event & Persistent Entity Hooks (Exact Public API Preserved)
 # =============================================================================
 
-func process_events(events: Array, sound_mgr: Node = null, unit_lookup: Callable = Callable()) -> void:
+func _get_camera_focus_pos() -> Vector3:
+	var vp := get_viewport()
+	if vp == null:
+		return Vector3.ZERO
+	var cam := vp.get_camera_3d()
+	if cam == null:
+		return Vector3.ZERO
+	var fwd := -cam.global_transform.basis.z
+	if fwd.y < -0.1:
+		var t := clampf(-cam.global_position.y / fwd.y, 0.0, 95.0)
+		return cam.global_position + fwd * t
+	return Vector3(cam.global_position.x, 0.0, cam.global_position.z)
+
+
+func _detect_sound_event_arg_count(sound_mgr: Node) -> int:
+	if _sound_event_arg_count >= 0:
+		return _sound_event_arg_count
+	_sound_event_arg_count = 1
+	for m in sound_mgr.get_method_list():
+		if str(m.get("name", "")) == "play_sim_event":
+			_sound_event_arg_count = (m.get("args", []) as Array).size()
+			break
+	return _sound_event_arg_count
+
+
+func process_events(events: Array, sound_mgr: Node = null, unit_lookup: Callable = Callable(), local_team: int = 0) -> void:
+	var focus_pos := _get_camera_focus_pos()
+	var has_cam := get_viewport() != null and get_viewport().get_camera_3d() != null
 	for ev in events:
 		if not (ev is Dictionary):
 			continue
 		var ev_type: String = str(ev.get("type", ""))
+		var ev_team: int = int(ev.get("team", -1))
 		var pos: Vector3 = ev.get("pos", Vector3.ZERO)
-		var detail: String = str(ev.get("detail", "")).to_lower()
+		var raw_detail: String = str(ev.get("detail", ""))
+		var detail: String = raw_detail.to_lower()
+
+		# C# gameplay notification toasts (e.g. global 1-Terracotta-Army limit!) — only for local player
+		if ev_type == "toast_notice":
+			if (ev_team < 0 or ev_team == local_team) and not raw_detail.is_empty():
+				toast_notice.emit(raw_detail)
+				if sound_mgr != null and sound_mgr.has_method("play_sim_event"):
+					if _detect_sound_event_arg_count(sound_mgr) >= 2:
+						sound_mgr.call("play_sim_event", ev_type, detail)
+					else:
+						sound_mgr.play_sim_event(ev_type)
+			continue
+
 		var entity_id: int = int(ev.get("entity_id", -1))
 		var attacker_info: Dictionary = {}
 		if entity_id >= 0 and unit_lookup.is_valid():
@@ -167,8 +263,29 @@ func process_events(events: Array, sound_mgr: Node = null, unit_lookup: Callable
 			if res_v is Dictionary:
 				attacker_info = res_v as Dictionary
 
+		# NEVER overwrite special strike detail keys (like "dragon_claw") with generic unit kind!
+		var resolved_kind: String
+		if SPECIAL_STRIKE_DETAILS.has(detail):
+			resolved_kind = detail
+		else:
+			var lookup_k: String = str(attacker_info.get("kind_key", "")).to_lower()
+			resolved_kind = lookup_k if not lookup_k.is_empty() else detail
+
 		if sound_mgr != null and sound_mgr.has_method("play_sim_event"):
-			sound_mgr.play_sim_event(ev_type)
+			var play_audio := true
+			# Global economy & alert fanfares play ONLY for the local player's clan (never enemy spam!)
+			if GLOBAL_PLAYER_AUDIO_EVENTS.has(ev_type) and ev_team >= 0 and ev_team != local_team:
+				play_audio = false
+			elif has_cam and LOCAL_AUDIO_EVENTS.has(ev_type):
+				var dx := pos.x - focus_pos.x
+				var dz := pos.z - focus_pos.z
+				if dx * dx + dz * dz > 3364.0: # > 58m from camera focus -> skip distant battle/gather spam
+					play_audio = false
+			if play_audio:
+				if _detect_sound_event_arg_count(sound_mgr) >= 2:
+					sound_mgr.call("play_sim_event", ev_type, resolved_kind)
+				else:
+					sound_mgr.play_sim_event(ev_type)
 
 		_dispatch_event(ev_type, pos, detail, attacker_info)
 
@@ -392,14 +509,13 @@ func _dispatch_event(ev_type: String, pos: Vector3, detail: String = "", attacke
 
 		# ---------------- COMBAT & WORLD EVENTS ----------------
 		"iaido_crit":
-			_spawn_slash_arc(pos + Vector3(0.0, 1.20, 0.0), Color(1.0, 0.94, 0.54), 3.9, 0.36, 6.4)
-			_spawn_slash_arc(pos + Vector3(0.0, 1.28, 0.0), Color(1.0, 0.72, 0.24), 3.2, 0.32, -5.8)
-			_spawn_starburst(pos + Vector3(0.0, 1.25, 0.0), Color(1.0, 0.95, 0.62), 2.8, 0.30, 2.8)
-			_spawn_particles(pos + Vector3(0.0, 1.2, 0.0), Color(1.0, 0.90, 0.42), 26, 0.62, 5.8, -5.2, 0.26, Vector3(0.0, 1.0, 0.0), 0.55, ParticleKind.SPARK)
-			spawn_blood_spray(pos + Vector3(0.0, 1.05, 0.0), Vector3(sin(attacker_yaw), 0.55, cos(attacker_yaw)), 1.35)
-			spawn_blood_decal(pos, 2.8)
-			_spawn_light(pos + Vector3(0.0, 1.6, 0.0), Color(1.0, 0.88, 0.40), 5.2, 9.0, 0.32)
-			_spawn_ono(pos + Vector3(0.0, 2.7, 0.0), "斬!", Color(1.0, 0.96, 0.74), Color(1.0, 0.80, 0.24), 1.25, 0.92)
+			_spawn_slash_arc(pos + Vector3(0.0, 1.15, 0.0), Color(1.0, 0.94, 0.56), 1.85, 0.22, 6.8)
+			_spawn_starburst(pos + Vector3(0.0, 1.20, 0.0), Color(1.0, 0.95, 0.62), 1.25, 0.20, 2.4)
+			_spawn_particles(pos + Vector3(0.0, 1.15, 0.0), Color(1.0, 0.90, 0.44), 14, 0.42, 4.8, -5.8, 0.16, Vector3(0.0, 1.0, 0.0), 0.35, ParticleKind.SPARK)
+			spawn_blood_spray(pos + Vector3(0.0, 1.0, 0.0), Vector3(sin(attacker_yaw), 0.55, cos(attacker_yaw)), 1.0)
+			spawn_blood_decal(pos, 0.85)
+			_spawn_light(pos + Vector3(0.0, 1.5, 0.0), Color(1.0, 0.88, 0.40), 4.2, 7.5, 0.24)
+			_spawn_ono(pos + Vector3(0.0, 2.55, 0.0), "斬!", Color(1.0, 0.96, 0.74), Color(1.0, 0.80, 0.24), 1.05, 0.82)
 
 		"melee_hit":
 			var cls_key := attacker_key if not attacker_key.is_empty() else detail
@@ -407,39 +523,39 @@ func _dispatch_event(ev_type: String, pos: Vector3, detail: String = "", attacke
 
 		"fire_arrow_fired":
 			var fdir := Vector3(sin(attacker_yaw), 0.22, cos(attacker_yaw))
-			_spawn_arrow_streak(pos, pos + fdir * 3.4, Color(1.0, 0.56, 0.14), 0.24)
-			_spawn_particles(pos, Color(1.0, 0.54, 0.14), 12, 0.45, 3.6, 0.8, 0.24, fdir, 0.25, ParticleKind.FLAME)
-			_spawn_particles(pos, Color(1.0, 0.88, 0.34), 10, 0.36, 4.4, -4.5, 0.16, fdir, 0.22, ParticleKind.SPARK)
+			_spawn_arrow_streak(pos, pos + fdir * 3.0, Color(1.0, 0.56, 0.14), 0.22)
+			_spawn_particles(pos, Color(1.0, 0.54, 0.14), 8, 0.38, 3.2, 0.8, 0.20, fdir, 0.20, ParticleKind.FLAME)
+			_spawn_particles(pos, Color(1.0, 0.88, 0.34), 8, 0.32, 3.8, -4.5, 0.14, fdir, 0.18, ParticleKind.SPARK)
 
 		"musket_fired":
 			var mdir := Vector3(sin(attacker_yaw), 0.08, cos(attacker_yaw))
 			var muzzle := pos + mdir * 0.65
-			_spawn_starburst(muzzle, Color(1.0, 0.74, 0.22), 1.55, 0.16, 3.0)
-			_spawn_particles(muzzle, Color(1.0, 0.68, 0.20), 12, 0.28, 5.4, 0.4, 0.32, mdir, 0.18, ParticleKind.FLAME)
-			_spawn_particles(muzzle + mdir * 0.25, Color(0.90, 0.88, 0.86), 14, 0.95, 2.6, 1.35, 0.66, mdir + Vector3(0.0, 0.4, 0.0), 0.32, ParticleKind.CLOUD)
-			_spawn_light(muzzle + Vector3(0.0, 0.2, 0.0), Color(1.0, 0.72, 0.26), 5.0, 9.0, 0.18)
+			_spawn_starburst(muzzle, Color(1.0, 0.74, 0.22), 0.95, 0.14, 2.6)
+			_spawn_particles(muzzle, Color(1.0, 0.68, 0.20), 10, 0.24, 4.8, 0.4, 0.24, mdir, 0.16, ParticleKind.FLAME)
+			_spawn_particles(muzzle + mdir * 0.25, Color(0.90, 0.88, 0.86), 12, 0.85, 2.4, 1.30, 0.54, mdir + Vector3(0.0, 0.4, 0.0), 0.28, ParticleKind.CLOUD)
+			_spawn_light(muzzle + Vector3(0.0, 0.2, 0.0), Color(1.0, 0.72, 0.26), 4.4, 8.0, 0.16)
 
 		"shuriken_fired":
 			var sdir := Vector3(sin(attacker_yaw), 0.12, cos(attacker_yaw))
-			_spawn_particles(pos, Color(0.28, 0.96, 0.54), 8, 0.32, 3.8, -3.5, 0.16, sdir, 0.22, ParticleKind.SPARK)
+			_spawn_particles(pos, Color(0.28, 0.96, 0.54), 6, 0.28, 3.4, -3.5, 0.13, sdir, 0.18, ParticleKind.SPARK)
 
 		"parry_clash":
-			_spawn_starburst(pos + Vector3(0.0, 1.2, 0.0), Color(1.0, 0.94, 0.65), 1.6, 0.22, 2.5)
-			_spawn_particles(pos + Vector3(0.0, 1.15, 0.0), Color(1.0, 0.92, 0.58), 16, 0.42, 4.8, -7.0, 0.22, Vector3(0.0, 1.0, 0.0), 0.30, ParticleKind.SPARK)
+			_spawn_starburst(pos + Vector3(0.0, 1.18, 0.0), Color(1.0, 0.94, 0.68), 0.78, 0.18, 2.2)
+			_spawn_particles(pos + Vector3(0.0, 1.15, 0.0), Color(1.0, 0.92, 0.58), 10, 0.34, 4.2, -7.0, 0.15, Vector3(0.0, 1.0, 0.0), 0.24, ParticleKind.SPARK)
 
 		"charge_impact", "yokai_oni_slam":
 			var is_oni := ev_type == "yokai_oni_slam"
-			_spawn_starburst(pos + Vector3(0.0, 1.0, 0.0), Color(1.0, 0.54, 0.16), 3.6 if is_oni else 2.8, 0.36, 2.6)
-			_spawn_ring(pos + Vector3(0.0, 0.18, 0.0), Color(1.0, 0.48, 0.14), 0.5, 5.4 if is_oni else 4.8, 0.60, 2.4, _tex_enso_ring, 2.0)
-			_spawn_particles(pos + Vector3(0.0, 0.6, 0.0), Color(0.86, 0.74, 0.58), 26, 1.0, 4.4, 0.6, 0.86, Vector3(0.0, 1.0, 0.0), 1.1, ParticleKind.CLOUD)
-			_spawn_particles(pos + Vector3(0.0, 0.7, 0.0), Color(1.0, 0.38, 0.14), 28, 0.75, 5.8, -8.2, 0.26, Vector3(0.0, 1.0, 0.0), 0.9, ParticleKind.SPARK)
+			_spawn_starburst(pos + Vector3(0.0, 0.95, 0.0), Color(1.0, 0.54, 0.16), 2.4 if is_oni else 1.35, 0.26, 2.4)
+			_spawn_ring(pos + Vector3(0.0, 0.18, 0.0), Color(1.0, 0.48, 0.14), 0.45, 4.6 if is_oni else 2.6, 0.42, 2.2, _tex_enso_ring, 2.0)
+			_spawn_particles(pos + Vector3(0.0, 0.55, 0.0), Color(0.86, 0.74, 0.58), 16, 0.85, 3.8, 0.6, 0.62, Vector3(0.0, 1.0, 0.0), 0.85, ParticleKind.CLOUD)
+			_spawn_particles(pos + Vector3(0.0, 0.65, 0.0), Color(1.0, 0.42, 0.16), 14, 0.55, 4.8, -8.2, 0.18, Vector3(0.0, 1.0, 0.0), 0.65, ParticleKind.SPARK)
 			if is_oni:
-				spawn_scorch_decal(pos, 4.8, true)
-				_spawn_ono(pos + Vector3(0.0, 2.9, 0.0), "轟!", Color(1.0, 0.60, 0.18), Color(1.0, 0.30, 0.10), 1.25, 0.98)
+				spawn_scorch_decal(pos, 4.2, true)
+				_spawn_ono(pos + Vector3(0.0, 2.8, 0.0), "轟!", Color(1.0, 0.60, 0.18), Color(1.0, 0.30, 0.10), 1.18, 0.92)
 			else:
-				spawn_blood_spray(pos + Vector3(0.0, 1.0, 0.0), Vector3(sin(attacker_yaw), 0.45, cos(attacker_yaw)), 1.25)
-				spawn_blood_decal(pos, 2.6)
-				_spawn_ono(pos + Vector3(0.0, 2.8, 0.0), "駆!", Color(1.0, 0.56, 0.18), Color(0.95, 0.20, 0.14), 1.22, 0.95)
+				spawn_blood_spray(pos + Vector3(0.0, 0.95, 0.0), Vector3(sin(attacker_yaw), 0.45, cos(attacker_yaw)), 0.95)
+				spawn_blood_decal(pos, 0.80)
+				_spawn_ono(pos + Vector3(0.0, 2.6, 0.0), "駆!", Color(1.0, 0.56, 0.18), Color(0.95, 0.20, 0.14), 1.06, 0.86)
 
 		"yokai_tengu_gale":
 			_spawn_slash_arc(pos + Vector3(0.0, 1.3, 0.0), Color(0.38, 1.0, 0.86), 4.0, 0.40, 5.2)
@@ -526,9 +642,9 @@ func _dispatch_event(ev_type: String, pos: Vector3, detail: String = "", attacke
 				_spawn_ono(pos + Vector3(0.0, 3.8, 0.0), "降臨!", Color(1.0, 0.94, 0.48), Color(1.0, 0.70, 0.20), 1.38, 1.25)
 
 		"unit_died":
-			spawn_blood_spray(pos + Vector3(0.0, 0.85, 0.0), Vector3(0.0, 1.0, 0.0), 1.15)
-			spawn_blood_decal(pos, 2.55)
-			_spawn_particles(pos + Vector3(0.0, 0.85, 0.0), Color(0.16, 0.14, 0.20), 14, 1.05, 2.2, 1.1, 0.62, Vector3(0.0, 1.0, 0.0), 0.55, ParticleKind.CLOUD)
+			spawn_blood_spray(pos + Vector3(0.0, 0.80, 0.0), Vector3(0.0, 1.0, 0.0), 0.95)
+			spawn_blood_decal(pos, 0.78)
+			_spawn_particles(pos + Vector3(0.0, 0.85, 0.0), Color(0.16, 0.14, 0.20), 10, 0.95, 1.8, 1.0, 0.48, Vector3(0.0, 1.0, 0.0), 0.45, ParticleKind.CLOUD)
 
 		"smoke_dash", "shinobi_stealth":
 			_spawn_ring(pos + Vector3(0.0, 0.18, 0.0), Color(0.36, 0.34, 0.52), 0.4, 3.4, 0.55, 1.5, _tex_enso_ring, 2.6)
@@ -1038,9 +1154,11 @@ func _init_pools() -> void:
 			"fill": Color.WHITE, "accent": Color.GOLD
 		})
 
+	# Terrain-ONLY Decal Cull Mask (Layer 3 = bit 4): decals project EXCLUSIVELY onto terrain, NEVER staining soldiers or buildings!
 	for _i in range(MAX_DECAL_POOL):
 		var dec := Decal.new()
 		dec.visible = false
+		dec.cull_mask = 4
 		dec.upper_fade = 0.25
 		dec.lower_fade = 0.25
 		dec.distance_fade_enabled = true
@@ -1052,36 +1170,40 @@ func _init_pools() -> void:
 	for _i in range(MAX_FOOTPRINT_DECALS):
 		var fdec := Decal.new()
 		fdec.visible = false
+		fdec.cull_mask = 4
 		fdec.upper_fade = 0.35
 		fdec.lower_fade = 0.35
 		fdec.distance_fade_enabled = true
 		fdec.distance_fade_begin = 46.0
 		fdec.distance_fade_length = 16.0
 		add_child(fdec)
-		_footprint_decal_pool.append({ "node": fdec, "life": 0.0, "base_alpha": 0.56 })
+		_footprint_decal_pool.append({ "node": fdec, "life": 0.0, "base_alpha": 0.48 })
 
 	for _i in range(MAX_BLOOD_DECALS):
 		var bdec := Decal.new()
 		bdec.visible = false
-		bdec.upper_fade = 0.28
-		bdec.lower_fade = 0.28
+		bdec.cull_mask = 4
+		bdec.albedo_mix = 0.42
+		bdec.upper_fade = 0.32
+		bdec.lower_fade = 0.32
 		bdec.distance_fade_enabled = true
-		bdec.distance_fade_begin = 88.0
-		bdec.distance_fade_length = 24.0
+		bdec.distance_fade_begin = 76.0
+		bdec.distance_fade_length = 22.0
 		bdec.texture_albedo = _tex_blood
 		add_child(bdec)
-		_blood_decal_pool.append({ "node": bdec, "life": 0.0, "base_alpha": 0.88 })
+		_blood_decal_pool.append({ "node": bdec, "life": 0.0, "base_alpha": 0.65 })
 
 	for _i in range(MAX_SCORCH_DECALS):
 		var sdec := Decal.new()
 		sdec.visible = false
+		sdec.cull_mask = 4
 		sdec.upper_fade = 0.28
 		sdec.lower_fade = 0.28
 		sdec.distance_fade_enabled = true
 		sdec.distance_fade_begin = 115.0
 		sdec.distance_fade_length = 28.0
 		add_child(sdec)
-		_scorch_decal_pool.append({ "node": sdec, "life": 0.0, "base_alpha": 0.88 })
+		_scorch_decal_pool.append({ "node": sdec, "life": 0.0, "base_alpha": 0.82 })
 
 	# Pooled Demon Feast glowing crimson soul-wisp orbs (5 curving orbs per feast over 0.48s)
 	var feast_orb_mat := StandardMaterial3D.new()
@@ -1722,34 +1844,35 @@ func spawn_possess_beam(from_pos: Vector3, to_pos: Vector3) -> void:
 func spawn_melee_slash(
 	pos: Vector3,
 	yaw: float,
-	col: Color = Color(1.0, 0.95, 0.76),
-	size: float = 2.15,
-	sweep_speed: float = 6.2
+	col: Color = Color(1.0, 0.95, 0.78),
+	size: float = 1.05,
+	sweep_speed: float = 7.4
 ) -> void:
-	# Crisp directional katana / spear / claw slash arc aligned to unit's facing yaw
+	# Razor-thin, crisp Vagabond steel-glint katana/spear/claw slash arc (never obscures fighters!)
 	var item: Dictionary = _slash_pool[_slash_cursor]
 	_slash_cursor = (_slash_cursor + 1) % MAX_SLASH_POOL
 	var mi: MeshInstance3D = item["node"]
 	var mat: StandardMaterial3D = item["mat"]
 	var fwd := Vector3(sin(yaw), 0.0, cos(yaw))
-	mi.position = pos + fwd * (size * 0.24) + Vector3(0.0, 1.08, 0.0)
+	var clamped_sz := clampf(size, 0.72, 1.85)
+	mi.position = pos + fwd * (clamped_sz * 0.28) + Vector3(0.0, 1.06, 0.0)
 	mi.rotation = Vector3(
-		randf_range(-0.34, 0.34),
-		yaw + randf_range(-0.55, 0.55),
-		randf_range(-0.36, 0.36)
+		randf_range(-0.32, 0.32),
+		yaw + randf_range(-0.48, 0.48),
+		randf_range(-0.32, 0.32)
 	)
-	var s0 := size * 0.46
+	var s0 := clamped_sz * 0.42
 	mi.scale = Vector3(s0, 1.0, s0)
 	mi.visible = true
-	mat.albedo_color = Color(col.r * 2.75, col.g * 2.75, col.b * 2.75, 0.96)
-	item["life"] = 0.26
-	item["max_life"] = 0.26
+	mat.albedo_color = Color(col.r * 2.35, col.g * 2.35, col.b * 2.35, 0.88)
+	item["life"] = 0.20
+	item["max_life"] = 0.20
 	item["s0"] = s0
-	item["s1"] = size
+	item["s1"] = clamped_sz
 	item["color"] = col
 	item["sweep"] = sweep_speed if randf() > 0.5 else -sweep_speed
-	if size >= 2.65:
-		_spawn_particles(mi.position, col, 10, 0.34, 4.4, -7.2, 0.20, fwd + Vector3(0.0, 0.45, 0.0), 0.32, ParticleKind.SPARK)
+	if clamped_sz >= 1.35:
+		_spawn_particles(mi.position, col, 6, 0.24, 3.6, -7.2, 0.13, fwd + Vector3(0.0, 0.42, 0.0), 0.22, ParticleKind.SPARK)
 
 
 func spawn_death_ink_puff(pos: Vector3, is_boss: bool = false) -> void:
@@ -1839,21 +1962,23 @@ func spawn_footprint_decal(pos: Vector3, yaw: float, print_type: String = "sanda
 	item["life"] = 9.0
 
 
-func spawn_blood_decal(pos: Vector3, scale_val: float = 2.4) -> void:
+func spawn_blood_decal(pos: Vector3, scale_val: float = 0.75) -> void:
 	if _blood_decal_pool.is_empty():
 		return
 	var item: Dictionary = _blood_decal_pool[_blood_decal_cursor]
 	_blood_decal_cursor = (_blood_decal_cursor + 1) % MAX_BLOOD_DECALS
 	var dec: Decal = item["node"]
-	var s := clampf(scale_val, 1.4, 6.2)
-	dec.position = Vector3(pos.x, pos.y + 0.25, pos.z)
+	# Subtle, tasteful Vagabond ink-crimson ground touch (terrain-only Layer 3!)
+	var s := clampf(scale_val, 0.60, 1.25)
+	dec.position = Vector3(pos.x, pos.y + 0.12, pos.z)
 	dec.rotation = Vector3(0.0, randf_range(0.0, TAU), 0.0)
-	dec.size = Vector3(s, 2.8, s)
+	dec.size = Vector3(s, 0.50, s)
 	dec.texture_albedo = _tex_blood
-	dec.modulate = Color(0.84, 0.12, 0.14, 0.88)
+	dec.albedo_mix = 0.42
+	dec.modulate = Color(0.42, 0.06, 0.07, 0.65)
 	dec.visible = true
 	item["life"] = 18.0
-	item["base_alpha"] = 0.88
+	item["base_alpha"] = 0.65
 
 
 func spawn_scorch_decal(pos: Vector3, scale_val: float = 4.6, use_crater: bool = true) -> void:
@@ -1888,33 +2013,25 @@ func spawn_water_footstep(pos: Vector3, scale_mul: float = 1.0) -> void:
 
 
 func spawn_blood_spray(pos: Vector3, dir: Vector3 = Vector3.UP, intensity: float = 1.0) -> void:
-	# Stylized calligraphic Ukiyo-e crimson-sumi blood droplets arcing dynamically along strike direction
+	# Subtle, refined Vagabond crimson ink droplets (4-6 fine drops, never obscures fighters!)
 	var spray_dir := dir.normalized() if dir.length_squared() > 0.001 else Vector3.UP
-	var arc_dir := (spray_dir + Vector3(0.0, 0.58, 0.0)).normalized()
-	var cnt := clampi(int(round(14.0 * intensity)), 8, 36)
+	var arc_dir := (spray_dir + Vector3(0.0, 0.55, 0.0)).normalized()
+	var cnt := clampi(int(round(5.0 * intensity)), 4, 8)
 	_spawn_particles(
 		pos,
-		Color(0.86, 0.07, 0.10),
-		cnt, 0.55, 4.6 * clampf(intensity, 0.75, 1.5), -11.5,
-		0.20 * clampf(intensity, 0.85, 1.35),
-		arc_dir, 0.28, ParticleKind.SPARK
+		Color(0.58, 0.05, 0.07),
+		cnt, 0.36, 3.2 * clampf(intensity, 0.75, 1.3), -12.5,
+		0.062 * clampf(intensity, 0.80, 1.20),
+		arc_dir, 0.18, ParticleKind.SPARK
 	)
-	if intensity >= 1.1:
-		_spawn_particles(
-			pos,
-			Color(0.28, 0.03, 0.07),
-			clampi(int(round(7.0 * intensity)), 6, 16),
-			0.62, 2.2, -1.8, 0.46,
-			arc_dir, 0.34, ParticleKind.CLOUD
-		)
 
 
 func spawn_demon_feast(corpse_pos: Vector3, demon_pos: Vector3, emit_kanji: bool = true) -> void:
-	# 0.5s Demon Feast: dramatic crimson blood-ink burst + blood decal + 5 glowing soul orbs arcing into jaws + 喰!
-	spawn_blood_spray(corpse_pos + Vector3(0.0, 0.75, 0.0), (demon_pos - corpse_pos) + Vector3(0.0, 0.8, 0.0), 1.45)
-	spawn_blood_decal(corpse_pos, 3.2)
-	_spawn_ring(corpse_pos + Vector3(0.0, 0.16, 0.0), Color(0.94, 0.10, 0.18), 0.45, 3.8, 0.52, 2.5, _tex_enso_ring, 2.8)
-	_spawn_light(demon_pos + Vector3(0.0, 1.4, 0.0), Color(0.98, 0.12, 0.22), 5.6, 10.5, 0.48)
+	# 0.5s Demon Feast: refined crimson ink burst + terrain blood touch + 5 glowing soul orbs curving into jaws + 喰!
+	spawn_blood_spray(corpse_pos + Vector3(0.0, 0.75, 0.0), (demon_pos - corpse_pos) + Vector3(0.0, 0.8, 0.0), 1.15)
+	spawn_blood_decal(corpse_pos, 0.95)
+	_spawn_ring(corpse_pos + Vector3(0.0, 0.16, 0.0), Color(0.94, 0.10, 0.18), 0.35, 2.2, 0.42, 2.2, _tex_enso_ring, 2.8)
+	_spawn_light(demon_pos + Vector3(0.0, 1.4, 0.0), Color(0.98, 0.12, 0.22), 4.8, 9.0, 0.45)
 
 	# 5 glowing crimson soul-wisp orbs curving over 0.48s from corpse into demon's jaws!
 	if not _feast_wisp_pool.is_empty():
@@ -1941,7 +2058,7 @@ func spawn_demon_feast(corpse_pos: Vector3, demon_pos: Vector3, emit_kanji: bool
 			item["size"] = 0.20 + (0.04 if oi == 2 else 0.0)
 
 	if emit_kanji:
-		_spawn_ono(demon_pos + Vector3(0.0, 2.85, 0.0), "喰!", Color(1.0, 0.18, 0.24), Color(0.68, 0.04, 0.10), 1.32, 0.96)
+		_spawn_ono(demon_pos + Vector3(0.0, 2.7, 0.0), "喰!", Color(1.0, 0.18, 0.24), Color(0.68, 0.04, 0.10), 1.15, 0.88)
 
 
 func spawn_forge_sparks(pos: Vector3) -> void:
@@ -1949,48 +2066,47 @@ func spawn_forge_sparks(pos: Vector3) -> void:
 
 
 func spawn_class_strike(pos: Vector3, yaw: float, class_key: String, is_heavy: bool = false) -> void:
-	# Distinct class-specific combat VFX across every Sengoku warrior, clan elite, hero & demon!
+	# Razor-crisp, restrained Vagabond class-specific combat VFX (~55% cleaner so fighters stay 100% visible!)
 	var k := class_key.to_lower()
 	var fwd := Vector3(sin(yaw), 0.0, cos(yaw))
-	var hit_p := pos + Vector3(0.0, 1.05, 0.0)
+	var hit_p := pos + Vector3(0.0, 1.04, 0.0)
 
 	if k in ["samurai", "tokugawa_hatamoto", "daimyo", "hero_shiro", "quest_samurai", "kansai_dragon"]:
-		var col := Color(1.0, 0.90, 0.44) if (k == "daimyo" or k == "tokugawa_hatamoto" or k == "hero_shiro") else Color(1.0, 0.95, 0.74)
-		spawn_melee_slash(pos, yaw, col, 2.85 if is_heavy else 2.25, 6.8)
-		_spawn_particles(hit_p, Color(1.0, 0.92, 0.56), 12, 0.36, 4.6, -7.2, 0.19, fwd + Vector3(0.0, 0.4, 0.0), 0.28, ParticleKind.SPARK)
+		var col := Color(1.0, 0.90, 0.48) if (k == "daimyo" or k == "tokugawa_hatamoto" or k == "hero_shiro") else Color(1.0, 0.96, 0.78)
+		spawn_melee_slash(pos, yaw, col, 1.32 if is_heavy else 1.04, 7.6)
+		_spawn_particles(hit_p, Color(1.0, 0.92, 0.58), 7, 0.24, 3.8, -7.2, 0.13, fwd + Vector3(0.0, 0.35, 0.0), 0.20, ParticleKind.SPARK)
 		if is_heavy:
-			spawn_blood_spray(hit_p, fwd, 0.95)
+			spawn_blood_spray(hit_p, fwd, 0.75)
 	elif k in ["ashigaru", "spearman", "terracotta_warrior"]:
-		# Crisp silver-white directional spear wind-thrust cone + brace steel sparks
-		var spear_src := hit_p - fwd * 0.45
-		var spear_dst := hit_p + fwd * (2.25 if is_heavy else 1.85)
-		_spawn_arrow_streak(spear_src, spear_dst, Color(0.92, 0.96, 1.0), 0.20)
-		_spawn_particles(hit_p + fwd * 0.55, Color(0.94, 0.97, 1.0), 11, 0.34, 5.2, -6.5, 0.18, fwd + Vector3(0.0, 0.25, 0.0), 0.22, ParticleKind.SPARK)
+		# Crisp silver-white directional spear wind-thrust glint + fine steel sparks
+		var spear_src := hit_p - fwd * 0.25
+		var spear_dst := hit_p + fwd * (1.15 if is_heavy else 0.95)
+		_spawn_arrow_streak(spear_src, spear_dst, Color(0.92, 0.96, 1.0), 0.16)
+		_spawn_particles(hit_p + fwd * 0.35, Color(0.94, 0.97, 1.0), 6, 0.22, 4.0, -6.5, 0.12, fwd + Vector3(0.0, 0.22, 0.0), 0.16, ParticleKind.SPARK)
 	elif k in ["cavalry", "takeda_akazonae", "shumon_rider"]:
-		# Fiery shockwave dust ring + crimson ember charge burst
-		_spawn_ring(pos + Vector3(0.0, 0.18, 0.0), Color(1.0, 0.44, 0.16), 0.45, 3.6 if is_heavy else 2.8, 0.44, 2.4, _tex_enso_ring, 2.2)
-		_spawn_particles(hit_p, Color(1.0, 0.38, 0.14), 14, 0.48, 5.2, -5.5, 0.24, fwd + Vector3(0.0, 0.45, 0.0), 0.42, ParticleKind.FLAME)
-		_spawn_particles(pos + Vector3(0.0, 0.45, 0.0), Color(0.84, 0.74, 0.60), 10, 0.65, 3.2, 0.5, 0.56, Vector3(0.0, 1.0, 0.0), 0.65, ParticleKind.CLOUD)
-		spawn_blood_spray(hit_p, fwd, 0.90)
+		# Crisp ember lance ring + sparks (never obscuring riders!)
+		_spawn_ring(pos + Vector3(0.0, 0.16, 0.0), Color(1.0, 0.48, 0.18), 0.30, 1.75 if is_heavy else 1.35, 0.28, 2.0, _tex_enso_ring, 2.4)
+		_spawn_particles(hit_p, Color(1.0, 0.46, 0.18), 8, 0.28, 4.2, -5.5, 0.15, fwd + Vector3(0.0, 0.35, 0.0), 0.28, ParticleKind.SPARK)
 	elif k in ["shinobi", "iga_jonin"]:
-		# Emerald poison-ink burst + ninja smoke-bomb puff + kunai star glint
-		_spawn_starburst(hit_p, Color(0.32, 0.98, 0.56), 1.45, 0.22, 2.4)
-		_spawn_particles(hit_p, Color(0.22, 0.94, 0.44), 14, 0.48, 4.4, -4.8, 0.20, fwd + Vector3(0.0, 0.3, 0.0), 0.35, ParticleKind.SPARK)
-		_spawn_particles(pos + Vector3(0.0, 0.85, 0.0), Color(0.34, 0.46, 0.42), 10, 0.72, 2.4, 0.9, 0.58, Vector3(0.0, 1.0, 0.0), 0.52, ParticleKind.CLOUD)
+		# Sharp emerald kunai glint + compact wisp
+		_spawn_starburst(hit_p, Color(0.32, 0.98, 0.56), 0.68, 0.16, 2.2)
+		_spawn_particles(hit_p, Color(0.22, 0.94, 0.44), 7, 0.30, 3.6, -4.8, 0.13, fwd + Vector3(0.0, 0.25, 0.0), 0.22, ParticleKind.SPARK)
 	elif k in ["sohei", "uesugi_yamabushi", "hero_dzumamoto"]:
-		# Golden Ofuda spirit wave ring + luminous talisman sparkles
-		_spawn_ring(pos + Vector3(0.0, 0.22, 0.0), Color(1.0, 0.90, 0.38), 0.45, 3.8 if is_heavy else 3.0, 0.54, 2.4, _tex_enso_ring, 2.0)
-		_spawn_particles(hit_p, Color(1.0, 0.96, 0.82), 10, 0.95, 2.8, 1.2, 0.44, Vector3(0.0, 1.0, 0.0), 0.85, ParticleKind.OFUDA)
-		_spawn_particles(hit_p, Color(1.0, 0.92, 0.44), 12, 0.48, 3.8, -3.5, 0.20, Vector3(0.0, 1.0, 0.0), 0.45, ParticleKind.SPARK)
+		# Crisp golden Ofuda ring + luminous talisman glint
+		_spawn_ring(pos + Vector3(0.0, 0.20, 0.0), Color(1.0, 0.90, 0.40), 0.32, 1.85 if is_heavy else 1.45, 0.34, 2.1, _tex_enso_ring, 2.2)
+		_spawn_particles(hit_p, Color(1.0, 0.96, 0.82), 6, 0.55, 2.2, 1.0, 0.28, Vector3(0.0, 1.0, 0.0), 0.48, ParticleKind.OFUDA)
 	elif k.begins_with("demon_") or k == "hero_onijutsu" or k == "dragon_claw":
-		# Cursed crimson-violet ink slash arc + dark ember wisps + visceral crimson blood spray
-		var d_col := Color(0.86, 0.24, 1.0) if (k == "demon_akuryo" or k == "demon_jorogumo") else Color(1.0, 0.20, 0.18)
-		spawn_melee_slash(pos, yaw, d_col, 3.25 if is_heavy else 2.75, 6.4)
-		_spawn_particles(hit_p, Color(1.0, 0.34, 0.16), 14, 0.55, 4.4, 0.8, 0.32, Vector3(0.0, 1.0, 0.0), 0.45, ParticleKind.FLAME)
-		spawn_blood_spray(hit_p, fwd, 1.15 if is_heavy else 0.85)
+		# Razor-sharp cursed crimson-violet claw arc + subtle ember sparks
+		var d_col := Color(0.86, 0.24, 1.0) if (k == "demon_akuryo" or k == "demon_jorogumo") else Color(1.0, 0.24, 0.18)
+		spawn_melee_slash(pos, yaw, d_col, 1.55 if is_heavy else 1.28, 7.2)
+		_spawn_particles(hit_p, Color(1.0, 0.34, 0.16), 8, 0.34, 3.6, 0.8, 0.18, Vector3(0.0, 1.0, 0.0), 0.28, ParticleKind.SPARK)
+		spawn_blood_spray(hit_p, fwd, 0.85 if is_heavy else 0.65)
+	elif k == "villager":
+		# Subtle wood/earth thud spark (no giant steel flash on villagers!)
+		_spawn_particles(hit_p, Color(0.88, 0.78, 0.56), 5, 0.22, 2.4, -7.5, 0.10, Vector3(0.0, 1.0, 0.0), 0.16, ParticleKind.SPARK)
 	else:
-		# Crisp default steel spark clash
-		_spawn_particles(hit_p, Color(1.0, 0.86, 0.50), 10, 0.36, 3.8, -7.5, 0.18, Vector3(0.0, 1.0, 0.0), 0.25, ParticleKind.SPARK)
+		# Crisp steel spark clash
+		_spawn_particles(hit_p, Color(1.0, 0.88, 0.54), 6, 0.24, 3.2, -7.5, 0.12, Vector3(0.0, 1.0, 0.0), 0.18, ParticleKind.SPARK)
 
 
 func sync_burning_targets(targets: Array, sound_mgr: Node = null, cam_pos: Vector3 = Vector3.ZERO) -> void:
@@ -2271,6 +2387,7 @@ func _create_fissure_visual(start_p: Vector3, end_p: Vector3, width: float, terr
 	root.add_child(aligned)
 
 	var dec := Decal.new()
+	dec.cull_mask = 4
 	dec.size = Vector3(maxf(2.6, width * 1.55), 4.0, length + 2.2)
 	dec.texture_albedo = _tex_lava
 	dec.modulate = Color(1.0, 0.56, 0.16, 0.92)

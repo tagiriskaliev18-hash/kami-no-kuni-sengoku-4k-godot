@@ -52,11 +52,16 @@ uniform float pom_fade_end : hint_range(16.0, 90.0) = 32.0;
 
 group_uniforms ukiyo_stylization;
 uniform float normal_strength : hint_range(0.0, 1.5) = 0.44;
-uniform float topo_ink_strength : hint_range(0.0, 1.0) = 0.22;
+uniform float topo_ink_strength : hint_range(0.0, 1.0) = 0.24;
 uniform float road_ink_strength : hint_range(0.0, 1.0) = 0.0; // Natural soft earthen shoulder instead of jagged black border
-uniform float hatch_strength : hint_range(0.0, 1.0) = 0.10;
-uniform vec3 shadow_indigo : source_color = vec3(0.46, 0.52, 0.68); // Luminous atmospheric indigo-teal cast shadow
-uniform vec3 ink_color : source_color = vec3(0.14, 0.13, 0.21);
+uniform float hatch_strength : hint_range(0.0, 1.0) = 0.14;
+uniform vec3 shadow_indigo : source_color = vec3(0.36, 0.45, 0.68); // Luminous Miyazaki cobalt-indigo cast shadow
+uniform vec3 ink_color : source_color = vec3(0.11, 0.10, 0.19);
+
+group_uniforms miyazaki_clouds;
+uniform vec2 cloud_wind_dir = vec2(0.84, 0.54);
+uniform float cloud_shadow_strength : hint_range(0.0, 0.65) = 0.30;
+uniform float cloud_speed : hint_range(0.0, 6.0) = 1.65;
 
 varying vec3 v_world_pos;
 varying vec3 v_world_norm;
@@ -266,19 +271,19 @@ void fragment() {
 			: vec3(0.75 + 0.25 * vnoise(pom_uv * 5.0));
 		float g_lum = dot(tex_g, vec3(0.299, 0.587, 0.114));
 
-		// Natural Ghost of Tsushima / Hiroshige warm sunlit matcha-meadow palette (ZERO flat teal!)
-		vec3 olive_meadow = vec3(0.40, 0.52, 0.21);
-		vec3 emerald_valley = vec3(0.28, 0.43, 0.17);
-		vec3 sunlit_clover = vec3(0.54, 0.61, 0.24);
+		// Lush Miyazaki Princess Mononoke sunlit matcha-emerald valley meadow palette
+		vec3 olive_meadow = vec3(0.43, 0.59, 0.21);
+		vec3 emerald_valley = vec3(0.24, 0.48, 0.18);
+		vec3 sunlit_clover = vec3(0.59, 0.68, 0.23);
 
 		float m_mix = clamp(macro_a * 0.42 + brush_sweep * 0.40 + macro_b * 0.18, 0.0, 1.0);
 		vec3 valley_col = mix(emerald_valley, olive_meadow, smoothstep(0.24, 0.72, m_mix));
-		valley_col = mix(valley_col, sunlit_clover, meadow_gold * 0.48);
-		valley_col = mix(valley_col, vec3(0.25, 0.37, 0.18), meadow_cool * 0.22);
+		valley_col = mix(valley_col, sunlit_clover, meadow_gold * 0.52);
+		valley_col = mix(valley_col, vec3(0.22, 0.39, 0.18), meadow_cool * 0.22);
 
-		// Close up reveals crisp tactile mossy-grass PBR texture; far away shifts to serene Hiroshige watercolor washes!
-		float painter_w = mix(0.32, 0.76, far_w);
-		vec3 alb_g = mix(tex_g * vec3(1.00, 1.06, 0.76), valley_col * (0.78 + g_lum * 0.50), painter_w) * stroke_mod;
+		// Close up reveals crisp tactile mossy-grass PBR texture; far away shifts to serene Ghibli watercolor washes!
+		float painter_w = mix(0.36, 0.78, far_w);
+		vec3 alb_g = mix(tex_g * vec3(1.02, 1.12, 0.74), valley_col * (0.80 + g_lum * 0.48), painter_w) * stroke_mod;
 		blended_albedo += alb_g * w_grass;
 		blended_norm += (use_layer_textures ? sample_zoom_normal(tex_grass_normal, pom_uv, uv_mid, close_w, far_w) : vec3(0.0, 0.0, 1.0)) * w_grass;
 		blended_rough += 0.90 * w_grass;
@@ -302,8 +307,8 @@ void fragment() {
 			? sample_zoom_albedo(tex_road_albedo, pom_uv * 1.15, uv_mid * 1.15, uv_macro * 1.1, close_w, far_w, tile_break)
 			: vec3(0.76 + 0.18 * sample_procedural_height(pom_uv, 1.0, 0.0, 0.0));
 		float r_lum = dot(tex_rd, vec3(0.299, 0.587, 0.114));
-		vec3 warm_stone = vec3(0.68, 0.58, 0.43);
-		vec3 soft_shoulder = vec3(0.49, 0.43, 0.30);
+		vec3 warm_stone = vec3(0.74, 0.63, 0.46);
+		vec3 soft_shoulder = vec3(0.52, 0.45, 0.31);
 		float shoulder = smoothstep(0.04, 0.32, w_road) * (1.0 - smoothstep(0.48, 0.84, w_road));
 
 		// Close up shows crisp cobblestones; far away blends smoothly into a warm golden temple road!
@@ -433,13 +438,26 @@ void light() {
 	float ndotl = dot(NORMAL, LIGHT);
 	float cam_dist = v_cam_dist;
 	float brush = (vnoise(v_world_pos.xz * 0.075) - 0.5) * 0.08;
-	float lvl = ndotl * ATTENUATION + brush;
 
-	// Soft painterly 3-band Ukiyo-e terrain cel ramp with luminous indigo-blue shadows
-	float band_mid = smoothstep(0.08, 0.34, lvl);
-	float band_hi = smoothstep(0.58, 0.78, lvl);
-	vec3 shadow_col = mix(shadow_indigo * 0.88, vec3(1.01, 1.00, 0.97), band_mid);
-	vec3 lit_band = mix(shadow_col, vec3(1.10, 1.08, 1.02), band_hi);
+	// Moving dappled Miyazaki Cumulus Cloud Shadows gliding across the sunlit valley hills!
+	vec2 c_uv = v_world_pos.xz * 0.0145 - normalize(cloud_wind_dir + vec2(0.0001, 0.0)) * (TIME * cloud_speed * 0.018);
+	float c1 = vnoise(c_uv);
+	float c2 = vnoise(c_uv * 2.15 + vec2(c1 * 1.45 + 7.3, -c1 * 1.25 + 4.1));
+	float c3 = vnoise(c_uv * 4.20 + vec2(12.8, 3.6));
+	float cloud_fbm = c1 * 0.55 + c2 * 0.32 + c3 * 0.13;
+	float cloud_mask = smoothstep(0.48, 0.78, cloud_fbm) * cloud_shadow_strength;
+	float cloud_atten = mix(1.04, 0.56, cloud_mask);
+
+	float eff_atten = ATTENUATION * cloud_atten;
+	float lvl = ndotl * eff_atten + brush;
+
+	// Painterly 3-band Miyazaki / Ukiyo-e terrain cel ramp with crisp cool cobalt-indigo cast & cloud shadows
+	float band_mid = smoothstep(0.06, 0.30, lvl);
+	float band_hi = smoothstep(0.54, 0.76, lvl);
+	vec3 shadow_col = mix(shadow_indigo * 0.92, vec3(1.03, 1.02, 0.96), band_mid);
+	vec3 lit_band = mix(shadow_col, vec3(1.14, 1.11, 1.00), band_hi);
+	// Subtle cobalt-indigo tint inside drifting cloud shadow patches
+	lit_band = mix(lit_band, lit_band * mix(vec3(1.0), shadow_indigo * 1.38, 0.52), cloud_mask * 0.85);
 
 	// Very subtle Sumi-e hatching on steep cliffs & deep cast shadows only
 	float hatch_far = smoothstep(32.0, 96.0, cam_dist);
@@ -453,5 +471,5 @@ void light() {
 
 	vec3 half_vec = normalize(LIGHT + VIEW);
 	float spec = pow(max(dot(NORMAL, half_vec), 0.0), mix(12.0, 48.0, 1.0 - ROUGHNESS));
-	SPECULAR_LIGHT += LIGHT_COLOR * spec * (1.0 - ROUGHNESS) * 0.25 * ATTENUATION;
+	SPECULAR_LIGHT += LIGHT_COLOR * spec * (1.0 - ROUGHNESS) * 0.28 * eff_atten;
 }

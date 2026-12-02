@@ -100,11 +100,18 @@ namespace KamisOfSengoku.Sim
 
         private void EnforceDemonBarracksCovenant(int team)
         {
-            // 1. Kill all clergy (sohei, yamabushi, dzumamoto)
+            // 1. Kill all clergy (sohei, yamabushi, dzumamoto) — snapshot refs before ApplyDamageToUnit
+            _brushTargets.Clear();
             for (int i = 0; i < Units.Count; i++)
             {
                 var u = Units[i];
                 if (u.Team != team || u.Hp <= 0f || !GameData.GetUnit(u.Kind).HasClass(ArmorClass.Monk)) continue;
+                _brushTargets.Add(u);
+            }
+            for (int i = 0; i < _brushTargets.Count; i++)
+            {
+                var u = _brushTargets[i];
+                if (u.Hp <= 0f) continue;
                 u.InvulnerableTimer = 0f;
                 u.FireImmune = false;
                 EmitEvent(SimEventType.HeroDragonFireball, team, u.X, u.Y + 0.6f, u.Z, u.Id);
@@ -238,6 +245,7 @@ namespace KamisOfSengoku.Sim
 
         public bool PrayAtAltar(int team, int buildingId)
         {
+            if (!IsValidTeam(team)) return false;
             if (!_buildingById.TryGetValue(buildingId, out var b) || b.Team != team || b.Kind != BuildingKind.HeroAltar || !b.IsConstructed || b.Hp <= 0f)
                 return false;
             var player = Players[team];
@@ -252,10 +260,13 @@ namespace KamisOfSengoku.Sim
             player.AltarPrayerCooldown = 22.0f;
 
             bool nearMonk = false;
-            _spatial.QueryRadius(b.X, b.Z, 8.5f, Units, _spatialScratch);
-            for (int k = 0; k < _spatialScratch.Count; k++)
+            _spatial.QueryRadius(b.X, b.Z, 8.5f, Units, _brushScratch);
+            int uCount = Units.Count;
+            for (int k = 0; k < _brushScratch.Count; k++)
             {
-                var u = Units[_spatialScratch[k]];
+                int idx = _brushScratch[k];
+                if ((uint)idx >= (uint)uCount) continue;
+                var u = Units[idx];
                 if (u.Team == team && (u.Kind == UnitKind.Sohei || u.Kind == UnitKind.UesugiYamabushi)) { nearMonk = true; break; }
             }
             float gain = nearMonk ? 30f : 24f;
@@ -289,12 +300,13 @@ namespace KamisOfSengoku.Sim
             float cz = Math.Clamp(z, -MapData.MapHalf + 1f, MapData.MapHalf - 1f);
             float cy = Map.SampleHeight(cx, cz);
 
-            _spatial.QueryRadius(cx, cz, power.Radius, Units, _spatialScratch);
+            _spatial.QueryRadius(cx, cz, power.Radius, Units, _brushScratch);
+            CopySpatialUnits(_brushScratch, _brushTargets);
             if (powerId == BrushPowerId.Bloom)
             {
-                for (int k = 0; k < _spatialScratch.Count; k++)
+                for (int k = 0; k < _brushTargets.Count; k++)
                 {
-                    var u = Units[_spatialScratch[k]];
+                    var u = _brushTargets[k];
                     if (u.Team != team || u.Hp <= 0f) continue;
                     u.Hp = MathF.Min(u.MaxHp, u.Hp + 70f);
                     u.BuffTimer = MathF.Max(u.BuffTimer, 12f);
@@ -305,9 +317,9 @@ namespace KamisOfSengoku.Sim
 
             if (powerId == BrushPowerId.Thunder)
             {
-                for (int k = 0; k < _spatialScratch.Count; k++)
+                for (int k = 0; k < _brushTargets.Count; k++)
                 {
-                    var u = Units[_spatialScratch[k]];
+                    var u = _brushTargets[k];
                     if (AreTeamsHostile(team, u.Team) && u.Hp > 0f)
                         ApplyDamageToUnit(u, 50f, DamageType.Spirit, team, 0.24f);
                 }
@@ -322,9 +334,9 @@ namespace KamisOfSengoku.Sim
             }
 
             // Gale
-            for (int k = 0; k < _spatialScratch.Count; k++)
+            for (int k = 0; k < _brushTargets.Count; k++)
             {
-                var u = Units[_spatialScratch[k]];
+                var u = _brushTargets[k];
                 if (u.Hp <= 0f) continue;
                 if (u.Team == team)
                 {
@@ -396,6 +408,7 @@ namespace KamisOfSengoku.Sim
 
         private float GetHeroCooldownMultiplier(int team)
         {
+            if (!IsValidTeam(team)) return 1f;
             float mult = 1f;
             foreach (var tid in Players[team].ResearchedTechs)
                 mult *= GameData.GetTech(tid).Effects.HeroCooldownMultiplier;
@@ -428,10 +441,11 @@ namespace KamisOfSengoku.Sim
                     hero.HeroCastAnimState = UnitAnimState.CastSlam;
                     hero.HeroCastAnimTimer = 0.78f;
                     float instantHeal = 22f + lvl * 3f;
-                    _spatial.QueryRadius(hero.X, hero.Z, 14.5f, Units, _spatialScratch);
-                    for (int k = 0; k < _spatialScratch.Count; k++)
+                    _spatial.QueryRadius(hero.X, hero.Z, 14.5f, Units, _brushScratch);
+                    CopySpatialUnits(_brushScratch, _brushTargets);
+                    for (int k = 0; k < _brushTargets.Count; k++)
                     {
-                        var ally = Units[_spatialScratch[k]];
+                        var ally = _brushTargets[k];
                         if (ally.Team != team || ally.Hp <= 0f) continue;
                         ally.Hp = MathF.Min(ally.MaxHp, ally.Hp + instantHeal);
                         ally.RegenOrbTimer = MathF.Max(ally.RegenOrbTimer, 10f);
@@ -449,10 +463,11 @@ namespace KamisOfSengoku.Sim
                     hero.HeroCastAnimTimer = 1.15f;
                     hero.TranscendenceTimer = 5.0f;
                     hero.InvulnerableTimer = MathF.Max(hero.InvulnerableTimer, 5.0f);
-                    _spatial.QueryRadius(hero.X, hero.Z, 11.5f, Units, _spatialScratch);
-                    for (int k = 0; k < _spatialScratch.Count; k++)
+                    _spatial.QueryRadius(hero.X, hero.Z, 11.5f, Units, _brushScratch);
+                    CopySpatialUnits(_brushScratch, _brushTargets);
+                    for (int k = 0; k < _brushTargets.Count; k++)
                     {
-                        var ally = Units[_spatialScratch[k]];
+                        var ally = _brushTargets[k];
                         if (ally.Team == team && ally.Hp > 0f)
                             ally.InvulnerableTimer = MathF.Max(ally.InvulnerableTimer, 5.0f);
                     }
@@ -469,10 +484,11 @@ namespace KamisOfSengoku.Sim
                     CancelPendingAttack(hero);
                     hero.HeroCastAnimState = UnitAnimState.CastSlam;
                     hero.HeroCastAnimTimer = 0.78f;
-                    _spatial.QueryRadius(cx, cz, 9.5f, Units, _spatialScratch);
-                    for (int k = 0; k < _spatialScratch.Count; k++)
+                    _spatial.QueryRadius(cx, cz, 9.5f, Units, _brushScratch);
+                    CopySpatialUnits(_brushScratch, _brushTargets);
+                    for (int k = 0; k < _brushTargets.Count; k++)
                     {
-                        var enemy = Units[_spatialScratch[k]];
+                        var enemy = _brushTargets[k];
                         if (!AreTeamsHostile(team, enemy.Team) || enemy.Hp <= 0f || enemy.InvulnerableTimer > 0f) continue;
                         enemy.CurseTimer = MathF.Max(enemy.CurseTimer, 8.0f);
                         enemy.SlowTimer = MathF.Max(enemy.SlowTimer, 8.0f);
@@ -530,10 +546,10 @@ namespace KamisOfSengoku.Sim
                     hero.HeroCastAnimState = UnitAnimState.CastSlam;
                     hero.HeroCastAnimTimer = 0.72f;
                     float mouthY = hero.Y + (IsUnitFlying(hero) ? 3.5f : 2.15f);
-                    SpawnProjectile(ProjectileKind.DragonFireball, team, 34f + lvl * 4f, DamageType.Spirit, 12f, 3.5f,
+                    SpawnProjectile(ProjectileKind.DragonFireball, team, 68f + lvl * 8f, DamageType.Spirit, 24f, 3.5f,
                         new Vec3(hero.X + MathF.Sin(hero.Rotation) * 1.9f, mouthY, hero.Z + MathF.Cos(hero.Rotation) * 1.9f),
                         new Vec3(tx, Map.SampleHeight(tx, tz) + 0.5f, tz), -1, PendingTargetType.Ground, 18.5f, 1.4f,
-                        isFlaming: true, effectBurn: 4.5f, knockback: 2.2f);
+                        isFlaming: true, effectBurn: 4.5f, knockback: 2.2f, sourceUnitId: hero.Id);
                     EmitEvent(SimEventType.HeroDragonFireball, team, hero.X, mouthY, hero.Z, hero.Id);
                     return true;
                 }
@@ -549,11 +565,12 @@ namespace KamisOfSengoku.Sim
                     hero.AttackCooldown = MathF.Max(hero.AttackCooldown, 0.72f);
 
                     int nearbyArchers = 0;
-                    _spatial.QueryRadius(hero.X, hero.Z, 15.0f, Units, _spatialScratch);
-                    for (int k = 0; k < _spatialScratch.Count && nearbyArchers < 10; k++)
+                    _spatial.QueryRadius(hero.X, hero.Z, 15.0f, Units, _brushScratch);
+                    CopySpatialUnits(_brushScratch, _brushTargets);
+                    for (int k = 0; k < _brushTargets.Count && nearbyArchers < 10; k++)
                     {
-                        var ally = Units[_spatialScratch[k]];
-                        if (ally.Team == team && ally.Id != hero.Id && (ally.Kind == UnitKind.Yumi || ally.Kind == UnitKind.OdaTanegashima || ally.Kind == UnitKind.Teppo))
+                        var ally = _brushTargets[k];
+                        if (ally.Team == team && ally.Hp > 0f && ally.Id != hero.Id && (ally.Kind == UnitKind.Yumi || ally.Kind == UnitKind.OdaTanegashima || ally.Kind == UnitKind.Teppo))
                         {
                             ally.Rotation = MathF.Atan2(tx - ally.X, tz - ally.Z);
                             ally.AnimState = UnitAnimState.Attack;
@@ -561,19 +578,20 @@ namespace KamisOfSengoku.Sim
                         }
                     }
                     int totalArrows = Math.Min(15, 5 + nearbyArchers);
-                    float totalSplash = totalArrows * (6f + MathF.Floor((lvl - 1) * 0.6f));
+                    float totalSplash = totalArrows * (12f + MathF.Floor((lvl - 1) * 1.2f));
                     if (SunmoPeaceTimer <= 0f)
                     {
-                        _spatial.QueryRadius(tx, tz, 5.2f, Units, _spatialScratch);
-                        for (int k = 0; k < _spatialScratch.Count; k++)
+                        _spatial.QueryRadius(tx, tz, 5.2f, Units, _brushScratch);
+                        CopySpatialUnits(_brushScratch, _brushTargets);
+                        for (int k = 0; k < _brushTargets.Count; k++)
                         {
-                            var e = Units[_spatialScratch[k]];
+                            var e = _brushTargets[k];
                             if (!AreTeamsHostile(team, e.Team) || e.Hp <= 0f) continue;
                             float d = Hypot(e.X - tx, e.Z - tz);
                             if (d <= 4.4f + e.Radius)
                             {
                                 float falloff = 1f - (d / (4.4f + e.Radius)) * 0.35f;
-                                ApplyDamageToUnit(e, MathF.Max(6f, MathF.Round(totalSplash * falloff)), DamageType.Pierce, team, 0.22f);
+                                ApplyDamageToUnit(e, MathF.Max(12f, MathF.Round(totalSplash * falloff)), DamageType.Pierce, team, 0.22f, false, hero.Id);
                             }
                         }
                         for (int b = 0; b < Buildings.Count; b++)
@@ -643,8 +661,35 @@ namespace KamisOfSengoku.Sim
                 EmitEvent(SimEventType.HeroLavaFissure, team, (sx + ex) * 0.5f, Map.SampleHeight((sx + ex) * 0.5f, (sz + ez) * 0.5f), (sz + ez) * 0.5f, hero.Id);
                 return true;
             }
-            if (slot == 1) // Terracotta Horde (10 emerging statues)
+            if (slot == 1) // Terracotta Horde (10 emerging statues; global max 1 army on entire map)
             {
+                bool terracottaExists = false;
+                for (int i = 0; i < Units.Count; i++)
+                {
+                    var cu = Units[i];
+                    if (cu.Hp <= 0f) continue;
+                    if (cu.Kind == UnitKind.TerracottaWarrior || cu.PendingSummonTimer > 0f)
+                    {
+                        terracottaExists = true;
+                        break;
+                    }
+                }
+                if (terracottaExists)
+                {
+                    const string limitMsg = "На карте уже призвана Терракотовая армия (макс. 1 на всю карту)!";
+                    _activeDialog = new QuestDialogPrompt
+                    {
+                        Id = _nextDialogId++,
+                        Speaker = "Демон Онидзюцу · 陶軍",
+                        Title = "Орда Терракоты",
+                        Text = limitMsg,
+                        QuestKind = "terracotta_limit",
+                    };
+                    _dialogClearTimer = 4.5f;
+                    EmitEvent(SimEventType.ToastNotice, team, hero.X, hero.Y + 1.2f, hero.Z, hero.Id, limitMsg);
+                    return false;
+                }
+
                 hero.HeroMana -= meta.ManaCost;
                 hero.HeroSkillCooldowns[1] = meta.Cooldown * cdMult;
                 CancelPendingAttack(hero);
@@ -694,11 +739,14 @@ namespace KamisOfSengoku.Sim
                 victim = hovered;
             if (victim == null)
             {
-                _spatial.QueryRadius(hero.X, hero.Z, 15.5f, Units, _spatialScratch);
+                _spatial.QueryRadius(hero.X, hero.Z, 15.5f, Units, _brushScratch);
                 float bestD = 15.5f;
-                for (int k = 0; k < _spatialScratch.Count; k++)
+                int uCount = Units.Count;
+                for (int k = 0; k < _brushScratch.Count; k++)
                 {
-                    var cand = Units[_spatialScratch[k]];
+                    int idx = _brushScratch[k];
+                    if ((uint)idx >= (uint)uCount) continue;
+                    var cand = Units[idx];
                     if (!AreTeamsHostile(team, cand.Team) || !IsEdible(cand) || cand.StealthTimer > 0f) continue;
                     float d = Hypot(cand.X - hero.X, cand.Z - hero.Z);
                     if (d < bestD) { bestD = d; victim = cand; }
@@ -781,17 +829,18 @@ namespace KamisOfSengoku.Sim
                 float tickDmg = MathF.Max(4f, MathF.Round(f.Dps * 0.35f));
 
                 float midX = (f.StartX + f.EndX) * 0.5f, midZ = (f.StartZ + f.EndZ) * 0.5f;
-                _spatial.QueryRadius(midX, midZ, MathF.Sqrt(abLenSq) * 0.5f + halfW + 2f, Units, _spatialScratch);
-                for (int k = 0; k < _spatialScratch.Count; k++)
+                _spatial.QueryRadius(midX, midZ, MathF.Sqrt(abLenSq) * 0.5f + halfW + 2f, Units, _fissureScratch);
+                CopySpatialUnits(_fissureScratch, _fissureTargets);
+                for (int k = 0; k < _fissureTargets.Count; k++)
                 {
-                    var u = Units[_spatialScratch[k]];
+                    var u = _fissureTargets[k];
                     if (!AreTeamsHostile(f.Team, u.Team) || u.Hp <= 0f || u.FireImmune || u.IsDemonCopy || u.InvulnerableTimer > 0f) continue;
                     float t = Math.Clamp(((u.X - f.StartX) * abx + (u.Z - f.StartZ) * abz) / abLenSq, 0f, 1f);
                     float cx = f.StartX + abx * t, cz = f.StartZ + abz * t;
                     if (Hypot(u.X - cx, u.Z - cz) <= halfW + u.Radius)
                     {
-                        ApplyDamageToUnit(u, tickDmg, DamageType.Spirit, f.Team, 0.24f, true);
-                        if (u.Hp > 0f) u.BurnTimer = MathF.Max(u.BurnTimer, 4.0f);
+                        ApplyDamageToUnit(u, tickDmg, DamageType.Spirit, f.Team, 0.24f, true, f.SourceUnitId);
+                        if (u.Hp > 0f) IgniteUnit(u, 4.0f);
                     }
                 }
             }
@@ -810,33 +859,38 @@ namespace KamisOfSengoku.Sim
                 if (!s.Detonated && s.Age >= 1.35f)
                 {
                     s.Detonated = true;
-                    _spatial.QueryRadius(s.X, s.Z, 28f, Units, _spatialScratch);
-                    var candidates = new List<UnitEntity>(16);
-                    for (int k = 0; k < _spatialScratch.Count; k++)
+                    _spatial.QueryRadius(s.X, s.Z, 28f, Units, _sunScratch);
+                    _sunTargets.Clear();
+                    int uCount = Units.Count;
+                    for (int k = 0; k < _sunScratch.Count; k++)
                     {
-                        var u = Units[_spatialScratch[k]];
+                        int idx = _sunScratch[k];
+                        if ((uint)idx >= (uint)uCount) continue;
+                        var u = Units[idx];
                         if (!AreTeamsHostile(s.Team, u.Team) || u.Hp <= 0f || u.Kind == UnitKind.Daimyo ||
                             GameData.GetUnit(u.Kind).IsAltarHero || u.InvulnerableTimer > 0f) continue;
-                        candidates.Add(u);
+                        _sunTargets.Add(u);
                     }
                     // Fisher-Yates shuffle & incinerate up to 10 enemies
-                    for (int k = candidates.Count - 1; k > 0; k--)
+                    for (int k = _sunTargets.Count - 1; k > 0; k--)
                     {
                         int r = _rng.NextInt(k + 1);
-                        (candidates[k], candidates[r]) = (candidates[r], candidates[k]);
+                        (_sunTargets[k], _sunTargets[r]) = (_sunTargets[r], _sunTargets[k]);
                     }
-                    int strikeCount = Math.Min(10, candidates.Count);
+                    int strikeCount = Math.Min(10, _sunTargets.Count);
                     for (int k = 0; k < strikeCount; k++)
                     {
-                        var v = candidates[k];
-                        ApplyDamageToUnit(v, v.MaxHp + 9999f, DamageType.Spirit, s.Team, 0.42f);
+                        var v = _sunTargets[k];
+                        if (v.Hp <= 0f) continue;
+                        ApplyDamageToUnit(v, v.MaxHp + 9999f, DamageType.Spirit, s.Team, 0.42f, false, s.CasterUnitId);
                         EmitEvent(SimEventType.HeroSolarZenithStrike, s.Team, v.X, v.Y + 0.8f, v.Z, v.Id);
                     }
                     // +40% attack & speed buff to nearby allies for 8s
-                    _spatial.QueryRadius(s.X, s.Z, 18f, Units, _spatialScratch);
-                    for (int k = 0; k < _spatialScratch.Count; k++)
+                    _spatial.QueryRadius(s.X, s.Z, 18f, Units, _sunScratch);
+                    CopySpatialUnits(_sunScratch, _sunTargets);
+                    for (int k = 0; k < _sunTargets.Count; k++)
                     {
-                        var ally = Units[_spatialScratch[k]];
+                        var ally = _sunTargets[k];
                         if (ally.Team == s.Team && ally.Hp > 0f) ally.SolarBuffTimer = MathF.Max(ally.SolarBuffTimer, 8.0f);
                     }
                     if (strikeCount == 0) EmitEvent(SimEventType.HeroSolarZenithStrike, s.Team, s.X, s.Y - 3.5f, s.Z, s.CasterUnitId);
@@ -957,7 +1011,13 @@ namespace KamisOfSengoku.Sim
             SpawnBuildingEntity(TeamConstants.NeutralEdoia, BuildingKind.Shrine, qz.EdoiaCity.X, qz.EdoiaCity.Z, 0f, true);
             SpawnBuildingEntity(TeamConstants.NeutralEdoia, BuildingKind.House, qz.EdoiaCity.X + 6f, qz.EdoiaCity.Z + 2f, 0.4f, true);
             for (int i = 0; i < 3; i++)
-                SpawnUnitEntity(TeamConstants.NeutralEdoia, UnitKind.EdoiaVillager, qz.EdoiaCity.X - 3f + i * 2.5f, qz.EdoiaCity.Z + 4.5f, 0f);
+            {
+                float ex = qz.EdoiaCity.X - 3f + i * 2.5f;
+                float ez = qz.EdoiaCity.Z + 4.5f;
+                var ev = SpawnUnitEntity(TeamConstants.NeutralEdoia, UnitKind.EdoiaVillager, ex, ez, 0f);
+                ev.HasHomePos = true;
+                ev.HomePos = new Vec2(ex, ez);
+            }
 
             // Shumon Nomad Camp
             var sb1 = SpawnBuildingEntity(TeamConstants.NeutralShumon, BuildingKind.Stable, qz.ShumonVillage.X, qz.ShumonVillage.Z, 0f, true);
@@ -1016,7 +1076,7 @@ namespace KamisOfSengoku.Sim
                     if (rem == 0)
                     {
                         _edoiaQuest.Phase = EdoiaQuestPhase.Completed;
-                        int winnerTeam = _edoiaQuest.AcceptedByTeam >= 0 ? _edoiaQuest.AcceptedByTeam : 0;
+                        int winnerTeam = IsValidTeam(_edoiaQuest.AcceptedByTeam) ? _edoiaQuest.AcceptedByTeam : 0;
                         Players[winnerTeam].SunmoGiftUnlocked = true;
                         AdjustAlignment(winnerTeam, 90f, "Спасение племени Эдуя (+90 Кицунэ)");
                         EmitEvent(SimEventType.QuestCompleted, winnerTeam, _edoiaQuest.EdoiaCenter.X, 2f, _edoiaQuest.EdoiaCenter.Z, -1, "edoia");
@@ -1033,7 +1093,7 @@ namespace KamisOfSengoku.Sim
                     if (banditsAlive == 0)
                     {
                         _samuraiQuest.Phase = SamuraiQuestPhase.Completed;
-                        int team = _samuraiQuest.AcceptedByTeam >= 0 ? _samuraiQuest.AcceptedByTeam : 0;
+                        int team = IsValidTeam(_samuraiQuest.AcceptedByTeam) ? _samuraiQuest.AcceptedByTeam : 0;
                         Players[team].Resources.Gold += 350f;
                         Players[team].Resources.Food += 250f;
                         AdjustAlignment(team, 75f, "Спасение жены самурая (+75 Кицунэ)");

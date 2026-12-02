@@ -1,71 +1,75 @@
 extends Node3D
 
 # =============================================================================
-# Kami no Kuni: Sengoku Legends 4K — Epic 3D Ukiyo-e Shrine Sanctuary & Main Menu
-# Features:
-#   - Sculpted concave Mount Fuji with scalloped alpenglow snow + tiered jagged indigo ridges
-#   - Glowing vermilion-gold twilight sun disc + slowly drifting golden ukiyo-e cloud ribbons
-#   - Textured mossy carved granite sando steps, Hokusai pond, lanterns & 1200 sakura petals
-#   - Live animated game prefabs: Dragon Kansai & Shiro soaring in figure-8 sky arc (Fly),
-#     Clan Samurai Guard (Idle, live u_player_color switching per clan!), & Amaterasu Wolf (Idle + solar flames)
-#   - Ornate Edo urushi-lacquer & gold kazarikanagu chrome, hanko stamps, brush dividers & spring micro-motion
+# Kami no Kuni: Sengoku Legends 4K — Miyazaki × Vagabond × Ghost of Tsushima
+# Living Sunlit Golden-Morning 3D Sanctuary & Dedicated-Page Main Menu
+# - 85% open sunlit Miyazaki golden-morning valley (cerulean sky, cumulus clouds,
+#   snow-capped Mount Fuji, Vermilion Torii, Sakura, Clan Samurai + live Banner,
+#   Amaterasu Sun Wolf & soaring Dragon Kansai)
+# - Strict Dedicated Page Navigation:
+#     HOME (floating left title + 5 clean items ONLY)
+#     -> SKIRMISH Setup Washi Scroll Page (HOME hidden!)
+#     -> TRAINING Setup Washi Scroll Page (HOME hidden!)
+#     -> MULTIPLAYER Lobby Page (HOME hidden!)
+#     -> SETTINGS Page with Diagnostics (HOME hidden!)
+# - Zero parenthetical clutter, zero boxy overlays, crisp Palatino + Yu Gothic!
 # =============================================================================
+
+enum MenuPage {
+	HOME,
+	SKIRMISH,
+	TRAINING,
+	MULTIPLAYER,
+	SETTINGS,
+}
+
+const MULTIPLAYER_LOBBY_SCRIPT := preload("res://scripts/net/MultiplayerLobbyModal.gd")
 
 const CLAN_DEFS := [
 	{
-		"key": "oda", "name": "Клан Ода", "kanji": "織田", "color": "#c93126",
+		"key": "oda", "name": "Клан Ода", "short": "Ода", "kanji": "織田", "color": "#c93126",
 		"icon": "icons/civ_oda.png", "unit_icon": "icons/unit_oda_tanegashima.png",
-		"unique": "Залповый стрелок Ода (двойной залп тэппо)",
-		"bonuses": "• Асигару -20% цены · Пороховые войска +15% урона · Кузницы +15% скорости"
+		"unique": "Залповый стрелок Ода — двойной залп тэппо",
+		"bonuses": "Асигару дешевле на 20%  ·  Стрелки +15% к урону  ·  Кузницы на 15% быстрее"
 	},
 	{
-		"key": "takeda", "name": "Клан Такэда", "kanji": "武田", "color": "#d97724",
+		"key": "takeda", "name": "Клан Такэда", "short": "Такэда", "kanji": "武田", "color": "#d97724",
 		"icon": "icons/civ_takeda.png", "unit_icon": "icons/unit_takeda_akazonae.png",
-		"unique": "Алый всадник Акадзонаэ (огненный натиск)",
-		"bonuses": "• Конница +20% HP и +10% скорости · Рисовые поля -25% · Дух +15%"
+		"unique": "Алый всадник Акадзонаэ — огненный натиск",
+		"bonuses": "Конница +20% здоровья и +10% скорости  ·  Фермы дешевле на 25%  ·  Дух +15%"
 	},
 	{
-		"key": "tokugawa", "name": "Клан Токугава", "kanji": "徳川", "color": "#2458a8",
+		"key": "tokugawa", "name": "Клан Токугава", "short": "Токугава", "kanji": "徳川", "color": "#2458a8",
 		"icon": "icons/civ_tokugawa.png", "unit_icon": "icons/unit_tokugawa_hatamoto.png",
-		"unique": "Страж Хатамото (элитная броня + аура защиты)",
-		"bonuses": "• Прочность зданий +10..40% по эпохам · Камень +20% · Дух святилищ +25%"
+		"unique": "Страж Хатамото — элитная броня и аура защиты",
+		"bonuses": "Прочность зданий растёт с эпохой  ·  Добыча камня +20%  ·  Святилища +25% духа"
 	},
 	{
-		"key": "iga", "name": "Клан Ига", "kanji": "伊賀", "color": "#6b38ab",
+		"key": "iga", "name": "Клан Ига", "short": "Ига", "kanji": "伊賀", "color": "#6b38ab",
 		"icon": "icons/civ_iga.png", "unit_icon": "icons/unit_iga_jonin.png",
-		"unique": "Дзёнин Ига (тройной веер ядовитых кунаев)",
-		"bonuses": "• Пехота +12% скорости · +8 Золота за убийство · Дымовой рывок -35% КД"
+		"unique": "Дзёнин Ига — веер ядовитых кунаев",
+		"bonuses": "Пехота быстрее на 12%  ·  Золото за каждого поверженного  ·  Быстрый рывок"
 	},
 	{
-		"key": "uesugi", "name": "Клан Уэсуги", "kanji": "上杉", "color": "#1f7a73",
+		"key": "uesugi", "name": "Клан Уэсуги", "short": "Уэсуги", "kanji": "上杉", "color": "#1f7a73",
 		"icon": "icons/civ_uesugi.png", "unit_icon": "icons/unit_uesugi_yamabushi.png",
-		"unique": "Оммёдзи Ямабуси (духовные взрывы + исцеление)",
-		"bonuses": "• Самураи/Монахи +15% HP и реген · Силы Кисти -15% стоимости · +4 Духа за килл"
+		"unique": "Оммёдзи Ямабуси — духовные взрывы и исцеление",
+		"bonuses": "Самураи и монахи +15% здоровья  ·  Силы Кисти дешевле на 15%  ·  Дух в бою"
 	},
-]
-
-const MODE_DEFS := [
-	{ "id": "skirmish",     "title": "Схватка",        "sub": "Полноценная RTS битва 2–5 кланов",      "col": Color(0.68, 0.19, 0.16) },
-	{ "id": "training",     "title": "Тренировка",     "sub": "Песочница всех отрядов и тест героев",  "col": Color(0.18, 0.46, 0.34) },
-	{ "id": "test_arena",   "title": "Витрина 3D",     "sub": "Галерея моделей, шейдеров и анимаций",  "col": Color(0.22, 0.34, 0.56) },
-	{ "id": "StressTest400","title": "Стресс-тест",    "sub": "400+ юнитов · 4 клана · Ночной бой",    "col": Color(0.50, 0.17, 0.42) },
 ]
 
 var _cam: Camera3D
 var _cam_time: float = 0.0
+var _cam_look_x: float = -1.35
+var _cam_look_x_target: float = -1.35
 var _env: Environment
 var _sun: DirectionalLight3D
 var _sobel_mat: ShaderMaterial
 var _water_mat: ShaderMaterial
 var _sakura: GPUParticles3D
-const MULTIPLAYER_LOBBY_SCRIPT := preload("res://scripts/net/MultiplayerLobbyModal.gd")
-
 var _lantern_lights: Array[OmniLight3D] = []
-var _ui_layer: CanvasLayer
-var _settings_modal: SettingsModal
-var _mp_lobby: Control
 
-# Live 3D animated sanctuary showcase actors & sky clouds
+# Live 3D animated sanctuary actors & clouds
 var _dragon_shiro: Node3D
 var _samurai_guard: Node3D
 var _samurai_clan_mats: Array[ShaderMaterial] = []
@@ -74,25 +78,37 @@ var _banner_mat: StandardMaterial3D
 var _wolf_guard: Node3D
 var _cloud_ribbons: Array[Dictionary] = []
 
-# Menu state & UI controls
+# Dedicated Page Roots (STRICT single-page display — never stacked!)
+var _ui_layer: CanvasLayer
+var _ui_root: Control
+var _home_page: Control
+var _skirmish_page: Control
+var _training_page: Control
+var _settings_modal: SettingsModal
+var _mp_lobby: Control
+var _active_page: int = MenuPage.HOME
+
+# Shared selection state synced across Skirmish & Training setup pages
 var _selected_civ: String = "oda"
-var _selected_mode: String = "skirmish"
-var _clan_buttons: Dictionary = {}
-var _mode_buttons: Dictionary = {}
-var _clan_detail_lbl: Label
-var _clan_unit_icon: TextureRect
+var _skirmish_clan_btns: Dictionary = {}
+var _training_clan_btns: Dictionary = {}
+var _skirmish_unit_icon: TextureRect
+var _skirmish_clan_title: Label
+var _skirmish_clan_unique: Label
+var _skirmish_clan_bonuses: Label
+var _training_unit_icon: TextureRect
+var _training_clan_title: Label
+var _training_clan_unique: Label
+var _training_clan_bonuses: Label
+
+# Skirmish parameters
 var _diff_opt: OptionButton
 var _players_opt: OptionButton
-var _preset_opt: OptionButton
 var _reveal_check: CheckBox
-
-var _header_panel: PanelContainer
-var _clan_panel: PanelContainer
-var _right_panel: PanelContainer
 
 
 func _ready() -> void:
-	# Clean up any stale multiplayer room when returning to Main Menu
+	# Clean up any stale multiplayer session when returning to Main Menu
 	var nm := get_node_or_null("/root/NetworkManager")
 	if nm != null and nm.has_method("is_multiplayer_active") and nm.is_multiplayer_active():
 		nm.leave_room()
@@ -100,40 +116,65 @@ func _ready() -> void:
 	var gs := get_node_or_null("/root/GameSettings")
 	if gs != null:
 		_selected_civ = str(gs.player_civ)
-		_selected_mode = str(gs.mode)
 		if gs.has_signal("graphics_preset_changed"):
 			gs.graphics_preset_changed.connect(_on_graphics_preset_changed)
 
 	_build_3d_diorama()
 	_build_menu_ui()
 	_apply_preset()
-	_refresh_selection_visuals()
-	_play_intro_reveal()
+	_refresh_clan_visuals()
+
+	# Check QA CLI flags (--open-scroll / --open-training / --open-settings)
+	var start_page := MenuPage.HOME
+	for arg in OS.get_cmdline_user_args():
+		if arg == "--open-scroll":
+			start_page = MenuPage.SKIRMISH
+		elif arg == "--open-training":
+			start_page = MenuPage.TRAINING
+		elif arg == "--open-settings":
+			start_page = MenuPage.SETTINGS
+	_switch_page(start_page, true)
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey:
+		var ke := event as InputEventKey
+		if ke.pressed and not ke.echo and ke.keycode == KEY_ESCAPE:
+			if _active_page == MenuPage.SKIRMISH or _active_page == MenuPage.TRAINING:
+				_play_click()
+				_switch_page(MenuPage.HOME)
+				get_viewport().set_input_as_handled()
+			elif _active_page == MenuPage.MULTIPLAYER and _mp_lobby != null and _mp_lobby.visible:
+				_play_click()
+				if _mp_lobby.has_method("close_modal"):
+					_mp_lobby.close_modal()
+				get_viewport().set_input_as_handled()
 
 
 func _process(delta: float) -> void:
 	_cam_time += delta
+	_cam_look_x = lerpf(_cam_look_x, _cam_look_x_target, clampf(delta * 4.2, 0.0, 1.0))
+
 	if _cam != null:
-		# Cinematic hero shrine framing: graceful ±22 deg sway facing Vermilion Torii, Dragon Kansai & Mount Fuji
-		var yaw := sin(_cam_time * 0.15) * 0.38
-		var r := 16.4 + sin(_cam_time * 0.11) * 0.75
-		var cam_y := 3.55 + sin(_cam_time * 0.20) * 0.24
+		# Graceful living camera breathing over the sunlit Miyazaki sanctuary
+		var yaw := sin(_cam_time * 0.14) * 0.24 + 0.08
+		var r := 16.2 + sin(_cam_time * 0.10) * 0.65
+		var cam_y := 3.45 + sin(_cam_time * 0.18) * 0.22
 		_cam.position = Vector3(sin(yaw) * r, cam_y, cos(yaw) * r)
-		_cam.look_at(Vector3(0.0, 2.95, -0.8), Vector3.UP)
+		_cam.look_at(Vector3(_cam_look_x, 2.75, -0.8), Vector3.UP)
 
 	if _water_mat != null:
 		_water_mat.set_shader_parameter("sim_time", _cam_time)
 
-	# Flickering candle lanterns
 	for i in range(_lantern_lights.size()):
 		var lt := _lantern_lights[i]
 		if is_instance_valid(lt):
-			lt.light_energy = 2.5 + 0.42 * sin(_cam_time * 6.2 + float(i) * 2.1) + 0.18 * sin(_cam_time * 12.4 + float(i))
+			lt.light_energy = 1.65 + 0.30 * sin(_cam_time * 5.8 + float(i) * 2.1)
 
-	# Majestic figure-eight soaring flight for Dragon Kansai & Shiro high behind the Torii gate!
+	# Soaring figure-eight flight for Dragon Kansai & Shiro across the golden morning sky
 	if is_instance_valid(_dragon_shiro):
-		var w := 0.30
-		var t := _cam_time * w + 0.75
+		var w := 0.28
+		var t := _cam_time * w + 0.85
 		var pos := _eval_dragon_path(t)
 		var pos_next := _eval_dragon_path(t + 0.04)
 		var vel := (pos_next - pos) / 0.04
@@ -145,18 +186,17 @@ func _process(delta: float) -> void:
 			var yaw_d := atan2(vel.x, vel.z)
 			var horiz := maxf(0.1, Vector2(vel.x, vel.z).length())
 			var pitch_d := clampf(-atan2(vel.y, horiz) * 0.55, -0.26, 0.26)
-			# Signed lateral curvature drives realistic banking roll into figure-8 turns
 			var right_xz := Vector2(cos(yaw_d), -sin(yaw_d))
 			var lat_acc := right_xz.dot(Vector2(acc.x, acc.z))
-			var roll_d := clampf(lat_acc * 0.18, -0.40, 0.40)
+			var roll_d := clampf(lat_acc * 0.18, -0.38, 0.38)
 			_dragon_shiro.rotation = Vector3(pitch_d, yaw_d, roll_d)
 
-	# Gentle sunset breeze fluttering on the Clan Nobori war banner beside the Samurai guard
+	# Gentle morning breeze fluttering on the Clan Nobori war banner beside the Samurai
 	if is_instance_valid(_banner_cloth):
-		_banner_cloth.rotation.y = 0.32 + sin(_cam_time * 2.6) * 0.14 + sin(_cam_time * 5.1) * 0.05
-		_banner_cloth.rotation.z = sin(_cam_time * 3.1 + 0.6) * 0.05
+		_banner_cloth.rotation.y = 0.30 + sin(_cam_time * 2.5) * 0.14 + sin(_cam_time * 4.9) * 0.05
+		_banner_cloth.rotation.z = sin(_cam_time * 3.0 + 0.6) * 0.05
 
-	# Slow poetic drift of golden Ukiyo-e kasumi cloud ribbons
+	# Slow sunlit cumulus cloud drift across the valley horizon
 	for cdict in _cloud_ribbons:
 		var cnode: Node3D = cdict["node"]
 		if is_instance_valid(cnode):
@@ -165,28 +205,56 @@ func _process(delta: float) -> void:
 			var span: float = float(cdict["span"])
 			var phase: float = float(cdict["phase"])
 			cnode.position.x = base_x + sin(_cam_time * spd + phase) * span
-			cnode.position.y = float(cdict["base_y"]) + cos(_cam_time * spd * 1.4 + phase) * 0.28
+			cnode.position.y = float(cdict["base_y"]) + cos(_cam_time * spd * 1.3 + phase) * 0.24
 
 
 func _eval_dragon_path(t: float) -> Vector3:
-	# Framed cleanly in the open twilight sky right above/behind the Vermilion Torii gate (never clipped by header!)
-	var x := sin(t) * 6.4
-	var z := -8.4 + sin(t * 2.0) * 2.8
-	var y := 4.55 + cos(t * 2.0) * 0.58 + sin(t * 3.0) * 0.16
+	var x := 0.8 + sin(t) * 6.2
+	var z := -8.6 + sin(t * 2.0) * 2.6
+	var y := 4.85 + cos(t * 2.0) * 0.62 + sin(t * 3.0) * 0.16
 	return Vector3(x, y, z)
 
 
 # =============================================================================
-# 1. Live 3D Ukiyo-e Sengoku Shrine Sanctuary Diorama
+# 1. Sunlit Miyazaki Golden-Morning 3D Sanctuary Diorama
 # =============================================================================
 
 func _build_3d_diorama() -> void:
-	var sky_mat := ProceduralSkyMaterial.new()
-	sky_mat.sky_top_color = Color(0.10, 0.13, 0.34)
-	sky_mat.sky_horizon_color = Color(0.96, 0.47, 0.28)
-	sky_mat.ground_bottom_color = Color(0.07, 0.09, 0.18)
-	sky_mat.ground_horizon_color = Color(0.38, 0.23, 0.32)
-	sky_mat.sun_angle_max = 18.0
+	# Luminous Miyazaki Studio-Ghibli Cerulean Sky Shader (zenith #4B93D6 -> sky-cyan #9ED2F2 -> golden-ivory horizon #F9E8C8)
+	var sky_shader := Shader.new()
+	sky_shader.code = """
+shader_type sky;
+
+uniform vec3 zenith_col : source_color = vec3(0.22, 0.50, 0.84);
+uniform vec3 mid_sky_col : source_color = vec3(0.38, 0.68, 0.90);
+uniform vec3 cyan_band_col : source_color = vec3(0.62, 0.82, 0.95);
+uniform vec3 horizon_gold_col : source_color = vec3(0.98, 0.91, 0.78);
+uniform vec3 ground_col : source_color = vec3(0.24, 0.48, 0.72);
+uniform vec3 sun_dir = vec3(0.42, 0.34, -0.84);
+
+void sky() {
+	float y = EYEDIR.y;
+	vec3 col;
+	if (y >= 0.0) {
+		// Horizon golden-ivory glow -> sunlit sky-cyan -> vibrant Miyazaki cerulean zenith
+		float t_hor = smoothstep(0.0, 0.11, y);
+		float t_mid = smoothstep(0.09, 0.30, y);
+		float t_top = smoothstep(0.26, 0.72, y);
+		col = mix(horizon_gold_col, cyan_band_col, t_hor);
+		col = mix(col, mid_sky_col, t_mid);
+		col = mix(col, zenith_col, t_top);
+
+		// Subtle warm golden sun aura high right
+		float sd = max(dot(normalize(EYEDIR), normalize(sun_dir)), 0.0);
+		col += vec3(1.0, 0.90, 0.68) * (pow(sd, 12.0) * 0.28 + pow(sd, 96.0) * 0.45);
+	} else {
+		col = mix(horizon_gold_col, ground_col, smoothstep(0.0, 0.25, -y));
+	}
+	COLOR = col;
+}
+"""
+	var sky_mat := ShaderMaterial.new()
+	sky_mat.shader = sky_shader
 	var sky := Sky.new()
 	sky.sky_material = sky_mat
 
@@ -194,46 +262,47 @@ func _build_3d_diorama() -> void:
 	_env.background_mode = Environment.BG_SKY
 	_env.sky = sky
 	_env.tonemap_mode = Environment.TONE_MAPPER_AGX
-	_env.tonemap_exposure = 1.07
-	_env.tonemap_white = 1.18
+	_env.tonemap_exposure = 1.02
+	_env.tonemap_white = 1.28
 	_env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	_env.ambient_light_energy = 0.58
+	_env.ambient_light_energy = 0.62
 	_env.glow_enabled = true
-	_env.glow_intensity = 0.42
-	_env.glow_bloom = 0.06
-	_env.glow_hdr_threshold = 1.32
+	_env.glow_intensity = 0.26
+	_env.glow_bloom = 0.035
+	_env.glow_hdr_threshold = 1.42
 	_env.sdfgi_enabled = false
 	_env.ssao_enabled = true
-	_env.ssao_radius = 1.3
-	_env.ssao_intensity = 1.50
+	_env.ssao_radius = 1.25
+	_env.ssao_intensity = 1.20
 	_env.fog_enabled = true
-	_env.fog_light_color = Color(0.90, 0.54, 0.40)
-	_env.fog_density = 0.00065
-	_env.fog_aerial_perspective = 0.12
+	_env.fog_light_color = Color.html("#8ECAF0")
+	_env.fog_density = 0.00018
+	_env.fog_aerial_perspective = 0.04
 
 	var we := WorldEnvironment.new()
 	we.environment = _env
 	add_child(we)
 
+	# Warm radiant golden-morning sunlight casting crisp painterly shadows
 	_sun = DirectionalLight3D.new()
-	_sun.rotation_degrees = Vector3(-22.0, -30.0, 0.0)
-	_sun.light_color = Color(1.0, 0.80, 0.54)
-	_sun.light_energy = 2.10
+	_sun.rotation_degrees = Vector3(-30.0, -34.0, 0.0)
+	_sun.light_color = Color(1.0, 0.94, 0.80)
+	_sun.light_energy = 2.45
 	_sun.shadow_enabled = true
-	_sun.shadow_bias = 0.03
-	_sun.shadow_blur = 1.5
+	_sun.shadow_bias = 0.025
+	_sun.shadow_blur = 1.35
 	add_child(_sun)
 
-	# Hiroshige indigo rim fill so shadows glow luminous twilight-blue
+	# Luminous azure sky fill so shadow faces breathe with painterly Ghibli blues
 	var fill := DirectionalLight3D.new()
-	fill.rotation_degrees = Vector3(-30.0, 148.0, 0.0)
-	fill.light_color = Color(0.54, 0.68, 0.98)
-	fill.light_energy = 0.45
+	fill.rotation_degrees = Vector3(-34.0, 146.0, 0.0)
+	fill.light_color = Color(0.56, 0.78, 1.0)
+	fill.light_energy = 0.56
 	fill.shadow_enabled = false
 	add_child(fill)
 
 	_cam = Camera3D.new()
-	_cam.fov = 36.0
+	_cam.fov = 37.0
 	_cam.current = true
 	add_child(_cam)
 
@@ -253,13 +322,10 @@ func _build_3d_diorama() -> void:
 
 	var factory := ProceduralModelFactory.new()
 
-	# 1. Handcrafted Sanctuary Mound (volcanic basalt shore + textured mossy meadow + garden boulders)
 	_build_sanctuary_island(factory)
-
-	# 2. Textured Mossy Carved Granite Sando Steps & Approach Curbs
 	_build_mossy_granite_sando()
 
-	# 3. Shimmering Hokusai Twilight Lake
+	# Shimmering Sunlit Cerulean Sanctuary Lake
 	var water := MeshInstance3D.new()
 	var wp := PlaneMesh.new()
 	wp.size = Vector2(240.0, 240.0)
@@ -270,15 +336,14 @@ func _build_3d_diorama() -> void:
 	if wsh != null:
 		_water_mat = ShaderMaterial.new()
 		_water_mat.shader = wsh
-		_water_mat.set_shader_parameter("sky_reflect_color", Color(0.90, 0.56, 0.40))
+		_water_mat.set_shader_parameter("sky_reflect_color", Color.html("#5CA8E6"))
 		water.material_override = _water_mat
 	water.position = Vector3(0.0, -0.42, 0.0)
 	add_child(water)
 
-	# 4. Sculpted Layered Ukiyo-e Mount Fuji, Tiered Jagged Indigo Ridges, Giant Sun Disc & Cloud Ribbons
-	_build_ukiyoe_horizon()
+	_build_miyazaki_horizon()
 
-	# 5. Monumental Vermilion Torii Gate
+	# Monumental Vermilion Torii Gate
 	var torii_prefab := factory.find_prefab("prop_torii_gate")
 	if torii_prefab != null:
 		var tnode := torii_prefab.instantiate() as Node3D
@@ -287,16 +352,16 @@ func _build_3d_diorama() -> void:
 			tnode.scale = Vector3.ONE * 1.28
 			add_child(tnode)
 
-	# 6. Animated Living Game Models (Dragon Kansai & Shiro, Clan Samurai Guard, Amaterasu Sun Wolf!)
 	_build_animated_sanctuary_actors(factory)
 
-	# 7. Framing Blooming Sakura Trees, Bamboo Groves & Berry Bushes
+	# Framing Blooming Sakura Trees, Bamboo Groves & Berry Bushes
 	var sakura_prefab := factory.find_prefab("tree_sakura")
 	if sakura_prefab != null:
 		for ts in [
 			[Vector3(-5.8, 0.22, -2.2), 1.08, 0.4],
-			[Vector3(6.1, 0.22, -3.1), 0.96, -1.2],
-			[Vector3(-4.8, 0.18, -6.2), 0.85, 2.1],
+			[Vector3(6.1, 0.22, -3.1), 0.98, -1.2],
+			[Vector3(-4.8, 0.18, -6.2), 0.86, 2.1],
+			[Vector3(5.4, 0.18, -6.8), 0.82, -2.4],
 		]:
 			var snode := sakura_prefab.instantiate() as Node3D
 			if snode != null:
@@ -324,10 +389,9 @@ func _build_3d_diorama() -> void:
 				bush.scale = Vector3.ONE * 0.85
 				add_child(bush)
 
-	# 8. Swaying Meadow Grass Tufts carpeting the sanctuary island
 	_build_menu_grass()
 
-	# 9. Flanking Stone Lanterns + Flickering Warm Candle OmniLights
+	# Flanking Stone Lanterns
 	_lantern_lights.clear()
 	var lantern_prefab := factory.find_prefab("prop_stone_lantern")
 	var lantern_positions := [
@@ -349,34 +413,34 @@ func _build_3d_diorama() -> void:
 		if i < 4:
 			var omni := OmniLight3D.new()
 			omni.position = lp + Vector3(0.0, 1.55, 0.0)
-			omni.light_color = Color(1.0, 0.72, 0.34)
-			omni.light_energy = 2.5
-			omni.omni_range = 10.5
+			omni.light_color = Color(1.0, 0.82, 0.48)
+			omni.light_energy = 1.65
+			omni.omni_range = 9.0
 			add_child(omni)
 			_lantern_lights.append(omni)
 
-	# 10. Floating Notched Japanese Sakura Petals
+	# Delicate Floating Sakura Petals in the sunlit morning breeze (clean poster composition!)
 	_sakura = GPUParticles3D.new()
-	_sakura.amount = 1200
-	_sakura.lifetime = 8.5
+	_sakura.amount = 140
+	_sakura.lifetime = 9.0
 	_sakura.preprocess = 2.5
 	_sakura.position = Vector3(0.0, 11.0, 0.0)
 	_sakura.visibility_aabb = AABB(Vector3(-28, -14, -28), Vector3(56, 28, 56))
 	var pm := ParticleProcessMaterial.new()
 	pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
-	pm.emission_box_extents = Vector3(20.0, 3.5, 20.0)
-	pm.direction = Vector3(0.75, -0.42, 0.25)
+	pm.emission_box_extents = Vector3(22.0, 3.5, 22.0)
+	pm.direction = Vector3(0.75, -0.40, 0.22)
 	pm.spread = 28.0
 	pm.initial_velocity_min = 1.2
 	pm.initial_velocity_max = 2.6
-	pm.gravity = Vector3(0.25, -0.82, 0.1)
+	pm.gravity = Vector3(0.25, -0.78, 0.1)
 	pm.turbulence_enabled = true
 	pm.turbulence_noise_strength = 1.0
 	pm.angular_velocity_min = -140.0
 	pm.angular_velocity_max = 140.0
 	pm.scale_min = 0.65
-	pm.scale_max = 1.15
-	pm.color = Color(1.0, 0.78, 0.88)
+	pm.scale_max = 1.18
+	pm.color = Color(1.0, 0.82, 0.90)
 	_sakura.process_material = pm
 	var pq := QuadMesh.new()
 	pq.size = Vector2(0.18, 0.20)
@@ -390,7 +454,6 @@ func _build_3d_diorama() -> void:
 
 
 func _build_sanctuary_island(factory: ProceduralModelFactory) -> void:
-	# Textured volcanic shore cliff
 	var shore := MeshInstance3D.new()
 	var scyl := CylinderMesh.new()
 	scyl.top_radius = 10.6
@@ -398,11 +461,10 @@ func _build_sanctuary_island(factory: ProceduralModelFactory) -> void:
 	scyl.height = 1.85
 	scyl.radial_segments = 36
 	shore.mesh = scyl
-	shore.material_override = _make_procedural_rock_material(Color(0.26, 0.24, 0.25), Color(0.18, 0.28, 0.14), 77)
+	shore.material_override = _make_procedural_rock_material(Color(0.32, 0.30, 0.29), Color(0.24, 0.44, 0.20), 77)
 	shore.position = Vector3(0.0, -1.06, 0.0)
 	add_child(shore)
 
-	# Textured mossy sanctuary meadow top
 	var island := MeshInstance3D.new()
 	var icyl := CylinderMesh.new()
 	icyl.top_radius = 9.9
@@ -414,13 +476,11 @@ func _build_sanctuary_island(factory: ProceduralModelFactory) -> void:
 	island.position = Vector3(0.0, -0.07, 0.0)
 	add_child(island)
 
-	# Decorative mossy sanctuary garden boulders around the water edge
-	var boulder_mat := _make_procedural_rock_material(Color(0.36, 0.35, 0.33), Color(0.24, 0.38, 0.17), 131)
+	var boulder_mat := _make_procedural_rock_material(Color(0.42, 0.41, 0.38), Color(0.28, 0.48, 0.20), 131)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 9001
 	for bi in range(14):
 		var ang := float(bi) * (TAU / 14.0) + rng.randf_range(-0.14, 0.14)
-		# Keep front stone entry steps open
 		if absf(sin(ang)) < 0.34 and cos(ang) > 0.55:
 			continue
 		var rad := rng.randf_range(8.4, 9.7)
@@ -437,24 +497,21 @@ func _build_sanctuary_island(factory: ProceduralModelFactory) -> void:
 		b.rotation.y = rng.randf() * TAU
 		add_child(b)
 
-	# Unused parameter guard
 	if factory == null:
 		pass
 
 
 func _build_mossy_granite_sando() -> void:
-	var granite_light := _make_procedural_granite_material(Color(0.71, 0.68, 0.62), Color(0.24, 0.37, 0.17), 301)
-	var granite_dark := _make_procedural_granite_material(Color(0.52, 0.50, 0.47), Color(0.20, 0.34, 0.15), 317)
-	var curb_mat := _make_procedural_granite_material(Color(0.45, 0.44, 0.42), Color(0.26, 0.40, 0.18), 331)
+	var granite_light := _make_procedural_granite_material(Color(0.76, 0.73, 0.67), Color(0.28, 0.46, 0.21), 301)
+	var granite_dark := _make_procedural_granite_material(Color(0.58, 0.56, 0.52), Color(0.24, 0.42, 0.18), 317)
+	var curb_mat := _make_procedural_granite_material(Color(0.50, 0.49, 0.46), Color(0.28, 0.46, 0.20), 331)
 
-	# Beveled double-tier carved granite flagstone slabs running directly through the Torii Gate
 	for si in range(7):
 		var w := 2.95 - absf(float(si) - 3.0) * 0.08
 		var zpos := 6.6 - float(si) * 1.62
 		var xoff := sin(float(si) * 1.4) * 0.05
 		var ry := sin(float(si) * 2.1) * 0.022
 
-		# Lower carved plinth base (creates crisp beveled step edge)
 		var base_slab := MeshInstance3D.new()
 		var bm_base := BoxMesh.new()
 		bm_base.size = Vector3(w + 0.14, 0.11, 1.44)
@@ -464,7 +521,6 @@ func _build_mossy_granite_sando() -> void:
 		base_slab.rotation.y = ry
 		add_child(base_slab)
 
-		# Upper chiseled mossy granite cap slab
 		var top_slab := MeshInstance3D.new()
 		var bm_top := BoxMesh.new()
 		bm_top.size = Vector3(w - 0.02, 0.09, 1.30)
@@ -474,7 +530,6 @@ func _build_mossy_granite_sando() -> void:
 		top_slab.rotation.y = ry
 		add_child(top_slab)
 
-		# Low mossy granite curb blocks flanking the sando path
 		for side in [-1.0, 1.0]:
 			var curb := MeshInstance3D.new()
 			var cbm := BoxMesh.new()
@@ -485,7 +540,6 @@ func _build_mossy_granite_sando() -> void:
 			curb.rotation.y = ry * 0.6
 			add_child(curb)
 
-	# Tiered carved granite shrine landing steps descending to the Hokusai lake
 	for step_i in range(4):
 		var sw := 3.35 + float(step_i) * 0.36
 		var sz := 8.15 + float(step_i) * 0.66
@@ -507,7 +561,6 @@ func _build_mossy_granite_sando() -> void:
 		step_cap.position = Vector3(0.0, sy + 0.105, sz)
 		add_child(step_cap)
 
-		# Stepped granite balustrade side-walls on the landing stairs
 		for side in [-1.0, 1.0]:
 			var wall := MeshInstance3D.new()
 			var wb := BoxMesh.new()
@@ -518,43 +571,43 @@ func _build_mossy_granite_sando() -> void:
 			add_child(wall)
 
 
-func _build_ukiyoe_horizon() -> void:
-	# 1. Iconic Sculpted Concave Mount Fuji with Scalloped Alpenglow Snow Cap (framed cleanly below header!)
+func _build_miyazaki_horizon() -> void:
 	var fuji_mat := StandardMaterial3D.new()
 	fuji_mat.vertex_color_use_as_albedo = true
 	fuji_mat.roughness = 0.94
 	fuji_mat.metallic = 0.0
 	fuji_mat.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
 
+	# Iconic sunlit Mount Fuji framed cleanly right of center
 	var fuji := MeshInstance3D.new()
-	fuji.name = "UkiyoeMountFuji"
-	fuji.mesh = _build_fuji_mesh(31.0, 3.2, 18.8, 48, 20)
+	fuji.name = "MiyazakiMountFuji"
+	fuji.mesh = _build_fuji_mesh(32.0, 3.2, 20.5, 48, 20)
 	fuji.material_override = fuji_mat
-	fuji.position = Vector3(-13.5, -1.6, -78.0)
+	fuji.position = Vector3(11.0, -1.6, -78.0)
 	fuji.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(fuji)
 
-	# 2. Tiered Jagged Ukiyo-e Indigo Mountain Ridges (Far + Mid Atmospheric Perspective Layers)
+	# Layered atmospheric Miyazaki cerulean-emerald mountain ridges
 	var ridge_specs := [
 		{
-			"name": "FarRidgeRight", "pos": Vector3(36.0, -1.4, -74.0), "rot_y": -0.18,
+			"name": "FarRidgeRight", "pos": Vector3(44.0, -1.4, -74.0), "rot_y": -0.18,
 			"w": 84.0, "d": 26.0, "h": 15.0, "seed": 11,
-			"base_col": Color(0.20, 0.18, 0.36), "peak_col": Color(0.11, 0.14, 0.34),
+			"base_col": Color(0.42, 0.60, 0.74), "peak_col": Color(0.24, 0.42, 0.62),
 		},
 		{
-			"name": "FarRidgeLeft", "pos": Vector3(-56.0, -1.4, -66.0), "rot_y": 0.24,
-			"w": 64.0, "d": 22.0, "h": 14.0, "seed": 23,
-			"base_col": Color(0.22, 0.19, 0.37), "peak_col": Color(0.12, 0.15, 0.35),
+			"name": "FarRidgeLeft", "pos": Vector3(-36.0, -1.4, -68.0), "rot_y": 0.22,
+			"w": 76.0, "d": 24.0, "h": 14.5, "seed": 23,
+			"base_col": Color(0.40, 0.58, 0.72), "peak_col": Color(0.22, 0.40, 0.60),
 		},
 		{
-			"name": "MidFoothillRight", "pos": Vector3(24.0, -1.2, -52.0), "rot_y": -0.12,
+			"name": "MidFoothillRight", "pos": Vector3(26.0, -1.2, -52.0), "rot_y": -0.12,
 			"w": 58.0, "d": 18.0, "h": 9.8, "seed": 37,
-			"base_col": Color(0.28, 0.22, 0.39), "peak_col": Color(0.16, 0.18, 0.38),
+			"base_col": Color(0.28, 0.50, 0.42), "peak_col": Color(0.22, 0.46, 0.48),
 		},
 		{
-			"name": "MidFoothillLeft", "pos": Vector3(-34.0, -1.2, -48.0), "rot_y": 0.16,
-			"w": 50.0, "d": 16.0, "h": 8.6, "seed": 53,
-			"base_col": Color(0.30, 0.23, 0.40), "peak_col": Color(0.18, 0.19, 0.39),
+			"name": "MidFoothillLeft", "pos": Vector3(-28.0, -1.2, -48.0), "rot_y": 0.16,
+			"w": 54.0, "d": 16.0, "h": 9.0, "seed": 53,
+			"base_col": Color(0.26, 0.48, 0.38), "peak_col": Color(0.20, 0.44, 0.46),
 		},
 	]
 	for rs in ridge_specs:
@@ -570,35 +623,35 @@ func _build_ukiyoe_horizon() -> void:
 		rm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(rm)
 
-	# 3. Glowing Giant Vermilion-Gold Ukiyo-e Twilight Sun Disc (framed high & glowing above the indigo ridges!)
+	# Radiant Golden Morning Sun Disc & Soft Halo (render_priority=2 to draw cleanly after Sobel!)
 	var sun_disc := MeshInstance3D.new()
-	sun_disc.name = "TwilightSunDisc"
+	sun_disc.name = "MorningSunDisc"
 	var sun_quad := QuadMesh.new()
-	sun_quad.size = Vector2(22.0, 22.0)
+	sun_quad.size = Vector2(24.0, 24.0)
 	sun_disc.mesh = sun_quad
 	var sun_mat := StandardMaterial3D.new()
 	sun_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	sun_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	sun_mat.albedo_texture = _make_twilight_sun_texture()
-	sun_mat.albedo_color = Color(1.38, 1.06, 0.88, 1.0)
+	sun_mat.albedo_texture = _make_morning_sun_texture()
+	sun_mat.albedo_color = Color(1.22, 1.12, 0.96, 1.0)
 	sun_mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-	sun_mat.fog_disabled = true
+	sun_mat.disable_fog = true
 	sun_mat.render_priority = 2
 	sun_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
 	sun_disc.material_override = sun_mat
-	sun_disc.position = Vector3(13.5, 14.2, -76.0)
+	sun_disc.position = Vector3(24.0, 18.5, -76.0)
 	sun_disc.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(sun_disc)
 
-	# 4. Floating Golden Ukiyo-e Stylized Kasumi Cloud Ribbons drifting gracefully across the foothills & twilight sky
+	# Towering Sunlit Miyazaki Cumulus Cloud Banks drifting lazily across the azure sky
 	_cloud_ribbons.clear()
-	var cloud_tex := _make_ukiyoe_cloud_texture()
+	var cloud_tex := _make_miyazaki_cloud_texture()
 	var cloud_specs := [
-		{ "pos": Vector3(-16.0, 9.6, -42.0), "sz": Vector2(18.0, 2.7), "col": Color(1.0, 0.90, 0.62, 0.88), "spd": 0.08, "span": 2.4, "ph": 0.0 },
-		{ "pos": Vector3(13.0, 10.2, -44.0), "sz": Vector2(20.0, 2.9), "col": Color(1.0, 0.88, 0.58, 0.86), "spd": 0.07, "span": 2.8, "ph": 1.6 },
-		{ "pos": Vector3(-2.5, 7.6, -38.0),  "sz": Vector2(15.0, 2.2), "col": Color(1.0, 0.86, 0.56, 0.78), "spd": 0.11, "span": 2.0, "ph": 3.1 },
-		{ "pos": Vector3(22.0, 6.8, -36.0),  "sz": Vector2(16.0, 2.4), "col": Color(1.0, 0.84, 0.54, 0.75), "spd": 0.09, "span": 2.2, "ph": 4.7 },
-		{ "pos": Vector3(-24.0, 6.2, -35.0), "sz": Vector2(15.0, 2.2), "col": Color(1.0, 0.82, 0.52, 0.74), "spd": 0.10, "span": 1.8, "ph": 2.2 },
+		{ "pos": Vector3(-16.0, 9.2, -54.0),  "sz": Vector2(30.0, 9.2),  "col": Color(1.0, 0.99, 0.95, 0.94), "spd": 0.055, "span": 3.0, "ph": 0.0 },
+		{ "pos": Vector3(22.0, 10.4, -58.0),  "sz": Vector2(34.0, 10.5), "col": Color(1.0, 0.98, 0.94, 0.92), "spd": 0.048, "span": 3.4, "ph": 1.6 },
+		{ "pos": Vector3(2.5, 6.8, -46.0),    "sz": Vector2(24.0, 7.2),  "col": Color(1.0, 0.98, 0.92, 0.86), "spd": 0.072, "span": 2.2, "ph": 3.1 },
+		{ "pos": Vector3(32.0, 6.2, -44.0),   "sz": Vector2(24.0, 7.2),  "col": Color(1.0, 0.97, 0.90, 0.84), "spd": 0.064, "span": 2.5, "ph": 4.7 },
+		{ "pos": Vector3(-28.0, 6.4, -44.0),  "sz": Vector2(24.0, 7.2),  "col": Color(1.0, 0.98, 0.92, 0.86), "spd": 0.066, "span": 2.0, "ph": 2.2 },
 	]
 	for cs in cloud_specs:
 		var cm := MeshInstance3D.new()
@@ -609,7 +662,7 @@ func _build_ukiyoe_horizon() -> void:
 		cmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		cmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		cmat.cull_mode = BaseMaterial3D.CULL_DISABLED
-		cmat.fog_disabled = true
+		cmat.disable_fog = true
 		cmat.render_priority = 3
 		cmat.albedo_texture = cloud_tex
 		cmat.albedo_color = cs["col"] as Color
@@ -628,14 +681,12 @@ func _build_ukiyoe_horizon() -> void:
 func _build_fuji_mesh(base_r: float, top_r: float, height: float, radial_segs: int, rings: int) -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-
 	var grid_v: Array = []
 	var grid_c: Array = []
 
 	for ri in range(rings + 1):
 		var t := float(ri) / float(rings)
 		var y := t * height
-		# Classic concave Hokusai catenary curve for Mount Fuji
 		var r_base := lerpf(top_r, base_r, pow(1.0 - t, 1.72))
 		var ring_v: Array[Vector3] = []
 		var ring_c: Array[Color] = []
@@ -651,15 +702,13 @@ func _build_fuji_mesh(base_r: float, top_r: float, height: float, radial_segs: i
 
 			ring_v.append(Vector3(cos(ang) * r, rim_y, sin(ang) * r))
 
-			# Scalloped snow tongues hugging the upper 34% of Fuji + deep indigo lower slopes
-			var snow_line := 0.65 + 0.075 * sin(ang * 7.0 + 0.4) + 0.045 * cos(ang * 13.0 + 1.1)
+			var snow_line := 0.63 + 0.075 * sin(ang * 7.0 + 0.4) + 0.045 * cos(ang * 13.0 + 1.1)
 			var snow_t := smoothstep(snow_line - 0.045, snow_line + 0.055, t)
-			var base_mist := Color(0.32, 0.24, 0.38).lerp(Color(0.14, 0.17, 0.36), smoothstep(0.0, 0.48, t))
-			var slope_indigo := base_mist.lerp(Color(0.18, 0.21, 0.40), smoothstep(0.45, 0.72, t))
-			# Warm sunset alpenglow on the sun-facing right side of snow peak
+			var base_mist := Color(0.56, 0.70, 0.80).lerp(Color(0.24, 0.42, 0.64), smoothstep(0.0, 0.52, t))
+			var slope_col := base_mist.lerp(Color(0.26, 0.44, 0.66), smoothstep(0.45, 0.72, t))
 			var sun_face := clampf(cos(ang - 0.35) * 0.5 + 0.5, 0.0, 1.0)
-			var snow_col := Color(0.92, 0.89, 0.95).lerp(Color(1.0, 0.90, 0.83), sun_face * 0.78)
-			ring_c.append(slope_indigo.lerp(snow_col, snow_t))
+			var snow_col := Color(0.92, 0.95, 0.99).lerp(Color(1.0, 0.98, 0.92), sun_face * 0.85)
+			ring_c.append(slope_col.lerp(snow_col, snow_t))
 
 		grid_v.append(ring_v)
 		grid_c.append(ring_c)
@@ -678,14 +727,12 @@ func _build_fuji_mesh(base_r: float, top_r: float, height: float, radial_segs: i
 			st.set_color(c00); st.add_vertex(v00)
 			st.set_color(c01); st.add_vertex(v01)
 			st.set_color(c11); st.add_vertex(v11)
-
 			st.set_color(c00); st.add_vertex(v00)
 			st.set_color(c11); st.add_vertex(v11)
 			st.set_color(c10); st.add_vertex(v10)
 
-	# Crater rim cap
 	var crater_c := Vector3(0.0, height - 0.55, 0.0)
-	var crater_col := Color(0.94, 0.88, 0.86)
+	var crater_col := Color(0.98, 0.96, 0.92)
 	for si in range(radial_segs):
 		st.set_color(grid_c[rings][si]); st.add_vertex(grid_v[rings][si])
 		st.set_color(crater_col); st.add_vertex(crater_c)
@@ -705,7 +752,6 @@ func _build_mountain_ridge_mesh(
 ) -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-
 	var nx := 28
 	var nz := 8
 	var pts: Array = []
@@ -714,19 +760,16 @@ func _build_mountain_ridge_mesh(
 	var p2 := float(seed_val) * 1.41
 
 	for iz in range(nz + 1):
-		var vz := float(iz) / float(nz) # 0..1 back-to-front
+		var vz := float(iz) / float(nz)
 		var z := (vz - 0.5) * depth
-		# Cross-ridge triangle profile peaking near vz = 0.45
-		var ridge_env := sin(vz * PI)
-		ridge_env = pow(maxf(0.0, ridge_env), 1.15)
+		var ridge_env := pow(maxf(0.0, sin(vz * PI)), 1.15)
 		var row_p: Array[Vector3] = []
 		var row_c: Array[Color] = []
 
 		for ix in range(nx + 1):
-			var vx := float(ix) / float(nx) # 0..1 left-to-right
+			var vx := float(ix) / float(nx)
 			var x := (vx - 0.5) * width
 			var end_fade := pow(maxf(0.0, sin(vx * PI)), 0.85)
-			# Multi-peak jagged ridge silhouette
 			var h_wave := (
 				0.50
 				+ 0.34 * sin(vx * TAU * 1.5 + p1)
@@ -739,9 +782,8 @@ func _build_mountain_ridge_mesh(
 
 			var ht := clampf(y / maxf(1.0, max_height), 0.0, 1.0)
 			var mist_tint := base_col.lerp(peak_col, smoothstep(0.08, 0.85, ht))
-			# Warm sunset rim blush on highest jagged crests
-			var crest_rim := Color(0.76, 0.48, 0.46)
-			row_c.append(mist_tint.lerp(crest_rim, smoothstep(0.78, 1.0, ht) * 0.28))
+			var crest_rim := Color(0.95, 0.92, 0.78)
+			row_c.append(mist_tint.lerp(crest_rim, smoothstep(0.80, 1.0, ht) * 0.22))
 
 		pts.append(row_p)
 		cols.append(row_c)
@@ -760,7 +802,6 @@ func _build_mountain_ridge_mesh(
 			st.set_color(c00); st.add_vertex(v00)
 			st.set_color(c10); st.add_vertex(v10)
 			st.set_color(c11); st.add_vertex(v11)
-
 			st.set_color(c00); st.add_vertex(v00)
 			st.set_color(c11); st.add_vertex(v11)
 			st.set_color(c01); st.add_vertex(v01)
@@ -774,34 +815,31 @@ func _build_mountain_ridge_mesh(
 # =============================================================================
 
 func _build_animated_sanctuary_actors(factory: ProceduralModelFactory) -> void:
-	# A. Dragon Kansai & Shiro soaring majestically through the twilight sky!
 	var shiro_prefab := factory.find_prefab("unit_hero_shiro")
 	if shiro_prefab != null:
 		var snode := shiro_prefab.instantiate() as Node3D
 		if snode != null:
 			snode.name = "ShowcaseDragonShiro"
 			snode.scale = Vector3.ONE * 1.18
-			snode.position = _eval_dragon_path(0.75)
+			snode.position = _eval_dragon_path(0.85)
 			add_child(snode)
 			_setup_animated_showcase_actor(snode, "Fly", 0.92)
 			_dragon_shiro = snode
 
-	# B. Noble Clan Samurai Guard standing watch left of the Torii sando steps!
 	_samurai_clan_mats.clear()
 	var sam_prefab := factory.find_prefab("unit_samurai")
 	if sam_prefab != null:
 		var gnode := sam_prefab.instantiate() as Node3D
 		if gnode != null:
 			gnode.name = "ShowcaseSamuraiGuard"
-			gnode.position = Vector3(-2.40, 0.29, 2.05)
+			gnode.position = Vector3(-2.35, 0.29, 2.05)
 			gnode.rotation.y = 0.44
-			gnode.scale = Vector3.ONE * 1.08
+			gnode.scale = Vector3.ONE * 1.10
 			add_child(gnode)
 			_setup_animated_showcase_actor(gnode, "Idle", 1.0)
 			_collect_clan_materials(gnode)
 			_samurai_guard = gnode
 
-	# Fluttering Sengoku Clan Nobori Banner pole behind-left of the Samurai guard (cleanly framed!)
 	var pole := MeshInstance3D.new()
 	var pcyl := CylinderMesh.new()
 	pcyl.top_radius = 0.028
@@ -809,7 +847,7 @@ func _build_animated_sanctuary_actors(factory: ProceduralModelFactory) -> void:
 	pcyl.height = 3.05
 	pole.mesh = pcyl
 	pole.material_override = factory.make_comic_material(Color(0.18, 0.12, 0.09), false, Color.WHITE, false, 0.72, 0.08)
-	pole.position = Vector3(-3.48, 1.80, 1.42)
+	pole.position = Vector3(-3.45, 1.80, 1.42)
 	add_child(pole)
 
 	var crossbar := MeshInstance3D.new()
@@ -817,7 +855,7 @@ func _build_animated_sanctuary_actors(factory: ProceduralModelFactory) -> void:
 	cbox.size = Vector3(0.56, 0.04, 0.04)
 	crossbar.mesh = cbox
 	crossbar.material_override = pole.material_override
-	crossbar.position = Vector3(-3.20, 3.22, 1.42)
+	crossbar.position = Vector3(-3.17, 3.22, 1.42)
 	add_child(crossbar)
 
 	_banner_cloth = MeshInstance3D.new()
@@ -828,10 +866,9 @@ func _build_animated_sanctuary_actors(factory: ProceduralModelFactory) -> void:
 	_banner_mat.albedo_color = Color.html("#c93126")
 	_banner_mat.roughness = 0.76
 	_banner_cloth.material_override = _banner_mat
-	_banner_cloth.position = Vector3(-3.20, 2.38, 1.42)
+	_banner_cloth.position = Vector3(-3.17, 2.38, 1.42)
 	add_child(_banner_cloth)
 
-	# C. Sacred Amaterasu Sun Wolf standing sentinel right of the Torii sando steps (full clear view!)
 	var wolf_prefab := factory.find_prefab("animal_amaterasu_wolf")
 	if wolf_prefab != null:
 		var wnode := wolf_prefab.instantiate() as Node3D
@@ -847,9 +884,9 @@ func _build_animated_sanctuary_actors(factory: ProceduralModelFactory) -> void:
 
 			var wolf_glow := OmniLight3D.new()
 			wolf_glow.position = wnode.position + Vector3(0.0, 1.15, 0.2)
-			wolf_glow.light_color = Color(1.0, 0.76, 0.34)
-			wolf_glow.light_energy = 1.15
-			wolf_glow.omni_range = 4.6
+			wolf_glow.light_color = Color(1.0, 0.80, 0.42)
+			wolf_glow.light_energy = 0.95
+			wolf_glow.omni_range = 4.4
 			add_child(wolf_glow)
 
 
@@ -859,7 +896,6 @@ func _setup_animated_showcase_actor(root: Node3D, preferred_clip: String, speed_
 	while not stack.is_empty():
 		var cur: Node = stack.pop_back()
 		if cur is AnimationTree:
-			# Keep AnimationTree disabled so AnimationPlayer drives real looping Fly/Idle clips!
 			(cur as AnimationTree).active = false
 		elif cur is AnimationPlayer and ap == null:
 			ap = cur as AnimationPlayer
@@ -933,7 +969,7 @@ func _upgrade_amaterasu_solar_flames(root: Node3D) -> void:
 
 
 # =============================================================================
-# 3. Procedural PBR Surface & Sky Textures (Mossy Granite, Meadow, Sun, Clouds)
+# 3. Procedural PBR Surface & Sunlit Miyazaki Sky Textures
 # =============================================================================
 
 func _make_procedural_granite_material(stone_col: Color, moss_col: Color, seed_val: int) -> StandardMaterial3D:
@@ -949,26 +985,22 @@ func _make_procedural_granite_material(stone_col: Color, moss_col: Color, seed_v
 			var vx := float(x) / float(sz)
 			var edge_x := minf(vx, 1.0 - vx)
 			var edge_dist := minf(edge_x, edge_y)
-
-			# Fine granite salt-and-pepper feldspar speckles + chisel lines
-			var speck := rng.randf_range(-0.085, 0.085)
-			var vein := sin(vx * TAU * 3.0 + sin(vy * TAU * 2.0) * 1.4) * 0.032
-			var chisel := sin(vy * TAU * 18.0 + vx * 2.0) * 0.015
+			var speck := rng.randf_range(-0.075, 0.075)
+			var vein := sin(vx * TAU * 3.0 + sin(vy * TAU * 2.0) * 1.4) * 0.028
+			var chisel := sin(vy * TAU * 18.0 + vx * 2.0) * 0.014
 			var c := Color(
 				clampf(stone_col.r + speck + vein + chisel, 0.0, 1.0),
 				clampf(stone_col.g + speck + vein + chisel, 0.0, 1.0),
 				clampf(stone_col.b + speck * 0.92 + vein, 0.0, 1.0),
 				1.0
 			)
-			# Natural Honshu moss creeping inward from stone edges
 			var moss_noise := 0.5 + 0.5 * sin(vx * TAU * 5.0 + float(seed_val)) * cos(vy * TAU * 5.0 - float(seed_val) * 0.5)
 			var moss_f := clampf((0.15 - edge_dist) * 6.5 * moss_noise, 0.0, 0.72)
 			c = c.lerp(moss_col, moss_f)
 			img.set_pixel(x, y, c)
 
-	var tex := ImageTexture.create_from_image(img)
 	var mat := StandardMaterial3D.new()
-	mat.albedo_texture = tex
+	mat.albedo_texture = ImageTexture.create_from_image(img)
 	mat.roughness = 0.88
 	mat.metallic = 0.02
 	mat.uv1_scale = Vector3(1.5, 1.5, 1.5)
@@ -984,27 +1016,27 @@ func _make_procedural_moss_meadow_material() -> StandardMaterial3D:
 	var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 4421
-	var grass_a := Color(0.30, 0.42, 0.20)
-	var grass_b := Color(0.41, 0.52, 0.25)
-	var soil := Color(0.28, 0.25, 0.17)
+	var grass_a := Color(0.32, 0.52, 0.22)
+	var grass_b := Color(0.46, 0.64, 0.28)
+	var soil := Color(0.32, 0.28, 0.18)
 	for y in range(sz):
 		var vy := float(y) / float(sz)
 		for x in range(sz):
 			var vx := float(x) / float(sz)
 			var patch := 0.5 + 0.5 * sin(vx * TAU * 3.0 + cos(vy * TAU * 2.0)) * cos(vy * TAU * 3.0 - vx * TAU)
 			var c := grass_a.lerp(grass_b, patch)
-			var sp := rng.randf_range(-0.04, 0.04)
-			c = c.lerp(soil, clampf(0.18 - patch * 0.18, 0.0, 0.22))
+			var sp := rng.randf_range(-0.035, 0.035)
+			c = c.lerp(soil, clampf(0.15 - patch * 0.15, 0.0, 0.18))
 			img.set_pixel(x, y, Color(clampf(c.r + sp, 0, 1), clampf(c.g + sp, 0, 1), clampf(c.b + sp * 0.7, 0, 1), 1.0))
 
 	var mat := StandardMaterial3D.new()
 	mat.albedo_texture = ImageTexture.create_from_image(img)
-	mat.roughness = 0.92
+	mat.roughness = 0.90
 	mat.uv1_scale = Vector3(4.0, 4.0, 4.0)
 	return mat
 
 
-func _make_twilight_sun_texture() -> ImageTexture:
+func _make_morning_sun_texture() -> ImageTexture:
 	var sz := 192
 	var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
 	var half := float(sz) * 0.5
@@ -1013,41 +1045,46 @@ func _make_twilight_sun_texture() -> ImageTexture:
 			var dx := (float(x) + 0.5 - half) / half
 			var dy := (float(y) + 0.5 - half) / half
 			var r := sqrt(dx * dx + dy * dy)
-			# Crisp Ukiyo-e crimson-vermilion sun disc (r <= 0.46) + soft golden twilight corona
-			var disc := 1.0 - smoothstep(0.42, 0.47, r)
-			var corona := exp(-r * r * 5.0) * 0.56
+			var disc := 1.0 - smoothstep(0.30, 0.36, r)
+			var corona := exp(-r * r * 4.2) * 0.68
 			var alpha := clampf(maxf(disc, corona) * (1.0 - smoothstep(0.84, 1.0, r)), 0.0, 1.0)
-			# Iconic Hiroshige crimson-vermilion sun disc with luminous warm gold top rim
-			var vg := clampf(dy * 0.9 + 0.5, 0.0, 1.0)
-			var disc_col := Color(0.99, 0.58, 0.24).lerp(Color(0.86, 0.16, 0.12), vg * 0.82)
-			var halo_col := Color(1.0, 0.72, 0.34)
-			var col := halo_col.lerp(disc_col, disc)
+			var col := Color(1.0, 0.92, 0.66).lerp(Color(1.0, 0.99, 0.92), disc)
 			img.set_pixel(x, y, Color(col.r, col.g, col.b, alpha))
 	return ImageTexture.create_from_image(img)
 
 
-func _make_ukiyoe_cloud_texture() -> ImageTexture:
-	# Traditional Edo golden byobu-screen horizontal scalloped cloud ribbon (kasumi)
+func _make_miyazaki_cloud_texture() -> ImageTexture:
+	# Painterly billowing Studio-Ghibli sunlit white cumulus cloud cluster with cool azure underside
 	var w := 256
-	var h := 64
+	var h := 96
 	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
+	var puffs := [
+		[0.24, 0.62, 0.17, 0.25],
+		[0.37, 0.44, 0.20, 0.34],
+		[0.52, 0.34, 0.22, 0.38],
+		[0.67, 0.46, 0.19, 0.32],
+		[0.79, 0.62, 0.15, 0.23],
+		[0.48, 0.64, 0.34, 0.22],
+	]
 	for y in range(h):
-		var v := (float(y) + 0.5) / float(h) # 0..1
-		var yc := (v - 0.5) * 2.0            # -1..1
+		var v := (float(y) + 0.5) / float(h)
 		for x in range(w):
 			var u := (float(x) + 0.5) / float(w)
-			var env := pow(maxf(0.0, sin(u * PI)), 0.62)
-			# Scalloped upper lobes + flat serene lower mist bank (classic ukiyo-e cloud shape!)
-			var lobes := 0.55 + 0.28 * sin(u * PI * 5.0) + 0.14 * cos(u * PI * 9.0)
-			var top_edge := -0.78 * env * lobes
-			var bot_edge := 0.44 * env
-			var inside_top := smoothstep(top_edge - 0.18, top_edge + 0.16, yc)
-			var inside_bot := 1.0 - smoothstep(bot_edge - 0.14, bot_edge + 0.22, yc)
-			var alpha := clampf(inside_top * inside_bot * smoothstep(0.02, 0.14, u) * (1.0 - smoothstep(0.86, 0.98, u)), 0.0, 1.0)
-			# Luminous Edo folding-screen gold-leaf cloud top -> warm indigo-plum shadow rim below
-			var col := Color(1.0, 0.95, 0.72).lerp(Color(0.86, 0.56, 0.36), clampf((yc + 0.55) * 0.9, 0.0, 1.0))
-			if yc > bot_edge - 0.14:
-				col = col.lerp(Color(0.42, 0.26, 0.34), 0.45)
+			var cov := 0.0
+			for pf in puffs:
+				var dx := (u - float(pf[0])) / float(pf[2])
+				var dy := (v - float(pf[1])) / float(pf[3])
+				var d := sqrt(dx * dx + dy * dy)
+				cov = maxf(cov, 1.0 - smoothstep(0.70, 1.02, d))
+			# Soft flat Ghibli cloud base
+			var base_cut := 1.0 - smoothstep(0.72, 0.84, v)
+			var alpha := clampf(cov * base_cut, 0.0, 1.0)
+			# Sunlit warm cream top -> cool lavender-cerulean cloud belly
+			var shade := smoothstep(0.28, 0.78, v)
+			var top_c := Color(1.0, 0.99, 0.94)
+			var mid_c := Color(0.97, 0.94, 0.89)
+			var bot_c := Color(0.68, 0.77, 0.89)
+			var col := top_c.lerp(mid_c, clampf(shade * 1.4, 0.0, 1.0)).lerp(bot_c, smoothstep(0.45, 0.88, shade))
 			img.set_pixel(x, y, Color(col.r, col.g, col.b, alpha))
 	return ImageTexture.create_from_image(img)
 
@@ -1095,12 +1132,12 @@ func _build_menu_grass() -> void:
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.mesh = gmesh
-	mm.instance_count = 420
+	mm.instance_count = 440
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 4077
 	var idx := 0
-	for _attempt in range(900):
-		if idx >= 420:
+	for _attempt in range(960):
+		if idx >= 440:
 			break
 		var r := sqrt(rng.randf()) * 8.8
 		var a := rng.randf() * TAU
@@ -1122,348 +1159,626 @@ func _build_menu_grass() -> void:
 
 
 # =============================================================================
-# 4. Ornate Edo Urushi & Gold-Bracket Main Menu UI
+# 4. Dedicated-Page Editorial UI (HOME / SKIRMISH / TRAINING / MP / SETTINGS)
 # =============================================================================
 
 func _build_menu_ui() -> void:
-	var layer := CanvasLayer.new()
-	layer.layer = 5
-	add_child(layer)
-	_ui_layer = layer
+	_ui_layer = CanvasLayer.new()
+	_ui_layer.layer = 5
+	add_child(_ui_layer)
 
-	var margin := MarginContainer.new()
-	margin.set_anchors_preset(Control.PRESET_FULL_RECT)
-	margin.add_theme_constant_override("margin_left", 26)
-	margin.add_theme_constant_override("margin_right", 26)
-	margin.add_theme_constant_override("margin_top", 16)
-	margin.add_theme_constant_override("margin_bottom", 20)
-	layer.add_child(margin)
+	_ui_root = Control.new()
+	_ui_root.name = "MainMenuRoot"
+	_ui_root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_ui_root.theme = JapaneseUiTheme.create_master_theme()
+	_ui_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_ui_layer.add_child(_ui_root)
 
-	var main_v := VBoxContainer.new()
-	main_v.add_theme_constant_override("separation", 12)
-	margin.add_child(main_v)
+	_build_home_page()
+	_build_skirmish_page()
+	_build_training_page()
 
-	# --- Ornate Urushi-Gold Title Crest Header flanked by Vermilion Hanko Seals ---
-	_header_panel = PanelContainer.new()
-	_header_panel.add_theme_stylebox_override(
-		"panel",
-		JapaneseUiTheme.make_urushi_panel(22, 10, Color(1.0, 1.0, 1.0, 0.90))
+	# Dedicated Settings Page (with Diagnostics: Model Gallery & Stress Test)
+	_settings_modal = SettingsModal.new(false)
+	_settings_modal.closed.connect(func() -> void:
+		if _active_page == MenuPage.SETTINGS:
+			_switch_page(MenuPage.HOME)
 	)
-	main_v.add_child(_header_panel)
+	_ui_layer.add_child(_settings_modal)
 
-	var header_h := HBoxContainer.new()
-	header_h.alignment = BoxContainer.ALIGNMENT_CENTER
-	header_h.add_theme_constant_override("separation", 18)
-	_header_panel.add_child(header_h)
 
-	header_h.add_child(JapaneseUiTheme.make_hanko_stamp(Vector2(50.0, 50.0), -6.0))
+func _build_home_page() -> void:
+	_home_page = Control.new()
+	_home_page.name = "PageHome"
+	_home_page.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_home_page.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_ui_root.add_child(_home_page)
 
-	var header_v := VBoxContainer.new()
-	header_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	header_v.add_theme_constant_override("separation", 3)
-	header_h.add_child(header_v)
+	# Seamless soft vertical sumi-ink atmospheric wash on left 40% (NO boxy border!)
+	var grad := Gradient.new()
+	grad.set_offset(0, 0.0)
+	grad.set_color(0, Color(0.045, 0.038, 0.058, 0.78))
+	grad.add_point(0.46, Color(0.045, 0.038, 0.058, 0.44))
+	grad.add_point(0.78, Color(0.045, 0.038, 0.058, 0.10))
+	grad.set_offset(grad.get_point_count() - 1, 1.0)
+	grad.set_color(grad.get_point_count() - 1, Color(0.045, 0.038, 0.058, 0.0))
 
-	var title := Label.new()
-	title.text = "神の国 · KAMI NO KUNI: SENGOKU LEGENDS"
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.add_theme_font_size_override("font_size", 28)
-	title.add_theme_color_override("font_color", Color(1.0, 0.89, 0.52))
-	title.add_theme_color_override("font_shadow_color", Color(0.03, 0.02, 0.04, 0.92))
-	title.add_theme_constant_override("shadow_offset_x", 2)
-	title.add_theme_constant_override("shadow_offset_y", 2)
-	header_v.add_child(title)
+	var gtex := GradientTexture2D.new()
+	gtex.gradient = grad
+	gtex.width = 512
+	gtex.height = 16
+	gtex.fill = GradientTexture2D.FILL_LINEAR
+	gtex.fill_from = Vector2(0.0, 0.5)
+	gtex.fill_to = Vector2(1.0, 0.5)
 
-	var title_div := JapaneseUiTheme.make_brush_divider(9.0, Color(1.0, 0.92, 0.65, 0.92))
-	title_div.custom_minimum_size = Vector2(460.0, 9.0)
-	title_div.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	header_v.add_child(title_div)
+	var left_wash := TextureRect.new()
+	left_wash.texture = gtex
+	left_wash.anchor_left = 0.0
+	left_wash.anchor_right = 0.42
+	left_wash.anchor_top = 0.0
+	left_wash.anchor_bottom = 1.0
+	left_wash.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	left_wash.stretch_mode = TextureRect.STRETCH_SCALE
+	left_wash.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_home_page.add_child(left_wash)
 
-	var sub := Label.new()
-	sub.text = "Эпоха Сэнгоку · Пять Кланов · Три Легендарных Героя · Четыре Демона · Небесная Кисть Аматэрасу"
-	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	sub.add_theme_font_size_override("font_size", 13)
-	sub.add_theme_color_override("font_color", Color(0.94, 0.89, 0.80))
-	header_v.add_child(sub)
+	# Floating Left Editorial Masthead + 5-Item Navigation Stack
+	var col := VBoxContainer.new()
+	col.anchor_left = 0.0
+	col.anchor_right = 0.0
+	col.anchor_top = 0.0
+	col.anchor_bottom = 1.0
+	col.offset_left = 68.0
+	col.offset_right = 470.0
+	col.offset_top = 56.0
+	col.offset_bottom = -52.0
+	col.add_theme_constant_override("separation", 10)
+	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_home_page.add_child(col)
 
-	header_h.add_child(JapaneseUiTheme.make_hanko_stamp(Vector2(50.0, 50.0), 6.0))
+	# Calligraphy Kanji Crest + Vermilion Hanko Seal
+	var kanji_row := HBoxContainer.new()
+	kanji_row.add_theme_constant_override("separation", 16)
+	kanji_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.add_child(kanji_row)
 
-	# --- Middle Split: Bottom-Left Clans | Wide Open 3D Shrine Sanctuary | Bottom-Right Launch Dock ---
-	var split := HBoxContainer.new()
-	split.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	split.add_theme_constant_override("separation", 16)
-	main_v.add_child(split)
+	var kanji_lbl := Label.new()
+	kanji_lbl.text = "神の国"
+	var kf := JapaneseUiTheme.get_kanji_font()
+	if kf != null:
+		kanji_lbl.add_theme_font_override("font", kf)
+	kanji_lbl.add_theme_font_size_override("font_size", 62)
+	kanji_lbl.add_theme_color_override("font_color", Color(1.0, 0.96, 0.84))
+	kanji_lbl.add_theme_color_override("font_shadow_color", Color(0.03, 0.02, 0.04, 0.88))
+	kanji_lbl.add_theme_constant_override("shadow_offset_x", 3)
+	kanji_lbl.add_theme_constant_override("shadow_offset_y", 3)
+	kanji_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	kanji_row.add_child(kanji_lbl)
 
-	# LEFT PANEL: 5 CLANS (docked cleanly at bottom-left with kazarikanagu gold corners)
-	_clan_panel = PanelContainer.new()
-	_clan_panel.custom_minimum_size = Vector2(478.0, 0.0)
-	_clan_panel.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	_clan_panel.size_flags_vertical = Control.SIZE_SHRINK_END
-	_clan_panel.add_theme_stylebox_override(
-		"panel",
-		JapaneseUiTheme.make_urushi_panel(18, 16, Color(1.0, 1.0, 1.0, 0.90))
+	var stamp := JapaneseUiTheme.make_hanko_stamp(Vector2(54.0, 54.0), -6.0)
+	stamp.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	kanji_row.add_child(stamp)
+
+	var title_lbl := Label.new()
+	title_lbl.text = "KAMI NO KUNI"
+	JapaneseUiTheme.style_display_label(title_lbl, 30, JapaneseUiTheme.COL_GOLD_BRIGHT, true)
+	title_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.add_child(title_lbl)
+
+	var div := JapaneseUiTheme.make_brush_divider(9.0, Color(1.0, 0.90, 0.56, 0.92))
+	div.custom_minimum_size = Vector2(310.0, 9.0)
+	div.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	col.add_child(div)
+
+	var sub_lbl := Label.new()
+	sub_lbl.text = "Сказание эпохи Сэнгоку"
+	JapaneseUiTheme.style_display_label(sub_lbl, 18, Color(1.0, 0.97, 0.90, 0.98), true)
+	sub_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.add_child(sub_lbl)
+
+	var top_sp := Control.new()
+	top_sp.custom_minimum_size = Vector2(0.0, 44.0)
+	top_sp.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.add_child(top_sp)
+
+	# STRICT 5-ITEM VERTICAL NAVIGATION STACK (zero parentheses, zero debug modes!)
+	var nav_stack := VBoxContainer.new()
+	nav_stack.add_theme_constant_override("separation", 8)
+	nav_stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.add_child(nav_stack)
+
+	var nav_items := [
+		{ "label": "Новая битва",   "action": func() -> void: _switch_page(MenuPage.SKIRMISH) },
+		{ "label": "Сетевая игра",  "action": func() -> void: _switch_page(MenuPage.MULTIPLAYER) },
+		{ "label": "Тренировка",    "action": func() -> void: _switch_page(MenuPage.TRAINING) },
+		{ "label": "Настройки",     "action": func() -> void: _switch_page(MenuPage.SETTINGS) },
+		{ "label": "Выход",         "action": func() -> void: get_tree().quit() },
+	]
+	for item in nav_items:
+		nav_stack.add_child(_make_brush_nav_button(str(item["label"]), item["action"] as Callable))
+
+	var bot_sp := Control.new()
+	bot_sp.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	bot_sp.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.add_child(bot_sp)
+
+
+func _make_brush_nav_button(label_txt: String, handler: Callable) -> Button:
+	var btn := Button.new()
+	btn.custom_minimum_size = Vector2(360.0, 56.0)
+	btn.focus_mode = Control.FOCUS_NONE
+	btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+
+	var empty_sb := StyleBoxEmpty.new()
+	btn.add_theme_stylebox_override("normal", empty_sb)
+	btn.add_theme_stylebox_override("hover", empty_sb)
+	btn.add_theme_stylebox_override("pressed", empty_sb)
+	btn.add_theme_stylebox_override("focus", empty_sb)
+
+	# Sweeping vermilion-gold brush wash revealed smoothly on hover
+	var brush := TextureRect.new()
+	brush.texture = JapaneseUiTheme.load_ui_tex("brush_hover_stroke.png")
+	brush.set_anchors_preset(Control.PRESET_FULL_RECT)
+	brush.offset_left = -16.0
+	brush.offset_right = 18.0
+	brush.offset_top = 2.0
+	brush.offset_bottom = -2.0
+	brush.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	brush.stretch_mode = TextureRect.STRETCH_SCALE
+	brush.modulate = Color(1.0, 1.0, 1.0, 0.0)
+	brush.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	btn.add_child(brush)
+
+	var lbl := Label.new()
+	lbl.text = label_txt
+	lbl.set_anchors_preset(Control.PRESET_FULL_RECT)
+	lbl.offset_left = 10.0
+	lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	JapaneseUiTheme.style_display_label(lbl, 24, Color(0.99, 0.96, 0.89), true)
+	lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	btn.add_child(lbl)
+
+	btn.mouse_entered.connect(func() -> void:
+		if not is_instance_valid(btn) or not btn.is_inside_tree():
+			return
+		var tw := btn.create_tween()
+		tw.set_parallel(true)
+		tw.tween_property(brush, "modulate:a", 0.94, 0.14).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+		tw.tween_property(lbl, "offset_left", 22.0, 0.14).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		lbl.add_theme_color_override("font_color", Color(1.0, 0.99, 0.94))
+		var sm := get_node_or_null("/root/SoundManager")
+		if sm != null and sm.has_method("play"):
+			sm.play("ui_click", -15.5, 0.09, 75)
 	)
-	split.add_child(_clan_panel)
 
-	var clan_v := VBoxContainer.new()
-	clan_v.add_theme_constant_override("separation", 9)
-	_clan_panel.add_child(clan_v)
+	btn.mouse_exited.connect(func() -> void:
+		if not is_instance_valid(btn) or not btn.is_inside_tree():
+			return
+		var tw := btn.create_tween()
+		tw.set_parallel(true)
+		tw.tween_property(brush, "modulate:a", 0.0, 0.16).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+		tw.tween_property(lbl, "offset_left", 10.0, 0.16).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+		lbl.add_theme_color_override("font_color", Color(0.99, 0.96, 0.89))
+	)
 
-	var c_hdr := Label.new()
-	c_hdr.text = "家紋 · ВЫБЕРИТЕ КЛАН СЭНГОКУ"
-	c_hdr.add_theme_font_size_override("font_size", 15)
-	c_hdr.add_theme_color_override("font_color", Color(1.0, 0.88, 0.52))
-	clan_v.add_child(c_hdr)
-	clan_v.add_child(JapaneseUiTheme.make_brush_divider(7.0, Color(1.0, 0.88, 0.52, 0.82)))
+	btn.pressed.connect(func() -> void:
+		_play_click()
+		handler.call()
+	)
+	return btn
 
-	var clan_grid := GridContainer.new()
-	clan_grid.columns = 5
-	clan_grid.add_theme_constant_override("h_separation", 6)
-	clan_v.add_child(clan_grid)
+
+# =============================================================================
+# 5. Dedicated Sunlit Cream Washi Scroll Setup Pages (SKIRMISH & TRAINING)
+# =============================================================================
+
+func _build_washi_setup_shell(page_name: String, title_ru: String, kanji_mark: String) -> Dictionary:
+	var page := Control.new()
+	page.name = page_name
+	page.set_anchors_preset(Control.PRESET_FULL_RECT)
+	page.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	page.visible = false
+	_ui_root.add_child(page)
+
+	# Dock the Washi emakimono scroll gracefully on the right so the live 3D Clan Samurai shines on the left!
+	var align_box := HBoxContainer.new()
+	align_box.set_anchors_preset(Control.PRESET_FULL_RECT)
+	align_box.offset_left = 48.0
+	align_box.offset_right = -48.0
+	align_box.offset_top = 42.0
+	align_box.offset_bottom = -42.0
+	align_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	page.add_child(align_box)
+
+	var left_stage_sp := Control.new()
+	left_stage_sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	left_stage_sp.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	align_box.add_child(left_stage_sp)
+
+	# Horizontal scroll assembly: [Left Cedar Jiku Roller] [Cream Washi Parchment] [Right Cedar Jiku Roller]
+	var scroll_wrap := HBoxContainer.new()
+	scroll_wrap.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	scroll_wrap.add_theme_constant_override("separation", -4)
+	align_box.add_child(scroll_wrap)
+
+	scroll_wrap.add_child(JapaneseUiTheme.make_jiku_roller(24.0))
+
+	var parchment := PanelContainer.new()
+	parchment.custom_minimum_size = Vector2(676.0, 0.0)
+	parchment.mouse_filter = Control.MOUSE_FILTER_STOP
+	parchment.add_theme_stylebox_override("panel", JapaneseUiTheme.make_washi_scroll(32, 24, Color.WHITE))
+	scroll_wrap.add_child(parchment)
+
+	scroll_wrap.add_child(JapaneseUiTheme.make_jiku_roller(24.0))
+
+	var body := VBoxContainer.new()
+	body.add_theme_constant_override("separation", 14)
+	parchment.add_child(body)
+
+	# Scroll Header: [← Назад]  |  Title + Kanji  |  [Hanko Seal]
+	var hdr := HBoxContainer.new()
+	hdr.add_theme_constant_override("separation", 12)
+	body.add_child(hdr)
+
+	var back_btn := Button.new()
+	back_btn.text = "← Назад"
+	back_btn.custom_minimum_size = Vector2(116.0, 40.0)
+	back_btn.add_theme_font_size_override("font_size", 15)
+	JapaneseUiTheme.apply_washi_button(back_btn, false, JapaneseUiTheme.COL_VERMILION, 12, 6)
+	back_btn.pressed.connect(func() -> void:
+		_play_click()
+		_switch_page(MenuPage.HOME)
+	)
+	hdr.add_child(back_btn)
+
+	var title_h := HBoxContainer.new()
+	title_h.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title_h.alignment = BoxContainer.ALIGNMENT_CENTER
+	title_h.add_theme_constant_override("separation", 10)
+	hdr.add_child(title_h)
+
+	var k_lbl := Label.new()
+	k_lbl.text = kanji_mark
+	var kf := JapaneseUiTheme.get_kanji_font()
+	if kf != null:
+		k_lbl.add_theme_font_override("font", kf)
+	k_lbl.add_theme_font_size_override("font_size", 24)
+	k_lbl.add_theme_color_override("font_color", JapaneseUiTheme.COL_CRIMSON_INK)
+	title_h.add_child(k_lbl)
+
+	var t_lbl := Label.new()
+	t_lbl.text = title_ru
+	JapaneseUiTheme.style_display_label(t_lbl, 28, JapaneseUiTheme.COL_SUMI_INK, false)
+	title_h.add_child(t_lbl)
+
+	hdr.add_child(JapaneseUiTheme.make_hanko_stamp(Vector2(44.0, 44.0), 5.0))
+
+	body.add_child(JapaneseUiTheme.make_brush_divider(9.0, Color(0.66, 0.36, 0.14, 0.85)))
+
+	return { "page": page, "body": body }
+
+
+func _populate_clan_picker(parent: VBoxContainer, btn_dict: Dictionary) -> Dictionary:
+	var sec_lbl := Label.new()
+	sec_lbl.text = "Выбор клана"
+	JapaneseUiTheme.style_display_label(sec_lbl, 18, JapaneseUiTheme.COL_SUMI_INK, false)
+	parent.add_child(sec_lbl)
+
+	var grid := GridContainer.new()
+	grid.columns = 5
+	grid.add_theme_constant_override("h_separation", 8)
+	parent.add_child(grid)
 
 	for cd in CLAN_DEFS:
 		var ckey: String = str(cd["key"])
 		var btn := Button.new()
 		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		btn.custom_minimum_size = Vector2(82.0, 108.0)
-		btn.text = "%s\n%s" % [str(cd["kanji"]), str(cd["name"]).replace("Клан ", "")]
-		btn.icon = GameSettings.load_icon(str(cd["icon"]))
-		btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		btn.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
-		btn.expand_icon = true
-		btn.add_theme_font_size_override("font_size", 12)
-		btn.add_theme_color_override("font_color", Color(0.98, 0.94, 0.84))
-		JapaneseUiTheme.apply_urushi_button(btn, Color.WHITE, 6, 6, false, true)
+		btn.custom_minimum_size = Vector2(114.0, 126.0)
+		JapaneseUiTheme.apply_washi_button(btn, false, Color.html(str(cd["color"])), 6, 8)
+
+		var bv := VBoxContainer.new()
+		bv.set_anchors_preset(Control.PRESET_FULL_RECT)
+		bv.offset_left = 6
+		bv.offset_right = -6
+		bv.offset_top = 8
+		bv.offset_bottom = -6
+		bv.alignment = BoxContainer.ALIGNMENT_CENTER
+		bv.add_theme_constant_override("separation", 5)
+		bv.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		btn.add_child(bv)
+
+		var pbox := JapaneseUiTheme.make_woodblock_portrait(
+			GameSettings.load_icon(str(cd["icon"])),
+			66.0, 56.0, Color.html(str(cd["color"])), true, false
+		)
+		bv.add_child(pbox["frame"])
+
+		var n_lbl := Label.new()
+		n_lbl.text = str(cd["short"])
+		n_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		JapaneseUiTheme.style_sumi_label(n_lbl, 14, JapaneseUiTheme.COL_SUMI_INK, true)
+		n_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		bv.add_child(n_lbl)
+
+		var k_lbl := Label.new()
+		k_lbl.text = str(cd["kanji"])
+		k_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		var kf := JapaneseUiTheme.get_kanji_font()
+		if kf != null:
+			k_lbl.add_theme_font_override("font", kf)
+		k_lbl.add_theme_font_size_override("font_size", 12)
+		k_lbl.add_theme_color_override("font_color", JapaneseUiTheme.COL_SUMI_SUB)
+		k_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		bv.add_child(k_lbl)
+
 		btn.pressed.connect(func() -> void:
 			_selected_civ = ckey
 			_play_click()
-			_refresh_selection_visuals()
+			_refresh_clan_visuals()
 		)
-		clan_grid.add_child(btn)
-		_clan_buttons[ckey] = btn
+		grid.add_child(btn)
+		btn_dict[ckey] = btn
 
-	# Selected clan detail plaque with unique unit PNG emblem
-	var detail_p := PanelContainer.new()
-	detail_p.custom_minimum_size = Vector2(0.0, 104.0)
-	detail_p.add_theme_stylebox_override("panel", _panel_style(Color(0.08, 0.065, 0.105, 0.86), Color(0.84, 0.66, 0.30, 0.72)))
-	clan_v.add_child(detail_p)
+	# Clan Detail Parchment Plaque (dark sumi ink on sunlit cream — maximum readability!)
+	var plaque := PanelContainer.new()
+	var pst := StyleBoxFlat.new()
+	pst.bg_color = Color(0.988, 0.964, 0.910, 0.96)
+	pst.border_color = Color(0.62, 0.48, 0.28, 0.72)
+	pst.set_border_width_all(1)
+	pst.set_corner_radius_all(8)
+	pst.content_margin_left = 14
+	pst.content_margin_right = 14
+	pst.content_margin_top = 12
+	pst.content_margin_bottom = 12
+	plaque.add_theme_stylebox_override("panel", pst)
+	parent.add_child(plaque)
 
-	var detail_h := HBoxContainer.new()
-	detail_h.add_theme_constant_override("separation", 12)
-	detail_p.add_child(detail_h)
+	var ph := HBoxContainer.new()
+	ph.add_theme_constant_override("separation", 14)
+	plaque.add_child(ph)
 
-	var unit_frame := PanelContainer.new()
-	unit_frame.custom_minimum_size = Vector2(80.0, 80.0)
-	unit_frame.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	unit_frame.add_theme_stylebox_override("panel", _panel_style(Color(0.04, 0.035, 0.055, 0.94), Color(0.88, 0.70, 0.34, 0.85), 4))
-	detail_h.add_child(unit_frame)
+	var u_frame := JapaneseUiTheme.make_woodblock_portrait(null, 82.0, 72.0, JapaneseUiTheme.COL_VERMILION, false, false)
+	ph.add_child(u_frame["frame"])
 
-	_clan_unit_icon = TextureRect.new()
-	_clan_unit_icon.custom_minimum_size = Vector2(70.0, 70.0)
-	_clan_unit_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	_clan_unit_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	unit_frame.add_child(_clan_unit_icon)
+	var tv := VBoxContainer.new()
+	tv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tv.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	tv.add_theme_constant_override("separation", 4)
+	ph.add_child(tv)
 
-	_clan_detail_lbl = Label.new()
-	_clan_detail_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_clan_detail_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_clan_detail_lbl.add_theme_font_size_override("font_size", 13)
-	_clan_detail_lbl.add_theme_color_override("font_color", Color(0.96, 0.92, 0.84))
-	detail_h.add_child(_clan_detail_lbl)
+	var c_title := Label.new()
+	JapaneseUiTheme.style_display_label(c_title, 18, JapaneseUiTheme.COL_CRIMSON_INK, false)
+	tv.add_child(c_title)
 
-	# OPEN CENTER VIEWPORT WINDOW: reveals Torii gate, soaring Dragon Kansai, Samurai, Amaterasu Wolf & Fuji!
-	var center_window := Control.new()
-	center_window.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	center_window.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	center_window.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	split.add_child(center_window)
+	var c_uniq := Label.new()
+	c_uniq.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	JapaneseUiTheme.style_sumi_label(c_uniq, 14, JapaneseUiTheme.COL_SUMI_INK, true)
+	tv.add_child(c_uniq)
 
-	# RIGHT PANEL: MODES, MATCH SETTINGS & IMPERIAL VERMILION CTA
-	_right_panel = PanelContainer.new()
-	_right_panel.custom_minimum_size = Vector2(454.0, 0.0)
-	_right_panel.size_flags_horizontal = Control.SIZE_SHRINK_END
-	_right_panel.size_flags_vertical = Control.SIZE_SHRINK_END
-	_right_panel.add_theme_stylebox_override(
-		"panel",
-		JapaneseUiTheme.make_urushi_panel(18, 16, Color(1.0, 1.0, 1.0, 0.90))
-	)
-	split.add_child(_right_panel)
+	var c_bon := Label.new()
+	c_bon.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	JapaneseUiTheme.style_sumi_label(c_bon, 14, JapaneseUiTheme.COL_SUMI_SUB, false)
+	tv.add_child(c_bon)
 
-	var rv := VBoxContainer.new()
-	rv.add_theme_constant_override("separation", 9)
-	_right_panel.add_child(rv)
+	return {
+		"unit_icon": u_frame["icon"],
+		"title": c_title,
+		"unique": c_uniq,
+		"bonuses": c_bon,
+	}
 
-	var m_hdr := Label.new()
-	m_hdr.text = "出陣 · РЕЖИМ ИГРЫ И ПАРАМЕТРЫ"
-	m_hdr.add_theme_font_size_override("font_size", 15)
-	m_hdr.add_theme_color_override("font_color", Color(1.0, 0.88, 0.52))
-	rv.add_child(m_hdr)
-	rv.add_child(JapaneseUiTheme.make_brush_divider(7.0, Color(1.0, 0.88, 0.52, 0.82)))
 
-	var mode_grid := GridContainer.new()
-	mode_grid.columns = 2
-	mode_grid.add_theme_constant_override("h_separation", 8)
-	mode_grid.add_theme_constant_override("v_separation", 8)
-	rv.add_child(mode_grid)
+func _build_skirmish_page() -> void:
+	var sh := _build_washi_setup_shell("PageSkirmish", "Новая битва", "出陣")
+	_skirmish_page = sh["page"] as Control
+	var body := sh["body"] as VBoxContainer
 
-	for md in MODE_DEFS:
-		var mid: String = str(md["id"])
-		var mb := Button.new()
-		mb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		mb.custom_minimum_size = Vector2(186.0, 56.0)
-		mb.text = "%s\n%s" % [str(md["title"]), str(md["sub"])]
-		mb.add_theme_font_size_override("font_size", 12)
-		JapaneseUiTheme.apply_urushi_button(mb, Color.WHITE, 8, 6, false, true)
-		mb.pressed.connect(func() -> void:
-			_selected_mode = mid
-			_play_click()
-			_refresh_selection_visuals()
-		)
-		mode_grid.add_child(mb)
-		_mode_buttons[mid] = mb
+	var refs := _populate_clan_picker(body, _skirmish_clan_btns)
+	_skirmish_unit_icon = refs["unit_icon"] as TextureRect
+	_skirmish_clan_title = refs["title"] as Label
+	_skirmish_clan_unique = refs["unique"] as Label
+	_skirmish_clan_bonuses = refs["bonuses"] as Label
 
-	var cfg_grid := GridContainer.new()
-	cfg_grid.columns = 2
-	cfg_grid.add_theme_constant_override("h_separation", 12)
-	cfg_grid.add_theme_constant_override("v_separation", 7)
-	rv.add_child(cfg_grid)
+	body.add_child(JapaneseUiTheme.make_brush_divider(7.0, Color(0.66, 0.36, 0.14, 0.65)))
 
-	cfg_grid.add_child(_mk_lbl("Сложность ИИ:"))
+	# Match Settings Grid (zero parentheses, proper Russian grammar!)
+	var cfg := GridContainer.new()
+	cfg.columns = 2
+	cfg.add_theme_constant_override("h_separation", 16)
+	cfg.add_theme_constant_override("v_separation", 10)
+	body.add_child(cfg)
+
+	cfg.add_child(_make_washi_field_label("Сложность ИИ"))
 	_diff_opt = OptionButton.new()
-	_diff_opt.add_item("Лёгкая (Easy)", 0)
-	_diff_opt.add_item("Обычная (Normal)", 1)
-	_diff_opt.add_item("Сложная (Hard)", 2)
+	_diff_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_diff_opt.custom_minimum_size = Vector2(0.0, 40.0)
+	_diff_opt.add_item("Лёгкая", 0)
+	_diff_opt.add_item("Обычная", 1)
+	_diff_opt.add_item("Сложная", 2)
 	_diff_opt.select(1)
-	JapaneseUiTheme.apply_urushi_button(_diff_opt, Color.WHITE, 10, 4, false, false)
-	cfg_grid.add_child(_diff_opt)
+	_diff_opt.add_theme_font_size_override("font_size", 15)
+	JapaneseUiTheme.apply_urushi_button(_diff_opt, Color.WHITE, 14, 6, false, false)
+	cfg.add_child(_diff_opt)
 
-	cfg_grid.add_child(_mk_lbl("Число кланов:"))
+	cfg.add_child(_make_washi_field_label("Число кланов"))
 	_players_opt = OptionButton.new()
+	_players_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_players_opt.custom_minimum_size = Vector2(0.0, 40.0)
 	for pc in [2, 3, 4, 5]:
-		_players_opt.add_item("%d клана(ов)" % pc, pc)
+		_players_opt.add_item(JapaneseUiTheme.format_clan_count(pc), pc)
 	_players_opt.select(0)
-	JapaneseUiTheme.apply_urushi_button(_players_opt, Color.WHITE, 10, 4, false, false)
-	cfg_grid.add_child(_players_opt)
+	_players_opt.add_theme_font_size_override("font_size", 15)
+	JapaneseUiTheme.apply_urushi_button(_players_opt, Color.WHITE, 14, 6, false, false)
+	cfg.add_child(_players_opt)
 
-	cfg_grid.add_child(_mk_lbl("Графика 4K:"))
-	_preset_opt = OptionButton.new()
-	var gs := get_node_or_null("/root/GameSettings")
-	if gs != null:
-		for sp in gs.PRESET_SPECS:
-			_preset_opt.add_item(str(sp["name_ru"]), int(sp["index"]))
-		_preset_opt.select(int(gs.graphics_preset))
-	_preset_opt.item_selected.connect(func(idx: int) -> void:
-		if gs != null:
-			gs.set_graphics_preset(idx)
-	)
-	JapaneseUiTheme.apply_urushi_button(_preset_opt, Color.WHITE, 10, 4, false, false)
-	cfg_grid.add_child(_preset_opt)
-
-	var rev_box := PanelContainer.new()
-	rev_box.add_theme_stylebox_override("panel", _panel_style(Color(0.08, 0.065, 0.11, 0.86), Color(0.68, 0.56, 0.34, 0.62), 6))
-	rv.add_child(rev_box)
 	_reveal_check = CheckBox.new()
-	_reveal_check.text = "Открыть всю карту (без Тумана войны)"
-	_reveal_check.add_theme_font_size_override("font_size", 13)
-	_reveal_check.add_theme_color_override("font_color", Color(0.95, 0.90, 0.80))
-	rev_box.add_child(_reveal_check)
+	_reveal_check.text = "Открыть карту"
+	_reveal_check.focus_mode = Control.FOCUS_NONE
+	_reveal_check.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	JapaneseUiTheme.make_washi_checkbox_icons(_reveal_check)
+	_reveal_check.add_theme_font_size_override("font_size", 15)
+	_reveal_check.add_theme_color_override("font_color", JapaneseUiTheme.COL_SUMI_INK)
+	_reveal_check.add_theme_color_override("font_hover_color", JapaneseUiTheme.COL_CRIMSON_INK)
+	_reveal_check.add_theme_color_override("font_pressed_color", JapaneseUiTheme.COL_CRIMSON_INK)
+	_reveal_check.add_theme_color_override("font_hover_pressed_color", JapaneseUiTheme.COL_CRIMSON_INK)
+	body.add_child(_reveal_check)
 
-	var mp_btn := Button.new()
-	mp_btn.name = "MultiplayerLobbyButton"
-	mp_btn.text = "⚔  Сетевая игра (Radmin VPN / LAN)"
-	mp_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	mp_btn.custom_minimum_size = Vector2(0.0, 44.0)
-	mp_btn.add_theme_font_size_override("font_size", 15)
-	JapaneseUiTheme.apply_urushi_button(mp_btn, Color(0.88, 0.98, 1.12), 12, 6, false, true)
-	mp_btn.pressed.connect(_open_multiplayer_lobby)
-	rv.add_child(mp_btn)
-
-	var action_row := HBoxContainer.new()
-	action_row.add_theme_constant_override("separation", 10)
-	rv.add_child(action_row)
-
-	var cfg_btn := Button.new()
-	cfg_btn.text = "Настройки"
-	cfg_btn.custom_minimum_size = Vector2(132.0, 56.0)
-	cfg_btn.add_theme_font_size_override("font_size", 15)
-	JapaneseUiTheme.apply_urushi_button(cfg_btn, Color.WHITE, 12, 6, false, true)
-	cfg_btn.pressed.connect(func() -> void:
-		_play_click()
-		_settings_modal.open_modal()
-	)
-	action_row.add_child(cfg_btn)
-
-	var launch_btn := Button.new()
-	launch_btn.text = "В БОЙ · НАЧАТЬ ПОХОД"
-	launch_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	launch_btn.custom_minimum_size = Vector2(236.0, 56.0)
-	launch_btn.add_theme_font_size_override("font_size", 19)
-	JapaneseUiTheme.apply_hanko_button(launch_btn, 16, 8, Color.WHITE, true)
-	launch_btn.pressed.connect(_on_launch_pressed)
-	action_row.add_child(launch_btn)
-
-	_settings_modal = SettingsModal.new(false)
-	layer.add_child(_settings_modal)
+	# Primary Vermilion Hanko CTA
+	var cta := Button.new()
+	cta.text = "Начать поход"
+	cta.custom_minimum_size = Vector2(280.0, 54.0)
+	cta.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	cta.add_theme_font_size_override("font_size", 20)
+	JapaneseUiTheme.apply_hanko_button(cta, 26, 8, Color.WHITE, true)
+	cta.pressed.connect(func() -> void: _launch_match("skirmish"))
+	body.add_child(cta)
 
 
-func _play_intro_reveal() -> void:
-	# Smooth staggered 0.45s reveal for header, left clan panel & right launch dock
-	var panels := [
-		{ "node": _header_panel, "delay": 0.04, "scale": Vector2(0.96, 0.96) },
-		{ "node": _clan_panel,   "delay": 0.14, "scale": Vector2(0.95, 0.95) },
-		{ "node": _right_panel,  "delay": 0.22, "scale": Vector2(0.95, 0.95) },
-	]
-	for item in panels:
-		var p: PanelContainer = item["node"]
-		if p == null:
-			continue
-		p.modulate.a = 0.0
-		p.scale = item["scale"] as Vector2
-		p.call_deferred("set", "pivot_offset", p.size * 0.5)
-		var tw := create_tween()
-		tw.set_parallel(true)
-		tw.tween_property(p, "modulate:a", 1.0, 0.42).set_delay(float(item["delay"])).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-		tw.tween_property(p, "scale", Vector2.ONE, 0.45).set_delay(float(item["delay"])).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+func _build_training_page() -> void:
+	var sh := _build_washi_setup_shell("PageTraining", "Тренировка", "修練")
+	_training_page = sh["page"] as Control
+	var body := sh["body"] as VBoxContainer
+
+	var refs := _populate_clan_picker(body, _training_clan_btns)
+	_training_unit_icon = refs["unit_icon"] as TextureRect
+	_training_clan_title = refs["title"] as Label
+	_training_clan_unique = refs["unique"] as Label
+	_training_clan_bonuses = refs["bonuses"] as Label
+
+	body.add_child(JapaneseUiTheme.make_brush_divider(7.0, Color(0.66, 0.36, 0.14, 0.65)))
+
+	# Clean editorial Training briefing on warm parchment
+	var info_box := PanelContainer.new()
+	var ist := StyleBoxFlat.new()
+	ist.bg_color = Color(0.945, 0.896, 0.796, 0.92)
+	ist.border_color = Color(0.62, 0.48, 0.28, 0.55)
+	ist.set_border_width_all(1)
+	ist.set_corner_radius_all(8)
+	ist.set_content_margin_all(14)
+	info_box.add_theme_stylebox_override("panel", ist)
+	body.add_child(info_box)
+
+	var iv := VBoxContainer.new()
+	iv.add_theme_constant_override("separation", 6)
+	info_box.add_child(iv)
+
+	var ititle := Label.new()
+	ititle.text = "Свободная долина для испытаний"
+	JapaneseUiTheme.style_display_label(ititle, 17, JapaneseUiTheme.COL_SUMI_INK, false)
+	iv.add_child(ititle)
+
+	var idesc := Label.new()
+	idesc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	idesc.text = "Призывайте любых воинов, героев и демонов, испытывайте Небесную Кисть Аматэрасу и пути Кармы в удобном темпе. Панель песочницы всегда под рукой в правом верхнем углу."
+	idesc.add_theme_constant_override("line_spacing", 3)
+	JapaneseUiTheme.style_sumi_label(idesc, 14, JapaneseUiTheme.COL_SUMI_SUB, false)
+	iv.add_child(idesc)
+
+	var cta := Button.new()
+	cta.text = "Начать тренировку"
+	cta.custom_minimum_size = Vector2(280.0, 54.0)
+	cta.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	cta.add_theme_font_size_override("font_size", 20)
+	JapaneseUiTheme.apply_hanko_button(cta, 26, 8, Color.WHITE, true)
+	cta.pressed.connect(func() -> void: _launch_match("training"))
+	body.add_child(cta)
 
 
-func _refresh_selection_visuals() -> void:
+func _make_washi_field_label(txt: String) -> Label:
+	var l := Label.new()
+	l.text = txt
+	l.custom_minimum_size = Vector2(180.0, 0.0)
+	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	JapaneseUiTheme.style_sumi_label(l, 15, JapaneseUiTheme.COL_SUMI_INK, true)
+	return l
+
+
+# =============================================================================
+# 6. Dedicated Page State Machine & Clan Live Preview
+# =============================================================================
+
+func _switch_page(target: int, instant: bool = false) -> void:
+	_active_page = target
+
+	# Hide ALL page containers first (STRICT single-page guarantee!)
+	if _home_page != null:
+		_home_page.visible = (target == MenuPage.HOME)
+	if _skirmish_page != null:
+		_skirmish_page.visible = (target == MenuPage.SKIRMISH)
+	if _training_page != null:
+		_training_page.visible = (target == MenuPage.TRAINING)
+	if _settings_modal != null and target != MenuPage.SETTINGS:
+		_settings_modal.visible = false
+	if _mp_lobby != null and target != MenuPage.MULTIPLAYER:
+		_mp_lobby.visible = false
+
+	# Smoothly reframe the living 3D sanctuary to match the active page composition
+	if target == MenuPage.HOME:
+		_cam_look_x_target = -1.35
+	elif target == MenuPage.SKIRMISH or target == MenuPage.TRAINING:
+		_cam_look_x_target = 1.95
+	else:
+		_cam_look_x_target = 0.0
+
+	if instant:
+		_cam_look_x = _cam_look_x_target
+
+	if target == MenuPage.HOME:
+		if not instant:
+			JapaneseUiTheme.reveal_modal_centered(_home_page, 0.20)
+	elif target == MenuPage.SKIRMISH:
+		_refresh_clan_visuals()
+		if not instant:
+			JapaneseUiTheme.reveal_modal_centered(_skirmish_page, 0.18)
+	elif target == MenuPage.TRAINING:
+		_refresh_clan_visuals()
+		if not instant:
+			JapaneseUiTheme.reveal_modal_centered(_training_page, 0.18)
+	elif target == MenuPage.SETTINGS:
+		if _settings_modal != null:
+			_settings_modal.open_settings()
+	elif target == MenuPage.MULTIPLAYER:
+		_open_multiplayer_lobby()
+
+
+func _refresh_clan_visuals() -> void:
 	for cd in CLAN_DEFS:
 		var ckey: String = str(cd["key"])
-		var btn: Button = _clan_buttons[ckey]
 		var is_sel := (ckey == _selected_civ)
 		var col := Color.html(str(cd["color"]))
+
+		for bmap in [_skirmish_clan_btns, _training_clan_btns]:
+			if bmap.has(ckey):
+				var b: Button = bmap[ckey]
+				JapaneseUiTheme.apply_washi_button(b, is_sel, col, 6, 8)
+
 		if is_sel:
-			# Active clan glows with imperial vermilion / tinted clan lacquer
-			var clan_tint := col.lerp(Color.WHITE, 0.35)
-			JapaneseUiTheme.apply_hanko_button(btn, 6, 6, clan_tint, true)
-			_clan_unit_icon.texture = GameSettings.load_icon(str(cd["unit_icon"]))
-			_clan_detail_lbl.text = "%s (%s)\nУникальный отряд: %s\n%s" % [
-				str(cd["name"]), str(cd["kanji"]), str(cd["unique"]), str(cd["bonuses"])
-			]
-			# Live-tint the 3D Samurai guard's armor & clan banner in the sanctuary!
+			var utex := GameSettings.load_icon(str(cd["unit_icon"]))
+			var full_title := "%s  ·  %s" % [str(cd["name"]), str(cd["kanji"])]
+			var uniq_str := "Уникальный воин: %s" % str(cd["unique"])
+			var bon_str := str(cd["bonuses"])
+
+			if _skirmish_unit_icon != null:
+				_skirmish_unit_icon.texture = utex
+				_skirmish_clan_title.text = full_title
+				_skirmish_clan_unique.text = uniq_str
+				_skirmish_clan_bonuses.text = bon_str
+			if _training_unit_icon != null:
+				_training_unit_icon.texture = utex
+				_training_clan_title.text = full_title
+				_training_clan_unique.text = uniq_str
+				_training_clan_bonuses.text = bon_str
+
+			# Live-tint the 3D Samurai Guard's armor & clan war banner in the valley!
 			for smat in _samurai_clan_mats:
 				if is_instance_valid(smat):
 					smat.set_shader_parameter("u_player_color", col)
 			if _banner_mat != null:
 				_banner_mat.albedo_color = col
-		else:
-			JapaneseUiTheme.apply_urushi_button(btn, Color(0.92, 0.90, 0.96, 0.96), 6, 6, false, true)
-
-	for md in MODE_DEFS:
-		var mid: String = str(md["id"])
-		var mb: Button = _mode_buttons[mid]
-		var is_sel := (mid == _selected_mode)
-		if is_sel:
-			var base_col: Color = md["col"]
-			if mid == "skirmish":
-				JapaneseUiTheme.apply_hanko_button(mb, 8, 6, Color.WHITE, true)
-			else:
-				JapaneseUiTheme.apply_urushi_button(mb, base_col.lerp(Color(1.0, 0.94, 0.78), 0.48), 8, 6, true, true)
-		else:
-			JapaneseUiTheme.apply_urushi_button(mb, Color(0.90, 0.88, 0.94, 0.95), 8, 6, false, true)
 
 
 func _open_multiplayer_lobby() -> void:
-	_play_click()
 	if _mp_lobby == null:
 		_mp_lobby = MULTIPLAYER_LOBBY_SCRIPT.new() as Control
 		if _ui_layer != null:
@@ -1472,6 +1787,11 @@ func _open_multiplayer_lobby() -> void:
 			add_child(_mp_lobby)
 		if _mp_lobby.has_signal("match_started"):
 			_mp_lobby.match_started.connect(_on_mp_match_started)
+		if _mp_lobby.has_signal("closed"):
+			_mp_lobby.closed.connect(func() -> void:
+				if _active_page == MenuPage.MULTIPLAYER:
+					_switch_page(MenuPage.HOME)
+			)
 	var nm := get_node_or_null("/root/NetworkManager")
 	if nm != null and _mp_lobby.has_method("set_network_manager"):
 		_mp_lobby.set_network_manager(nm)
@@ -1503,7 +1823,7 @@ func _on_mp_match_started(init_dict: Dictionary) -> void:
 	get_tree().change_scene_to_file("res://scenes/main_battlefield.tscn")
 
 
-func _on_launch_pressed() -> void:
+func _launch_match(mode_name: String) -> void:
 	var sm := get_node_or_null("/root/SoundManager")
 	if sm != null and sm.has_method("play"):
 		sm.play("taiko_boom", 0.0, 0.02, 50)
@@ -1511,29 +1831,24 @@ func _on_launch_pressed() -> void:
 	var gs := get_node_or_null("/root/GameSettings")
 	if gs != null:
 		gs.player_civ = _selected_civ
-		var diffs := ["easy", "normal", "hard"]
-		gs.difficulty = diffs[clampi(_diff_opt.selected, 0, 2)]
-		gs.player_count = _players_opt.get_selected_id()
-		gs.reveal_map = _reveal_check.button_pressed
+		gs.mode = mode_name
+		gs.target_scene = "res://scenes/main_battlefield.tscn"
 		gs.start_at_night = false
 		gs.seed = 1337 + (Time.get_ticks_msec() % 8999)
-
-		if _selected_mode == "test_arena":
-			gs.target_scene = "res://scenes/test_arena_4k.tscn"
-			get_tree().change_scene_to_file("res://scenes/test_arena_4k.tscn")
-			return
-		elif _selected_mode == "StressTest400":
-			gs.configure_stress_test()
+		if mode_name == "training":
+			gs.difficulty = "easy"
+			gs.player_count = 2
+			gs.reveal_map = true
 		else:
-			gs.mode = _selected_mode
-			gs.target_scene = "res://scenes/main_battlefield.tscn"
+			var diffs := ["easy", "normal", "hard"]
+			gs.difficulty = diffs[clampi(_diff_opt.selected if _diff_opt != null else 1, 0, 2)]
+			gs.player_count = _players_opt.get_selected_id() if _players_opt != null else 2
+			gs.reveal_map = _reveal_check.button_pressed if _reveal_check != null else false
 
 	get_tree().change_scene_to_file("res://scenes/main_battlefield.tscn")
 
 
-func _on_graphics_preset_changed(idx: int) -> void:
-	if _preset_opt != null and _preset_opt.selected != idx:
-		_preset_opt.select(idx)
+func _on_graphics_preset_changed(_idx: int) -> void:
 	_apply_preset()
 
 
@@ -1542,31 +1857,14 @@ func _apply_preset() -> void:
 	if gs == null:
 		return
 	gs.apply_to_scene(get_viewport(), _env, _sun, _sobel_mat, null, _water_mat)
-	# Keep the Main Menu shrine diorama crystal-clear so Mount Fuji, Dragon Kansai & Torii shine vividly!
+	# Keep the sunlit Miyazaki morning valley crisp & luminous!
 	if _env != null:
 		_env.volumetric_fog_enabled = false
 		_env.fog_enabled = true
-		_env.fog_density = 0.00065
-		_env.fog_aerial_perspective = 0.12
-		_env.glow_bloom = 0.06
-
-
-func _panel_style(bg: Color, border: Color, pad: int = 10) -> StyleBoxFlat:
-	var st := StyleBoxFlat.new()
-	st.bg_color = bg
-	st.border_color = border
-	st.set_border_width_all(1)
-	st.set_corner_radius_all(6)
-	st.set_content_margin_all(pad)
-	return st
-
-
-func _mk_lbl(txt: String) -> Label:
-	var l := Label.new()
-	l.text = txt
-	l.add_theme_font_size_override("font_size", 14)
-	l.add_theme_color_override("font_color", Color(0.95, 0.90, 0.80))
-	return l
+		_env.fog_light_color = Color.html("#8ECAF0")
+		_env.fog_density = 0.00018
+		_env.fog_aerial_perspective = 0.04
+		_env.glow_bloom = 0.035
 
 
 func _play_click() -> void:

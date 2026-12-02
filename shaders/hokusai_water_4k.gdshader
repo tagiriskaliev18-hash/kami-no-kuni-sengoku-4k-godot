@@ -17,23 +17,23 @@ uniform sampler2D tex_normal_a : hint_normal, filter_linear_mipmap_anisotropic, 
 uniform sampler2D tex_normal_b : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 
 group_uniforms hokusai_palette;
-uniform vec3 shallow_color : source_color = vec3(0.14, 0.62, 0.64);   // Rich jade-turquoise shallow stream
-uniform vec3 deep_color : source_color = vec3(0.06, 0.22, 0.44);      // Deep Hokusai Prussian indigo
-uniform vec3 foam_color : source_color = vec3(0.97, 0.95, 0.90);      // Warm Washi cream foam
-uniform vec3 ink_color : source_color = vec3(0.08, 0.16, 0.30);       // Prussian indigo crest ink (never black!)
-uniform vec3 sky_reflect_color : source_color = vec3(0.28, 0.58, 0.78);
-uniform float absorption_rate : hint_range(0.1, 4.0) = 1.95;
-uniform float cel_depth_quantize : hint_range(0.0, 1.0) = 0.48;
+uniform vec3 shallow_color : source_color = vec3(0.12, 0.69, 0.74);   // Vivid painterly Miyazaki cerulean-turquoise
+uniform vec3 deep_color : source_color = vec3(0.05, 0.27, 0.56);      // Luminous Hokusai Prussian cerulean-indigo
+uniform vec3 foam_color : source_color = vec3(0.99, 0.97, 0.92);      // Crisp sunlit Washi cream foam
+uniform vec3 ink_color : source_color = vec3(0.07, 0.16, 0.34);       // Prussian indigo crest ink (never black!)
+uniform vec3 sky_reflect_color : source_color = vec3(0.32, 0.64, 0.86);
+uniform float absorption_rate : hint_range(0.1, 4.0) = 1.85;
+uniform float cel_depth_quantize : hint_range(0.0, 1.0) = 0.46;
 
 group_uniforms waves_and_refraction;
 uniform vec2 flow_direction = vec2(0.7071, 0.7071);
 uniform float flow_speed : hint_range(0.0, 3.0) = 0.55;
 uniform float wave_scale : hint_range(0.05, 2.0) = 0.42;
 uniform float wave_height : hint_range(0.0, 0.25) = 0.035;
-uniform float normal_strength : hint_range(0.0, 1.5) = 0.45;
+uniform float normal_strength : hint_range(0.0, 1.5) = 0.48;
 uniform float refraction_strength : hint_range(0.0, 0.08) = 0.022;
-uniform float shoreline_foam_depth : hint_range(0.1, 2.5) = 0.65;
-uniform float sparkle_intensity : hint_range(0.0, 3.0) = 1.15;
+uniform float shoreline_foam_depth : hint_range(0.1, 2.5) = 0.68;
+uniform float sparkle_intensity : hint_range(0.0, 3.0) = 1.55;
 
 group_uniforms dynamic_ripples;
 // Each vec4: xy = world XZ origin, z = start time (seconds), w = strength (0 = inactive)
@@ -242,13 +242,18 @@ void fragment() {
 
 void light() {
 	float ndotl = max(dot(NORMAL, LIGHT), 0.0);
-	float cel_lit = mix(0.58, 1.08, smoothstep(0.15, 0.55, ndotl * ATTENUATION));
+	float cel_lit = mix(0.62, 1.12, smoothstep(0.12, 0.52, ndotl * ATTENUATION));
 	DIFFUSE_LIGHT += ALBEDO * cel_lit * LIGHT_COLOR / PI;
 
-	// Crisp stylized sun & lantern fire specular sparkles
+	// Sparkling directional Miyazaki sun-path water glints + dancing ripple diamond sparkles!
 	vec3 half_vec = normalize(LIGHT + VIEW);
 	float ndoth = max(dot(NORMAL, half_vec), 0.0);
-	float silky = pow(ndoth, 28.0) * 0.30;
-	float comic_glint = smoothstep(0.91, 0.955, ndoth) * 0.85;
-	SPECULAR_LIGHT += LIGHT_COLOR * (silky + comic_glint) * sparkle_intensity * ATTENUATION;
+	float t = (sim_time >= 0.0) ? sim_time : TIME;
+	float glint_n = value_noise(v_world_pos.xz * 2.4 + vec2(t * 1.4, -t * 1.1))
+		* value_noise(v_world_pos.xz * 4.6 - vec2(t * 1.8, t * 1.3));
+	float silky = pow(ndoth, 24.0) * 0.38;
+	float sun_path = smoothstep(0.84, 0.94, ndoth) * (0.45 + 0.85 * smoothstep(0.28, 0.62, glint_n));
+	float diamond_glint = smoothstep(0.935, 0.975, ndoth + glint_n * 0.06) * 1.25;
+	vec3 sun_tint = mix(LIGHT_COLOR, vec3(1.0, 0.96, 0.80), 0.35);
+	SPECULAR_LIGHT += sun_tint * (silky + sun_path * 0.68 + diamond_glint) * sparkle_intensity * ATTENUATION;
 }

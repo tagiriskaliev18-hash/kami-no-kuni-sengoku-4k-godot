@@ -38,11 +38,90 @@ const PHASE_NAMES := [
 	"Рассвет (Сакура)"
 ]
 const PRESET_NAMES := [
-	"Низкие (1080p FSR2)",
-	"Средние (1440p)",
-	"Высокие (4K Native · MSAA 2x)",
-	"Ультра 4K Шедевр"
+	"Низкие",
+	"Средние",
+	"Высокие",
+	"Ультра"
 ]
+
+const CANONICAL_ROW_MANIFEST := {
+	"res://assets/scenes/heroes": [
+		"res://assets/scenes/heroes/unit_hero_shiro.tscn",
+		"res://assets/scenes/heroes/unit_hero_onijutsu.tscn",
+		"res://assets/scenes/heroes/unit_hero_dzumamoto.tscn",
+	],
+	"res://assets/scenes/demons": [
+		"res://assets/scenes/demons/demon_akuryo.tscn",
+		"res://assets/scenes/demons/demon_jorogumo.tscn",
+		"res://assets/scenes/demons/demon_ondeko.tscn",
+		"res://assets/scenes/demons/demon_suuiba.tscn",
+	],
+	"res://assets/scenes/units": [
+		"res://assets/scenes/units/unit_daimyo.tscn",
+		"res://assets/scenes/units/unit_samurai.tscn",
+		"res://assets/scenes/units/unit_ashigaru.tscn",
+		"res://assets/scenes/units/unit_yumi.tscn",
+		"res://assets/scenes/units/unit_cavalry.tscn",
+		"res://assets/scenes/units/unit_shinobi.tscn",
+		"res://assets/scenes/units/unit_sohei.tscn",
+		"res://assets/scenes/units/unit_teppo.tscn",
+		"res://assets/scenes/units/unit_ozutsu.tscn",
+		"res://assets/scenes/units/unit_villager.tscn",
+		"res://assets/scenes/units/unit_terracotta_warrior.tscn",
+		"res://assets/scenes/units/unit_oda_tanegashima.tscn",
+		"res://assets/scenes/units/unit_takeda_akazonae.tscn",
+		"res://assets/scenes/units/unit_tokugawa_hatamoto.tscn",
+		"res://assets/scenes/units/unit_iga_jonin.tscn",
+		"res://assets/scenes/units/unit_uesugi_yamabushi.tscn",
+	],
+	"res://assets/scenes/buildings": [
+		"res://assets/scenes/buildings/bldg_jp_tc.tscn",
+		"res://assets/scenes/buildings/bldg_jp_castle.tscn",
+		"res://assets/scenes/buildings/bldg_jp_hero_altar.tscn",
+		"res://assets/scenes/buildings/bldg_jp_demon_barracks.tscn",
+		"res://assets/scenes/buildings/bldg_jp_dojo.tscn",
+		"res://assets/scenes/buildings/bldg_jp_archery.tscn",
+		"res://assets/scenes/buildings/bldg_jp_stable.tscn",
+		"res://assets/scenes/buildings/bldg_jp_forge.tscn",
+		"res://assets/scenes/buildings/bldg_jp_shrine.tscn",
+		"res://assets/scenes/buildings/bldg_jp_house.tscn",
+		"res://assets/scenes/buildings/bldg_jp_farm.tscn",
+		"res://assets/scenes/buildings/bldg_jp_mill.tscn",
+		"res://assets/scenes/buildings/bldg_jp_lumber.tscn",
+		"res://assets/scenes/buildings/bldg_jp_mining.tscn",
+		"res://assets/scenes/buildings/bldg_jp_market.tscn",
+		"res://assets/scenes/buildings/bldg_jp_tower.tscn",
+		"res://assets/scenes/buildings/bldg_jp_gate.tscn",
+		"res://assets/scenes/buildings/bldg_jp_wall.tscn",
+		"res://assets/scenes/buildings/bldg_scaffolding.tscn",
+		"res://assets/scenes/buildings/era3_pagoda_tier.tscn",
+		"res://assets/scenes/buildings/era4_tenshu_crown.tscn",
+		"res://assets/scenes/buildings/era_forge_tatara.tscn",
+	],
+	"res://assets/scenes/nature_props": [
+		"res://assets/scenes/nature_props/animal_amaterasu_wolf.tscn",
+		"res://assets/scenes/nature_props/yokai_kitsune.tscn",
+		"res://assets/scenes/nature_props/yokai_oni.tscn",
+		"res://assets/scenes/nature_props/yokai_tengu.tscn",
+		"res://assets/scenes/nature_props/yokai_kappa.tscn",
+		"res://assets/scenes/nature_props/animal_deer.tscn",
+		"res://assets/scenes/nature_props/animal_fox.tscn",
+		"res://assets/scenes/nature_props/animal_sheep.tscn",
+		"res://assets/scenes/nature_props/animal_wolf.tscn",
+		"res://assets/scenes/nature_props/prop_torii_gate.tscn",
+		"res://assets/scenes/nature_props/prop_drum_bridge.tscn",
+		"res://assets/scenes/nature_props/prop_stone_lantern.tscn",
+		"res://assets/scenes/nature_props/prop_jizo_shrine.tscn",
+		"res://assets/scenes/nature_props/prop_chochin_stand.tscn",
+		"res://assets/scenes/nature_props/tree_sakura.tscn",
+		"res://assets/scenes/nature_props/tree_maple.tscn",
+		"res://assets/scenes/nature_props/tree_pine.tscn",
+		"res://assets/scenes/nature_props/tree_bamboo.tscn",
+		"res://assets/scenes/nature_props/res_gold_mine.tscn",
+		"res://assets/scenes/nature_props/res_stone_mine.tscn",
+		"res://assets/scenes/nature_props/res_berry_bush.tscn",
+	],
+}
 
 const LOOPING_ANIM_CLIPS := [
 	"Idle", "Walk", "Run", "Fly", "Attack", "Attack2", "Chop", "Mine", "Farm",
@@ -132,7 +211,6 @@ var _terrain_mat: ShaderMaterial
 var _lantern_lights: Array[OmniLight3D] = []
 var _lantern_mats: Array[ShaderMaterial] = []
 var _showcase_root: Node3D
-var _placeholder_turntable: Node3D
 var _sakura_particles: GPUParticles3D
 var _focus_ring: MeshInstance3D
 
@@ -152,7 +230,7 @@ var _dragging_pan: bool = false
 
 # Simulation / animation / ripple state
 var _time_phase: int = TimePhase.DAY
-var _quality_preset: int = QualityPreset.HIGH
+var _quality_preset: int = QualityPreset.ULTRA_4K
 var _ink_enabled: bool = true
 var _sim_time: float = 0.0
 var _ripple_timer: float = 0.0
@@ -225,9 +303,6 @@ func _process(delta: float) -> void:
 	_update_focus_camera_lerp(dt)
 	_update_water_ripples(dt)
 	_update_living_gallery_models(dt)
-
-	if _placeholder_turntable != null:
-		_placeholder_turntable.rotate_y(dt * 0.45)
 
 	_hud_accum += dt
 	if _hud_accum >= 0.2:
@@ -407,29 +482,29 @@ func _build_lighting_and_environment() -> void:
 
 	_env.sdfgi_enabled = false
 	_env.sdfgi_cascades = 4
-	_env.sdfgi_min_cell_size = 0.35
+	_env.sdfgi_min_cell_size = 0.45
 	_env.sdfgi_bounce_feedback = 0.65
 	_env.sdfgi_use_occlusion = true
 
 	_env.ssao_enabled = true
-	_env.ssao_radius = 1.1
-	_env.ssao_intensity = 0.85
-	_env.ssil_enabled = true
-	_env.ssil_intensity = 0.72
+	_env.ssao_radius = 1.05
+	_env.ssao_intensity = 0.72
+	_env.ssil_enabled = false
+	_env.ssil_intensity = 0.50
 
 	_env.glow_enabled = true
-	_env.glow_intensity = 0.48
-	_env.glow_bloom = 0.15
-	_env.glow_hdr_threshold = 1.08
+	_env.glow_intensity = 0.46
+	_env.glow_bloom = 0.14
+	_env.glow_hdr_threshold = 1.06
 
 	_env.volumetric_fog_enabled = true
-	_env.volumetric_fog_density = 0.0028
-	_env.volumetric_fog_albedo = Color(0.95, 0.90, 0.80)
-	_env.volumetric_fog_anisotropy = 0.65
-	_env.volumetric_fog_length = 140.0
+	_env.volumetric_fog_density = 0.0020
+	_env.volumetric_fog_albedo = Color(0.92, 0.94, 0.96)
+	_env.volumetric_fog_anisotropy = 0.74
+	_env.volumetric_fog_length = 170.0
 
 	_env.adjustment_enabled = true
-	_env.adjustment_saturation = 1.10
+	_env.adjustment_saturation = 1.12
 	_env.adjustment_contrast = 1.04
 
 	_world_env = WorldEnvironment.new()
@@ -445,17 +520,17 @@ func _build_lighting_and_environment() -> void:
 	_sun.directional_shadow_split_2 = 0.22
 	_sun.directional_shadow_split_3 = 0.52
 	_sun.directional_shadow_blend_splits = true
-	_sun.directional_shadow_max_distance = 160.0
-	_sun.shadow_bias = 0.04
-	_sun.shadow_normal_bias = 1.4
-	_sun.light_volumetric_fog_energy = 1.65
+	_sun.directional_shadow_max_distance = 155.0
+	_sun.shadow_bias = 0.038
+	_sun.shadow_normal_bias = 1.25
+	_sun.light_volumetric_fog_energy = 2.30
 	add_child(_sun)
 
 	_fill_light = DirectionalLight3D.new()
 	_fill_light.name = "SkyBounceFillLight"
 	_fill_light.shadow_enabled = false
-	_fill_light.light_energy = 0.45
-	_fill_light.rotation_degrees = Vector3(-35.0, -145.0, 0.0)
+	_fill_light.light_energy = 0.56
+	_fill_light.rotation_degrees = Vector3(-36.0, 42.0, 0.0)
 	add_child(_fill_light)
 
 
@@ -464,7 +539,7 @@ func _build_camera_and_sobel() -> void:
 	_camera.name = "ArenaCamera"
 	_camera.fov = 44.0
 	_camera.near = 0.2
-	_camera.far = 420.0
+	_camera.far = 680.0
 	add_child(_camera)
 
 	var sobel_shader := load(SHADER_SOBEL) as Shader
@@ -475,9 +550,9 @@ func _build_camera_and_sobel() -> void:
 		_sobel_mat = ShaderMaterial.new()
 		_sobel_mat.shader = sobel_shader
 		_sobel_mat.set_shader_parameter("enable_ink_pass", true)
-		_sobel_mat.set_shader_parameter("outline_thickness", 1.52)
+		_sobel_mat.set_shader_parameter("outline_thickness", 1.94)
 		_sobel_mat.set_shader_parameter("fade_start", 88.0)
-		_sobel_mat.set_shader_parameter("fade_end", 145.0)
+		_sobel_mat.set_shader_parameter("fade_end", 175.0)
 
 		_sobel_quad = MeshInstance3D.new()
 		_sobel_quad.name = "SobelInkPostQuad"
@@ -613,6 +688,132 @@ func _build_valley_terrain() -> void:
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mi)
 
+	# Seamless 360° Miyazaki Mountain Horizon + Snow-capped Mt. Fuji + Kasumi mist (ZERO exposed edge!)
+	_build_arena_mountain_horizon(half)
+
+
+func _build_arena_mountain_horizon(inner_half: float) -> void:
+	var hroot := Node3D.new()
+	hroot.name = "ArenaMiyazakiHorizon"
+	add_child(hroot)
+
+	var segs := 96
+	var ring_radii := [inner_half - 1.5, inner_half + 24.0, inner_half + 64.0, inner_half + 128.0, inner_half + 215.0, inner_half + 290.0]
+	var ring_roundness := [0.0, 0.25, 0.60, 0.85, 1.0, 1.0]
+	var ring_count := ring_radii.size()
+	var rings_pts: Array = []
+	var rings_cols: Array = []
+	for r_idx in range(ring_count):
+		var pts := PackedVector3Array()
+		var cols := PackedColorArray()
+		pts.resize(segs + 1)
+		cols.resize(segs + 1)
+		var rad_h: float = float(ring_radii[r_idx])
+		var rk: float = float(ring_roundness[r_idx])
+		for i in range(segs + 1):
+			var theta := (float(i % segs) / float(segs)) * TAU
+			var cx := cos(theta)
+			var cz := sin(theta)
+			var mc := maxf(absf(cx), absf(cz))
+			var sq_p := Vector2(cx / mc, cz / mc) * rad_h
+			var cir_p := Vector2(cx, cz) * (rad_h * 1.12)
+			var wp := sq_p.lerp(cir_p, rk)
+			var wy: float
+			var vc: Color
+			if r_idx == 0:
+				wy = _sample_valley_height(clampf(wp.x, -inner_half + 0.5, inner_half - 0.5), clampf(wp.y, -inner_half + 0.5, inner_half - 0.5)) - 0.25
+				vc = Color(0.26, 0.46, 0.24)
+			elif r_idx == 1:
+				var eh := _sample_valley_height(clampf(wp.x, -inner_half + 1.0, inner_half - 1.0), clampf(wp.y, -inner_half + 1.0, inner_half - 1.0))
+				wy = maxf(2.0, eh) + 6.5 + 4.5 * sin(theta * 6.0 + 0.5) + 2.5 * cos(theta * 11.0)
+				vc = Color(0.20, 0.40, 0.24)
+			elif r_idx == 2:
+				wy = maxf(14.0, 24.0 + 10.0 * sin(theta * 5.0 - 0.8) + 6.0 * cos(theta * 11.0 + 1.0))
+				vc = Color(0.22, 0.39, 0.37)
+			elif r_idx == 3:
+				wy = maxf(26.0, 44.0 + 15.0 * sin(theta * 6.0 + 1.3) + 9.0 * cos(theta * 13.0))
+				var s3 := smoothstep(48.0, 62.0, wy)
+				vc = Color(0.28, 0.40, 0.56).lerp(Color(0.93, 0.95, 1.0), s3)
+			elif r_idx == 4:
+				wy = maxf(38.0, 60.0 + 20.0 * sin(theta * 4.0 - 0.4) + 12.0 * cos(theta * 9.0 + 2.0))
+				var s4 := smoothstep(54.0, 68.0, wy)
+				vc = Color(0.40, 0.50, 0.66).lerp(Color(0.96, 0.97, 1.0), s4)
+			else:
+				wy = -22.0
+				vc = Color(0.48, 0.56, 0.70)
+			pts[i] = Vector3(wp.x, wy, wp.y)
+			cols[i] = vc
+		rings_pts.append(pts)
+		rings_cols.append(cols)
+
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for r_idx in range(ring_count - 1):
+		var p0: PackedVector3Array = rings_pts[r_idx]
+		var p1: PackedVector3Array = rings_pts[r_idx + 1]
+		var c0: PackedColorArray = rings_cols[r_idx]
+		var c1: PackedColorArray = rings_cols[r_idx + 1]
+		for i in range(segs):
+			st.set_color(c0[i]); st.add_vertex(p0[i])
+			st.set_color(c1[i]); st.add_vertex(p1[i])
+			st.set_color(c0[i + 1]); st.add_vertex(p0[i + 1])
+			st.set_color(c1[i]); st.add_vertex(p1[i])
+			st.set_color(c1[i + 1]); st.add_vertex(p1[i + 1])
+			st.set_color(c0[i + 1]); st.add_vertex(p0[i + 1])
+	st.generate_normals()
+
+	var mmat := StandardMaterial3D.new()
+	mmat.vertex_color_use_as_albedo = true
+	mmat.roughness = 0.96
+	mmat.metallic = 0.0
+	mmat.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
+	mmat.cull_mode = BaseMaterial3D.CULL_DISABLED
+
+	var alps := MeshInstance3D.new()
+	alps.name = "ArenaJapaneseAlps"
+	alps.mesh = st.commit()
+	alps.material_override = mmat
+	alps.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	hroot.add_child(alps)
+
+	# Snow-Capped Mount Fuji silhouette framing the shrine horizon behind Torii & river!
+	var fst := SurfaceTool.new()
+	fst.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var frings := 12; var fsegs := 36
+	var fpts: Array = []; var fcols: Array = []
+	for ri in range(frings + 1):
+		var t := float(ri) / float(frings)
+		var r := lerpf(108.0, 9.5, pow(t, 0.86))
+		var by := 98.0 * pow(t, 1.48)
+		var rp := PackedVector3Array(); var rc := PackedColorArray()
+		rp.resize(fsegs + 1); rc.resize(fsegs + 1)
+		for si in range(fsegs + 1):
+			var ang := (float(si % fsegs) / float(fsegs)) * TAU
+			var fl := sin(ang * 9.0) * 1.6 * (1.0 - t * 0.6)
+			var yy := by + fl * 0.4
+			rp[si] = Vector3(cos(ang) * (r + fl * 1.8), yy, sin(ang) * (r + fl * 1.8))
+			var sk := smoothstep(52.0 + sin(ang * 7.0) * 5.0, 62.0 + sin(ang * 7.0) * 5.0, yy)
+			rc[si] = Color(0.26, 0.36, 0.56).lerp(Color(0.97, 0.98, 1.0), sk)
+		fpts.append(rp); fcols.append(rc)
+	for ri in range(frings):
+		var rp0: PackedVector3Array = fpts[ri]; var rp1: PackedVector3Array = fpts[ri + 1]
+		var rc0: PackedColorArray = fcols[ri]; var rc1: PackedColorArray = fcols[ri + 1]
+		for si in range(fsegs):
+			fst.set_color(rc0[si]); fst.add_vertex(rp0[si])
+			fst.set_color(rc0[si + 1]); fst.add_vertex(rp0[si + 1])
+			fst.set_color(rc1[si]); fst.add_vertex(rp1[si])
+			fst.set_color(rc0[si + 1]); fst.add_vertex(rp0[si + 1])
+			fst.set_color(rc1[si + 1]); fst.add_vertex(rp1[si + 1])
+			fst.set_color(rc1[si]); fst.add_vertex(rp1[si])
+	fst.generate_normals()
+	var fuji := MeshInstance3D.new()
+	fuji.name = "ArenaMountFuji"
+	fuji.mesh = fst.commit()
+	fuji.position = Vector3(-92.0, -2.0, -195.0)
+	fuji.material_override = mmat
+	fuji.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	hroot.add_child(fuji)
+
 
 func _try_bind_terrain_4k_textures(mat: ShaderMaterial) -> void:
 	var bound_any := false
@@ -630,7 +831,7 @@ func _try_bind_terrain_4k_textures(mat: ShaderMaterial) -> void:
 
 func _build_hokusai_river() -> void:
 	var plane := PlaneMesh.new()
-	plane.size = Vector2(TERRAIN_SIZE, 38.0)
+	plane.size = Vector2(TERRAIN_SIZE + 80.0, 44.0)
 	plane.subdivide_width = 72
 	plane.subdivide_depth = 24
 
@@ -691,29 +892,166 @@ func _make_comic_mat(albedo: Color, rough: float = 0.72, metal: float = 0.05, em
 
 func _build_landmark_stage() -> void:
 	var stage := Node3D.new()
-	stage.name = "ProceduralLandmarks"
+	stage.name = "ShrineCourtyardStage"
 	add_child(stage)
 
-	var torii_z := _sample_river_center_z(0.0) + 8.5
+	# 1. Authentic Japanese Shrine Stone Courtyard Plaza beneath the Heroes & Demons showcase!
+	var plaza_y := _sample_valley_height(0.0, 12.0)
+	var stone_slab_mat := _make_comic_mat(Color(0.86, 0.82, 0.75), 0.90, 0.0, Color.BLACK, 0.0, false)
+	if ResourceLoader.exists("res://assets/textures_4k/terrain/road_albedo.png"):
+		stone_slab_mat.set_shader_parameter("tex_albedo", ResourceLoader.load("res://assets/textures_4k/terrain/road_albedo.png"))
+		stone_slab_mat.set_shader_parameter("use_albedo_tex", true)
+	if ResourceLoader.exists("res://assets/textures_4k/terrain/road_normal.png"):
+		stone_slab_mat.set_shader_parameter("tex_normal", ResourceLoader.load("res://assets/textures_4k/terrain/road_normal.png"))
+		stone_slab_mat.set_shader_parameter("use_normal_tex", true)
+		stone_slab_mat.set_shader_parameter("normal_strength", 0.85)
+	stone_slab_mat.set_shader_parameter("uv_scale", Vector2(7.0, 3.5))
+	var walkway_slab_mat := stone_slab_mat.duplicate() as ShaderMaterial
+	walkway_slab_mat.set_shader_parameter("uv_scale", Vector2(2.0, 5.0))
+	var curb_mat := _make_comic_mat(Color(0.46, 0.45, 0.43), 0.92, 0.0, Color.BLACK, 0.0, true)
+	var moss_border_mat := _make_comic_mat(Color(0.30, 0.48, 0.24), 0.94, 0.0, Color.BLACK, 0.0, false)
+
+	var courtyard := MeshInstance3D.new()
+	courtyard.name = "ShrineStonePlaza"
+	var cbox := BoxMesh.new(); cbox.size = Vector3(32.0, 0.28, 16.0)
+	courtyard.mesh = cbox
+	courtyard.material_override = stone_slab_mat
+	courtyard.position = Vector3(0.0, plaza_y - 0.09, 12.6)
+	courtyard.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	stage.add_child(courtyard)
+
+	# Stepped stone walkway leading North from the courtyard through the Vermilion Torii toward the Drum Bridge!
+	var walkway := MeshInstance3D.new()
+	walkway.name = "ShrineStoneWalkway"
+	var wbox := BoxMesh.new(); wbox.size = Vector3(5.6, 0.24, 15.0)
+	walkway.mesh = wbox
+	walkway.material_override = walkway_slab_mat
+	walkway.position = Vector3(0.0, plaza_y - 0.08, -1.8)
+	walkway.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	stage.add_child(walkway)
+
+	# Carved Japanese stone corner curb posts framing the wider shrine terrace perimeter
+	for cx_s in [-15.8, 15.8]:
+		for cz_s in [4.6, 20.6]:
+			var post := MeshInstance3D.new()
+			var pbox := BoxMesh.new(); pbox.size = Vector3(0.58, 0.88, 0.58)
+			post.mesh = pbox
+			post.material_override = curb_mat
+			post.position = Vector3(cx_s, plaza_y + 0.40, cz_s)
+			stage.add_child(post)
+			var cap := MeshInstance3D.new()
+			var cpyr := CylinderMesh.new(); cpyr.top_radius = 0.08; cpyr.bottom_radius = 0.52; cpyr.height = 0.28; cpyr.radial_segments = 4
+			cap.mesh = cpyr; cap.material_override = curb_mat
+			cap.position = Vector3(cx_s, plaza_y + 0.96, cz_s); cap.rotation_degrees.y = 45.0
+			stage.add_child(cap)
+
+	# Low mossy stone step border along the courtyard rim
+	var step_front := MeshInstance3D.new()
+	var sfbox := BoxMesh.new(); sfbox.size = Vector3(33.2, 0.16, 17.0)
+	step_front.mesh = sfbox
+	step_front.material_override = moss_border_mat
+	step_front.position = Vector3(0.0, plaza_y - 0.16, 12.6)
+	step_front.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	stage.add_child(step_front)
+
+	# 2. Vermilion Torii Gate (prefer real sculpted prop_torii_gate.tscn!)
+	var torii_z := _sample_river_center_z(0.0) + 9.2
 	var torii_y := _sample_valley_height(0.0, torii_z)
-	var torii := _create_torii_gate()
+	var torii: Node3D
+	if ResourceLoader.exists("res://assets/scenes/nature_props/prop_torii_gate.tscn"):
+		var tp := ResourceLoader.load("res://assets/scenes/nature_props/prop_torii_gate.tscn") as PackedScene
+		torii = (tp.instantiate() as Node3D) if tp != null else _create_torii_gate()
+		torii.scale = Vector3.ONE * 1.18
+	else:
+		torii = _create_torii_gate()
 	torii.position = Vector3(0.0, torii_y, torii_z)
 	stage.add_child(torii)
 
+	# 3. Arched Drum Bridge spanning the Hokusai River right behind the Torii Gate!
+	if ResourceLoader.exists("res://assets/scenes/nature_props/prop_drum_bridge.tscn"):
+		var bp := ResourceLoader.load("res://assets/scenes/nature_props/prop_drum_bridge.tscn") as PackedScene
+		if bp != null:
+			var bridge := bp.instantiate() as Node3D
+			if bridge != null:
+				bridge.name = "ShrineDrumBridge"
+				bridge.position = Vector3(0.0, WATER_LEVEL + 0.25, _sample_river_center_z(0.0))
+				bridge.rotation.y = deg_to_rad(90.0)
+				stage.add_child(bridge)
+
+	# 4. Warm Stone Lanterns flanking the shrine walkway & courtyard
+	var lantern_packed: PackedScene = null
+	if ResourceLoader.exists("res://assets/scenes/nature_props/prop_stone_lantern.tscn"):
+		lantern_packed = ResourceLoader.load("res://assets/scenes/nature_props/prop_stone_lantern.tscn") as PackedScene
 	var lantern_coords := [
-		Vector2(-5.2, torii_z + 2.6),
-		Vector2(5.2, torii_z + 2.6),
-		Vector2(-11.5, 6.2),
-		Vector2(11.5, 6.2),
-		Vector2(-14.0, 14.5),
-		Vector2(14.0, 14.5),
+		Vector2(-4.4, torii_z + 2.4),
+		Vector2(4.4, torii_z + 2.4),
+		Vector2(-10.5, 6.4),
+		Vector2(10.5, 6.4),
+		Vector2(-14.2, 13.8),
+		Vector2(14.2, 13.8),
 	]
 	for idx in range(lantern_coords.size()):
 		var p: Vector2 = lantern_coords[idx]
 		var ly := _sample_valley_height(p.x, p.y)
-		var lantern := _create_stone_lantern(idx)
+		var lantern: Node3D
+		if lantern_packed != null:
+			lantern = lantern_packed.instantiate() as Node3D
+			var omni := OmniLight3D.new()
+			omni.position = Vector3(0.0, 2.0, 0.0)
+			omni.light_color = Color(1.0, 0.68, 0.30)
+			omni.omni_range = 13.0
+			omni.omni_attenuation = 1.35
+			omni.shadow_enabled = false
+			lantern.add_child(omni)
+			_lantern_lights.append(omni)
+		else:
+			lantern = _create_stone_lantern(idx)
 		lantern.position = Vector3(p.x, ly, p.y)
 		stage.add_child(lantern)
+
+	# 5. Ceremonial Framing Grove of Weeping Sakura, Crimson Maple & Jade Bamboo surrounding the Shrine Plaza!
+	var tree_placements := [
+		["res://assets/scenes/nature_props/tree_sakura.tscn", Vector2(-11.5, 2.5), 1.22, 0.4],
+		["res://assets/scenes/nature_props/tree_sakura.tscn", Vector2(11.8, 2.2), 1.28, 2.1],
+		["res://assets/scenes/nature_props/tree_sakura.tscn", Vector2(-17.5, 10.2), 1.35, 1.2],
+		["res://assets/scenes/nature_props/tree_sakura.tscn", Vector2(17.8, 10.6), 1.32, 3.8],
+		["res://assets/scenes/nature_props/tree_sakura.tscn", Vector2(-9.5, -23.5), 1.30, 0.8],
+		["res://assets/scenes/nature_props/tree_sakura.tscn", Vector2(10.5, -24.0), 1.25, 2.7],
+		["res://assets/scenes/nature_props/tree_maple.tscn", Vector2(-18.5, -3.5), 1.18, 1.5],
+		["res://assets/scenes/nature_props/tree_maple.tscn", Vector2(18.5, -4.0), 1.22, 4.1],
+		["res://assets/scenes/nature_props/tree_maple.tscn", Vector2(-23.0, 16.5), 1.25, 0.9],
+		["res://assets/scenes/nature_props/tree_maple.tscn", Vector2(23.5, 16.0), 1.20, 2.4],
+		["res://assets/scenes/nature_props/tree_bamboo.tscn", Vector2(-15.5, -19.5), 1.15, 0.3],
+		["res://assets/scenes/nature_props/tree_bamboo.tscn", Vector2(16.2, -20.5), 1.18, 1.9],
+		["res://assets/scenes/nature_props/tree_pine.tscn", Vector2(-26.0, -18.0), 1.35, 0.6],
+		["res://assets/scenes/nature_props/tree_pine.tscn", Vector2(26.5, -17.5), 1.40, 2.2],
+	]
+	var tree_cache: Dictionary = {}
+	for tp_entry in tree_placements:
+		var tpath: String = str(tp_entry[0])
+		if not tree_cache.has(tpath):
+			tree_cache[tpath] = ResourceLoader.load(tpath) if ResourceLoader.exists(tpath) else null
+		var tpacked := tree_cache[tpath] as PackedScene
+		if tpacked == null:
+			continue
+		var tnode := tpacked.instantiate() as Node3D
+		if tnode == null:
+			continue
+		var tpos2: Vector2 = tp_entry[1]
+		var ty := _sample_valley_height(tpos2.x, tpos2.y)
+		tnode.position = Vector3(tpos2.x, ty, tpos2.y)
+		tnode.rotation.y = float(tp_entry[3])
+		tnode.scale = Vector3.ONE * float(tp_entry[2])
+		# Strip bamboo mound ring on bamboo backdrop props too
+		if tpath.ends_with("tree_bamboo.tscn"):
+			var bstack: Array[Node] = [tnode]
+			while not bstack.is_empty():
+				var cur: Node = bstack.pop_back()
+				if cur is MeshInstance3D and cur.name == "Bamboo_Culms":
+					_clean_bamboo_mesh_instance(cur as MeshInstance3D)
+				for ch in cur.get_children():
+					bstack.append(ch)
+		stage.add_child(tnode)
 
 
 func _create_torii_gate() -> Node3D:
@@ -796,29 +1134,30 @@ func _create_stone_lantern(idx: int) -> Node3D:
 
 func _build_sakura_petals() -> void:
 	_sakura_particles = GPUParticles3D.new()
-	_sakura_particles.name = "SakuraPetals4K"
-	_sakura_particles.amount = 1800
-	_sakura_particles.lifetime = 8.5
+	_sakura_particles.name = "SakuraPetalsMiyazaki"
+	_sakura_particles.amount = 360
+	_sakura_particles.lifetime = 9.0
+	_sakura_particles.preprocess = 2.5
 	_sakura_particles.visibility_aabb = AABB(Vector3(-48, -4, -48), Vector3(96, 36, 96))
-	_sakura_particles.position = Vector3(0.0, 18.0, 8.0)
+	_sakura_particles.position = Vector3(0.0, 14.0, 8.0)
 
 	var pmat := ParticleProcessMaterial.new()
 	pmat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
-	pmat.emission_box_extents = Vector3(44.0, 6.0, 44.0)
-	pmat.direction = Vector3(0.85, -0.45, 0.32)
+	pmat.emission_box_extents = Vector3(40.0, 4.5, 40.0)
+	pmat.direction = Vector3(0.85, -0.36, 0.32)
 	pmat.spread = 28.0
 	pmat.initial_velocity_min = 1.4
-	pmat.initial_velocity_max = 3.2
-	pmat.gravity = Vector3(0.4, -1.1, 0.2)
+	pmat.initial_velocity_max = 3.0
+	pmat.gravity = Vector3(0.45, -0.82, 0.22)
 	pmat.angular_velocity_min = -140.0
 	pmat.angular_velocity_max = 140.0
-	pmat.scale_min = 0.65
-	pmat.scale_max = 1.35
-	pmat.color = Color(1.0, 0.76, 0.86)
+	pmat.scale_min = 0.78
+	pmat.scale_max = 1.18
+	pmat.color = Color(1.0, 0.78, 0.88, 0.88)
 	_sakura_particles.process_material = pmat
 
 	var quad := QuadMesh.new()
-	quad.size = Vector2(0.22, 0.24)
+	quad.size = Vector2(0.16, 0.18)
 	var petal_sh := load("res://shaders/sakura_petal.gdshader") as Shader
 	if petal_sh != null:
 		var smat := ShaderMaterial.new()
@@ -827,29 +1166,54 @@ func _build_sakura_petals() -> void:
 	else:
 		var dmat := StandardMaterial3D.new()
 		dmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		dmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		dmat.cull_mode = BaseMaterial3D.CULL_DISABLED
-		dmat.albedo_color = Color(1.0, 0.78, 0.87)
+		dmat.albedo_color = Color(1.0, 0.78, 0.87, 0.85)
 		quad.material = dmat
 	_sakura_particles.draw_pass_1 = quad
 	add_child(_sakura_particles)
 
 
 func _build_focus_ring() -> void:
-	var torus := TorusMesh.new()
-	torus.inner_radius = 0.88
-	torus.outer_radius = 1.0
-	torus.rings = 32
-	torus.ring_segments = 8
+	# Refined thin calligraphic antique-gold Sumi-e Enso (円相) pedestal ring!
+	var res := 128
+	var img := Image.create(res, res, false, Image.FORMAT_RGBA8)
+	var half := float(res) * 0.5
+	for py in range(res):
+		var dy := (float(py) + 0.5 - half) / half
+		for px in range(res):
+			var dx := (float(px) + 0.5 - half) / half
+			var r := sqrt(dx * dx + dy * dy)
+			if r > 0.99 or r < 0.60:
+				continue
+			var ang := fposmod(atan2(dy, dx) + TAU, TAU)
+			var t := ang / TAU
+			var rc := 0.84 + 0.012 * sin(ang * 2.0 + 0.5)
+			var w := 0.026 * (1.15 - 0.45 * t)
+			var dr := absf(r - rc)
+			var core := 1.0 - smoothstep(w * 0.45, w * 1.15, dr)
+			var glow := exp(-pow(dr / (w * 1.8), 2.0)) * 0.14
+			var bristle := 0.85 + 0.15 * sin(r * 95.0 + ang * 4.0)
+			var gap := smoothstep(0.015, 0.075, t) * (1.0 - smoothstep(0.89, 0.965, t))
+			var a := clampf((core * bristle + glow) * gap, 0.0, 1.0)
+			if a > 0.005:
+				img.set_pixel(px, py, Color(0.86, 0.64, 0.16, a))
+	img.generate_mipmaps()
+	var enso_tex := ImageTexture.create_from_image(img)
+
+	var pmesh := PlaneMesh.new()
+	pmesh.size = Vector2(2.20, 2.20)
 	var rmat := StandardMaterial3D.new()
 	rmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	rmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	rmat.albedo_color = Color(1.0, 0.86, 0.34, 0.88)
-	rmat.emission_enabled = true
-	rmat.emission = Color(1.0, 0.82, 0.28)
-	rmat.emission_energy_multiplier = 2.8
+	rmat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	rmat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	rmat.albedo_texture = enso_tex
+	rmat.albedo_color = Color(0.92, 0.72, 0.22, 0.88)
+	rmat.render_priority = 2
 	_focus_ring = MeshInstance3D.new()
 	_focus_ring.name = "GalleryFocusRing"
-	_focus_ring.mesh = torus
+	_focus_ring.mesh = pmesh
 	_focus_ring.material_override = rmat
 	_focus_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_focus_ring.visible = false
@@ -913,6 +1277,12 @@ func _spawn_all_prefabs() -> void:
 		var dir_path: String = str(row["dir"])
 		var files: Array[String] = []
 		_collect_tscn(dir_path, files)
+		# Merge canonical 66-asset manifest via ResourceLoader.exists so exported PCK / SettingsModal launches NEVER miss a single model!
+		var canonical: Array = CANONICAL_ROW_MANIFEST.get(dir_path, [])
+		for cpath_var in canonical:
+			var cpath := str(cpath_var)
+			if not files.has(cpath) and ResourceLoader.exists(cpath):
+				files.append(cpath)
 		files.sort()
 		if files.is_empty():
 			continue
@@ -937,6 +1307,9 @@ func _spawn_all_prefabs() -> void:
 			var cat_id := _classify_model_category(dir_path, mname)
 			var px := start_x + float(i) * spacing
 			var py := _sample_valley_height(px, row_z)
+			# Seat Heroes & Demons cleanly atop the raised Japanese Shrine Stone Plaza!
+			if row_z >= 8.0 and row_z <= 19.0 and absf(px) <= 14.5:
+				py = maxf(py, _sample_valley_height(0.0, 12.0) + 0.05)
 			n3d.position = Vector3(px, py, row_z)
 			_showcase_root.add_child(n3d)
 			_spawned_prefab_count += 1
@@ -964,9 +1337,6 @@ func _spawn_all_prefabs() -> void:
 			lbl.outline_size = 10
 			lbl.modulate = Color(1.0, 0.94, 0.78)
 			n3d.add_child(lbl)
-
-	if _spawned_prefab_count == 0:
-		_build_placeholder_showcase_monument()
 
 
 func _prepare_gallery_model(root: Node3D, mname: String, cat_id: String, team_col: Color, idx_seed: int) -> Dictionary:
@@ -1009,13 +1379,10 @@ func _prepare_gallery_model(root: Node3D, mname: String, cat_id: String, team_co
 					if mat is ShaderMaterial:
 						var smat := mat as ShaderMaterial
 						var upc: Variant = smat.get_shader_parameter("use_player_color")
-						var need_strip_hull := (cat_id == "buildings" or cat_id == "yokai") and smat.next_pass != null
-						if (upc is bool and upc) or need_strip_hull:
+						# Preserve bold Vagabond / Okami Sumi-e ink hulls on ALL showcase models!
+						if upc is bool and upc:
 							var dup := smat.duplicate() as ShaderMaterial
-							if upc is bool and upc:
-								dup.set_shader_parameter("u_player_color", team_col)
-							if need_strip_hull:
-								dup.next_pass = null
+							dup.set_shader_parameter("u_player_color", team_col)
 							mi.set_surface_override_material(s, dup)
 		# Clean up Villager overlapping tools / Era gear on gallery display
 		if mname == "unit_villager" and cur is Node3D:
@@ -1254,21 +1621,6 @@ func _update_living_gallery_models(delta: float) -> void:
 		_focus_ring.rotate_y(delta * 0.65)
 
 
-func _build_placeholder_showcase_monument() -> void:
-	_placeholder_turntable = Node3D.new()
-	_placeholder_turntable.name = "AmaterasuShaderShowcase"
-	var py := _sample_valley_height(0.0, 10.0)
-	_placeholder_turntable.position = Vector3(0.0, py + 0.55, 10.0)
-	_showcase_root.add_child(_placeholder_turntable)
-
-	var core := MeshInstance3D.new()
-	var csph := SphereMesh.new(); csph.radius = 1.05; csph.height = 2.1
-	core.mesh = csph
-	core.material_override = _make_comic_mat(Color(0.22, 0.42, 0.82), 0.34, 0.45, Color.BLACK, 0.0, true, 1)
-	core.position = Vector3(0.0, 1.85, 0.0)
-	_placeholder_turntable.add_child(core)
-
-
 func _collect_tscn(dir_path: String, out: Array[String]) -> void:
 	var dir := DirAccess.open(dir_path)
 	if dir == null:
@@ -1280,8 +1632,15 @@ func _collect_tscn(dir_path: String, out: Array[String]) -> void:
 			var full := dir_path.path_join(item)
 			if dir.current_is_dir():
 				_collect_tscn(full, out)
-			elif item.to_lower().ends_with(".tscn"):
-				out.append(full)
+			else:
+				var low := item.to_lower()
+				if low.ends_with(".tscn.remap"):
+					var clean_path := full.substr(0, full.length() - 6)
+					if not out.has(clean_path):
+						out.append(clean_path)
+				elif low.ends_with(".tscn"):
+					if not out.has(full):
+						out.append(full)
 		item = dir.get_next()
 	dir.list_dir_end()
 
@@ -1377,9 +1736,9 @@ func _focus_filtered_index(fpos: int, snap_yaw: bool = false) -> void:
 
 	if _focus_ring != null:
 		_focus_ring.visible = true
-		_focus_ring.position = Vector3(mpos.x, mpos.y + 0.16, mpos.z)
-		var ring_sc := clampf(mrad * 1.28, 1.15, 6.0)
-		_focus_ring.scale = Vector3(ring_sc, 0.45, ring_sc)
+		_focus_ring.position = Vector3(mpos.x, mpos.y + 0.08, mpos.z)
+		var ring_sc := clampf(mrad * 0.96, 1.0, 3.6)
+		_focus_ring.scale = Vector3(ring_sc, 1.0, ring_sc)
 
 	_active_focus_clip = str(m["active_clip"])
 	_rebuild_focused_model_ui()
@@ -1451,64 +1810,66 @@ func _apply_time_of_day(phase: int) -> void:
 
 	match phase:
 		TimePhase.DAY:
-			_sun.rotation_degrees = Vector3(-52.0, 38.0, 0.0)
-			_sun.light_color = Color(1.0, 0.93, 0.78)
-			_sun.light_energy = 2.25
-			_fill_light.light_color = Color(0.62, 0.79, 0.98)
-			_fill_light.light_energy = 0.50
-			_sky_mat.sky_top_color = Color(0.24, 0.56, 0.88)
-			_sky_mat.sky_horizon_color = Color(0.88, 0.90, 0.84)
-			_env.volumetric_fog_albedo = Color(0.96, 0.92, 0.82)
-			_env.volumetric_fog_density = 0.0028
+			# Radiant Miyazaki oblique 3/4 cross-lighting across the shrine valley (NEVER behind camera!)
+			_sun.rotation_degrees = Vector3(-31.0, 138.0, 0.0)
+			_sun.light_color = Color(1.0, 0.94, 0.80)
+			_sun.light_energy = 2.40
+			_fill_light.light_color = Color(0.58, 0.79, 1.0)
+			_fill_light.light_energy = 0.56
+			_sky_mat.sky_top_color = Color(0.18, 0.56, 0.92)
+			_sky_mat.sky_horizon_color = Color(0.86, 0.93, 0.96)
+			_env.volumetric_fog_albedo = Color(0.92, 0.95, 0.96)
+			_env.volumetric_fog_density = 0.0019
 			_env.tonemap_exposure = 1.04
 			if _water_mat != null:
-				_water_mat.set_shader_parameter("sky_reflect_color", Color(0.32, 0.62, 0.86))
-			lantern_energy = 0.25
-			lantern_em = 0.9
+				_water_mat.set_shader_parameter("sky_reflect_color", Color(0.32, 0.72, 0.94))
+			lantern_energy = 0.35
+			lantern_em = 1.0
 		TimePhase.SUNSET:
-			_sun.rotation_degrees = Vector3(-24.0, -64.0, 0.0)
-			_sun.light_color = Color(1.0, 0.50, 0.26)
-			_sun.light_energy = 2.15
-			_fill_light.light_color = Color(0.76, 0.52, 0.68)
-			_fill_light.light_energy = 0.42
-			_sky_mat.sky_top_color = Color(0.30, 0.22, 0.48)
-			_sky_mat.sky_horizon_color = Color(0.98, 0.52, 0.28)
-			_env.volumetric_fog_albedo = Color(0.98, 0.62, 0.42)
-			_env.volumetric_fog_density = 0.0046
-			_env.tonemap_exposure = 1.04
+			# Warm luminous golden-vermilion Ghibli twilight streaming off Mt. Fuji
+			_sun.rotation_degrees = Vector3(-26.0, -138.0, 0.0)
+			_sun.light_color = Color(1.0, 0.66, 0.36)
+			_sun.light_energy = 2.25
+			_fill_light.light_color = Color(0.72, 0.62, 0.88)
+			_fill_light.light_energy = 0.54
+			_sky_mat.sky_top_color = Color(0.26, 0.32, 0.68)
+			_sky_mat.sky_horizon_color = Color(1.0, 0.68, 0.42)
+			_env.volumetric_fog_albedo = Color(1.0, 0.74, 0.50)
+			_env.volumetric_fog_density = 0.0028
+			_env.tonemap_exposure = 1.05
 			if _water_mat != null:
-				_water_mat.set_shader_parameter("sky_reflect_color", Color(0.90, 0.48, 0.34))
+				_water_mat.set_shader_parameter("sky_reflect_color", Color(0.98, 0.64, 0.38))
 			lantern_energy = 2.6
 			lantern_em = 2.8
 		TimePhase.NIGHT:
-			_sun.rotation_degrees = Vector3(-48.0, 42.0, 0.0)
-			_sun.light_color = Color(0.56, 0.72, 0.98)
-			_sun.light_energy = 0.95
-			_fill_light.light_color = Color(0.26, 0.36, 0.60)
-			_fill_light.light_energy = 0.32
-			_sky_mat.sky_top_color = Color(0.05, 0.08, 0.18)
-			_sky_mat.sky_horizon_color = Color(0.14, 0.20, 0.36)
-			_env.volumetric_fog_albedo = Color(0.22, 0.30, 0.52)
-			_env.volumetric_fog_density = 0.0052
+			_sun.rotation_degrees = Vector3(-34.0, -132.0, 0.0)
+			_sun.light_color = Color(0.64, 0.78, 1.0)
+			_sun.light_energy = 1.18
+			_fill_light.light_color = Color(0.32, 0.44, 0.72)
+			_fill_light.light_energy = 0.40
+			_sky_mat.sky_top_color = Color(0.08, 0.13, 0.26)
+			_sky_mat.sky_horizon_color = Color(0.20, 0.28, 0.48)
+			_env.volumetric_fog_albedo = Color(0.26, 0.36, 0.58)
+			_env.volumetric_fog_density = 0.0036
 			_env.tonemap_exposure = 1.12
 			if _water_mat != null:
-				_water_mat.set_shader_parameter("sky_reflect_color", Color(0.16, 0.28, 0.52))
+				_water_mat.set_shader_parameter("sky_reflect_color", Color(0.22, 0.36, 0.62))
 			lantern_energy = 4.6
 			lantern_em = 4.5
 		TimePhase.DAWN:
-			_sun.rotation_degrees = Vector3(-28.0, 62.0, 0.0)
-			_sun.light_color = Color(1.0, 0.68, 0.48)
-			_sun.light_energy = 2.00
-			_fill_light.light_color = Color(0.92, 0.72, 0.66)
-			_fill_light.light_energy = 0.42
-			_sky_mat.sky_top_color = Color(0.42, 0.52, 0.78)
-			_sky_mat.sky_horizon_color = Color(1.0, 0.76, 0.68)
-			_env.volumetric_fog_albedo = Color(1.0, 0.84, 0.76)
-			_env.volumetric_fog_density = 0.0046
+			_sun.rotation_degrees = Vector3(-26.0, 120.0, 0.0)
+			_sun.light_color = Color(1.0, 0.78, 0.54)
+			_sun.light_energy = 2.10
+			_fill_light.light_color = Color(0.86, 0.76, 0.90)
+			_fill_light.light_energy = 0.52
+			_sky_mat.sky_top_color = Color(0.32, 0.48, 0.80)
+			_sky_mat.sky_horizon_color = Color(1.0, 0.80, 0.66)
+			_env.volumetric_fog_albedo = Color(1.0, 0.86, 0.76)
+			_env.volumetric_fog_density = 0.0030
 			_env.tonemap_exposure = 1.04
 			if _water_mat != null:
-				_water_mat.set_shader_parameter("sky_reflect_color", Color(0.86, 0.68, 0.72))
-			lantern_energy = 1.4
+				_water_mat.set_shader_parameter("sky_reflect_color", Color(0.92, 0.74, 0.68))
+			lantern_energy = 1.5
 			lantern_em = 1.8
 
 	for omni in _lantern_lights:
@@ -1523,15 +1884,18 @@ func _apply_quality_preset(preset: int) -> void:
 	var vp := get_viewport()
 	if vp == null or _env == null:
 		return
+	var gs := get_node_or_null("/root/GameSettings")
+	var allow_sdfgi: bool = bool(gs.sdfgi_experimental_user_enabled) if gs != null else false
 
 	match preset:
 		QualityPreset.LOW:
-			vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR2
-			vp.scaling_3d_scale = 0.59
+			vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
+			vp.scaling_3d_scale = 0.85
 			vp.msaa_3d = Viewport.MSAA_DISABLED
 			_env.sdfgi_enabled = false
 			_env.ssil_enabled = false
 			_env.ssao_enabled = false
+			_env.ssr_enabled = false
 			_env.volumetric_fog_enabled = false
 			if _sobel_mat != null:
 				_sobel_mat.set_shader_parameter("enable_ink_pass", false)
@@ -1541,19 +1905,21 @@ func _apply_quality_preset(preset: int) -> void:
 				_sakura_particles.amount_ratio = 0.25
 		QualityPreset.MEDIUM:
 			vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
-			vp.scaling_3d_scale = 0.85
+			vp.scaling_3d_scale = 1.0
 			vp.msaa_3d = Viewport.MSAA_2X
 			_env.sdfgi_enabled = false
-			_env.ssil_enabled = true
+			_env.ssil_enabled = false
 			_env.ssao_enabled = true
+			_env.ssr_enabled = false
 			_env.volumetric_fog_enabled = false
 			if _sobel_mat != null:
 				_sobel_mat.set_shader_parameter("enable_ink_pass", _ink_enabled)
+				_sobel_mat.set_shader_parameter("outline_thickness", 1.75)
 			if _terrain_mat != null:
 				_terrain_mat.set_shader_parameter("enable_pom", true)
 				_terrain_mat.set_shader_parameter("pom_steps", 6)
 			if _sakura_particles != null:
-				_sakura_particles.amount_ratio = 0.55
+				_sakura_particles.amount_ratio = 0.50
 		QualityPreset.HIGH:
 			vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
 			vp.scaling_3d_scale = 1.0
@@ -1561,27 +1927,33 @@ func _apply_quality_preset(preset: int) -> void:
 			_env.sdfgi_enabled = false
 			_env.ssil_enabled = false
 			_env.ssao_enabled = true
+			_env.ssr_enabled = true
+			_env.ssr_max_steps = 24
 			_env.volumetric_fog_enabled = true
 			if _sobel_mat != null:
 				_sobel_mat.set_shader_parameter("enable_ink_pass", _ink_enabled)
+				_sobel_mat.set_shader_parameter("outline_thickness", 1.90)
 			if _terrain_mat != null:
 				_terrain_mat.set_shader_parameter("enable_pom", true)
 				_terrain_mat.set_shader_parameter("pom_steps", 8)
 			if _sakura_particles != null:
-				_sakura_particles.amount_ratio = 0.85
+				_sakura_particles.amount_ratio = 0.75
 		QualityPreset.ULTRA_4K:
 			vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
 			vp.scaling_3d_scale = 1.0
 			vp.msaa_3d = Viewport.MSAA_4X
-			_env.sdfgi_enabled = true
-			_env.ssil_enabled = true
+			_env.sdfgi_enabled = allow_sdfgi
+			_env.ssil_enabled = false
 			_env.ssao_enabled = true
+			_env.ssr_enabled = true
+			_env.ssr_max_steps = 32
 			_env.volumetric_fog_enabled = true
 			if _sobel_mat != null:
 				_sobel_mat.set_shader_parameter("enable_ink_pass", _ink_enabled)
+				_sobel_mat.set_shader_parameter("outline_thickness", 2.02)
 			if _terrain_mat != null:
 				_terrain_mat.set_shader_parameter("enable_pom", true)
-				_terrain_mat.set_shader_parameter("pom_steps", 12)
+				_terrain_mat.set_shader_parameter("pom_steps", 10)
 			if _sakura_particles != null:
 				_sakura_particles.amount_ratio = 1.0
 

@@ -29,6 +29,8 @@ namespace KamisOfSengoku.Sim
         private volatile bool _running = false;
         private double _avgTickMs = 0.0;
         private long _tickMsBits = 0;
+        private long _workerErrorCount = 0;
+        private string _lastWorkerError = "";
 
         private readonly List<SimEvent> _eventScratch = new(256);
 
@@ -219,6 +221,10 @@ namespace KamisOfSengoku.Sim
 
         private void StartWorkerThreadInternal(RtsSimulation simRef)
         {
+            _avgTickMs = 0.0;
+            Interlocked.Exchange(ref _tickMsBits, 0);
+            Interlocked.Exchange(ref _workerErrorCount, 0);
+            Volatile.Write(ref _lastWorkerError, "");
             _cts = new CancellationTokenSource();
             _running = true;
             var token = _cts.Token;
@@ -271,13 +277,24 @@ namespace KamisOfSengoku.Sim
                 int steps = 0;
                 while (accum >= RtsSimulation.FixedTimestep && steps < 4 && !token.IsCancellationRequested)
                 {
-                    tickSw.Restart();
-                    sim.Step(RtsSimulation.FixedTimestep);
-                    tickSw.Stop();
+                    try
+                    {
+                        tickSw.Restart();
+                        sim.Step(RtsSimulation.FixedTimestep);
+                        tickSw.Stop();
 
-                    double ms = tickSw.Elapsed.TotalMilliseconds;
-                    _avgTickMs = _avgTickMs == 0.0 ? ms : (_avgTickMs * 0.9 + ms * 0.1);
-                    Interlocked.Exchange(ref _tickMsBits, BitConverter.DoubleToInt64Bits(_avgTickMs));
+                        double ms = tickSw.Elapsed.TotalMilliseconds;
+                        _avgTickMs = _avgTickMs == 0.0 ? ms : (_avgTickMs * 0.9 + ms * 0.1);
+                        Interlocked.Exchange(ref _tickMsBits, BitConverter.DoubleToInt64Bits(_avgTickMs));
+                    }
+                    catch (Exception ex)
+                    {
+                        tickSw.Stop();
+                        long errCount = Interlocked.Increment(ref _workerErrorCount);
+                        Volatile.Write(ref _lastWorkerError, ex.ToString());
+                        if (errCount <= 10 || errCount % 50 == 0)
+                            GD.PushError($"[SimWorker] Exception #{errCount}: {ex}");
+                    }
 
                     accum -= RtsSimulation.FixedTimestep;
                     steps++;
@@ -304,6 +321,10 @@ namespace KamisOfSengoku.Sim
         public int GetSimTick() => _sim?.GetLatestSnapshot().Tick ?? 0;
 
         public float GetSimMs() => (float)BitConverter.Int64BitsToDouble(Interlocked.Read(ref _tickMsBits));
+
+        public long GetWorkerErrorCount() => Interlocked.Read(ref _workerErrorCount);
+
+        public string GetLastWorkerError() => Volatile.Read(ref _lastWorkerError);
 
         public bool IsMatchRunning() => _running && _sim != null;
 

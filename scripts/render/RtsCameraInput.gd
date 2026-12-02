@@ -45,6 +45,28 @@ var _marquee_end: Vector2 = Vector2.ZERO
 var _last_click_msec: int = 0
 var _last_click_unit_id: int = -1
 
+# Hero Ability 2-Stage Targeting Metadata (matches Browser InputController.ts & GameData.cs 1:1)
+const HERO_SKILL_SPECS := {
+	15: [ # Hero Onijutsu
+		{ "type": "line", "range": 12.5, "width": 3.0, "end_radius": 0.0, "color": Color(1.0, 0.302, 0.094, 0.90), "name": "Огненный Разлом" },
+		{ "type": "circle", "range": 10.0, "radius": 4.5, "color": Color(0.961, 0.651, 0.137, 0.90), "name": "Орда Терракоты" },
+		{ "type": "unit", "range": 11.0, "radius": 1.35, "color": Color(1.0, 0.133, 0.220, 0.94), "name": "Пожирание" },
+		{ "type": "self_aura", "range": 11.0, "radius": 11.0, "color": Color(0.902, 0.118, 0.165, 0.90), "name": "Демонический Легион" },
+	],
+	16: [ # Hero Dzumamoto
+		{ "type": "self_aura", "range": 14.0, "radius": 14.0, "color": Color(0.345, 0.961, 0.565, 0.90), "name": "Сферы Гармонии" },
+		{ "type": "self_aura", "range": 11.5, "radius": 11.5, "color": Color(1.0, 0.878, 0.322, 0.90), "name": "Солнечная Неуязвимость" },
+		{ "type": "circle", "range": 15.0, "radius": 9.5, "color": Color(0.608, 0.220, 1.0, 0.90), "name": "Проклятие Затмения" },
+		{ "type": "self_aura", "range": 16.0, "radius": 16.0, "color": Color(1.0, 0.682, 0.102, 0.90), "name": "Призыв Солнца" },
+	],
+	17: [ # Hero Shiro & Kansai Dragon
+		{ "type": "self_aura", "range": 0.0, "radius": 4.0, "color": Color(0.220, 0.863, 1.0, 0.90), "name": "Небесный Взлёт" },
+		{ "type": "line", "range": 17.0, "width": 2.6, "end_radius": 3.5, "color": Color(1.0, 0.322, 0.094, 0.90), "name": "Пламя Кансая" },
+		{ "type": "circle", "range": 18.0, "radius": 4.4, "color": Color(1.0, 0.847, 0.282, 0.90), "name": "Град Стрел" },
+		{ "type": "self_aura", "range": 0.0, "radius": 5.0, "color": Color(1.0, 0.416, 0.133, 0.90), "name": "Разъединение с Драконом" },
+	],
+}
+
 # Active command mode state
 var input_mode: int = InputMode.NORMAL
 var pending_build_key: String = ""
@@ -55,12 +77,18 @@ var pending_brush_radius: float = 10.0
 var pending_hero_id: int = -1
 var pending_hero_slot: int = 0
 var pending_skill_radius: float = 6.0
+var pending_skill_spec: Dictionary = {}
+var _skill_pulse_t: float = 0.0
 
 # 3D visual helpers
 var _build_ghost: MeshInstance3D
 var _build_ghost_mat: StandardMaterial3D
 var _target_decal: MeshInstance3D
 var _target_decal_mat: StandardMaterial3D
+var _hero_range_ring: MeshInstance3D
+var _hero_range_ring_mat: StandardMaterial3D
+var _hero_line_beam: MeshInstance3D
+var _hero_line_beam_mat: StandardMaterial3D
 var _order_marker: MeshInstance3D
 var _order_marker_mat: StandardMaterial3D
 var _order_marker_life: float = 0.0
@@ -80,7 +108,7 @@ func setup(p_world: WorldController) -> void:
 	_build_marquee_overlay()
 
 	var base := world.get_local_base_position()
-	target_focus = Vector3(base.x, base.y, base.z)
+	target_focus = Vector3(clampf(base.x, -112.0, 112.0), maxf(0.0, base.y), clampf(base.z, -112.0, 112.0))
 	focus = target_focus
 
 	var gs := get_node_or_null("/root/GameSettings")
@@ -173,20 +201,20 @@ func _unhandled_input(event: InputEvent) -> void:
 			var base := world.get_local_base_position()
 			jump_to_world(base)
 			return
-		elif k == KEY_1:
-			if _try_trigger_selected_hero_skill(0):
+		elif k == KEY_1 and not ke.ctrl_pressed:
+			if try_trigger_hero_skill(0):
 				get_viewport().set_input_as_handled()
 			return
-		elif k == KEY_2:
-			if _try_trigger_selected_hero_skill(1):
+		elif k == KEY_2 and not ke.ctrl_pressed:
+			if try_trigger_hero_skill(1):
 				get_viewport().set_input_as_handled()
 			return
-		elif k == KEY_3:
-			if _try_trigger_selected_hero_skill(2):
+		elif k == KEY_3 and not ke.ctrl_pressed:
+			if try_trigger_hero_skill(2):
 				get_viewport().set_input_as_handled()
 			return
-		elif k == KEY_4:
-			if _try_trigger_selected_hero_skill(3):
+		elif k == KEY_4 and not ke.ctrl_pressed:
+			if try_trigger_hero_skill(3):
 				get_viewport().set_input_as_handled()
 			return
 		elif k == KEY_5:
@@ -250,11 +278,25 @@ func _unhandled_input(event: InputEvent) -> void:
 # Public Command Modes & Minimap Helpers
 # =============================================================================
 
+func _clamp_focus_and_zoom() -> void:
+	# Strictly clamp camera inside [-112, +112] & cap zoom-out near perimeter so raw map edge is NEVER visible!
+	target_focus.x = clampf(target_focus.x, -112.0, 112.0)
+	target_focus.z = clampf(target_focus.z, -112.0, 112.0)
+	var edge_d := maxf(absf(target_focus.x), absf(target_focus.z))
+	var edge_t := smoothstep(78.0, 112.0, edge_d)
+	var max_edge_dist := lerpf(86.0, 56.0, edge_t)
+	if target_dist > max_edge_dist:
+		target_dist = max_edge_dist
+	var min_edge_pitch := lerpf(0.24, 0.46, edge_t)
+	if target_pitch < min_edge_pitch:
+		target_pitch = min_edge_pitch
+
+
 func jump_to_world(world_pos: Vector3) -> void:
-	var lim := world.world_size * 0.48
-	target_focus.x = clampf(world_pos.x, -lim, lim)
-	target_focus.z = clampf(world_pos.z, -lim, lim)
+	target_focus.x = clampf(world_pos.x, -112.0, 112.0)
+	target_focus.z = clampf(world_pos.z, -112.0, 112.0)
 	target_focus.y = maxf(0.0, world.sample_terrain_height(target_focus.x, target_focus.z))
+	_clamp_focus_and_zoom()
 
 
 func start_build_mode(bldg_key: String, footprint_radius: float) -> void:
@@ -272,32 +314,51 @@ func start_brush_mode(brush_key: String) -> void:
 	mode_changed.emit("brush", brush_key)
 
 
+func _get_hero_skill_spec(kind: int, slot_index: int) -> Dictionary:
+	if HERO_SKILL_SPECS.has(kind):
+		var arr: Array = HERO_SKILL_SPECS[kind]
+		if slot_index >= 0 and slot_index < arr.size():
+			return arr[slot_index] as Dictionary
+	return { "type": "circle", "range": 12.0, "radius": 5.0, "color": Color(1.0, 0.78, 0.24, 0.90), "name": "Слот %d" % (slot_index + 1) }
+
+
+func try_trigger_hero_skill(slot: int) -> bool:
+	return _try_trigger_selected_hero_skill(slot)
+
+
+func get_active_hero_skill_slot() -> int:
+	return pending_hero_slot if input_mode == InputMode.HERO_SKILL else -1
+
+
 func start_hero_skill(hero_id: int, slot_index: int) -> void:
 	var rec := world.get_unit_record(hero_id)
 	if rec.is_empty():
 		return
 	var kind: int = int(rec.get("kind", -1))
-	# Instant self-cast hero skills cast immediately on click/hotkey!
-	var is_instant := false
-	if kind == 15 and slot_index == 3: # Onijutsu Demon Legion
-		is_instant = true
-	elif kind == 16 and (slot_index == 0 or slot_index == 1 or slot_index == 3): # Dzumamoto Orbs/Aegis/Sun
-		is_instant = true
-	elif kind == 17 and (slot_index == 0 or slot_index == 3): # Shiro Flight/Dragon Split
-		is_instant = true
+	var spec := _get_hero_skill_spec(kind, slot_index)
+	var stype: String = str(spec.get("type", "circle"))
 
-	if is_instant:
+	# Stage 1: Instant self_aura abilities fire immediately on click / hotkey!
+	if stype == "self_aura":
 		var pos: Vector3 = rec.get("target_pos", Vector3.ZERO)
-		_cmd_cast_hero_skill(hero_id, slot_index, pos.x, pos.z, -1)
+		_dispatch_cmd("cast_hero_skill", [hero_id, slot_index, pos.x, pos.z, -1])
+		_spawn_order_marker(pos, spec.get("color", Color(1.0, 0.84, 0.34)) as Color)
 		_play_ui_sound("order_ack")
 		cancel_mode()
 		return
 
+	# Toggle off cleanly if pressing the exact same targeted skill slot again
+	if input_mode == InputMode.HERO_SKILL and pending_hero_id == hero_id and pending_hero_slot == slot_index:
+		cancel_mode()
+		return
+
+	# Stage 2: Enter live 3D ground-projection targeting mode (line / circle / unit)
 	input_mode = InputMode.HERO_SKILL
 	pending_hero_id = hero_id
 	pending_hero_slot = slot_index
-	pending_skill_radius = 4.5 if (kind == 17 and slot_index == 2) else 6.0
-	mode_changed.emit("hero_skill", "Slot %d" % (slot_index + 1))
+	pending_skill_spec = spec
+	pending_skill_radius = float(spec.get("radius", 5.0))
+	mode_changed.emit("hero_skill", str(spec.get("name", "Слот %d" % (slot_index + 1))))
 
 
 func cancel_mode() -> void:
@@ -305,10 +366,15 @@ func cancel_mode() -> void:
 	pending_build_key = ""
 	pending_brush_key = ""
 	pending_hero_id = -1
+	pending_skill_spec = {}
 	if _build_ghost != null:
 		_build_ghost.visible = false
 	if _target_decal != null:
 		_target_decal.visible = false
+	if _hero_range_ring != null:
+		_hero_range_ring.visible = false
+	if _hero_line_beam != null:
+		_hero_line_beam.visible = false
 	mode_changed.emit("normal", "")
 
 
@@ -332,6 +398,45 @@ func get_frustum_ground_corners() -> PackedVector2Array:
 # =============================================================================
 # Selection, Context Orders & Raycasting
 # =============================================================================
+
+func _find_devour_enemy_unit(screen_pos: Vector2, ground_hit: Vector3, hero_pos: Vector3, max_range: float) -> int:
+	# 1. Exact pick under cursor
+	var picked := _pick_entity_at(screen_pos)
+	if picked["type"] == "unit":
+		var pid: int = int(picked["id"])
+		if _is_valid_devour_target(pid, hero_pos, max_range):
+			return pid
+	# 2. Snappy 2.8m ground proximity assist so clicking near an enemy soldier locks cleanly!
+	var best_id := -1
+	var best_d2 := 2.8 * 2.8
+	var recs := world.get_all_unit_records()
+	for uid_var in recs.keys():
+		var uid: int = int(uid_var)
+		if not _is_valid_devour_target(uid, hero_pos, max_range):
+			continue
+		var rec: Dictionary = recs[uid]
+		var upos: Vector3 = rec.get("target_pos", Vector3.ZERO)
+		var d2 := Vector2(upos.x - ground_hit.x, upos.z - ground_hit.z).length_squared()
+		if d2 < best_d2:
+			best_d2 = d2
+			best_id = uid
+	return best_id
+
+
+func _is_valid_devour_target(uid: int, hero_pos: Vector3, max_range: float) -> bool:
+	var rec := world.get_unit_record(uid)
+	if rec.is_empty():
+		return false
+	var team: int = int(rec.get("team", -1))
+	if team == world.local_team or team == 5 or team == 7 or team == 8:
+		return false
+	var kind: int = int(rec.get("kind", -1))
+	# Onijutsu Devour cannot swallow Altar Heroes, Daimyo, or Dragon Kansai!
+	if kind == 8 or kind == 15 or kind == 16 or kind == 17 or kind == 22:
+		return false
+	var upos: Vector3 = rec.get("target_pos", Vector3.ZERO)
+	return Vector2(upos.x - hero_pos.x, upos.z - hero_pos.z).length() <= max_range + 1.5
+
 
 func _on_left_press(screen_pos: Vector2, shift: bool) -> void:
 	var hit := _raycast_ground(screen_pos)
@@ -359,10 +464,36 @@ func _on_left_press(screen_pos: Vector2, shift: bool) -> void:
 			cancel_mode()
 			return
 		InputMode.HERO_SKILL:
-			var picked := _pick_entity_at(screen_pos)
-			var target_uid := int(picked["id"]) if picked["type"] == "unit" else -1
-			_cmd_cast_hero_skill(pending_hero_id, pending_hero_slot, hit.x, hit.z, target_uid)
-			_spawn_order_marker(hit, Color(1.0, 0.78, 0.24))
+			var hrec := world.get_unit_record(pending_hero_id)
+			if hrec.is_empty():
+				cancel_mode()
+				return
+			var hpos: Vector3 = hrec.get("target_pos", hit)
+			var stype: String = str(pending_skill_spec.get("type", "circle"))
+			var cast_range: float = float(pending_skill_spec.get("range", 12.0))
+			var scol: Color = pending_skill_spec.get("color", Color(1.0, 0.78, 0.24)) as Color
+			var tx: float = hit.x
+			var tz: float = hit.z
+			var target_uid: int = -1
+
+			if stype == "unit":
+				target_uid = _find_devour_enemy_unit(screen_pos, hit, hpos, cast_range)
+				if target_uid < 0:
+					_play_ui_sound("ui_click")
+					return # Keep targeting active until a valid enemy unit is clicked (RMB/Esc cancels)
+				var trec := world.get_unit_record(target_uid)
+				var tpos: Vector3 = trec.get("target_pos", hit)
+				tx = tpos.x
+				tz = tpos.z
+			else:
+				var delta_xz := Vector2(hit.x - hpos.x, hit.z - hpos.z)
+				if cast_range > 0.1 and delta_xz.length() > cast_range:
+					var clamped := delta_xz.normalized() * cast_range
+					tx = hpos.x + clamped.x
+					tz = hpos.z + clamped.y
+
+			_dispatch_cmd("cast_hero_skill", [pending_hero_id, pending_hero_slot, tx, tz, target_uid])
+			_spawn_order_marker(Vector3(tx, world.sample_terrain_height(tx, tz), tz), scol)
 			_play_ui_sound("order_ack")
 			cancel_mode()
 			return
@@ -638,9 +769,11 @@ func _apply_qa_focus_if_needed() -> void:
 			if int(rec.get("team", -1)) == world.local_team:
 				my_units.append(int(uid))
 				center += rec.get("target_pos", Vector3.ZERO) as Vector3
-		if not my_units.is_empty() and world.sim_bridge != null:
-			center /= float(my_units.size())
-			world.sim_bridge.CmdMove(my_units, center.x + 8.0, center.z + 6.0, false)
+		if not my_units.is_empty():
+			world.set_selection(my_units, -1)
+			if world.sim_bridge != null:
+				center /= float(my_units.size())
+				world.sim_bridge.CmdMove(my_units, center.x + 14.0, center.z + 12.0, true)
 
 
 func _handle_keyboard_pan_orbit(delta: float) -> void:
@@ -669,10 +802,10 @@ func _handle_keyboard_pan_orbit(delta: float) -> void:
 	_pan_velocity = _pan_velocity.lerp(desired_vel, vel_damp)
 	if _pan_velocity.length_squared() > 0.0004:
 		target_focus += _pan_velocity * delta
-		var lim := world.world_size * 0.47
-		target_focus.x = clampf(target_focus.x, -lim, lim)
-		target_focus.z = clampf(target_focus.z, -lim, lim)
+		target_focus.x = clampf(target_focus.x, -112.0, 112.0)
+		target_focus.z = clampf(target_focus.z, -112.0, 112.0)
 		target_focus.y = maxf(0.0, world.sample_terrain_height(target_focus.x, target_focus.z))
+	_clamp_focus_and_zoom()
 
 	if not typing:
 		if Input.is_key_pressed(KEY_Q):
@@ -696,7 +829,7 @@ func _build_camera_and_sobel() -> void:
 	camera.name = "RtsCamera4K"
 	camera.fov = 28.0
 	camera.near = 0.5
-	camera.far = 480.0
+	camera.far = 760.0
 	camera.current = true
 	add_child(camera)
 
@@ -708,9 +841,9 @@ func _build_camera_and_sobel() -> void:
 		sobel_mat = ShaderMaterial.new()
 		sobel_mat.shader = sobel_shader
 		sobel_mat.set_shader_parameter("enable_ink_pass", true)
-		sobel_mat.set_shader_parameter("outline_thickness", 1.08)
-		sobel_mat.set_shader_parameter("fade_start", 58.0)
-		sobel_mat.set_shader_parameter("fade_end", 115.0)
+		sobel_mat.set_shader_parameter("outline_thickness", 1.90)
+		sobel_mat.set_shader_parameter("fade_start", 88.0)
+		sobel_mat.set_shader_parameter("fade_end", 175.0)
 
 		var qmi := MeshInstance3D.new()
 		qmi.name = "SobelInkPostQuad"
@@ -719,6 +852,54 @@ func _build_camera_and_sobel() -> void:
 		qmi.extra_cull_margin = 16384.0
 		qmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		camera.add_child(qmi)
+
+
+func _make_targeting_circle_tex(res: int, dashed: bool) -> ImageTexture:
+	var img := Image.create(res, res, false, Image.FORMAT_RGBA8)
+	var half := float(res) * 0.5
+	for py in range(res):
+		var dy := (float(py) + 0.5 - half) / half
+		for px in range(res):
+			var dx := (float(px) + 0.5 - half) / half
+			var r := sqrt(dx * dx + dy * dy)
+			if r > 0.99:
+				continue
+			var ang := fposmod(atan2(dy, dx) + TAU, TAU)
+			var ring_r := 0.92 if dashed else 0.88
+			var w := 0.032 if dashed else 0.055
+			var dr := absf(r - ring_r)
+			var edge := 1.0 - smoothstep(w * 0.5, w * 1.25, dr)
+			var fill := (0.04 if dashed else 0.16) * (1.0 - smoothstep(ring_r - 0.03, ring_r + 0.02, r))
+			var dash_m := 1.0
+			if dashed:
+				dash_m = smoothstep(0.15, 0.35, 0.5 + 0.5 * sin(ang * 24.0))
+			var a := clampf(edge * dash_m + fill, 0.0, 1.0)
+			if a > 0.004:
+				img.set_pixel(px, py, Color(1.0, 1.0, 1.0, a))
+	img.generate_mipmaps()
+	return ImageTexture.create_from_image(img)
+
+
+func _make_targeting_beam_tex(w_px: int, h_px: int) -> ImageTexture:
+	var img := Image.create(w_px, h_px, false, Image.FORMAT_RGBA8)
+	for py in range(h_px):
+		var v := (float(py) + 0.5) / float(h_px) # 0 = hero base, 1 = beam tip
+		var along_fade := smoothstep(0.0, 0.06, v) * (1.0 - smoothstep(0.92, 1.0, v))
+		for px in range(w_px):
+			var u := (float(px) + 0.5) / float(w_px) * 2.0 - 1.0 # -1..+1 across beam width
+			var abs_u := absf(u)
+			var border := 1.0 - smoothstep(0.76, 0.96, abs_u)
+			var side_rim := exp(-pow((abs_u - 0.84) / 0.10, 2.0)) * 0.92
+			var center_spine := exp(-pow(abs_u / 0.16, 2.0)) * 0.45
+			var body_fill := 0.24 * border
+			# Forward chevron arrowheads along the beam
+			var chev_v := fposmod(v * 5.0 - abs_u * 0.65, 1.0)
+			var chev := exp(-pow((chev_v - 0.5) / 0.12, 2.0)) * 0.40 * border
+			var a := clampf((body_fill + side_rim + center_spine + chev) * along_fade, 0.0, 1.0)
+			if a > 0.004:
+				img.set_pixel(px, py, Color(1.0, 1.0, 1.0, a))
+	img.generate_mipmaps()
+	return ImageTexture.create_from_image(img)
 
 
 func _build_3d_cursors() -> void:
@@ -735,25 +916,68 @@ func _build_3d_cursors() -> void:
 	_build_ghost.visible = false
 	add_child(_build_ghost)
 
+	var aoe_tex := _make_targeting_circle_tex(128, false)
+	var range_tex := _make_targeting_circle_tex(128, true)
+	var beam_tex := _make_targeting_beam_tex(64, 128)
+
+	var aoe_plane := PlaneMesh.new()
+	aoe_plane.size = Vector2(2.0, 2.0)
 	_target_decal = MeshInstance3D.new()
-	var ring := TorusMesh.new()
-	ring.inner_radius = 0.90
-	ring.outer_radius = 1.0
-	ring.rings = 32
-	ring.ring_segments = 8
-	_target_decal.mesh = ring
+	_target_decal.mesh = aoe_plane
 	_target_decal_mat = StandardMaterial3D.new()
 	_target_decal_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	_target_decal_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_target_decal_mat.albedo_color = Color(1.0, 0.72, 0.85, 0.85)
-	_target_decal_mat.emission_enabled = true
-	_target_decal_mat.emission = Color(1.0, 0.72, 0.85)
-	_target_decal_mat.emission_energy_multiplier = 2.6
+	_target_decal_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	_target_decal_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_target_decal_mat.albedo_texture = aoe_tex
+	_target_decal_mat.albedo_color = Color(1.0, 0.72, 0.85, 0.88)
+	_target_decal_mat.render_priority = 5
 	_target_decal.material_override = _target_decal_mat
 	_target_decal.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_target_decal.visible = false
 	add_child(_target_decal)
 
+	var range_plane := PlaneMesh.new()
+	range_plane.size = Vector2(2.0, 2.0)
+	_hero_range_ring = MeshInstance3D.new()
+	_hero_range_ring.name = "HeroSkillRangeRing"
+	_hero_range_ring.mesh = range_plane
+	_hero_range_ring_mat = StandardMaterial3D.new()
+	_hero_range_ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_hero_range_ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_hero_range_ring_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	_hero_range_ring_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_hero_range_ring_mat.albedo_texture = range_tex
+	_hero_range_ring_mat.albedo_color = Color(1.0, 0.86, 0.42, 0.65)
+	_hero_range_ring_mat.render_priority = 4
+	_hero_range_ring.material_override = _hero_range_ring_mat
+	_hero_range_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_hero_range_ring.visible = false
+	add_child(_hero_range_ring)
+
+	var beam_plane := PlaneMesh.new()
+	beam_plane.size = Vector2(1.0, 1.0)
+	_hero_line_beam = MeshInstance3D.new()
+	_hero_line_beam.name = "HeroSkillLineBeam"
+	_hero_line_beam.mesh = beam_plane
+	_hero_line_beam_mat = StandardMaterial3D.new()
+	_hero_line_beam_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_hero_line_beam_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_hero_line_beam_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	_hero_line_beam_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_hero_line_beam_mat.albedo_texture = beam_tex
+	_hero_line_beam_mat.albedo_color = Color(1.0, 0.34, 0.10, 0.90)
+	_hero_line_beam_mat.render_priority = 6
+	_hero_line_beam.material_override = _hero_line_beam_mat
+	_hero_line_beam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_hero_line_beam.visible = false
+	add_child(_hero_line_beam)
+
+	var ring := TorusMesh.new()
+	ring.inner_radius = 0.90
+	ring.outer_radius = 1.0
+	ring.rings = 32
+	ring.ring_segments = 8
 	_order_marker = MeshInstance3D.new()
 	_order_marker.mesh = ring
 	_order_marker_mat = StandardMaterial3D.new()
@@ -769,38 +993,131 @@ func _build_3d_cursors() -> void:
 	add_child(_order_marker)
 
 
-func _update_3d_cursors(_delta: float) -> void:
+func _update_3d_cursors(delta: float) -> void:
+	_skill_pulse_t += delta
 	var mp := get_viewport().get_mouse_position()
 	_last_ground_hit = _raycast_ground(mp)
 
 	if input_mode == InputMode.BUILD:
 		_build_ghost.visible = true
 		_target_decal.visible = false
+		_hero_range_ring.visible = false
+		_hero_line_beam.visible = false
 		_build_ghost.position = _last_ground_hit + Vector3(0, 1.2, 0)
 		_build_ghost.rotation.y = pending_build_rot
 		var d := pending_build_radius * 1.7
 		_build_ghost.scale = Vector3(d, 1.0, d)
 		_last_build_valid = _last_ground_hit.y > 0.12 and absf(_last_ground_hit.x) < world.world_size * 0.46 and absf(_last_ground_hit.z) < world.world_size * 0.46
 		_build_ghost_mat.albedo_color = Color(0.24, 0.96, 0.48, 0.45) if _last_build_valid else Color(0.98, 0.22, 0.18, 0.52)
-	elif input_mode == InputMode.BRUSH or input_mode == InputMode.HERO_SKILL:
+	elif input_mode == InputMode.BRUSH:
 		_build_ghost.visible = false
+		_hero_range_ring.visible = false
+		_hero_line_beam.visible = false
 		_target_decal.visible = true
-		var rad := pending_brush_radius if input_mode == InputMode.BRUSH else pending_skill_radius
+		var rad := pending_brush_radius
 		_target_decal.position = _last_ground_hit + Vector3(0, 0.22, 0)
 		_target_decal.scale = Vector3(rad, 1.0, rad)
-		var col := Color(1.0, 0.62, 0.80, 0.85)
-		if input_mode == InputMode.BRUSH:
-			if pending_brush_key == "thunder":
-				col = Color(0.65, 0.88, 1.0, 0.88)
-			elif pending_brush_key == "gale":
-				col = Color(0.32, 0.92, 0.82, 0.88)
-		else:
-			col = Color(1.0, 0.78, 0.24, 0.88)
+		_target_decal.rotation.y = _skill_pulse_t * 0.45
+		var col := Color(1.0, 0.62, 0.80, 0.88)
+		if pending_brush_key == "thunder":
+			col = Color(0.65, 0.88, 1.0, 0.90)
+		elif pending_brush_key == "gale":
+			col = Color(0.32, 0.92, 0.82, 0.90)
 		_target_decal_mat.albedo_color = col
-		_target_decal_mat.emission = col
+	elif input_mode == InputMode.HERO_SKILL:
+		_build_ghost.visible = false
+		var hrec := world.get_unit_record(pending_hero_id)
+		if hrec.is_empty():
+			cancel_mode()
+			return
+		var hnode: Node3D = hrec.get("node", null)
+		var hpos: Vector3 = hnode.position if (hnode != null and is_instance_valid(hnode)) else (hrec.get("target_pos", Vector3.ZERO) as Vector3)
+		var hground_y := maxf(0.0, world.sample_terrain_height(hpos.x, hpos.z))
+		var stype: String = str(pending_skill_spec.get("type", "circle"))
+		var cast_range: float = float(pending_skill_spec.get("range", 12.0))
+		var scol: Color = pending_skill_spec.get("color", Color(1.0, 0.78, 0.24, 0.90)) as Color
+		var pulse := 0.94 + 0.06 * sin(_skill_pulse_t * 6.0)
+
+		# Always show translucent outer range ring around hero!
+		if cast_range > 0.5:
+			_hero_range_ring.visible = true
+			_hero_range_ring.position = Vector3(hpos.x, hground_y + 0.16, hpos.z)
+			_hero_range_ring.scale = Vector3(cast_range, 1.0, cast_range)
+			_hero_range_ring.rotation.y = _skill_pulse_t * 0.22
+			_hero_range_ring_mat.albedo_color = Color(scol.r, scol.g, scol.b, 0.52)
+		else:
+			_hero_range_ring.visible = false
+
+		if stype == "line":
+			var dir2 := Vector2(_last_ground_hit.x - hpos.x, _last_ground_hit.z - hpos.z)
+			if dir2.length_squared() < 0.01:
+				dir2 = Vector2(sin(hnode.rotation.y), cos(hnode.rotation.y)) if hnode != null else Vector2(0.0, 1.0)
+			else:
+				dir2 = dir2.normalized()
+			var beam_len := cast_range
+			var beam_w: float = float(pending_skill_spec.get("width", 2.8))
+			var mid_x := hpos.x + dir2.x * (beam_len * 0.5)
+			var mid_z := hpos.z + dir2.y * (beam_len * 0.5)
+			var mid_y := maxf(hground_y, world.sample_terrain_height(mid_x, mid_z)) + 0.24
+			_hero_line_beam.visible = true
+			_hero_line_beam.position = Vector3(mid_x, mid_y, mid_z)
+			_hero_line_beam.rotation = Vector3(0.0, atan2(dir2.x, dir2.y), 0.0)
+			_hero_line_beam.scale = Vector3(beam_w * pulse, 1.0, beam_len)
+			_hero_line_beam_mat.albedo_color = Color(scol.r, scol.g, scol.b, 0.88)
+
+			# End-of-line explosion circle (e.g. Shiro Dragon Fireball 3.5m blast at 17m tip!)
+			var end_rad: float = float(pending_skill_spec.get("end_radius", 0.0))
+			if end_rad > 0.2:
+				var tip_x := hpos.x + dir2.x * beam_len
+				var tip_z := hpos.z + dir2.y * beam_len
+				var tip_y := maxf(0.0, world.sample_terrain_height(tip_x, tip_z)) + 0.25
+				_target_decal.visible = true
+				_target_decal.position = Vector3(tip_x, tip_y, tip_z)
+				_target_decal.scale = Vector3(end_rad * pulse, 1.0, end_rad * pulse)
+				_target_decal.rotation.y = -_skill_pulse_t * 0.85
+				_target_decal_mat.albedo_color = Color(scol.r, scol.g, scol.b, 0.92)
+			else:
+				_target_decal.visible = false
+		elif stype == "circle":
+			_hero_line_beam.visible = false
+			var aim2 := Vector2(_last_ground_hit.x - hpos.x, _last_ground_hit.z - hpos.z)
+			if cast_range > 0.1 and aim2.length() > cast_range:
+				aim2 = aim2.normalized() * cast_range
+			var cx := hpos.x + aim2.x
+			var cz := hpos.z + aim2.y
+			var cy := maxf(0.0, world.sample_terrain_height(cx, cz)) + 0.24
+			var aoe_r: float = float(pending_skill_spec.get("radius", 4.5))
+			_target_decal.visible = true
+			_target_decal.position = Vector3(cx, cy, cz)
+			_target_decal.scale = Vector3(aoe_r * pulse, 1.0, aoe_r * pulse)
+			_target_decal.rotation.y = _skill_pulse_t * 0.65
+			_target_decal_mat.albedo_color = Color(scol.r, scol.g, scol.b, 0.90)
+		elif stype == "unit":
+			_hero_line_beam.visible = false
+			var tid := _find_devour_enemy_unit(mp, _last_ground_hit, hpos, cast_range)
+			if tid >= 0:
+				var trec := world.get_unit_record(tid)
+				var tpos: Vector3 = trec.get("target_pos", _last_ground_hit)
+				var tnode: Node3D = trec.get("node", null)
+				if tnode != null and is_instance_valid(tnode):
+					tpos = tnode.position
+				var trad := maxf(1.25, float(trec.get("radius", 0.7)) * 1.95) * pulse
+				_target_decal.visible = true
+				_target_decal.position = Vector3(tpos.x, maxf(0.0, world.sample_terrain_height(tpos.x, tpos.z)) + 0.24, tpos.z)
+				_target_decal.scale = Vector3(trad, 1.0, trad)
+				_target_decal.rotation.y = _skill_pulse_t * 1.6
+				_target_decal_mat.albedo_color = Color(1.0, 0.16, 0.22, 0.96)
+			else:
+				_target_decal.visible = true
+				_target_decal.position = _last_ground_hit + Vector3(0.0, 0.22, 0.0)
+				_target_decal.scale = Vector3(1.1, 1.0, 1.1)
+				_target_decal.rotation.y = 0.0
+				_target_decal_mat.albedo_color = Color(scol.r, scol.g, scol.b, 0.42)
 	else:
 		_build_ghost.visible = false
 		_target_decal.visible = false
+		_hero_range_ring.visible = false
+		_hero_line_beam.visible = false
 
 
 func _spawn_order_marker(pos: Vector3, col: Color) -> void:
@@ -962,8 +1279,23 @@ func _cmd_cast_brush(brush_key: String, x: float, z: float) -> void:
 		world.sim_bridge.CmdCastBrush(brush_key, x, z)
 
 
-func _cmd_cast_hero_skill(hero_id: int, slot_index: int, x: float, z: float, target_uid: int) -> void:
+func _dispatch_cmd(cmd_name: String, args: Array) -> void:
 	if _is_net_client():
-		_send_net_cmd("cast_hero_skill", [hero_id, slot_index, x, z, target_uid])
-	elif world.sim_bridge != null:
-		world.sim_bridge.CmdCastHeroSkill(hero_id, slot_index, x, z, target_uid)
+		_send_net_cmd(cmd_name, args)
+		return
+	if world == null or world.sim_bridge == null:
+		return
+	match cmd_name:
+		"cast_hero_skill":
+			if args.size() >= 5:
+				world.sim_bridge.CmdCastHeroSkill(int(args[0]), int(args[1]), float(args[2]), float(args[3]), int(args[4]))
+		"cast_brush":
+			if args.size() >= 3:
+				world.sim_bridge.CmdCastBrush(str(args[0]), float(args[1]), float(args[2]))
+		"move":
+			if args.size() >= 4:
+				world.sim_bridge.CmdMove(args[0] as PackedInt32Array, float(args[1]), float(args[2]), bool(args[3]))
+
+
+func _cmd_cast_hero_skill(hero_id: int, slot_index: int, x: float, z: float, target_uid: int) -> void:
+	_dispatch_cmd("cast_hero_skill", [hero_id, slot_index, x, z, target_uid])
