@@ -1,0 +1,772 @@
+extends Node3D
+class_name RtsCameraInput
+
+# =============================================================================
+# Kami no Kuni: Sengoku Legends 4K — RTS Camera, Selection & Command Controller
+# Exact CameraController.ts feel: FOV 28 deg, zoom 6m-85m, pitch 0.22-1.18 rad
+# (default 0.77), yaw 45 deg, exponential damping, Sobel Ink quad on Camera3D.
+# Supports Marquee Selection, Double-Click same kind, Smart RMB Context Orders,
+# Attack-Move [A], Build Placement Ghost [R], Celestial Brush [1/2/3] & Hero Skills.
+# =============================================================================
+
+signal mode_changed(mode_name: String, detail: String)
+signal pause_requested()
+signal toggle_hud_requested()
+signal toggle_perf_requested()
+
+const SHADER_SOBEL := "res://shaders/sobel_ink_post.gdshader"
+
+enum InputMode { NORMAL, ATTACK_MOVE, BUILD, BRUSH, HERO_SKILL }
+
+var world: WorldController
+var camera: Camera3D
+var sobel_mat: ShaderMaterial
+
+# Target vs Smoothed camera state
+var target_focus: Vector3 = Vector3.ZERO
+var focus: Vector3 = Vector3.ZERO
+var target_yaw: float = 0.785398 # 45 deg
+var yaw: float = 0.785398
+var target_pitch: float = 0.77
+var pitch: float = 0.77
+var target_dist: float = 46.0
+var dist: float = 46.0
+
+var _dragging_orbit: bool = false
+var _marquee_active: bool = false
+var _marquee_start: Vector2 = Vector2.ZERO
+var _marquee_end: Vector2 = Vector2.ZERO
+var _last_click_msec: int = 0
+var _last_click_unit_id: int = -1
+
+# Active command mode state
+var input_mode: int = InputMode.NORMAL
+var pending_build_key: String = ""
+var pending_build_radius: float = 2.5
+var pending_build_rot: float = 0.0
+var pending_brush_key: String = ""
+var pending_brush_radius: float = 10.0
+var pending_hero_id: int = -1
+var pending_hero_slot: int = 0
+var pending_skill_radius: float = 6.0
+
+# 3D visual helpers
+var _build_ghost: MeshInstance3D
+var _build_ghost_mat: StandardMaterial3D
+var _target_decal: MeshInstance3D
+var _target_decal_mat: StandardMaterial3D
+var _order_marker: MeshInstance3D
+var _order_marker_mat: StandardMaterial3D
+var _order_marker_life: float = 0.0
+
+# 2D Marquee Box Overlay
+var _marquee_layer: CanvasLayer
+var _marquee_rect: Panel
+
+var _last_ground_hit: Vector3 = Vector3.ZERO
+var _last_build_valid: bool = true
+
+
+func setup(p_world: WorldController) -> void:
+	world = p_world
+	_build_camera_and_sobel()
+	_build_3d_cursors()
+	_build_marquee_overlay()
+
+	var base := world.get_local_base_position()
+	target_focus = Vector3(base.x, base.y, base.z)
+	focus = target_focus
+	_apply_camera_transform()
+
+	world.sobel_mat = sobel_mat
+	var gs := get_node_or_null("/root/GameSettings")
+	if gs != null:
+		gs.apply_to_scene(get_viewport(), world.env, world.sun, sobel_mat, world.terrain_mat, world.water_mat)
+
+
+func _process(delta: float) -> void:
+	if world == null or camera == null:
+		return
+	var dt := minf(delta, 0.05)
+	_handle_keyboard_pan_orbit(dt)
+
+	# Smooth exponential damping
+	var damp := 1.0 - exp(-12.0 * dt)
+	focus = focus.lerp(target_focus, damp)
+	yaw = lerp_angle(yaw, target_yaw, damp)
+	pitch = lerpf(pitch, target_pitch, damp)
+	dist = lerpf(dist, target_dist, damp)
+	_apply_camera_transform()
+
+	# Update 3D build ghost / brush / hero skill target cursor
+	_update_3d_cursors(dt)
+
+	# Fade ground order ripple marker
+	if _order_marker_life > 0.0:
+		_order_marker_life -= dt
+		if _order_marker_life <= 0.0:
+			_order_marker.visible = false
+		else:
+			var prog := 1.0 - (_order_marker_life / 0.55)
+			var sc := lerpf(0.4, 2.2, prog)
+			_order_marker.scale = Vector3(sc, 1.0, sc)
+			_order_marker_mat.albedo_color.a = (1.0 - prog) * 0.92
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if world == null or camera == null:
+		return
+
+	if event is InputEventKey and event.pressed and not event.echo:
+		var ke := event as InputEventKey
+		var k := ke.keycode
+		if k == KEY_ESCAPE:
+			if input_mode != InputMode.NORMAL:
+				cancel_mode()
+			else:
+				pause_requested.emit()
+			get_viewport().set_input_as_handled()
+			return
+		elif k == KEY_F1:
+			toggle_hud_requested.emit()
+			return
+		elif k == KEY_F3:
+			toggle_perf_requested.emit()
+			return
+		elif k == KEY_T:
+			world.cycle_time_of_day()
+			return
+		elif k == KEY_HOME:
+			var base := world.get_local_base_position()
+			jump_to_world(base)
+			return
+		elif k == KEY_1:
+			start_brush_mode("bloom")
+			return
+		elif k == KEY_2:
+			start_brush_mode("thunder")
+			return
+		elif k == KEY_3:
+			start_brush_mode("gale")
+			return
+		elif k == KEY_A and not ke.ctrl_pressed:
+			if not world.selected_unit_ids.is_empty():
+				input_mode = InputMode.ATTACK_MOVE
+				mode_changed.emit("attack_move", "Атака в движении (ЛКМ)")
+			return
+		elif k == KEY_R:
+			if input_mode == InputMode.BUILD:
+				pending_build_rot = fmod(pending_build_rot + PI * 0.25, TAU)
+				return
+			elif _try_trigger_selected_hero_skill(3):
+				return
+		elif k == KEY_Z or k == KEY_Q:
+			if k == KEY_Q and _has_selected_hero():
+				if _try_trigger_selected_hero_skill(0):
+					return
+		elif k == KEY_X:
+			if not world.selected_unit_ids.is_empty():
+				world.sim_bridge.CmdActivateStealth(world.selected_unit_ids)
+				return
+		elif k == KEY_L:
+			if world.selected_building_id >= 0:
+				world.sim_bridge.CmdToggleGateLock(world.selected_building_id)
+				return
+		elif k == KEY_F2:
+			var gs := get_node_or_null("/root/GameSettings")
+			if gs != null:
+				gs.set_graphics_preset((int(gs.graphics_preset) + 1) % 4)
+			return
+
+	elif event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		if mb.button_index == MOUSE_BUTTON_WHEEL_UP and mb.pressed:
+			target_dist = clampf(target_dist * 0.88, 6.0, 85.0)
+		elif mb.button_index == MOUSE_BUTTON_WHEEL_DOWN and mb.pressed:
+			target_dist = clampf(target_dist * 1.13, 6.0, 85.0)
+		elif mb.button_index == MOUSE_BUTTON_MIDDLE:
+			_dragging_orbit = mb.pressed
+		elif mb.button_index == MOUSE_BUTTON_LEFT:
+			if mb.pressed:
+				_on_left_press(mb.position, mb.shift_pressed)
+			else:
+				_on_left_release(mb.position, mb.shift_pressed)
+		elif mb.button_index == MOUSE_BUTTON_RIGHT and mb.pressed:
+			if input_mode != InputMode.NORMAL:
+				cancel_mode()
+			else:
+				_issue_context_right_click(mb.position)
+
+	elif event is InputEventMouseMotion:
+		var mm := event as InputEventMouseMotion
+		if _dragging_orbit:
+			target_yaw -= mm.relative.x * 0.0065
+			target_pitch = clampf(target_pitch + mm.relative.y * 0.0055, 0.22, 1.18)
+		elif _marquee_active:
+			_marquee_end = mm.position
+			_update_marquee_rect()
+		else:
+			_update_hover(mm.position)
+
+
+# =============================================================================
+# Public Command Modes & Minimap Helpers
+# =============================================================================
+
+func jump_to_world(world_pos: Vector3) -> void:
+	var lim := world.world_size * 0.48
+	target_focus.x = clampf(world_pos.x, -lim, lim)
+	target_focus.z = clampf(world_pos.z, -lim, lim)
+	target_focus.y = maxf(0.0, world.sample_terrain_height(target_focus.x, target_focus.z))
+
+
+func start_build_mode(bldg_key: String, footprint_radius: float) -> void:
+	input_mode = InputMode.BUILD
+	pending_build_key = bldg_key
+	pending_build_radius = maxf(1.5, footprint_radius)
+	pending_build_rot = 0.0
+	mode_changed.emit("build", bldg_key)
+
+
+func start_brush_mode(brush_key: String) -> void:
+	input_mode = InputMode.BRUSH
+	pending_brush_key = brush_key
+	pending_brush_radius = 12.0 if brush_key == "bloom" else (6.0 if brush_key == "thunder" else 11.0)
+	mode_changed.emit("brush", brush_key)
+
+
+func start_hero_skill(hero_id: int, slot_index: int) -> void:
+	var rec := world.get_unit_record(hero_id)
+	if rec.is_empty():
+		return
+	var kind: int = int(rec.get("kind", -1))
+	# Instant self-cast hero skills cast immediately on click/hotkey!
+	var is_instant := false
+	if kind == 15 and slot_index == 3: # Onijutsu Demon Legion
+		is_instant = true
+	elif kind == 16 and (slot_index == 0 or slot_index == 1 or slot_index == 3): # Dzumamoto Orbs/Aegis/Sun
+		is_instant = true
+	elif kind == 17 and (slot_index == 0 or slot_index == 3): # Shiro Flight/Dragon Split
+		is_instant = true
+
+	if is_instant:
+		var pos: Vector3 = rec.get("target_pos", Vector3.ZERO)
+		world.sim_bridge.CmdCastHeroSkill(hero_id, slot_index, pos.x, pos.z, -1)
+		_play_ui_sound("order_ack")
+		cancel_mode()
+		return
+
+	input_mode = InputMode.HERO_SKILL
+	pending_hero_id = hero_id
+	pending_hero_slot = slot_index
+	pending_skill_radius = 4.5 if (kind == 17 and slot_index == 2) else 6.0
+	mode_changed.emit("hero_skill", "Slot %d" % (slot_index + 1))
+
+
+func cancel_mode() -> void:
+	input_mode = InputMode.NORMAL
+	pending_build_key = ""
+	pending_brush_key = ""
+	pending_hero_id = -1
+	if _build_ghost != null:
+		_build_ghost.visible = false
+	if _target_decal != null:
+		_target_decal.visible = false
+	mode_changed.emit("normal", "")
+
+
+func get_frustum_ground_corners() -> PackedVector2Array:
+	var out := PackedVector2Array()
+	if camera == null:
+		return out
+	var vp_size := get_viewport().get_visible_rect().size
+	var pts := [
+		Vector2(0, 0),
+		Vector2(vp_size.x, 0),
+		Vector2(vp_size.x, vp_size.y),
+		Vector2(0, vp_size.y),
+	]
+	for sp in pts:
+		var hit := _raycast_ground(sp)
+		out.append(Vector2(hit.x, hit.z))
+	return out
+
+
+# =============================================================================
+# Selection, Context Orders & Raycasting
+# =============================================================================
+
+func _on_left_press(screen_pos: Vector2, shift: bool) -> void:
+	var hit := _raycast_ground(screen_pos)
+	match input_mode:
+		InputMode.ATTACK_MOVE:
+			if not world.selected_unit_ids.is_empty():
+				world.sim_bridge.CmdMove(world.selected_unit_ids, hit.x, hit.z, true)
+				_spawn_order_marker(hit, Color(1.0, 0.28, 0.22))
+				_play_ui_sound("order_ack")
+			cancel_mode()
+			return
+		InputMode.BUILD:
+			if _last_build_valid and not pending_build_key.is_empty():
+				var builders := _get_selected_villagers()
+				if not builders.is_empty():
+					world.sim_bridge.CmdBuild(builders, pending_build_key, hit.x, hit.z, pending_build_rot)
+					_spawn_order_marker(hit, Color(0.32, 0.96, 0.56))
+					_play_ui_sound("order_ack")
+			if not shift:
+				cancel_mode()
+			return
+		InputMode.BRUSH:
+			world.sim_bridge.CmdCastBrush(pending_brush_key, hit.x, hit.z)
+			_spawn_order_marker(hit, Color(1.0, 0.72, 0.88))
+			cancel_mode()
+			return
+		InputMode.HERO_SKILL:
+			var picked := _pick_entity_at(screen_pos)
+			var target_uid := int(picked["id"]) if picked["type"] == "unit" else -1
+			world.sim_bridge.CmdCastHeroSkill(pending_hero_id, pending_hero_slot, hit.x, hit.z, target_uid)
+			_spawn_order_marker(hit, Color(1.0, 0.78, 0.24))
+			_play_ui_sound("order_ack")
+			cancel_mode()
+			return
+
+	_marquee_active = true
+	_marquee_start = screen_pos
+	_marquee_end = screen_pos
+	_update_marquee_rect()
+
+
+func _on_left_release(screen_pos: Vector2, shift: bool) -> void:
+	if not _marquee_active:
+		return
+	_marquee_active = false
+	_marquee_rect.visible = false
+
+	var drag_dist := _marquee_start.distance_to(screen_pos)
+	if drag_dist > 8.0:
+		_select_units_in_marquee(Rect2(_marquee_start, Vector2.ZERO).expand(screen_pos), shift)
+		return
+
+	# Single click selection
+	var picked := _pick_entity_at(screen_pos)
+	var now := Time.get_ticks_msec()
+	if picked["type"] == "unit":
+		var uid: int = int(picked["id"])
+		var rec := world.get_unit_record(uid)
+		var is_dbl := (uid == _last_click_unit_id and (now - _last_click_msec) < 380)
+		_last_click_unit_id = uid
+		_last_click_msec = now
+
+		if is_dbl and int(rec.get("team", -1)) == world.local_team:
+			_select_all_on_screen_same_kind(int(rec.get("kind", -1)))
+		elif shift:
+			var arr := PackedInt32Array(world.selected_unit_ids)
+			var idx := arr.find(uid)
+			if idx >= 0:
+				arr.remove_at(idx)
+			else:
+				arr.append(uid)
+			world.set_selection(arr, -1)
+		else:
+			world.set_selection(PackedInt32Array([uid]), -1)
+		_play_ui_sound("ui_click")
+	elif picked["type"] == "building":
+		world.set_selection(PackedInt32Array(), int(picked["id"]))
+		_play_ui_sound("ui_click")
+	else:
+		if not shift:
+			world.set_selection(PackedInt32Array(), -1)
+
+
+func _select_units_in_marquee(rect: Rect2, shift: bool) -> void:
+	var result := PackedInt32Array(world.selected_unit_ids) if shift else PackedInt32Array()
+	var recs := world.get_all_unit_records()
+	for uid in recs.keys():
+		var rec: Dictionary = recs[uid]
+		if int(rec.get("team", -1)) != world.local_team:
+			continue
+		var node: Node3D = rec["node"]
+		if node == null or not node.visible or camera.is_position_behind(node.position):
+			continue
+		var sp := camera.unproject_position(node.position + Vector3(0, 0.9, 0))
+		if rect.has_point(sp):
+			if not result.has(uid):
+				result.append(uid)
+	world.set_selection(result, -1)
+	if not result.is_empty():
+		_play_ui_sound("ui_click")
+
+
+func _select_all_on_screen_same_kind(unit_kind: int) -> void:
+	var vp_rect := get_viewport().get_visible_rect()
+	var result := PackedInt32Array()
+	var recs := world.get_all_unit_records()
+	for uid in recs.keys():
+		var rec: Dictionary = recs[uid]
+		if int(rec.get("team", -1)) != world.local_team or int(rec.get("kind", -1)) != unit_kind:
+			continue
+		var node: Node3D = rec["node"]
+		if node == null or not node.visible or camera.is_position_behind(node.position):
+			continue
+		var sp := camera.unproject_position(node.position + Vector3(0, 0.9, 0))
+		if vp_rect.has_point(sp):
+			result.append(uid)
+	world.set_selection(result, -1)
+
+
+func _issue_context_right_click(screen_pos: Vector2) -> void:
+	if world.selected_unit_ids.is_empty():
+		return
+
+	var picked := _pick_entity_at(screen_pos)
+	var hit := _raycast_ground(screen_pos)
+	var villagers := _get_selected_villagers()
+
+	if picked["type"] == "unit":
+		var tid: int = int(picked["id"])
+		var rec := world.get_unit_record(tid)
+		if int(rec.get("team", -1)) != world.local_team:
+			world.sim_bridge.CmdAttackUnit(world.selected_unit_ids, tid)
+			_spawn_order_marker(rec.get("target_pos", hit), Color(1.0, 0.24, 0.18))
+			_play_ui_sound("order_ack")
+			return
+
+	elif picked["type"] == "building":
+		var bid: int = int(picked["id"])
+		var rec := world.get_building_record(bid)
+		var bpos: Vector3 = rec.get("pos", hit)
+		if int(rec.get("team", -1)) != world.local_team:
+			world.sim_bridge.CmdAttackBuilding(world.selected_unit_ids, bid)
+			_spawn_order_marker(bpos, Color(1.0, 0.24, 0.18))
+			_play_ui_sound("order_ack")
+			return
+		else:
+			var kind: int = int(rec.get("kind", -1))
+			var hp: float = float(rec.get("hp", 1.0))
+			var max_hp: float = float(rec.get("max_hp", 1.0))
+			var constructed := (int(rec.get("flags", 0)) & 1) != 0
+			if not villagers.is_empty() and (not constructed or hp < max_hp * 0.99):
+				world.sim_bridge.CmdRepair(villagers, bid)
+				_spawn_order_marker(bpos, Color(0.35, 0.95, 0.55))
+				_play_ui_sound("order_ack")
+				return
+			elif kind == 5 and not villagers.is_empty(): # Rice Farm
+				world.sim_bridge.CmdGatherFarm(villagers, bid)
+				_spawn_order_marker(bpos, Color(0.95, 0.85, 0.32))
+				_play_ui_sound("order_ack")
+				return
+			else:
+				world.sim_bridge.CmdGarrison(world.selected_unit_ids, bid)
+				_spawn_order_marker(bpos, Color(0.45, 0.85, 1.0))
+				_play_ui_sound("order_ack")
+				return
+
+	elif picked["type"] == "animal":
+		world.sim_bridge.CmdHuntAnimal(world.selected_unit_ids, int(picked["id"]))
+		_spawn_order_marker(hit, Color(1.0, 0.56, 0.20))
+		_play_ui_sound("order_ack")
+		return
+
+	# Check nearby resource node for villager gathering
+	if not villagers.is_empty():
+		var res_id := world.find_nearest_resource_id(hit, 3.8)
+		if res_id >= 0:
+			world.sim_bridge.CmdGather(villagers, res_id)
+			_spawn_order_marker(hit, Color(0.42, 0.95, 0.56))
+			_play_ui_sound("order_ack")
+			return
+
+	# Default ground move
+	world.sim_bridge.CmdMove(world.selected_unit_ids, hit.x, hit.z, false)
+	_spawn_order_marker(hit, Color(1.0, 0.88, 0.38))
+	_play_ui_sound("order_ack")
+
+
+func _pick_entity_at(screen_pos: Vector2) -> Dictionary:
+	# 1. Layer-2 PickCollider physics raycast
+	var origin := camera.project_ray_origin(screen_pos)
+	var dir := camera.project_ray_normal(screen_pos)
+	var space := get_world_3d().direct_space_state
+	if space != null:
+		var query := PhysicsRayQueryParameters3D.create(origin, origin + dir * 260.0, 2)
+		query.collide_with_areas = true
+		var hit := space.intersect_ray(query)
+		if not hit.is_empty() and hit.has("collider"):
+			var col: Object = hit["collider"]
+			if col != null and col.has_meta("entity_type"):
+				return { "type": str(col.get_meta("entity_type")), "id": int(col.get_meta("entity_id")) }
+
+	# 2. Screen-space proximity fallback (guarantees snappy picking even at 85m RTS zoom)
+	var best_type := ""
+	var best_id := -1
+	var best_d2 := 26.0 * 26.0
+	for uid in world.get_all_unit_records().keys():
+		var rec: Dictionary = world.get_unit_record(uid)
+		var node: Node3D = rec["node"]
+		if node == null or not node.visible or camera.is_position_behind(node.position):
+			continue
+		var sp := camera.unproject_position(node.position + Vector3(0, 1.0, 0))
+		var d2 := sp.distance_squared_to(screen_pos)
+		if d2 < best_d2:
+			best_d2 = d2; best_type = "unit"; best_id = uid
+
+	if best_id < 0:
+		best_d2 = 42.0 * 42.0
+		for bid in world.get_all_building_records().keys():
+			var rec: Dictionary = world.get_building_record(bid)
+			var bpos: Vector3 = rec["pos"]
+			if camera.is_position_behind(bpos):
+				continue
+			var sp := camera.unproject_position(bpos + Vector3(0, 1.8, 0))
+			var d2 := sp.distance_squared_to(screen_pos)
+			if d2 < best_d2:
+				best_d2 = d2; best_type = "building"; best_id = bid
+
+	return { "type": best_type, "id": best_id }
+
+
+func _update_hover(screen_pos: Vector2) -> void:
+	var picked := _pick_entity_at(screen_pos)
+	world.hovered_entity_type = str(picked["type"])
+	world.hovered_entity_id = int(picked["id"])
+
+
+func _raycast_ground(screen_pos: Vector2) -> Vector3:
+	var origin := camera.project_ray_origin(screen_pos)
+	var dir := camera.project_ray_normal(screen_pos)
+	if absf(dir.y) < 0.0001:
+		return focus
+	var t := -origin.y / dir.y
+	t = clampf(t, 0.5, 420.0)
+	var p := origin + dir * t
+	# Refine once against actual terrain height
+	var h := world.sample_terrain_height(p.x, p.z)
+	if absf(dir.y) > 0.01:
+		var t2 := (h - origin.y) / dir.y
+		if t2 > 0.5 and t2 < 420.0:
+			p = origin + dir * t2
+			p.y = world.sample_terrain_height(p.x, p.z)
+	var lim := world.world_size * 0.49
+	p.x = clampf(p.x, -lim, lim)
+	p.z = clampf(p.z, -lim, lim)
+	return p
+
+
+# =============================================================================
+# Keyboard Movement, Camera Transform & 3D Cursors
+# =============================================================================
+
+func _handle_keyboard_pan_orbit(delta: float) -> void:
+	var move := Vector2.ZERO
+	if Input.is_action_pressed("cam_forward") or Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP):
+		move.y += 1.0
+	if Input.is_action_pressed("cam_back") or Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN):
+		move.y -= 1.0
+	if Input.is_action_pressed("cam_left") or Input.is_key_pressed(KEY_LEFT):
+		move.x -= 1.0
+	if Input.is_action_pressed("cam_right") or Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT):
+		move.x += 1.0
+
+	if move.length_squared() > 0.001:
+		move = move.normalized()
+		var pan_speed := clampf(dist * 1.15, 16.0, 72.0) * delta
+		var right := Vector3(cos(yaw), 0.0, -sin(yaw))
+		var fwd := Vector3(-sin(yaw), 0.0, -cos(yaw))
+		target_focus += (right * move.x + fwd * move.y) * pan_speed
+		var lim := world.world_size * 0.47
+		target_focus.x = clampf(target_focus.x, -lim, lim)
+		target_focus.z = clampf(target_focus.z, -lim, lim)
+		target_focus.y = maxf(0.0, world.sample_terrain_height(target_focus.x, target_focus.z))
+
+	if Input.is_key_pressed(KEY_Q) and not _has_selected_hero():
+		target_yaw += 1.35 * delta
+	if Input.is_key_pressed(KEY_E):
+		target_yaw -= 1.35 * delta
+
+
+func _apply_camera_transform() -> void:
+	if camera == null:
+		return
+	var horiz := cos(pitch) * dist
+	var vert := sin(pitch) * dist
+	var offset := Vector3(sin(yaw) * horiz, vert, cos(yaw) * horiz)
+	camera.position = focus + offset
+	camera.look_at(focus, Vector3.UP)
+
+
+func _build_camera_and_sobel() -> void:
+	camera = Camera3D.new()
+	camera.name = "RtsCamera4K"
+	camera.fov = 28.0
+	camera.near = 0.5
+	camera.far = 480.0
+	camera.current = true
+	add_child(camera)
+
+	var sobel_shader := load(SHADER_SOBEL) as Shader
+	if sobel_shader != null:
+		var quad := QuadMesh.new()
+		quad.size = Vector2(2.0, 2.0)
+		quad.flip_faces = true
+		sobel_mat = ShaderMaterial.new()
+		sobel_mat.shader = sobel_shader
+		sobel_mat.set_shader_parameter("enable_ink_pass", true)
+		sobel_mat.set_shader_parameter("outline_thickness", 1.65)
+		sobel_mat.set_shader_parameter("fade_start", 95.0)
+		sobel_mat.set_shader_parameter("fade_end", 160.0)
+
+		var qmi := MeshInstance3D.new()
+		qmi.name = "SobelInkPostQuad"
+		qmi.mesh = quad
+		qmi.material_override = sobel_mat
+		qmi.extra_cull_margin = 16384.0
+		qmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		camera.add_child(qmi)
+
+
+func _build_3d_cursors() -> void:
+	_build_ghost = MeshInstance3D.new()
+	var bmesh := BoxMesh.new()
+	bmesh.size = Vector3(1.0, 2.4, 1.0)
+	_build_ghost.mesh = bmesh
+	_build_ghost_mat = StandardMaterial3D.new()
+	_build_ghost_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_build_ghost_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_build_ghost_mat.albedo_color = Color(0.24, 0.96, 0.48, 0.45)
+	_build_ghost.material_override = _build_ghost_mat
+	_build_ghost.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_build_ghost.visible = false
+	add_child(_build_ghost)
+
+	_target_decal = MeshInstance3D.new()
+	var ring := TorusMesh.new()
+	ring.inner_radius = 0.90
+	ring.outer_radius = 1.0
+	ring.rings = 32
+	ring.ring_segments = 8
+	_target_decal.mesh = ring
+	_target_decal_mat = StandardMaterial3D.new()
+	_target_decal_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_target_decal_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_target_decal_mat.albedo_color = Color(1.0, 0.72, 0.85, 0.85)
+	_target_decal_mat.emission_enabled = true
+	_target_decal_mat.emission = Color(1.0, 0.72, 0.85)
+	_target_decal_mat.emission_energy_multiplier = 2.6
+	_target_decal.material_override = _target_decal_mat
+	_target_decal.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_target_decal.visible = false
+	add_child(_target_decal)
+
+	_order_marker = MeshInstance3D.new()
+	_order_marker.mesh = ring
+	_order_marker_mat = StandardMaterial3D.new()
+	_order_marker_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_order_marker_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_order_marker_mat.albedo_color = Color(1.0, 0.88, 0.36, 0.9)
+	_order_marker_mat.emission_enabled = true
+	_order_marker_mat.emission = Color(1.0, 0.88, 0.36)
+	_order_marker_mat.emission_energy_multiplier = 2.8
+	_order_marker.material_override = _order_marker_mat
+	_order_marker.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_order_marker.visible = false
+	add_child(_order_marker)
+
+
+func _update_3d_cursors(_delta: float) -> void:
+	var mp := get_viewport().get_mouse_position()
+	_last_ground_hit = _raycast_ground(mp)
+
+	if input_mode == InputMode.BUILD:
+		_build_ghost.visible = true
+		_target_decal.visible = false
+		_build_ghost.position = _last_ground_hit + Vector3(0, 1.2, 0)
+		_build_ghost.rotation.y = pending_build_rot
+		var d := pending_build_radius * 1.7
+		_build_ghost.scale = Vector3(d, 1.0, d)
+		_last_build_valid = _last_ground_hit.y > 0.12 and absf(_last_ground_hit.x) < world.world_size * 0.46 and absf(_last_ground_hit.z) < world.world_size * 0.46
+		_build_ghost_mat.albedo_color = Color(0.24, 0.96, 0.48, 0.45) if _last_build_valid else Color(0.98, 0.22, 0.18, 0.52)
+	elif input_mode == InputMode.BRUSH or input_mode == InputMode.HERO_SKILL:
+		_build_ghost.visible = false
+		_target_decal.visible = true
+		var rad := pending_brush_radius if input_mode == InputMode.BRUSH else pending_skill_radius
+		_target_decal.position = _last_ground_hit + Vector3(0, 0.22, 0)
+		_target_decal.scale = Vector3(rad, 1.0, rad)
+		var col := Color(1.0, 0.62, 0.80, 0.85)
+		if input_mode == InputMode.BRUSH:
+			if pending_brush_key == "thunder":
+				col = Color(0.65, 0.88, 1.0, 0.88)
+			elif pending_brush_key == "gale":
+				col = Color(0.32, 0.92, 0.82, 0.88)
+		else:
+			col = Color(1.0, 0.78, 0.24, 0.88)
+		_target_decal_mat.albedo_color = col
+		_target_decal_mat.emission = col
+	else:
+		_build_ghost.visible = false
+		_target_decal.visible = false
+
+
+func _spawn_order_marker(pos: Vector3, col: Color) -> void:
+	_order_marker.position = pos + Vector3(0, 0.18, 0)
+	_order_marker.scale = Vector3(0.4, 1.0, 0.4)
+	_order_marker_mat.albedo_color = col
+	_order_marker_mat.emission = col
+	_order_marker.visible = true
+	_order_marker_life = 0.55
+
+
+func _build_marquee_overlay() -> void:
+	_marquee_layer = CanvasLayer.new()
+	_marquee_layer.layer = 5
+	add_child(_marquee_layer)
+
+	_marquee_rect = Panel.new()
+	_marquee_rect.visible = false
+	_marquee_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(1.0, 0.86, 0.36, 0.14)
+	style.border_color = Color(1.0, 0.88, 0.42, 0.92)
+	style.set_border_width_all(2)
+	_marquee_rect.add_theme_stylebox_override("panel", style)
+	_marquee_layer.add_child(_marquee_rect)
+
+
+func _update_marquee_rect() -> void:
+	var r := Rect2(_marquee_start, Vector2.ZERO).expand(_marquee_end)
+	_marquee_rect.position = r.position
+	_marquee_rect.size = r.size
+	_marquee_rect.visible = r.size.length() > 6.0
+
+
+func _get_selected_villagers() -> PackedInt32Array:
+	var out := PackedInt32Array()
+	for uid in world.selected_unit_ids:
+		var rec := world.get_unit_record(uid)
+		if int(rec.get("kind", -1)) == 0 and int(rec.get("team", -1)) == world.local_team:
+			out.append(uid)
+	return out
+
+
+func _has_selected_hero() -> bool:
+	for uid in world.selected_unit_ids:
+		var rec := world.get_unit_record(uid)
+		var k: int = int(rec.get("kind", -1))
+		if k == 15 or k == 16 or k == 17:
+			return true
+	return false
+
+
+func _try_trigger_selected_hero_skill(slot: int) -> bool:
+	for uid in world.selected_unit_ids:
+		var rec := world.get_unit_record(uid)
+		var k: int = int(rec.get("kind", -1))
+		if (k == 15 or k == 16 or k == 17) and int(rec.get("team", -1)) == world.local_team:
+			start_hero_skill(uid, slot)
+			return true
+	return false
+
+
+func _play_ui_sound(cue: String) -> void:
+	var sm := get_node_or_null("/root/SoundManager")
+	if sm != null and sm.has_method("play"):
+		sm.play(cue, -5.0, 0.04, 60)

@@ -1,0 +1,347 @@
+extends Node
+
+# =============================================================================
+# Kami no Kuni: Sengoku Legends 4K — Global Match Config & 4K Graphics Presets
+# Autoload singleton ("GameSettings")
+# Matches TZ Section 6.2 verbatim for Presets 0..3 (Low / Medium / High / Ultra 4K)
+# Supports CLI flags: --mode=, --civ=, --players=, --preset=, --reveal, --night,
+#                     --screenshot=<abs_path>, --shot-frame=<N>, --res=<W>x<H>
+# =============================================================================
+
+signal graphics_preset_changed(preset_index: int)
+signal audio_settings_changed()
+
+enum GraphicsPreset {
+	LOW = 0,
+	MEDIUM = 1,
+	HIGH = 2,
+	ULTRA_4K = 3,
+}
+
+const PRESET_SPECS := [
+	{
+		"index": 0,
+		"name": "Low (1080p / FSR 2.2 Balanced)",
+		"name_ru": "Низкие (1080p · FSR 2.2 Balanced)",
+		"scaling_mode": Viewport.SCALING_3D_MODE_FSR2,
+		"scaling_scale": 0.59,
+		"msaa": Viewport.MSAA_DISABLED,
+		"shadow_size": 2048,
+		"shadow_splits": DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS,
+		"shadow_quality": RenderingServer.SHADOW_QUALITY_SOFT_LOW,
+		"shadow_max_dist": 65.0,
+		"sdfgi": false,
+		"sdfgi_min_cell_size": 0.75,
+		"ssil": false,
+		"ssao": false,
+		"volumetric_fog": false,
+		"volumetric_fog_length": 110.0,
+		"god_rays": false,
+		"sobel_ink": false,
+		"pom_enabled": false,
+		"pom_steps": 4,
+		"water_refraction": 0.0,
+		"grass_ratio": 0.25,
+		"sakura_count": 500,
+		"vfx_particle_scale": 0.45,
+	},
+	{
+		"index": 1,
+		"name": "Medium (1440p / FSR 2.2 Quality)",
+		"name_ru": "Средние (1440p · FSR 2.2 Quality)",
+		"scaling_mode": Viewport.SCALING_3D_MODE_FSR2,
+		"scaling_scale": 0.67,
+		"msaa": Viewport.MSAA_2X,
+		"shadow_size": 2048,
+		"shadow_splits": DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS,
+		"shadow_quality": RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM,
+		"shadow_max_dist": 85.0,
+		"sdfgi": false,
+		"sdfgi_min_cell_size": 0.65,
+		"ssil": true,
+		"ssao": true,
+		"volumetric_fog": false,
+		"volumetric_fog_length": 120.0,
+		"god_rays": false,
+		"sobel_ink": true,
+		"pom_enabled": true,
+		"pom_steps": 6,
+		"water_refraction": 0.014,
+		"grass_ratio": 0.50,
+		"sakura_count": 2500,
+		"vfx_particle_scale": 0.70,
+	},
+	{
+		"index": 2,
+		"name": "High (4K 60 FPS / FSR 2.2 Ultra)",
+		"name_ru": "Высокие (4K 60 FPS · SDFGI + Туман)",
+		"scaling_mode": Viewport.SCALING_3D_MODE_FSR2,
+		"scaling_scale": 0.77,
+		"msaa": Viewport.MSAA_2X,
+		"shadow_size": 4096,
+		"shadow_splits": DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS,
+		"shadow_quality": RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM,
+		"shadow_max_dist": 105.0,
+		"sdfgi": true,
+		"sdfgi_min_cell_size": 0.65,
+		"ssil": false,
+		"ssao": true,
+		"volumetric_fog": true,
+		"volumetric_fog_length": 135.0,
+		"god_rays": true,
+		"sobel_ink": true,
+		"pom_enabled": true,
+		"pom_steps": 8,
+		"water_refraction": 0.022,
+		"grass_ratio": 0.75,
+		"sakura_count": 6000,
+		"vfx_particle_scale": 0.90,
+	},
+	{
+		"index": 3,
+		"name": "Ultra 4K Masterpiece (Native + MSAA 4x)",
+		"name_ru": "Ультра 4K Шедевр (Native · MSAA 4x)",
+		"scaling_mode": Viewport.SCALING_3D_MODE_BILINEAR,
+		"scaling_scale": 1.0,
+		"msaa": Viewport.MSAA_4X,
+		"shadow_size": 4096,
+		"shadow_splits": DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS,
+		"shadow_quality": RenderingServer.SHADOW_QUALITY_SOFT_HIGH,
+		"shadow_max_dist": 125.0,
+		"sdfgi": true,
+		"sdfgi_min_cell_size": 0.45,
+		"ssil": true,
+		"ssao": true,
+		"volumetric_fog": true,
+		"volumetric_fog_length": 175.0,
+		"god_rays": true,
+		"sobel_ink": true,
+		"pom_enabled": true,
+		"pom_steps": 12,
+		"water_refraction": 0.026,
+		"grass_ratio": 1.0,
+		"sakura_count": 10000,
+		"vfx_particle_scale": 1.0,
+	},
+]
+
+# Match configuration
+var player_civ: String = "oda"
+var player_count: int = 2
+var difficulty: String = "normal"
+var mode: String = "skirmish" # "skirmish" | "training" | "StressTest400"
+var seed: int = 1337
+var reveal_map: bool = false
+var start_at_night: bool = false
+var target_scene: String = "res://scenes/main_battlefield.tscn"
+var next_scene: String = "res://scenes/main_menu.tscn"
+
+# Graphics & post-processing settings
+var graphics_preset: int = GraphicsPreset.HIGH
+var sobel_ink_user_enabled: bool = true
+
+# Audio settings
+var master_volume: float = 0.82
+var sfx_volume: float = 0.85
+var muted: bool = false
+
+# Universal QA screenshot & resolution CLI support
+var screenshot_path: String = ""
+var shot_frame: int = 140
+var _shot_frame_counter: int = 0
+var _shot_capturing: bool = false
+
+var _icon_cache: Dictionary = {}
+
+
+func _ready() -> void:
+	_parse_cmdline_args()
+	var vp := get_viewport()
+	if vp != null:
+		RenderingServer.viewport_set_measure_render_time(vp.get_viewport_rid(), true)
+
+
+func _process(_delta: float) -> void:
+	if screenshot_path.is_empty() or _shot_capturing:
+		return
+	_shot_frame_counter += 1
+	if _shot_frame_counter >= shot_frame:
+		_shot_capturing = true
+		_capture_screenshot_and_quit()
+
+
+func _capture_screenshot_and_quit() -> void:
+	await RenderingServer.frame_post_draw
+	var vp := get_viewport()
+	if vp != null:
+		var img := vp.get_texture().get_image()
+		if img != null:
+			var dir_path := screenshot_path.get_base_dir()
+			if not dir_path.is_empty():
+				DirAccess.make_dir_recursive_absolute(dir_path)
+			img.save_png(screenshot_path)
+		var vp_rid := vp.get_viewport_rid()
+		var fps := Performance.get_monitor(Performance.TIME_FPS)
+		var gpu_ms := RenderingServer.viewport_get_measured_render_time_gpu(vp_rid)
+		var cpu_ms := RenderingServer.viewport_get_measured_render_time_cpu(vp_rid)
+		var dc := int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME))
+		var prims := int(Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME))
+		var vram := Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / (1024.0 * 1024.0)
+		print("[QA_SHOT path=%s FPS=%.1f GpuMs=%.2f CpuMs=%.2f DrawCalls=%d Prims=%d VRAM=%.1fMB]" % [
+			screenshot_path, fps, gpu_ms, cpu_ms, dc, prims, vram
+		])
+	get_tree().quit(0)
+
+
+func _parse_cmdline_args() -> void:
+	var args := OS.get_cmdline_user_args()
+	for arg in args:
+		if arg == "--stress-test" or arg == "--mode=StressTest400":
+			configure_stress_test()
+		elif arg.begins_with("--mode="):
+			mode = arg.substr(7)
+			if mode == "StressTest400":
+				configure_stress_test()
+		elif arg.begins_with("--civ="):
+			player_civ = arg.substr(6)
+		elif arg.begins_with("--players="):
+			player_count = clampi(int(arg.substr(10)), 2, 5)
+		elif arg.begins_with("--difficulty="):
+			difficulty = arg.substr(13)
+		elif arg.begins_with("--seed="):
+			seed = int(arg.substr(7))
+		elif arg == "--reveal":
+			reveal_map = true
+		elif arg == "--night":
+			start_at_night = true
+		elif arg.begins_with("--preset="):
+			graphics_preset = clampi(int(arg.substr(9)), 0, 3)
+		elif arg.begins_with("--screenshot="):
+			screenshot_path = arg.substr(13).strip_edges().trim_prefix("\"").trim_suffix("\"")
+		elif arg.begins_with("--shot-frame="):
+			shot_frame = maxi(10, int(arg.substr(13)))
+		elif arg.begins_with("--res="):
+			var parts := arg.substr(6).to_lower().split("x")
+			if parts.size() == 2:
+				var rw := clampi(int(parts[0]), 640, 7680)
+				var rh := clampi(int(parts[1]), 480, 4320)
+				var win := get_window()
+				if win != null:
+					win.mode = Window.MODE_WINDOWED
+					win.size = Vector2i(rw, rh)
+
+
+func configure_stress_test() -> void:
+	mode = "StressTest400"
+	player_count = 4
+	difficulty = "normal"
+	reveal_map = true
+	start_at_night = true
+	target_scene = "res://scenes/main_battlefield.tscn"
+
+
+func get_preset_spec(idx: int = -1) -> Dictionary:
+	var p := graphics_preset if idx < 0 else clampi(idx, 0, PRESET_SPECS.size() - 1)
+	return PRESET_SPECS[p]
+
+
+func set_graphics_preset(preset_index: int) -> void:
+	var clamped := clampi(preset_index, 0, PRESET_SPECS.size() - 1)
+	if clamped == graphics_preset:
+		graphics_preset_changed.emit(graphics_preset)
+		return
+	graphics_preset = clamped
+	graphics_preset_changed.emit(graphics_preset)
+
+
+func set_sobel_ink_enabled(enabled: bool) -> void:
+	sobel_ink_user_enabled = enabled
+	graphics_preset_changed.emit(graphics_preset)
+
+
+func set_audio_settings(p_master: float, p_sfx: float, p_muted: bool) -> void:
+	master_volume = clampf(p_master, 0.0, 1.0)
+	sfx_volume = clampf(p_sfx, 0.0, 1.0)
+	muted = p_muted
+	audio_settings_changed.emit()
+
+
+func get_grass_ratio() -> float:
+	return float(get_preset_spec()["grass_ratio"])
+
+
+func get_sakura_count() -> int:
+	return int(get_preset_spec()["sakura_count"])
+
+
+func get_vfx_particle_scale() -> float:
+	return float(get_preset_spec()["vfx_particle_scale"])
+
+
+func apply_to_scene(
+	viewport: Viewport,
+	env: Environment = null,
+	sun: DirectionalLight3D = null,
+	sobel_mat: ShaderMaterial = null,
+	terrain_mat: ShaderMaterial = null,
+	water_mat: ShaderMaterial = null
+) -> void:
+	var spec := get_preset_spec()
+
+	if viewport != null:
+		viewport.scaling_3d_mode = int(spec["scaling_mode"]) as Viewport.Scaling3DMode
+		viewport.scaling_3d_scale = float(spec["scaling_scale"])
+		viewport.msaa_3d = int(spec["msaa"]) as Viewport.MSAA
+		RenderingServer.viewport_set_measure_render_time(viewport.get_viewport_rid(), true)
+
+	RenderingServer.directional_shadow_atlas_set_size(int(spec["shadow_size"]), true)
+	RenderingServer.directional_soft_shadow_filter_set_quality(int(spec["shadow_quality"]) as RenderingServer.ShadowQuality)
+
+	if sun != null:
+		sun.directional_shadow_mode = int(spec["shadow_splits"]) as DirectionalLight3D.ShadowMode
+		sun.directional_shadow_max_distance = float(spec["shadow_max_dist"])
+		sun.light_volumetric_fog_energy = 1.85 if bool(spec["god_rays"]) else 0.0
+
+	if env != null:
+		env.sdfgi_enabled = bool(spec["sdfgi"])
+		env.sdfgi_min_cell_size = float(spec["sdfgi_min_cell_size"])
+		env.sdfgi_use_occlusion = true
+		env.ssil_enabled = bool(spec["ssil"])
+		env.ssao_enabled = bool(spec["ssao"])
+		env.volumetric_fog_enabled = bool(spec["volumetric_fog"])
+		env.volumetric_fog_length = float(spec["volumetric_fog_length"])
+
+	if sobel_mat != null:
+		var ink_on := bool(spec["sobel_ink"]) and sobel_ink_user_enabled
+		sobel_mat.set_shader_parameter("enable_ink_pass", ink_on)
+		sobel_mat.set_shader_parameter("outline_thickness", 1.52 if graphics_preset == GraphicsPreset.ULTRA_4K else 1.45)
+
+	if terrain_mat != null:
+		terrain_mat.set_shader_parameter("enable_pom", bool(spec["pom_enabled"]))
+		terrain_mat.set_shader_parameter("pom_steps", int(spec["pom_steps"]))
+
+	if water_mat != null:
+		water_mat.set_shader_parameter("refraction_strength", float(spec["water_refraction"]))
+
+
+func resolve_icon_path(icon_path: String) -> String:
+	if icon_path.is_empty():
+		return ""
+	if icon_path.begins_with("res://"):
+		return icon_path
+	if icon_path.begins_with("icons/"):
+		return "res://assets/" + icon_path
+	return "res://assets/icons/" + icon_path
+
+
+func load_icon(icon_path: String) -> Texture2D:
+	if icon_path.is_empty():
+		return null
+	if _icon_cache.has(icon_path):
+		return _icon_cache[icon_path] as Texture2D
+	var full := resolve_icon_path(icon_path)
+	var tex: Texture2D = null
+	if not full.is_empty() and ResourceLoader.exists(full):
+		tex = ResourceLoader.load(full) as Texture2D
+	_icon_cache[icon_path] = tex
+	return tex

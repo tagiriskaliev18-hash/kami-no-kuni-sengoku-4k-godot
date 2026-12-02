@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net9.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <LangVersion>12.0</LangVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\..\scripts\sim\GameTypes.cs" Link="sim\GameTypes.cs" />
+    <Compile Include="..\..\scripts\sim\GameData.cs" Link="sim\GameData.cs" />
+    <Compile Include="..\..\scripts\sim\MapGenerator.cs" Link="sim\MapGenerator.cs" />
+    <Compile Include="..\..\scripts\sim\NavGrid.cs" Link="sim\NavGrid.cs" />
+    <Compile Include="..\..\scripts\sim\FogOfWar.cs" Link="sim\FogOfWar.cs" />
+    <Compile Include="..\..\scripts\sim\StrategicAi.cs" Link="sim\StrategicAi.cs" />
+    <Compile Include="..\..\scripts\sim\RtsSimulation.cs" Link="sim\RtsSimulation.cs" />
+    <Compile Include="..\..\scripts\sim\RtsSimulation.Combat.cs" Link="sim\RtsSimulation.Combat.cs" />
+    <Compile Include="..\..\scripts\sim\RtsSimulation.HeroesKarmaQuests.cs" Link="sim\RtsSimulation.HeroesKarmaQuests.cs" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,1659 @@
+using System;
+using System.Collections.Generic;
+
+namespace KamisOfSengoku.Sim
+{
+    public static class TeamConstants
+    {
+        public const int NeutralEdoia = 5;
+        public const int NeutralShumon = 6;
+        public const int NeutralQuest = 7;
+        public const int NeutralPeasants = 8;
+        public const int TotalTeams = 9;
+
+        public static bool IsPlayableTeam(int team) => team >= 0 && team <= 4;
+    }
+
+    public enum CivId : byte
+    {
+        Oda = 0,
+        Takeda = 1,
+        Tokugawa = 2,
+        Iga = 3,
+        Uesugi = 4,
+    }
+
+    public enum GameMode : byte
+    {
+        Skirmish = 0,
+        Training = 1,
+        StressTest400 = 2,
+    }
+
+    public enum DifficultyLevel : byte
+    {
+        Easy = 0,
+        Normal = 1,
+        Hard = 2,
+    }
+
+    public enum ResourceKind : byte
+    {
+        Wood = 0,
+        Food = 1,
+        Gold = 2,
+        Stone = 3,
+    }
+
+    public enum VillagerTool : byte
+    {
+        None = 0,
+        Axe = 1,
+        Pick = 2,
+        Hoe = 3,
+        Hammer = 4,
+        Knife = 5,
+        Basket = 6,
+        Spear = 7,
+    }
+
+    public enum BrushPowerId : byte
+    {
+        Bloom = 0,
+        Thunder = 1,
+        Gale = 2,
+    }
+
+    public enum UnitKind : byte
+    {
+        Villager = 0,
+        Ashigaru = 1,
+        Samurai = 2,
+        Yumi = 3,
+        Cavalry = 4,
+        Shinobi = 5,
+        Sohei = 6,
+        Teppo = 7,
+        Daimyo = 8,
+        Ozutsu = 9,
+        OdaTanegashima = 10,
+        TakedaAkazonae = 11,
+        TokugawaHatamoto = 12,
+        IgaJonin = 13,
+        UesugiYamabushi = 14,
+        HeroOnijutsu = 15,
+        HeroDzumamoto = 16,
+        HeroShiro = 17,
+        DemonAkuryo = 18,
+        DemonJorogumo = 19,
+        DemonOndeko = 20,
+        DemonSuuiba = 21,
+        KansaiDragon = 22,
+        TerracottaWarrior = 23,
+        QuestSamurai = 24,
+        QuestWife = 25,
+        BanditRaider = 26,
+        EdoiaVillager = 27,
+        ShumonRider = 28,
+        PeacefulPeasant = 29,
+    }
+
+    public enum BuildingKind : byte
+    {
+        TownCenter = 0,
+        House = 1,
+        Mill = 2,
+        LumberCamp = 3,
+        MiningCamp = 4,
+        Farm = 5,
+        Dojo = 6,
+        Archery = 7,
+        Stable = 8,
+        Forge = 9,
+        Shrine = 10,
+        Market = 11,
+        WatchTower = 12,
+        Wall = 13,
+        Gate = 14,
+        Castle = 15,
+        HeroAltar = 16,
+        DemonBarracks = 17,
+    }
+
+    public enum NatureKind : byte
+    {
+        TreeSakura = 0,
+        TreeBamboo = 1,
+        TreeMaple = 2,
+        TreePine = 3,
+        GoldMine = 4,
+        StoneMine = 5,
+        BerryBush = 6,
+        Deer = 7,
+        Fox = 8,
+        AmaterasuWolf = 9,
+        Oni = 10,
+        Tengu = 11,
+        Kitsune = 12,
+        Kappa = 13,
+    }
+
+    public enum TreasureKind : byte
+    {
+        ChestKoban = 0,
+        SacredSakuraReliquary = 1,
+        ShogunArmory = 2,
+        KamiTalisman = 3,
+        JadePagoda = 4,
+    }
+
+    public enum UnitAnimState : byte
+    {
+        Idle = 0,
+        Walk = 1,
+        Run = 2,
+        Fly = 3,
+        Attack = 4,
+        Attack2 = 5,
+        Chop = 6,
+        Mine = 7,
+        Farm = 8,
+        Forage = 9,
+        Butcher = 10,
+        Build = 11,
+        Carry = 12,
+        CastSlam = 13,
+        CastSummon = 14,
+        CastDevour = 15,
+        Emerge = 16,
+        Statue = 17,
+        Awaken = 18,
+        Transform = 19,
+        Eat = 20,
+        DanceSpin = 21,
+        Leap = 22,
+        Death = 23,
+    }
+
+    public enum Stance : byte
+    {
+        Aggressive = 0,
+        Defensive = 1,
+        StandGround = 2,
+    }
+
+    public enum FormationKind : byte
+    {
+        Line = 0,
+        Box = 1,
+        Staggered = 2,
+    }
+
+    [Flags]
+    public enum ArmorClass : ushort
+    {
+        None = 0,
+        Infantry = 1 << 0,
+        Cavalry = 1 << 1,
+        Archer = 1 << 2,
+        Siege = 1 << 3,
+        Villager = 1 << 4,
+        Hero = 1 << 5,
+        Monk = 1 << 6,
+        Gunpowder = 1 << 7,
+        Demon = 1 << 8,
+    }
+
+    public enum BonusTarget : byte
+    {
+        Infantry = 0,
+        Cavalry = 1,
+        Archer = 2,
+        Siege = 3,
+        Villager = 4,
+        Hero = 5,
+        Monk = 6,
+        Gunpowder = 7,
+        Demon = 8,
+        Building = 9,
+        Ashigaru = 10,
+    }
+
+    public enum DamageType : byte
+    {
+        Melee = 0,
+        Pierce = 1,
+        Siege = 2,
+        Gunpowder = 3,
+        Spirit = 4,
+    }
+
+    public enum ProjectileKind : byte
+    {
+        None = 0,
+        Arrow = 1,
+        Shuriken = 2,
+        Boulder = 3,
+        MusketBall = 4,
+        SpiritBolt = 5,
+        OniMagmaRock = 6,
+        TenguWindBlade = 7,
+        TenguCyclone = 8,
+        KitsuneFoxfire = 9,
+        KitsuneCurseOrb = 10,
+        KappaWaterOrb = 11,
+        SolarOrb = 12,
+        DragonFireball = 13,
+        ShiroArrow = 14,
+        HuntingSpear = 15,
+    }
+
+    public enum HeroPrimaryAttr : byte
+    {
+        None = 0,
+        Fire = 1,
+        Steel = 2,
+        Spirit = 3,
+    }
+
+    public enum TechId : byte
+    {
+        StrawSandals = 0,
+        TcVillageWatch = 1,
+        TcClanBanner = 2,
+        TcImperialEdict = 3,
+        HouseHearth = 4,
+        HouseTatami = 5,
+        HouseTileRoof = 6,
+        HouseClanQuarter = 7,
+        MillIrrigation = 8,
+        MillTerracePaddy = 9,
+        MillWaterwheel = 10,
+        MillImperialGranary = 11,
+        LumberIronHatchet = 12,
+        BambooForestry = 13,
+        LumberSawmill = 14,
+        LumberCedarGuild = 15,
+        MiningIronPicks = 16,
+        MiningGoldSluice = 17,
+        MiningQuarryChisels = 18,
+        MiningDeepShafts = 19,
+        FarmSeedSelection = 20,
+        FarmFertilizer = 21,
+        FarmDoubleCrop = 22,
+        FarmGoldenHarvest = 23,
+        DojoYariDrills = 24,
+        DojoKendoStance = 25,
+        Bushido = 26,
+        NinjaArts = 27,
+        DojoMasterSwordsmen = 28,
+        ArcheryBambooFletching = 29,
+        ArcheryFireArrows = 30,
+        TeppoDrills = 31,
+        TakedaSteeds = 32,
+        StableBarding = 33,
+        StableShockCharge = 34,
+        Tamahagane = 35,
+        OyoroiArmor = 36,
+        YumiArchery = 37,
+        ForgeFoldedSteel = 38,
+        ForgeToseiGusoku = 39,
+        ShrinePurification = 40,
+        ShintoBlessing = 41,
+        ShrineCelestialGrace = 42,
+        MarketCaravans = 43,
+        MarketZaGuilds = 44,
+        MarketShogunMint = 45,
+        TowerWatchfire = 46,
+        TowerStoneBase = 47,
+        TowerMatchlockPosts = 48,
+        WallPlasterCoat = 49,
+        WallFortifiedIshigaki = 50,
+        WallShogunBastion = 51,
+        StoneBase = 52,
+        CastleArchers = 53,
+        CastleSiegeEngineers = 54,
+        HeroVitality1 = 55,
+        HeroMastery1 = 56,
+        HeroAscension2 = 57,
+    }
+
+    public enum AgeTechId : byte
+    {
+        AgeHeian = 0,
+        AgeKamakura = 1,
+        AgeSengoku = 2,
+    }
+
+    public enum OrderKind : byte
+    {
+        Idle = 0,
+        Move = 1,
+        AttackMove = 2,
+        Gather = 3,
+        ReturnResource = 4,
+        Build = 5,
+        Repair = 6,
+        AttackUnit = 7,
+        AttackBuilding = 8,
+        AttackAnimal = 9,
+        Garrison = 10,
+        Patrol = 11,
+    }
+
+    public enum PendingTargetType : byte
+    {
+        None = 0,
+        Unit = 1,
+        Building = 2,
+        Animal = 3,
+        Ground = 4,
+    }
+
+    public enum ProductionKind : byte
+    {
+        Unit = 0,
+        Tech = 1,
+        Age = 2,
+    }
+
+    public enum SamuraiQuestPhase : byte
+    {
+        Inactive = 0,
+        Active = 1,
+        Rescued = 2,
+        Completed = 3,
+        WifeDead = 4,
+        Hostile = 5,
+        Failed = 6,
+    }
+
+    public enum EdoiaQuestPhase : byte
+    {
+        Inactive = 0,
+        Active = 1,
+        ReadyTurnIn = 2,
+        Completed = 3,
+    }
+
+    public enum SimEventType : byte
+    {
+        ArrowFired = 0,
+        FireArrowFired = 1,
+        MusketFired = 2,
+        ShurikenFired = 3,
+        OzutsuFired = 4,
+        MeleeHit = 5,
+        ProjectileHit = 6,
+        IaidoCrit = 7,
+        ChargeImpact = 8,
+        ParryClash = 9,
+        SmokeDash = 10,
+        WarCry = 11,
+        HealPulse = 12,
+        WoodChop = 13,
+        TreeFell = 14,
+        MineHit = 15,
+        FarmGather = 16,
+        ForageGather = 17,
+        ButcherGather = 18,
+        BuildHammer = 19,
+        BuildingComplete = 20,
+        BuildingDestroyed = 21,
+        UnitTrained = 22,
+        UnitDied = 23,
+        AgeUp = 24,
+        TechResearched = 25,
+        UnderAttack = 26,
+        ResourceDropoff = 27,
+        BrushBloom = 28,
+        BrushThunder = 29,
+        BrushGale = 30,
+        AmaterasuBlessing = 31,
+        TreasureClaimed = 32,
+        YokaiOniSlam = 33,
+        YokaiTenguGale = 34,
+        YokaiKitsuneFire = 35,
+        YokaiKappaGrab = 36,
+        YokaiKappaBite = 37,
+        HeroSummoned = 38,
+        HeroLevelUp = 39,
+        HeroLavaFissure = 40,
+        HeroTerracottaHorde = 41,
+        TerracottaEyeIgnite = 42,
+        HeroDevourGrab = 43,
+        HeroDevour = 44,
+        HeroDemonLegion = 45,
+        HeroSolarOrbs = 46,
+        HeroSolarAegis = 47,
+        HeroEclipseCurse = 48,
+        HeroSolarZenithStart = 49,
+        HeroSolarZenithStrike = 50,
+        HeroDragonFlight = 51,
+        HeroDragonFireball = 52,
+        HeroArrowHail = 53,
+        HeroDragonSplit = 54,
+        HeroDragonReunite = 55,
+        QuestAccepted = 56,
+        QuestUpdated = 57,
+        QuestCompleted = 58,
+        QuestFailed = 59,
+        QuestSamuraiDepart = 60,
+        ShumonRaid = 61,
+        SunmoGift = 62,
+        ShinobiStealth = 63,
+        FarmOccupied = 64,
+        KarmaShift = 65,
+        PeasantPlunder = 66,
+        DemonPossessStart = 67,
+        DemonPossess = 68,
+        DemonPossessEmerge = 69,
+        DemonJorogumoMorph = 70,
+        DemonJorogumoImpale = 71,
+        DemonJorogumoEat = 72,
+        DemonPoisonTick = 73,
+        DemonOndekoDance = 74,
+        DemonOndekoSpin = 75,
+        DemonSuuibaLeap = 76,
+        DemonSuuibaBloodNova = 77,
+    }
+
+    public struct Vec2
+    {
+        public float X;
+        public float Z;
+
+        public Vec2(float x, float z)
+        {
+            X = x;
+            Z = z;
+        }
+    }
+
+    public struct Vec3
+    {
+        public float X;
+        public float Y;
+        public float Z;
+
+        public Vec3(float x, float y, float z)
+        {
+            X = x;
+            Y = y;
+            Z = z;
+        }
+    }
+
+    public struct Resources
+    {
+        public float Wood;
+        public float Food;
+        public float Gold;
+        public float Stone;
+
+        public Resources(float wood, float food, float gold, float stone)
+        {
+            Wood = wood;
+            Food = food;
+            Gold = gold;
+            Stone = stone;
+        }
+
+        public float Get(ResourceKind kind) => kind switch
+        {
+            ResourceKind.Wood => Wood,
+            ResourceKind.Food => Food,
+            ResourceKind.Gold => Gold,
+            ResourceKind.Stone => Stone,
+            _ => 0f,
+        };
+
+        public void Add(ResourceKind kind, float amount)
+        {
+            switch (kind)
+            {
+                case ResourceKind.Wood: Wood += amount; break;
+                case ResourceKind.Food: Food += amount; break;
+                case ResourceKind.Gold: Gold += amount; break;
+                case ResourceKind.Stone: Stone += amount; break;
+            }
+        }
+
+        public bool CanAfford(in Resources cost) =>
+            Wood >= cost.Wood && Food >= cost.Food && Gold >= cost.Gold && Stone >= cost.Stone;
+
+        public void Deduct(in Resources cost)
+        {
+            Wood -= cost.Wood;
+            Food -= cost.Food;
+            Gold -= cost.Gold;
+            Stone -= cost.Stone;
+        }
+
+        public void AddAll(in Resources other)
+        {
+            Wood += other.Wood;
+            Food += other.Food;
+            Gold += other.Gold;
+            Stone += other.Stone;
+        }
+    }
+
+    public struct UnitOrder
+    {
+        public OrderKind Kind;
+        public bool HasTargetPos;
+        public Vec2 TargetPos;
+        public int TargetId;
+        public bool HasPatrol;
+        public Vec2 PatrolStart;
+        public Vec2 PatrolEnd;
+        public bool PatrolForward;
+    }
+
+    public struct ProductionQueueItem
+    {
+        public ProductionKind Kind;
+        public int ItemId; // cast to UnitKind, TechId, or AgeTechId
+        public float Progress;
+        public float TotalTime;
+    }
+
+    public sealed class UnitEntity
+    {
+        public int Id;
+        public UnitKind Kind;
+        public int Team;
+        public CivId Civ;
+        public float X;
+        public float Y;
+        public float Z;
+        public float Vx;
+        public float Vz;
+        public float Rotation;
+        public float Hp;
+        public float MaxHp;
+        public float Radius;
+        public Stance Stance = Stance.Aggressive;
+        public FormationKind Formation = FormationKind.Line;
+        public UnitAnimState AnimState = UnitAnimState.Idle;
+        public float AnimTime;
+        public UnitOrder Order;
+        public readonly List<Vec2> Waypoints = new List<Vec2>(16);
+        public float AttackCooldown;
+        public int AttackSeq;
+        public float HitFlashTimer;
+        public VillagerTool GatherTool = VillagerTool.None;
+        public int IdleVariant;
+
+        public float PendingAttackTimer;
+        public int PendingAttackTargetId = -1;
+        public PendingTargetType PendingAttackTargetType = PendingTargetType.None;
+
+        public float BuffTimer;
+        public float StunTimer;
+        public float SlowTimer;
+        public float BurnTimer;
+        public float BurnTickTimer;
+        public int GrappledByAnimalId = -1;
+        public float KnockVx;
+        public float KnockVz;
+        public float ChargeTimer;
+        public bool IsCharged;
+        public int ComboCount;
+        public float SmokeDashCooldown;
+        public float WarCryCooldown;
+        public float StealthTimer;
+        public float StealthCooldown;
+
+        public float SummonTimer;
+        public float SummonMaxTimer;
+        public float EmergeTimer;
+        public float EmergeMaxTimer;
+        public float AwakenDelay;
+        public float AwakenTimer;
+        public bool EyesAwakened;
+        public float PendingSummonTimer;
+
+        public float RegenOrbTimer;
+        public float RegenOrbTickTimer;
+        public float InvulnerableTimer;
+        public float TranscendenceTimer;
+        public float CurseTimer;
+        public float SolarBuffTimer;
+        public bool IsDemonCopy;
+        public bool FireImmune;
+        public float DemonFireAuraTick;
+
+        public bool HasCarryKind;
+        public ResourceKind CarryKind;
+        public float CarryAmount;
+        public float GatherTimer;
+        public int LastGatherNodeId = -1;
+        public int GarrisonedInId = -1;
+        public bool Selected;
+        public int ControlGroup = -1;
+        public float DeathTimer;
+
+        // Altar Hero progression & skills
+        public int HeroLevel;
+        public float HeroXp;
+        public float HeroXpNext;
+        public float HeroMana;
+        public float HeroMaxMana;
+        public HeroPrimaryAttr HeroPrimaryAttr;
+        public int HeroAttrFire;
+        public int HeroAttrSteel;
+        public int HeroAttrSpirit;
+        public readonly float[] HeroSkillCooldowns = new float[4];
+        public float HeroCastAnimTimer;
+        public UnitAnimState HeroCastAnimState = UnitAnimState.Idle;
+        public int DevourTargetUnitId = -1;
+        public int DevourVictimId = -1;
+        public float DevourProgress;
+        public bool DevourChomped;
+        public int DevouredByHeroId = -1;
+        public bool DevourDismounted;
+
+        // Shiro & Kansai Dragon
+        public float FlyingTimer;
+        public float ShiroDismountedTimer;
+        public int DragonOwnerHeroId = -1;
+
+        // Rural & villager fleeing
+        public bool HasHomePos;
+        public Vec2 HomePos;
+        public float HurtTimer;
+        public float FleeTimer;
+        public int FleeResumeNodeId = -1;
+        public bool HasFleeResumeKind;
+        public ResourceKind FleeResumeKind;
+        public bool HasTargetGatherKind;
+        public ResourceKind TargetGatherKind;
+        public bool IsTownGuard;
+
+        // Demon Akuryo possession
+        public bool PossessionUsed;
+        public int PossessedByTeam = -1;
+        public int PossessedOriginalTeam = -1;
+        public float PossessedSpiritHp;
+        public float PossessedTimer;
+        public int PossessingTargetId = -1;
+        public float PossessProgress;
+        public Vec2 PossessStartPos;
+        public int BeingPossessedById = -1;
+
+        // Demon Jorogumo
+        public bool JorogumoMutated;
+        public float JorogumoMorphTimer;
+        public float JorogumoEatTimer;
+        public float JorogumoCombatCooldown;
+        public float JorogumoEatVfxTick;
+        public float PoisonTimer;
+        public float PoisonDps;
+        public int PoisonSourceTeam = -1;
+        public float PoisonTickTimer;
+
+        // Demon Ondeko
+        public float DanceTranceTimer;
+        public int DanceDrainedById = -1;
+        public bool OndekoSpinning;
+        public float OndekoSpinTick;
+        public float OndekoDrainTick;
+        public float OndekoDanceVfxTick;
+
+        // Demon Suuiba
+        public float SuuibaLeapCooldown;
+        public float SuuibaLeapTimer;
+        public float SuuibaLeapDuration;
+        public float SuuibaLeapStartX;
+        public float SuuibaLeapStartZ;
+        public float SuuibaLeapEndX;
+        public float SuuibaLeapEndZ;
+
+        // Shumon Raider AI
+        public int ShumonRaidTeam = -1;
+        public float ShumonStuckTimer;
+        public float ShumonLastX;
+        public float ShumonLastZ;
+    }
+
+    public sealed class BuildingEntity
+    {
+        public int Id;
+        public BuildingKind Kind;
+        public int Team;
+        public CivId Civ;
+        public float X;
+        public float Y;
+        public float Z;
+        public float Rotation;
+        public float Hp;
+        public float MaxHp;
+        public float Radius;
+        public bool IsConstructed;
+        public float BuildProgress;
+        public readonly List<ProductionQueueItem> Queue = new List<ProductionQueueItem>(5);
+        public bool HasRallyPoint;
+        public Vec2 RallyPoint;
+        public readonly List<int> GarrisonedUnitIds = new List<int>(16);
+        public float AttackCooldown;
+        public int TargetEntityId = -1;
+        public bool Selected;
+        public int ControlGroup = -1;
+        public float FoodRemaining;
+        public bool DemonBurning;
+        public bool GateLocked;
+        public float GateOpenProgress;
+    }
+
+    public sealed class ResourceNode
+    {
+        public int Id;
+        public NatureKind Kind;
+        public ResourceKind ResourceKind;
+        public float X;
+        public float Y;
+        public float Z;
+        public float Rotation;
+        public float Scale;
+        public float Amount;
+        public float MaxAmount;
+        public float Radius;
+        public bool Depleted;
+        public float FallProgress;
+    }
+
+    public sealed class AnimalEntity
+    {
+        public int Id;
+        public NatureKind Kind;
+        public int Team = -1; // -1 = wild/gaia
+        public float X;
+        public float Y;
+        public float Z;
+        public float Vx;
+        public float Vz;
+        public float Rotation;
+        public float Hp;
+        public float MaxHp;
+        public float FoodRemaining;
+        public float Radius;
+        public bool IsHostile;
+        public bool IsSacred;
+        public bool IsMythic;
+        public int TreasureId = -1;
+        public float AttackDamage;
+        public float AttackRange;
+        public float HitFlashTimer;
+        public UnitAnimState AnimState = UnitAnimState.Idle;
+        public float AttackCooldown;
+        public float SpecialCooldown;
+        public int AttackCounter;
+        public int GrappleTargetId = -1;
+        public float GrappleTimer;
+        public float GrappleTickTimer;
+        public Vec2 HomePos;
+        public bool HasTargetPos;
+        public Vec2 TargetPos;
+        public int TargetUnitId = -1;
+        public bool Dead;
+    }
+
+    public sealed class ProjectileEntity
+    {
+        public int Id;
+        public ProjectileKind Kind;
+        public int Team;
+        public float Damage;
+        public DamageType DamageType;
+        public float BonusVsBuilding;
+        public float SplashRadius;
+        public Vec3 StartPos;
+        public Vec3 Pos;
+        public Vec3 TargetPos;
+        public int TargetId = -1;
+        public PendingTargetType TargetType;
+        public float Speed;
+        public float ArcHeight;
+        public float Progress;
+        public bool Hit;
+        public bool IsFlaming;
+        public float CurveOffset;
+        public int SourceAnimalId = -1;
+        public float EffectSlow;
+        public float EffectBurn;
+        public float EffectStun;
+        public float KnockbackForce;
+    }
+
+    public sealed class LavaFissureEntity
+    {
+        public int Id;
+        public int Team;
+        public int SourceUnitId;
+        public float StartX;
+        public float StartZ;
+        public float EndX;
+        public float EndZ;
+        public float Width;
+        public float Life;
+        public float MaxLife;
+        public float Dps;
+        public float TickTimer;
+    }
+
+    public sealed class SolarSunEntity
+    {
+        public int Id;
+        public int Team;
+        public int CasterUnitId;
+        public float X;
+        public float Y;
+        public float Z;
+        public float Age;
+        public float MaxLife;
+        public bool Detonated;
+    }
+
+    public sealed class TreasureEntity
+    {
+        public int Id;
+        public TreasureKind Kind;
+        public string Name = "";
+        public string Kanji = "";
+        public string Description = "";
+        public float X;
+        public float Y;
+        public float Z;
+        public float Rotation;
+        public float Radius;
+        public readonly List<int> GuardianIds = new List<int>(4);
+        public bool Claimed;
+        public int ClaimedBy = -1;
+        public Resources RewardResources;
+        public float RewardSpirit;
+        public bool HasRewardUnit;
+        public UnitKind RewardUnit;
+        public int RewardUnitCount;
+    }
+
+    public struct PlayerStats
+    {
+        public int UnitsTrained;
+        public int UnitsLost;
+        public int EnemiesKilled;
+        public int BuildingsBuilt;
+        public int BuildingsRazed;
+        public Resources ResourcesGathered;
+    }
+
+    public sealed class PlayerState
+    {
+        public int Team;
+        public CivId Civ;
+        public string Name = "";
+        public int Age = 1;
+        public int AgeUpInProgress; // 0 = none, else target age 2..4
+        public Resources Resources;
+        public float Spirit;
+        public float MaxSpirit = 150f;
+        public readonly float[] BrushCooldowns = new float[3];
+        public int Population;
+        public int PopCap;
+        public int MaxPopCap = 100;
+        public readonly HashSet<TechId> ResearchedTechs = new HashSet<TechId>();
+        public readonly HashSet<TechId> TechsInProgress = new HashSet<TechId>();
+        public bool HasHeroSaved;
+        public UnitKind HeroSavedKind;
+        public int HeroSavedLevel;
+        public float HeroSavedXp;
+        public bool SunmoGiftUnlocked;
+        public float SunmoGiftCooldown;
+        public float AltarPrayerCooldown;
+        public float TownGuardCooldown;
+        public float Alignment; // -500 (Oni) .. +500 (Kitsune)
+        public readonly HashSet<int> KitsuneGrantedTiers = new HashSet<int>();
+        public readonly HashSet<int> OniGrantedTiers = new HashSet<int>();
+        public readonly List<int> KitsuneBonusUnitIds = new List<int>(8);
+        public readonly List<int> OniBonusUnitIds = new List<int>(8);
+        public PlayerStats Stats;
+        public bool Defeated;
+    }
+
+    public struct SimEvent
+    {
+        public SimEventType Type;
+        public int Team;
+        public Vec3 Pos;
+        public int EntityId;
+        public string Detail;
+    }
+
+    public sealed class SamuraiQuestState
+    {
+        public SamuraiQuestPhase Phase = SamuraiQuestPhase.Inactive;
+        public int AcceptedByTeam = -1;
+        public int SamuraiUnitId = -1;
+        public int WifeUnitId = -1;
+        public Vec2 HousePos;
+        public Vec2 CampPos;
+        public readonly List<int> BanditIds = new List<int>(6);
+        public int BanditsAlive;
+    }
+
+    public sealed class EdoiaQuestState
+    {
+        public EdoiaQuestPhase Phase = EdoiaQuestPhase.Inactive;
+        public int AcceptedByTeam = -1;
+        public Vec2 EdoiaCenter;
+        public Vec2 ShumonCenter;
+        public readonly List<int> ShumonBuildingIds = new List<int>(8);
+        public readonly List<int> ShumonUnitIds = new List<int>(12);
+        public int ShumonRemaining;
+        public float NextRaidTime = 600f;
+    }
+
+    public sealed class PeasantQuestState
+    {
+        public int Id;
+        public string SettlementName = "";
+        public float X;
+        public float Z;
+        public bool IsHuntQuest; // false = donate, true = hunt
+        public byte Status; // 0=available, 1=active, 2=completed, 3=failed
+        public float RequestWood;
+        public float RequestFood;
+        public float RequestStone;
+        public byte RewardKind; // 0=join_villagers, 1=gift_army, 2=gift_resources
+        public string RewardLabel = "";
+        public string Title = "";
+        public string Description = "";
+        public readonly List<int> PeasantUnitIds = new List<int>(4);
+        public readonly List<int> BuildingIds = new List<int>(4);
+        public readonly List<int> PredatorAnimalIds = new List<int>(4);
+        public int AcceptedByTeam = -1;
+        public float DeclineCooldown;
+    }
+
+    public sealed class QuestDialogPrompt
+    {
+        public int Id;
+        public string Speaker = "";
+        public string Title = "";
+        public string Text = "";
+        public string QuestKind = "";
+        public bool HasTargetPos;
+        public Vec2 TargetPos;
+        public int PeasantQuestId = -1;
+        public string AcceptLabel = "";
+        public bool CanAccept;
+        public string DeclineLabel = "";
+    }
+
+    public sealed class GameConfig
+    {
+        public GameMode Mode = GameMode.Skirmish;
+        public int PlayerCount = 2;
+        public CivId PlayerCiv = CivId.Oda;
+        public CivId AiCiv = CivId.Takeda;
+        public CivId[]? SlotCivs;
+        public int[]? HumanTeams;
+        public int[]? ActiveTeams;
+        public int LocalTeam = 0;
+        public string?[]? PlayerNames;
+        public DifficultyLevel Difficulty = DifficultyLevel.Normal;
+        public int StartingAge = 1;
+        public Resources? StartingResources;
+        public int PopulationLimit = 100;
+        public int Seed = 1337;
+        public bool RevealMap = false;
+    }
+
+    // =========================================================================
+    // THREAD-SAFE IMMUTABLE RENDER SNAPSHOT (20 Hz worker -> 60-144 FPS Godot)
+    // =========================================================================
+
+    public readonly struct UnitSnap
+    {
+        public readonly int Id;
+        public readonly UnitKind Kind;
+        public readonly byte Team;
+        public readonly CivId Civ;
+        public readonly float X;
+        public readonly float Y;
+        public readonly float Z;
+        public readonly float Rotation;
+        public readonly float Hp;
+        public readonly float MaxHp;
+        public readonly float Radius;
+        public readonly UnitAnimState AnimState;
+        public readonly float AnimTime;
+        public readonly OrderKind OrderKind;
+        public readonly Stance Stance;
+        public readonly FormationKind Formation;
+        public readonly float HitFlashTimer;
+        public readonly VillagerTool GatherTool;
+        public readonly byte HeroLevel;
+        public readonly float HeroMana;
+        public readonly float HeroMaxMana;
+        public readonly float SkillCd0;
+        public readonly float SkillCd1;
+        public readonly float SkillCd2;
+        public readonly float SkillCd3;
+        public readonly uint StatusFlags; // bitmask for visual shaders/overlays
+
+        // StatusFlag bits
+        public const uint FlagGarrisoned = 1u << 0;
+        public const uint FlagStealthed = 1u << 1;
+        public const uint FlagFlying = 1u << 2;
+        public const uint FlagBurning = 1u << 3;
+        public const uint FlagPoisoned = 1u << 4;
+        public const uint FlagBuffed = 1u << 5;
+        public const uint FlagInvulnerable = 1u << 6;
+        public const uint FlagCursed = 1u << 7;
+        public const uint FlagSolarBuff = 1u << 8;
+        public const uint FlagDemonCopy = 1u << 9;
+        public const uint FlagJorogumoMutated = 1u << 10;
+        public const uint FlagOndekoSpinning = 1u << 11;
+        public const uint FlagDancingTrance = 1u << 12;
+        public const uint FlagPossessed = 1u << 13;
+        public const uint FlagShiroDismounted = 1u << 14;
+        public const uint FlagCharged = 1u << 15;
+        public const uint FlagStunned = 1u << 16;
+        public const uint FlagEyesAwakened = 1u << 17;
+        public const uint FlagSelected = 1u << 18;
+
+        public UnitSnap(UnitEntity u)
+        {
+            Id = u.Id;
+            Kind = u.Kind;
+            Team = (byte)u.Team;
+            Civ = u.Civ;
+            X = u.X;
+            Y = u.Y;
+            Z = u.Z;
+            Rotation = u.Rotation;
+            Hp = u.Hp;
+            MaxHp = u.MaxHp;
+            Radius = u.Radius;
+            AnimState = u.AnimState;
+            AnimTime = u.AnimTime;
+            OrderKind = u.Order.Kind;
+            Stance = u.Stance;
+            Formation = u.Formation;
+            HitFlashTimer = u.HitFlashTimer;
+            GatherTool = u.GatherTool;
+            HeroLevel = (byte)u.HeroLevel;
+            HeroMana = u.HeroMana;
+            HeroMaxMana = u.HeroMaxMana;
+            SkillCd0 = u.HeroSkillCooldowns[0];
+            SkillCd1 = u.HeroSkillCooldowns[1];
+            SkillCd2 = u.HeroSkillCooldowns[2];
+            SkillCd3 = u.HeroSkillCooldowns[3];
+
+            uint flags = 0;
+            if (u.GarrisonedInId >= 0) flags |= FlagGarrisoned;
+            if (u.StealthTimer > 0f) flags |= FlagStealthed;
+            if (u.FlyingTimer > 0f || u.Kind == UnitKind.KansaiDragon) flags |= FlagFlying;
+            if (u.BurnTimer > 0f) flags |= FlagBurning;
+            if (u.PoisonTimer > 0f) flags |= FlagPoisoned;
+            if (u.BuffTimer > 0f || u.RegenOrbTimer > 0f) flags |= FlagBuffed;
+            if (u.InvulnerableTimer > 0f) flags |= FlagInvulnerable;
+            if (u.CurseTimer > 0f) flags |= FlagCursed;
+            if (u.SolarBuffTimer > 0f) flags |= FlagSolarBuff;
+            if (u.IsDemonCopy) flags |= FlagDemonCopy;
+            if (u.JorogumoMutated) flags |= FlagJorogumoMutated;
+            if (u.OndekoSpinning) flags |= FlagOndekoSpinning;
+            if (u.DanceTranceTimer > 0f) flags |= FlagDancingTrance;
+            if (u.PossessedByTeam >= 0) flags |= FlagPossessed;
+            if (u.ShiroDismountedTimer > 0f) flags |= FlagShiroDismounted;
+            if (u.IsCharged) flags |= FlagCharged;
+            if (u.StunTimer > 0f) flags |= FlagStunned;
+            if (u.EyesAwakened) flags |= FlagEyesAwakened;
+            if (u.Selected) flags |= FlagSelected;
+            StatusFlags = flags;
+        }
+    }
+
+    public readonly struct BuildingSnap
+    {
+        public readonly int Id;
+        public readonly BuildingKind Kind;
+        public readonly byte Team;
+        public readonly CivId Civ;
+        public readonly float X;
+        public readonly float Y;
+        public readonly float Z;
+        public readonly float Rotation;
+        public readonly float Hp;
+        public readonly float MaxHp;
+        public readonly float Radius;
+        public readonly bool IsConstructed;
+        public readonly float BuildProgress;
+        public readonly float FoodRemaining;
+        public readonly bool DemonBurning;
+        public readonly bool GateLocked;
+        public readonly float GateOpenProgress;
+        public readonly int QueueCount;
+        public readonly float FrontQueueProgress;
+        public readonly float FrontQueueTotal;
+        public readonly int GarrisonCount;
+
+        public BuildingSnap(BuildingEntity b)
+        {
+            Id = b.Id;
+            Kind = b.Kind;
+            Team = (byte)b.Team;
+            Civ = b.Civ;
+            X = b.X;
+            Y = b.Y;
+            Z = b.Z;
+            Rotation = b.Rotation;
+            Hp = b.Hp;
+            MaxHp = b.MaxHp;
+            Radius = b.Radius;
+            IsConstructed = b.IsConstructed;
+            BuildProgress = b.BuildProgress;
+            FoodRemaining = b.FoodRemaining;
+            DemonBurning = b.DemonBurning;
+            GateLocked = b.GateLocked;
+            GateOpenProgress = b.GateOpenProgress;
+            QueueCount = b.Queue.Count;
+            if (b.Queue.Count > 0)
+            {
+                FrontQueueProgress = b.Queue[0].Progress;
+                FrontQueueTotal = b.Queue[0].TotalTime;
+            }
+            else
+            {
+                FrontQueueProgress = 0f;
+                FrontQueueTotal = 0f;
+            }
+            GarrisonCount = b.GarrisonedUnitIds.Count;
+        }
+    }
+
+    public readonly struct ResourceSnap
+    {
+        public readonly int Id;
+        public readonly NatureKind Kind;
+        public readonly ResourceKind ResourceKind;
+        public readonly float X;
+        public readonly float Y;
+        public readonly float Z;
+        public readonly float Rotation;
+        public readonly float Scale;
+        public readonly float Amount;
+        public readonly float MaxAmount;
+        public readonly bool Depleted;
+        public readonly float FallProgress;
+
+        public ResourceSnap(ResourceNode r)
+        {
+            Id = r.Id;
+            Kind = r.Kind;
+            ResourceKind = r.ResourceKind;
+            X = r.X;
+            Y = r.Y;
+            Z = r.Z;
+            Rotation = r.Rotation;
+            Scale = r.Scale;
+            Amount = r.Amount;
+            MaxAmount = r.MaxAmount;
+            Depleted = r.Depleted;
+            FallProgress = r.FallProgress;
+        }
+    }
+
+    public readonly struct AnimalSnap
+    {
+        public readonly int Id;
+        public readonly NatureKind Kind;
+        public readonly float X;
+        public readonly float Y;
+        public readonly float Z;
+        public readonly float Rotation;
+        public readonly float Hp;
+        public readonly float MaxHp;
+        public readonly float FoodRemaining;
+        public readonly UnitAnimState AnimState;
+        public readonly bool IsHostile;
+        public readonly bool IsSacred;
+        public readonly bool IsMythic;
+        public readonly bool Dead;
+
+        public AnimalSnap(AnimalEntity a)
+        {
+            Id = a.Id;
+            Kind = a.Kind;
+            X = a.X;
+            Y = a.Y;
+            Z = a.Z;
+            Rotation = a.Rotation;
+            Hp = a.Hp;
+            MaxHp = a.MaxHp;
+            FoodRemaining = a.FoodRemaining;
+            AnimState = a.AnimState;
+            IsHostile = a.IsHostile;
+            IsSacred = a.IsSacred;
+            IsMythic = a.IsMythic;
+            Dead = a.Dead;
+        }
+    }
+
+    public readonly struct ProjectileSnap
+    {
+        public readonly int Id;
+        public readonly ProjectileKind Kind;
+        public readonly byte Team;
+        public readonly float X;
+        public readonly float Y;
+        public readonly float Z;
+        public readonly float TargetX;
+        public readonly float TargetY;
+        public readonly float TargetZ;
+        public readonly float Progress;
+        public readonly bool IsFlaming;
+
+        public ProjectileSnap(ProjectileEntity p)
+        {
+            Id = p.Id;
+            Kind = p.Kind;
+            Team = (byte)p.Team;
+            X = p.Pos.X;
+            Y = p.Pos.Y;
+            Z = p.Pos.Z;
+            TargetX = p.TargetPos.X;
+            TargetY = p.TargetPos.Y;
+            TargetZ = p.TargetPos.Z;
+            Progress = p.Progress;
+            IsFlaming = p.IsFlaming;
+        }
+    }
+
+    public readonly struct LavaFissureSnap
+    {
+        public readonly int Id;
+        public readonly byte Team;
+        public readonly float StartX;
+        public readonly float StartZ;
+        public readonly float EndX;
+        public readonly float EndZ;
+        public readonly float Width;
+        public readonly float Life;
+        public readonly float MaxLife;
+
+        public LavaFissureSnap(LavaFissureEntity f)
+        {
+            Id = f.Id;
+            Team = (byte)f.Team;
+            StartX = f.StartX;
+            StartZ = f.StartZ;
+            EndX = f.EndX;
+            EndZ = f.EndZ;
+            Width = f.Width;
+            Life = f.Life;
+            MaxLife = f.MaxLife;
+        }
+    }
+
+    public readonly struct SolarSunSnap
+    {
+        public readonly int Id;
+        public readonly byte Team;
+        public readonly float X;
+        public readonly float Y;
+        public readonly float Z;
+        public readonly float Age;
+        public readonly float MaxLife;
+        public readonly bool Detonated;
+
+        public SolarSunSnap(SolarSunEntity s)
+        {
+            Id = s.Id;
+            Team = (byte)s.Team;
+            X = s.X;
+            Y = s.Y;
+            Z = s.Z;
+            Age = s.Age;
+            MaxLife = s.MaxLife;
+            Detonated = s.Detonated;
+        }
+    }
+
+    public readonly struct TreasureSnap
+    {
+        public readonly int Id;
+        public readonly TreasureKind Kind;
+        public readonly float X;
+        public readonly float Y;
+        public readonly float Z;
+        public readonly float Rotation;
+        public readonly bool Claimed;
+        public readonly int ClaimedBy;
+
+        public TreasureSnap(TreasureEntity t)
+        {
+            Id = t.Id;
+            Kind = t.Kind;
+            X = t.X;
+            Y = t.Y;
+            Z = t.Z;
+            Rotation = t.Rotation;
+            Claimed = t.Claimed;
+            ClaimedBy = t.ClaimedBy;
+        }
+    }
+
+    public readonly struct PlayerSnap
+    {
+        public readonly int Team;
+        public readonly CivId Civ;
+        public readonly string Name;
+        public readonly int Age;
+        public readonly int AgeUpInProgress;
+        public readonly Resources Resources;
+        public readonly float Spirit;
+        public readonly float MaxSpirit;
+        public readonly float BloomCd;
+        public readonly float ThunderCd;
+        public readonly float GaleCd;
+        public readonly int Population;
+        public readonly int PopCap;
+        public readonly int MaxPopCap;
+        public readonly float Alignment;
+        public readonly float AltarPrayerCooldown;
+        public readonly float TownGuardCooldown;
+        public readonly bool SunmoGiftUnlocked;
+        public readonly float SunmoGiftCooldown;
+        public readonly bool Defeated;
+        public readonly int ResearchedTechCount;
+        public readonly int EnemiesKilled;
+        public readonly int UnitsLost;
+
+        public PlayerSnap(PlayerState p)
+        {
+            Team = p.Team;
+            Civ = p.Civ;
+            Name = p.Name;
+            Age = p.Age;
+            AgeUpInProgress = p.AgeUpInProgress;
+            Resources = p.Resources;
+            Spirit = p.Spirit;
+            MaxSpirit = p.MaxSpirit;
+            BloomCd = p.BrushCooldowns[0];
+            ThunderCd = p.BrushCooldowns[1];
+            GaleCd = p.BrushCooldowns[2];
+            Population = p.Population;
+            PopCap = p.PopCap;
+            MaxPopCap = p.MaxPopCap;
+            Alignment = p.Alignment;
+            AltarPrayerCooldown = p.AltarPrayerCooldown;
+            TownGuardCooldown = p.TownGuardCooldown;
+            SunmoGiftUnlocked = p.SunmoGiftUnlocked;
+            SunmoGiftCooldown = p.SunmoGiftCooldown;
+            Defeated = p.Defeated;
+            ResearchedTechCount = p.ResearchedTechs.Count;
+            EnemiesKilled = p.Stats.EnemiesKilled;
+            UnitsLost = p.Stats.UnitsLost;
+        }
+    }
+
+    /// <summary>
+    /// Immutable snapshot published by the 20 Hz simulation thread and read lock-free by the Godot render thread.
+    /// </summary>
+    public sealed class RenderSnapshot
+    {
+        public int Tick;
+        public float ElapsedSeconds;
+        public bool Paused;
+        public float GameSpeed;
+        public int Winner = -1;
+        public int PlayerCount;
+        public int FogVersion;
+        public float SunmoPeaceTimer;
+        public int SunmoPeaceCasterTeam = -1;
+        public SamuraiQuestPhase SamuraiQuestPhase;
+        public EdoiaQuestPhase EdoiaQuestPhase;
+        public string ActiveDialogTitle = "";
+        public string ActiveDialogText = "";
+
+        public PlayerSnap[] Players = Array.Empty<PlayerSnap>();
+        public UnitSnap[] Units = Array.Empty<UnitSnap>();
+        public BuildingSnap[] Buildings = Array.Empty<BuildingSnap>();
+        public ResourceSnap[] Resources = Array.Empty<ResourceSnap>();
+        public AnimalSnap[] Animals = Array.Empty<AnimalSnap>();
+        public ProjectileSnap[] Projectiles = Array.Empty<ProjectileSnap>();
+        public LavaFissureSnap[] LavaFissures = Array.Empty<LavaFissureSnap>();
+        public SolarSunSnap[] SolarSuns = Array.Empty<SolarSunSnap>();
+        public TreasureSnap[] Treasures = Array.Empty<TreasureSnap>();
+    }
+
+    public static class EnumCodec
+    {
+        private static readonly Dictionary<string, CivId> CivMap = new(StringComparer.OrdinalIgnoreCase)
+        {
+            ["oda"] = CivId.Oda,
+            ["takeda"] = CivId.Takeda,
+            ["tokugawa"] = CivId.Tokugawa,
+            ["iga"] = CivId.Iga,
+            ["uesugi"] = CivId.Uesugi,
+        };
+
+        private static readonly string[] CivNames = { "oda", "takeda", "tokugawa", "iga", "uesugi" };
+
+        private static readonly Dictionary<string, UnitKind> UnitMap = new(StringComparer.OrdinalIgnoreCase)
+        {
+            ["villager"] = UnitKind.Villager,
+            ["ashigaru"] = UnitKind.Ashigaru,
+            ["samurai"] = UnitKind.Samurai,
+            ["yumi"] = UnitKind.Yumi,
+            ["cavalry"] = UnitKind.Cavalry,
+            ["shinobi"] = UnitKind.Shinobi,
+            ["sohei"] = UnitKind.Sohei,
+            ["teppo"] = UnitKind.Teppo,
+            ["daimyo"] = UnitKind.Daimyo,
+            ["ozutsu"] = UnitKind.Ozutsu,
+            ["oda_tanegashima"] = UnitKind.OdaTanegashima,
+            ["takeda_akazonae"] = UnitKind.TakedaAkazonae,
+            ["tokugawa_hatamoto"] = UnitKind.TokugawaHatamoto,
+            ["iga_jonin"] = UnitKind.IgaJonin,
+            ["uesugi_yamabushi"] = UnitKind.UesugiYamabushi,
+            ["hero_onijutsu"] = UnitKind.HeroOnijutsu,
+            ["hero_dzumamoto"] = UnitKind.HeroDzumamoto,
+            ["hero_shiro"] = UnitKind.HeroShiro,
+            ["demon_akuryo"] = UnitKind.DemonAkuryo,
+            ["demon_jorogumo"] = UnitKind.DemonJorogumo,
+            ["demon_ondeko"] = UnitKind.DemonOndeko,
+            ["demon_suuiba"] = UnitKind.DemonSuuiba,
+            ["kansai_dragon"] = UnitKind.KansaiDragon,
+            ["terracotta_warrior"] = UnitKind.TerracottaWarrior,
+            ["quest_samurai"] = UnitKind.QuestSamurai,
+            ["quest_wife"] = UnitKind.QuestWife,
+            ["bandit_raider"] = UnitKind.BanditRaider,
+            ["edoia_villager"] = UnitKind.EdoiaVillager,
+            ["shumon_rider"] = UnitKind.ShumonRider,
+            ["peaceful_peasant"] = UnitKind.PeacefulPeasant,
+        };
+
+        private static readonly string[] UnitNames =
+        {
+            "villager", "ashigaru", "samurai", "yumi", "cavalry", "shinobi", "sohei", "teppo", "daimyo", "ozutsu",
+            "oda_tanegashima", "takeda_akazonae", "tokugawa_hatamoto", "iga_jonin", "uesugi_yamabushi",
+            "hero_onijutsu", "hero_dzumamoto", "hero_shiro",
+            "demon_akuryo", "demon_jorogumo", "demon_ondeko", "demon_suuiba",
+            "kansai_dragon", "terracotta_warrior", "quest_samurai", "quest_wife",
+            "bandit_raider", "edoia_villager", "shumon_rider", "peaceful_peasant",
+        };
+
+        private static readonly Dictionary<string, BuildingKind> BuildingMap = new(StringComparer.OrdinalIgnoreCase)
+        {
+            ["town_center"] = BuildingKind.TownCenter,
+            ["house"] = BuildingKind.House,
+            ["mill"] = BuildingKind.Mill,
+            ["lumber_camp"] = BuildingKind.LumberCamp,
+            ["mining_camp"] = BuildingKind.MiningCamp,
+            ["farm"] = BuildingKind.Farm,
+            ["dojo"] = BuildingKind.Dojo,
+            ["archery"] = BuildingKind.Archery,
+            ["stable"] = BuildingKind.Stable,
+            ["forge"] = BuildingKind.Forge,
+            ["shrine"] = BuildingKind.Shrine,
+            ["market"] = BuildingKind.Market,
+            ["watch_tower"] = BuildingKind.WatchTower,
+            ["wall"] = BuildingKind.Wall,
+            ["gate"] = BuildingKind.Gate,
+            ["castle"] = BuildingKind.Castle,
+            ["hero_altar"] = BuildingKind.HeroAltar,
+            ["demon_barracks"] = BuildingKind.DemonBarracks,
+        };
+
+        private static readonly string[] BuildingNames =
+        {
+            "town_center", "house", "mill", "lumber_camp", "mining_camp", "farm", "dojo", "archery", "stable",
+            "forge", "shrine", "market", "watch_tower", "wall", "gate", "castle", "hero_altar", "demon_barracks",
+        };
+
+        private static readonly string[] NatureNames =
+        {
+            "tree_sakura", "tree_bamboo", "tree_maple", "tree_pine", "gold_mine", "stone_mine", "berry_bush",
+            "deer", "fox", "amaterasu_wolf", "oni", "tengu", "kitsune", "kappa",
+        };
+
+        private static readonly Dictionary<string, TechId> TechMap = new(StringComparer.OrdinalIgnoreCase);
+        private static readonly string[] TechNames =
+        {
+            "straw_sandals", "tc_village_watch", "tc_clan_banner", "tc_imperial_edict",
+            "house_hearth", "house_tatami", "house_tile_roof", "house_clan_quarter",
+            "mill_irrigation", "mill_terrace_paddy", "mill_waterwheel", "mill_imperial_granary",
+            "lumber_iron_hatchet", "bamboo_forestry", "lumber_sawmill", "lumber_cedar_guild",
+            "mining_iron_picks", "mining_gold_sluice", "mining_quarry_chisels", "mining_deep_shafts",
+            "farm_seed_selection", "farm_fertilizer", "farm_double_crop", "farm_golden_harvest",
+            "dojo_yari_drills", "dojo_kendo_stance", "bushido", "ninja_arts", "dojo_master_swordsmen",
+            "archery_bamboo_fletching", "archery_fire_arrows", "teppo_drills",
+            "takeda_steeds", "stable_barding", "stable_shock_charge",
+            "tamahagane", "oyoroi_armor", "yumi_archery", "forge_folded_steel", "forge_tosei_gusoku",
+            "shrine_purification", "shinto_blessing", "shrine_celestial_grace",
+            "market_caravans", "market_za_guilds", "market_shogun_mint",
+            "tower_watchfire", "tower_stone_base", "tower_matchlock_posts",
+            "wall_plaster_coat", "wall_fortified_ishigaki", "wall_shogun_bastion",
+            "stone_base", "castle_archers", "castle_siege_engineers",
+            "hero_vitality_1", "hero_mastery_1", "hero_ascension_2",
+        };
+
+        private static readonly string[] BrushNames = { "bloom", "thunder", "gale" };
+        private static readonly string[] ResourceNames = { "wood", "food", "gold", "stone" };
+        private static readonly string[] AnimNames =
+        {
+            "Idle", "Walk", "Run", "Fly", "Attack", "Attack2", "Chop", "Mine", "Farm", "Forage",
+            "Butcher", "Build", "Carry", "CastSlam", "CastSummon", "CastDevour", "Emerge", "Statue",
+            "Awaken", "Transform", "Eat", "DanceSpin", "Leap", "Death",
+        };
+
+        private static readonly string[] EventNames =
+        {
+            "arrow_fired", "fire_arrow_fired", "musket_fired", "shuriken_fired", "ozutsu_fired",
+            "melee_hit", "projectile_hit", "iaido_crit", "charge_impact", "parry_clash", "smoke_dash",
+            "war_cry", "heal_pulse", "wood_chop", "tree_fell", "mine_hit", "farm_gather", "forage_gather",
+            "butcher_gather", "build_hammer", "building_complete", "building_destroyed", "unit_trained",
+            "unit_died", "age_up", "tech_researched", "under_attack", "resource_dropoff", "brush_bloom",
+            "brush_thunder", "brush_gale", "amaterasu_blessing", "treasure_claimed", "yokai_oni_slam",
+            "yokai_tengu_gale", "yokai_kitsune_fire", "yokai_kappa_grab", "yokai_kappa_bite",
+            "hero_summoned", "hero_level_up", "hero_lava_fissure", "hero_terracotta_horde",
+            "terracotta_eye_ignite", "hero_devour_grab", "hero_devour", "hero_demon_legion",
+            "hero_solar_orbs", "hero_solar_aegis", "hero_eclipse_curse", "hero_solar_zenith_start",
+            "hero_solar_zenith_strike", "hero_dragon_flight", "hero_dragon_fireball", "hero_arrow_hail",
+            "hero_dragon_split", "hero_dragon_reunite", "quest_accepted", "quest_updated", "quest_completed",
+            "quest_failed", "quest_samurai_depart", "shumon_raid", "sunmo_gift", "shinobi_stealth",
+            "farm_occupied", "karma_shift", "peasant_plunder", "demon_possess_start", "demon_possess",
+            "demon_possess_emerge", "demon_jorogumo_morph", "demon_jorogumo_impale", "demon_jorogumo_eat",
+            "demon_poison_tick", "demon_ondeko_dance", "demon_ondeko_spin", "demon_suuiba_leap",
+            "demon_suuiba_blood_nova",
+        };
+
+        static EnumCodec()
+        {
+            for (int i = 0; i < TechNames.Length; i++)
+            {
+                TechMap[TechNames[i]] = (TechId)i;
+            }
+        }
+
+        public static bool TryParseCiv(string s, out CivId id) => CivMap.TryGetValue(s ?? "", out id);
+        public static string ToKey(CivId id) => CivNames[(int)id];
+
+        public static bool TryParseUnit(string s, out UnitKind k) => UnitMap.TryGetValue(s ?? "", out k);
+        public static string ToKey(UnitKind k) => UnitNames[(int)k];
+
+        public static bool TryParseBuilding(string s, out BuildingKind k) => BuildingMap.TryGetValue(s ?? "", out k);
+        public static string ToKey(BuildingKind k) => BuildingNames[(int)k];
+
+        public static string ToKey(NatureKind k) => NatureNames[(int)k];
+
+        public static bool TryParseTech(string s, out TechId t) => TechMap.TryGetValue(s ?? "", out t);
+        public static string ToKey(TechId t) => TechNames[(int)t];
+
+        public static bool TryParseBrush(string s, out BrushPowerId id)
+        {
+            if (string.Equals(s, "bloom", StringComparison.OrdinalIgnoreCase)) { id = BrushPowerId.Bloom; return true; }
+            if (string.Equals(s, "thunder", StringComparison.OrdinalIgnoreCase)) { id = BrushPowerId.Thunder; return true; }
+            if (string.Equals(s, "gale", StringComparison.OrdinalIgnoreCase)) { id = BrushPowerId.Gale; return true; }
+            id = BrushPowerId.Bloom;
+            return false;
+        }
+        public static string ToKey(BrushPowerId id) => BrushNames[(int)id];
+
+        public static bool TryParseResource(string s, out ResourceKind r)
+        {
+            if (string.Equals(s, "wood", StringComparison.OrdinalIgnoreCase)) { r = ResourceKind.Wood; return true; }
+            if (string.Equals(s, "food", StringComparison.OrdinalIgnoreCase)) { r = ResourceKind.Food; return true; }
+            if (string.Equals(s, "gold", StringComparison.OrdinalIgnoreCase)) { r = ResourceKind.Gold; return true; }
+            if (string.Equals(s, "stone", StringComparison.OrdinalIgnoreCase)) { r = ResourceKind.Stone; return true; }
+            r = ResourceKind.Wood;
+            return false;
+        }
+        public static string ToKey(ResourceKind r) => ResourceNames[(int)r];
+
+        public static bool TryParseDifficulty(string s, out DifficultyLevel d)
+        {
+            if (string.Equals(s, "easy", StringComparison.OrdinalIgnoreCase)) { d = DifficultyLevel.Easy; return true; }
+            if (string.Equals(s, "hard", StringComparison.OrdinalIgnoreCase)) { d = DifficultyLevel.Hard; return true; }
+            d = DifficultyLevel.Normal;
+            return true;
+        }
+
+        public static bool TryParseGameMode(string s, out GameMode m)
+        {
+            if (string.Equals(s, "training", StringComparison.OrdinalIgnoreCase)) { m = GameMode.Training; return true; }
+            if (string.Equals(s, "stresstest400", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(s, "stress_test_400", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(s, "stress", StringComparison.OrdinalIgnoreCase))
+            {
+                m = GameMode.StressTest400;
+                return true;
+            }
+            m = GameMode.Skirmish;
+            return true;
+        }
+
+        public static bool TryParseStance(string s, out Stance st)
+        {
+            if (string.Equals(s, "defensive", StringComparison.OrdinalIgnoreCase)) { st = Stance.Defensive; return true; }
+            if (string.Equals(s, "stand_ground", StringComparison.OrdinalIgnoreCase)) { st = Stance.StandGround; return true; }
+            st = Stance.Aggressive;
+            return true;
+        }
+
+        public static bool TryParseFormation(string s, out FormationKind f)
+        {
+            if (string.Equals(s, "box", StringComparison.OrdinalIgnoreCase)) { f = FormationKind.Box; return true; }
+            if (string.Equals(s, "staggered", StringComparison.OrdinalIgnoreCase)) { f = FormationKind.Staggered; return true; }
+            f = FormationKind.Line;
+            return true;
+        }
+
+        public static string ToKey(UnitAnimState a) => AnimNames[(int)a];
+        public static string ToKey(SimEventType e) => EventNames[(int)e];
+    }
+}

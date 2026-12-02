@@ -1,0 +1,27 @@
+# Godot 4+ auto-generated import cache & mono temp
+.godot/
+.mono/
+
+# Standalone release build outputs (.exe / .pck / .NET publish)
+build/
+
+# .NET / IDE build artifacts
+bin/
+obj/
+.vs/
+.vscode/
+*.user
+*.suo
+*.tmp
+*.log
+*.bak*
+
+# Local machine-specific NuGet local path (Godot .NET resolves SDK via nuget.org or local GodotSharp)
+NuGet.Config
+
+# Python / Blender pipeline caches & locks
+__pycache__/
+*.pyc
+.optix_gpu.lock
+*.blend1
+*.blend2
