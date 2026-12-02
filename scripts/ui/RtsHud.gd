@@ -134,6 +134,10 @@ var _brush_card: PanelContainer
 var _brush_medallions_row: HBoxContainer
 var _brush_ring_controls: Array[Control] = []
 var _brush_icon_frames: Array[PanelContainer] = []
+var _brush_ring_rects: Array[TextureRect] = []
+var _brush_sweep_controls: Array[Control] = []
+var _brush_keys: Array[String] = ["bloom", "thunder", "gale", "sunrise"]
+var _sunrise_tex_cache: ImageTexture = null
 var _karma_modal: Control
 var _karma_scroll_wrap: Control
 var _karma_scroll_card: PanelContainer
@@ -145,6 +149,14 @@ var _lbl_gold: Label
 var _lbl_stone: Label
 var _lbl_pop: Label
 var _lbl_spirit: Label
+var _torii_pill_btn: Button
+var _torii_lbl: Label
+var _torii_icon_ctrl: Control
+var _torii_cycle_cursor: int = 0
+var _torii_pulse_time: float = 0.0
+var _torii_active_victory_team: int = -1
+var _qa_sacred_preview_team: int = -1
+var _qa_sacred_preview_timer: float = 0.0
 var _lbl_era: Label
 var _era_icon: TextureRect
 var _lbl_timer: Label
@@ -269,6 +281,7 @@ var _quest_banner: PanelContainer
 var _quest_lbl: Label
 var _victory_overlay: Control
 var _victory_title: Label
+var _victory_subtitle: Label
 var _victory_stats: Label
 var _calligraphy_banner: JapaneseUiTheme.CalligraphyBanner
 
@@ -285,9 +298,10 @@ var _hero_cycle_cursor: int = 0
 # Calligraphic Event Banner Transition Trackers
 var _banner_initialized: bool = false
 var _prev_age: int = 1
-var _prev_brush_cds: Array[float] = [0.0, 0.0, 0.0]
+var _prev_brush_cds: Array[float] = [0.0, 0.0, 0.0, 0.0]
 var _prev_kitsune_tier: int = 0
 var _prev_oni_tier: int = 0
+var _prev_sacred_victory_team: int = -1
 
 var _ui_accum: float = 0.0
 var _hud_visible: bool = true
@@ -411,6 +425,16 @@ func _process(delta: float) -> void:
 		elif _chat_msg_count == 0:
 			_chat_log_panel.modulate.a = 0.0
 
+	# Smooth pulsing glow on Top-Bar Sacred Torii Pill while Ascension countdown is active
+	if _torii_pill_btn != null and _torii_pill_btn.visible and _torii_active_victory_team >= 0:
+		_torii_pulse_time += minf(delta, 0.05)
+		var pulse := 0.5 + 0.5 * sin(_torii_pulse_time * 5.6)
+		var is_local_asc := (_torii_active_victory_team == world.local_team)
+		var tint := Color(1.0 + 0.14 * pulse, 0.94 + 0.10 * pulse, 0.78 + 0.12 * pulse, 1.0) if is_local_asc else Color(1.0 + 0.22 * pulse, 0.72 + 0.16 * pulse, 0.70 + 0.14 * pulse, 1.0)
+		_torii_pill_btn.modulate = tint
+	elif _torii_pill_btn != null and _torii_pill_btn.modulate != Color.WHITE:
+		_torii_pill_btn.modulate = Color.WHITE
+
 	# 1 Hz live Ping Pill refresh in multiplayer matches
 	if _net_ping_pill != null and _net_ping_pill.visible:
 		_net_ping_accum += delta
@@ -513,7 +537,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		return
 
-	# Selected unit tactical orders: F (Attack-Move), P (Patrol), X (Stop), V (Hold Ground)
+	# Selected unit tactical orders: F (Attack-Move), P (Patrol), X (Stop), Z (Hold Ground — V reserved for Sunrise Brush!)
 	if not world.selected_unit_ids.is_empty():
 		var first_rec := world.get_unit_record(world.selected_unit_ids[0])
 		if not first_rec.is_empty() and int(first_rec.get("team", -1)) == world.local_team:
@@ -530,7 +554,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				_play_click()
 				get_viewport().set_input_as_handled()
 				return
-			elif k == KEY_V:
+			elif k == KEY_Z:
 				_issue_hold_position_command()
 				_play_click()
 				get_viewport().set_input_as_handled()
@@ -594,16 +618,16 @@ func _update_responsive_layout() -> void:
 		_bottom_shell.offset_top = -(bottom_pad + h + grip_h)
 
 	# Responsive Square Minimap Scroll
-	var map_side: float = clampf(h, 124.0, minf(256.0, sz.x * 0.19))
+	var map_side: float = clampf(h, 124.0, minf(248.0, sz.x * 0.175))
 	if _minimap_frame != null:
 		_minimap_frame.custom_minimum_size = Vector2(map_side, h)
 
-	# Responsive Celestial Brush Inkwell Width + Enso Medallion Scale
-	var brush_w: float = clampf(h * 1.32, 224.0, minf(296.0, sz.x * 0.22))
+	# Responsive 4-Medallion Celestial Brush Inkwell Width + Enso Scale (clean at 1280x720 AND 1920x1080+)
+	var brush_w: float = clampf(h * 1.74, 278.0, minf(368.0, sz.x * 0.275))
 	if _brush_card != null:
 		_brush_card.custom_minimum_size = Vector2(brush_w, h)
-	var ring_sz: float = clampf(h * 0.34, 48.0, 72.0)
-	var icon_sz: float = clampf(ring_sz - 12.0, 34.0, 56.0)
+	var ring_sz: float = clampf(minf(h * 0.31, (brush_w - 40.0) * 0.24), 44.0, 66.0)
+	var icon_sz: float = clampf(ring_sz - 12.0, 32.0, 52.0)
 	for rc in _brush_ring_controls:
 		if is_instance_valid(rc):
 			rc.custom_minimum_size = Vector2(ring_sz, ring_sz)
@@ -613,7 +637,7 @@ func _update_responsive_layout() -> void:
 
 	# Responsive Center Command Scroll Selection Pane & Portrait Scaling
 	if _sel_pane != null:
-		var sel_w: float = clampf((sz.x - map_side - brush_w - 96.0) * 0.34, 244.0, 326.0)
+		var sel_w: float = clampf((sz.x - map_side - brush_w - 96.0) * 0.34, 218.0, 316.0)
 		_sel_pane.custom_minimum_size = Vector2(sel_w, 0.0)
 	if _sel_portrait_frame != null:
 		var p_sz: float = clampf(h * 0.34, 50.0, 72.0)
@@ -970,7 +994,7 @@ func _make_portrait_action_card(
 ) -> Button:
 	# Richly filled vertical woodblock portrait card (68x68 icon + bold centered title + short status!)
 	var b := Button.new()
-	b.custom_minimum_size = Vector2(142.0, 128.0)
+	b.custom_minimum_size = Vector2(104.0, 126.0)
 	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	b.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_apply_button_styles(b, accent, COL_GOLD_LINE, 8, 1, 8, 8, false)
@@ -1102,6 +1126,37 @@ func _build_top_resource_pill_bar() -> void:
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hbox.add_child(spacer)
 
+	# Top-Bar Sacred Torii Counter & 180s Ascension Countdown Pill (clickable to focus Torii!)
+	_torii_pill_btn = Button.new()
+	_torii_pill_btn.name = "TopSacredToriiPill"
+	_torii_pill_btn.custom_minimum_size = Vector2(118.0, 38.0)
+	_torii_pill_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_torii_pill_btn.tooltip_text = "Священные Тории · захватите все 3 и удержите 3:00 для Божественного Вознесения\nКлик — перейти к Тории"
+	_apply_button_styles(_torii_pill_btn, Color(0.11, 0.082, 0.11, 0.94), COL_GOLD_LINE, 8, 1, 10, 4, false)
+	_torii_pill_btn.pressed.connect(_on_torii_pill_pressed)
+	hbox.add_child(_torii_pill_btn)
+
+	var torii_row := HBoxContainer.new()
+	torii_row.set_anchors_preset(Control.PRESET_FULL_RECT)
+	torii_row.offset_left = 10.0
+	torii_row.offset_right = -10.0
+	torii_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	torii_row.add_theme_constant_override("separation", 6)
+	torii_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_torii_pill_btn.add_child(torii_row)
+
+	_torii_icon_ctrl = _ToriiIconControl.new()
+	_torii_icon_ctrl.custom_minimum_size = Vector2(20.0, 20.0)
+	_torii_icon_ctrl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_torii_icon_ctrl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	torii_row.add_child(_torii_icon_ctrl)
+
+	_torii_lbl = Label.new()
+	_torii_lbl.text = "Тории 0/3"
+	_torii_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	JapaneseUiTheme.style_ui_bold_label(_torii_lbl, 14, COL_HEADING)
+	torii_row.add_child(_torii_lbl)
+
 	# Compact Live Multiplayer Ping Pill (visible ONLY in multiplayer matches)
 	_net_ping_pill = PanelContainer.new()
 	_net_ping_pill.name = "MultiplayerPingPill"
@@ -1111,7 +1166,7 @@ func _build_top_resource_pill_bar() -> void:
 	hbox.add_child(_net_ping_pill)
 
 	_net_ping_lbl = Label.new()
-	_net_ping_lbl.text = "● LAN · 0 ms"
+	_net_ping_lbl.text = "● Render · 0 ms"
 	JapaneseUiTheme.style_ui_bold_label(_net_ping_lbl, 13, Color(0.30, 0.90, 0.56))
 	_net_ping_pill.add_child(_net_ping_lbl)
 
@@ -1720,22 +1775,25 @@ func _build_bottom_brush_inkwell(parent: Control) -> void:
 	_brush_spirit_bar.value = 60.0
 	vb.add_child(_brush_spirit_bar)
 
-	# 3 Circular Enso Calligraphy Medallions side-by-side (brush_medallion_ring.png!)
+	# 4 Circular Enso Calligraphy Medallions side-by-side (Цветение, Гроза, Вихрь, Рассвет!)
 	_brush_medallions_row = HBoxContainer.new()
 	_brush_medallions_row.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_brush_medallions_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	_brush_medallions_row.add_theme_constant_override("separation", 6)
+	_brush_medallions_row.add_theme_constant_override("separation", 4)
 	vb.add_child(_brush_medallions_row)
 
 	_brush_btns.clear()
 	_brush_status_lbls.clear()
 	_brush_ring_controls.clear()
 	_brush_icon_frames.clear()
+	_brush_ring_rects.clear()
+	_brush_sweep_controls.clear()
 
 	var defs := [
-		{ "key": "bloom",   "hk": "5", "name": "Цветение", "cost": 40, "icon": "icons/brush_bloom.png",   "ring": Color(0.95, 0.62, 0.76, 1.0), "fallback_desc": "Пробуждает лепестки сакуры и мгновенно исцеляет союзников." },
-		{ "key": "thunder", "hk": "6", "name": "Гроза",    "cost": 65, "icon": "icons/brush_thunder.png", "ring": Color(0.98, 0.84, 0.36, 1.0), "fallback_desc": "Обрушивает небесную грозу на врагов и постройки." },
-		{ "key": "gale",    "hk": "7", "name": "Вихрь",    "cost": 50, "icon": "icons/brush_gale.png",    "ring": Color(0.42, 0.92, 0.88, 1.0), "fallback_desc": "Ускоряет движение и темп атаки союзников потоком ветра." },
+		{ "key": "bloom",   "hk": "5", "name": "Цветение", "cost": 40, "cd": 25, "icon": "icons/brush_bloom.png",   "ring": Color(1.0, 0.478, 0.659, 1.0), "fallback_desc": "Пробуждает лепестки сакуры и мгновенно исцеляет союзников." },
+		{ "key": "thunder", "hk": "6", "name": "Гроза",    "cost": 65, "cd": 35, "icon": "icons/brush_thunder.png", "ring": Color(1.0, 0.839, 0.310, 1.0), "fallback_desc": "Обрушивает небесную грозу на врагов и постройки." },
+		{ "key": "gale",    "hk": "7", "name": "Вихрь",    "cost": 50, "cd": 30, "icon": "icons/brush_gale.png",    "ring": Color(0.302, 0.878, 0.800, 1.0), "fallback_desc": "Ускоряет движение и темп атаки союзников потоком ветра." },
+		{ "key": "sunrise", "hk": "V", "name": "Рассвет",  "cost": 75, "cd": 40, "icon": "__sunrise_sun_disc__",    "ring": Color(1.0, 0.722, 0.220, 1.0), "fallback_desc": "Рассвет Аматэрасу (日輪): открывает 20м тумана войны на 14с, лечит союзников +35 HP, снимает скрытность синоби и наносит 45 урона демонам." },
 	]
 	var enso_tex := JapaneseUiTheme.load_ui_tex("brush_medallion_ring.png")
 
@@ -1743,11 +1801,13 @@ func _build_bottom_brush_inkwell(parent: Control) -> void:
 		var d: Dictionary = defs[i]
 		var bkey: String = str(d["key"])
 		var bcost: int = int(d["cost"])
+		var bcd: int = int(d["cd"])
 		var bdesc: String = str(d["fallback_desc"])
 		for bm in world.brush_meta:
 			if str(bm.get("key", "")) == bkey:
 				bdesc = str(bm.get("description", bdesc))
 				bcost = int(bm.get("spirit_cost", bcost))
+				bcd = int(bm.get("cooldown", bcd))
 				break
 
 		var col_v := VBoxContainer.new()
@@ -1758,12 +1818,12 @@ func _build_bottom_brush_inkwell(parent: Control) -> void:
 		_brush_medallions_row.add_child(col_v)
 
 		var btn := Button.new()
-		btn.custom_minimum_size = Vector2(64.0, 64.0)
+		btn.custom_minimum_size = Vector2(58.0, 58.0)
 		btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 		btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		btn.focus_mode = Control.FOCUS_NONE
 		btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-		btn.tooltip_text = "%s · %d Духа [%s]\n%s" % [str(d["name"]), bcost, str(d["hk"]), bdesc]
+		btn.tooltip_text = "%s · %d Духа · %dс КД [%s]\n%s" % [str(d["name"]), bcost, bcd, str(d["hk"]), bdesc]
 		var empty_sb := StyleBoxEmpty.new()
 		btn.add_theme_stylebox_override("normal", empty_sb)
 		btn.add_theme_stylebox_override("hover", empty_sb)
@@ -1783,6 +1843,7 @@ func _build_bottom_brush_inkwell(parent: Control) -> void:
 		ring_rect.modulate = (d["ring"] as Color).lerp(Color.WHITE, 0.45)
 		ring_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		btn.add_child(ring_rect)
+		_brush_ring_rects.append(ring_rect)
 
 		# Warm circular woodblock icon nestled cleanly inside the Enso ring
 		var icon_center := CenterContainer.new()
@@ -1790,11 +1851,24 @@ func _build_bottom_brush_inkwell(parent: Control) -> void:
 		icon_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		btn.add_child(icon_center)
 
-		var badge := _make_ink_icon_badge(str(d["icon"]), 46.0, 38.0, d["ring"] as Color, true, false)
-		icon_center.add_child(badge["frame"])
-		_brush_icon_frames.append(badge["frame"] as PanelContainer)
+		var icon_spec: String = str(d["icon"])
+		var badge: Dictionary
+		if icon_spec == "__sunrise_sun_disc__":
+			badge = JapaneseUiTheme.make_woodblock_portrait(_make_sunrise_sun_disc_texture(), 44.0, 36.0, d["ring"] as Color, true, false)
+		else:
+			badge = _make_ink_icon_badge(icon_spec, 44.0, 36.0, d["ring"] as Color, true, false)
+		var b_frame := badge["frame"] as PanelContainer
+		icon_center.add_child(b_frame)
+		_brush_icon_frames.append(b_frame)
 
-		# Crisp corner key badge (5 / 6 / 7)
+		# Live circular radial cooldown sweep overlay (non-blocking)
+		var sweep := _BrushCooldownSweep.new()
+		sweep.set_anchors_preset(Control.PRESET_FULL_RECT)
+		sweep.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		b_frame.add_child(sweep)
+		_brush_sweep_controls.append(sweep)
+
+		# Crisp corner key badge (5 / 6 / 7 / V)
 		var hk_pill := PanelContainer.new()
 		hk_pill.anchor_left = 1.0
 		hk_pill.anchor_right = 1.0
@@ -1819,14 +1893,14 @@ func _build_bottom_brush_inkwell(parent: Control) -> void:
 		var nl := Label.new()
 		nl.text = str(d["name"])
 		nl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		JapaneseUiTheme.style_ui_bold_label(nl, 12, COL_HEADING)
+		JapaneseUiTheme.style_ui_bold_label(nl, 11, COL_HEADING)
 		nl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		col_v.add_child(nl)
 
 		var sl := Label.new()
 		sl.text = "%d Духа" % bcost
 		sl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		JapaneseUiTheme.style_ui_bold_label(sl, 11, COL_SPIRIT)
+		JapaneseUiTheme.style_ui_bold_label(sl, 10, COL_SPIRIT)
 		sl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		col_v.add_child(sl)
 
@@ -2930,6 +3004,13 @@ func _build_victory_overlay() -> void:
 
 	vb.add_child(JapaneseUiTheme.make_brush_divider(10.0, Color(0.76, 0.44, 0.18, 0.92)))
 
+	_victory_subtitle = Label.new()
+	_victory_subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_victory_subtitle.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_victory_subtitle.visible = false
+	JapaneseUiTheme.style_sumi_label(_victory_subtitle, 16, JapaneseUiTheme.COL_AMBER_INK, true)
+	vb.add_child(_victory_subtitle)
+
 	_victory_stats = Label.new()
 	_victory_stats.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_victory_stats.add_theme_font_size_override("font_size", 15)
@@ -2993,46 +3074,98 @@ func _refresh_hud_live() -> void:
 			_brush_spirit_bar.max_value = max_spirit_v
 			_brush_spirit_bar.value = spirit_v
 
-		var cds := [float(lp.get("bloom_cd", 0.0)), float(lp.get("thunder_cd", 0.0)), float(lp.get("gale_cd", 0.0))]
-		var costs := [40.0, 65.0, 50.0]
+		var hud_st := _fetch_hud_state()
+		var cds: Array[float] = [
+			float(lp.get("bloom_cd", 0.0)),
+			float(lp.get("thunder_cd", 0.0)),
+			float(lp.get("gale_cd", 0.0)),
+			float(lp.get("sunrise_cd", 0.0)),
+		]
+		var raw_cds: Variant = hud_st.get("brush_cooldowns", null)
+		if (raw_cds is Array or raw_cds is PackedFloat32Array) and (not _is_net_client() or bool(hud_st.get("_from_net", false))):
+			for ci in range(mini(4, raw_cds.size())):
+				cds[ci] = float(raw_cds[ci])
+
+		var default_cost_mult: float = 0.85 if str(lp.get("civ", "")).to_lower() == "uesugi" else 1.0
+		var brush_cost_mult: float = clampf(float(hud_st.get("brush_cost_mult", lp.get("brush_cost_mult", default_cost_mult))), 0.25, 2.0)
+		var costs := [40.0, 65.0, 50.0, 75.0]
+		var max_cds := [25.0, 35.0, 30.0, 40.0]
+		for bi in range(4):
+			var bk := _brush_keys[bi]
+			for bm in world.brush_meta:
+				if str(bm.get("key", "")) == bk:
+					costs[bi] = float(bm.get("spirit_cost", costs[bi]))
+					max_cds[bi] = maxf(1.0, float(bm.get("cooldown", max_cds[bi])))
+					break
+			costs[bi] = round(costs[bi] * brush_cost_mult)
+
 		var free_brush: bool = _is_training_mode()
-		for i in range(mini(3, _brush_btns.size())):
+		var armed_key: String = ""
+		if cam_input != null and cam_input.input_mode == RtsCameraInput.InputMode.BRUSH:
+			armed_key = str(cam_input.pending_brush_key)
+
+		for i in range(mini(4, _brush_btns.size())):
 			var cd_v: float = cds[i]
 			var need_sp: bool = (not free_brush) and (spirit_v < costs[i])
 			var is_dis := cd_v > 0.1 or need_sp
+			var is_armed := (not armed_key.is_empty() and armed_key == _brush_keys[i])
 			_brush_btns[i].disabled = is_dis
-			_brush_btns[i].modulate = Color(0.60, 0.58, 0.62, 0.72) if is_dis else Color.WHITE
+			if is_armed:
+				_brush_btns[i].modulate = Color(1.18, 1.12, 0.92, 1.0)
+			else:
+				_brush_btns[i].modulate = Color(0.60, 0.58, 0.62, 0.72) if is_dis else Color.WHITE
+			if i < _brush_sweep_controls.size() and is_instance_valid(_brush_sweep_controls[i]):
+				var sw := _brush_sweep_controls[i]
+				if sw.has_method("set_ratio"):
+					sw.call("set_ratio", clampf(cd_v / max_cds[i], 0.0, 1.0) if cd_v > 0.05 else 0.0)
 			if cd_v > 0.1:
 				_brush_status_lbls[i].text = "%.0f сек" % cd_v
 				_brush_status_lbls[i].add_theme_color_override("font_color", COL_GOLD_BRIGHT)
 			elif need_sp:
 				_brush_status_lbls[i].text = "%.0f Духа" % costs[i]
 				_brush_status_lbls[i].add_theme_color_override("font_color", Color(0.92, 0.48, 0.44))
+			elif is_armed:
+				_brush_status_lbls[i].text = "Готова"
+				_brush_status_lbls[i].add_theme_color_override("font_color", COL_GOLD_BRIGHT)
 			else:
 				_brush_status_lbls[i].text = ("Свободно" if free_brush else "%.0f Духа" % costs[i])
 				_brush_status_lbls[i].add_theme_color_override("font_color", COL_SPIRIT)
 
-		# Victory / Defeat check
+		# Top-Bar Sacred Torii Counter & 180s Ascension Countdown Pill
+		_refresh_sacred_torii_pill(hud_st, snap)
+
+		# Victory / Defeat check (with Sacred Ascension subtitle!)
 		var winner: int = int(snap.get("winner", -1))
 		if winner >= 0 and not _victory_overlay.visible:
 			_victory_overlay.visible = true
 			var won: bool = (winner == world.local_team)
+			var v_reason: String = str(hud_st.get("victory_reason", "")).strip_edges().to_lower()
+			if v_reason.is_empty():
+				v_reason = str(snap.get("victory_reason", "")).strip_edges().to_lower()
+			var is_sacred_win: bool = (v_reason == "sacred")
 			_victory_title.text = "ПОБЕДА КЛАНА · 勝利!" if won else "ПОРАЖЕНИЕ · 敗北"
 			_victory_title.add_theme_color_override("font_color", Color(0.68, 0.44, 0.08) if won else JapaneseUiTheme.COL_VERMILION)
+			if _victory_subtitle != null:
+				if is_sacred_win:
+					_victory_subtitle.visible = true
+					_victory_subtitle.text = "Божественное Вознесение — все 3 Священных Тории под защитой Ками!"
+				else:
+					_victory_subtitle.visible = false
 			_victory_stats.text = "Повержено врагов: %d  |  Потери: %d  |  Время: %s" % [
 				int(lp.get("kills", 0)), int(lp.get("losses", 0)), _lbl_timer.text
 			]
 			if _calligraphy_banner != null:
+				var banner_sub: String = "Божественное Вознесение · 3 Священных Тории" if is_sacred_win else ("Слава векам Сэнгоку" if won else "Клан пал в битве")
 				_calligraphy_banner.show_callout(
-					"勝利" if won else "敗北",
+					"昇天" if (is_sacred_win and won) else ("勝利" if won else "敗北"),
 					"ПОБЕДА КЛАНА!" if won else "ПОРАЖЕНИЕ",
-					"Слава векам Сэнгоку" if won else "Клан пал в битве",
+					banner_sub,
 					COL_GOLD_BRIGHT if won else COL_ONI,
 					2.4,
 					true
 				)
 
-		# Dramatic Okami / Shogun 2 Calligraphic Event Banners (Match Start, Age Up, Brushes, Karma Tiers!)
+		# Dramatic Okami / Shogun 2 Calligraphic Event Banners (Match Start, Age Up, 4 Brushes, Karma Tiers!)
 		_poll_calligraphy_banner_events(lp, age, cds)
 
 	# Refresh Live Hero & Idle Villager Quick-Select Medallion Strip
@@ -3287,13 +3420,51 @@ func _refresh_selection_and_commands(force_rebuild_cmds: bool) -> void:
 			var qinfo: Dictionary = world.sim_bridge.GetBuildingFrontQueue(bid) if (world.sim_bridge != null and not _is_net_client()) else {}
 			var gar: int = int(qinfo.get("garrison_count", 0))
 			var pop_prov: int = int(bmeta.get("pop_provide", 0))
+			var bkey: String = str(bmeta.get("key", "")).to_lower()
+			var is_farm: bool = (bkey == "farm") or bool(bmeta.get("is_farm", false))
+			var farm_rem: int = -1
+			var farm_max: int = 300
+			if is_farm:
+				var f_default: float = float(bmeta.get("farm_food_amount", 300.0))
+				if f_default <= 0.0:
+					f_default = 300.0
+				var rem_f: float = float(qinfo.get("food_remaining", rec.get("food_remaining", rec.get("farm_food", -1.0))))
+				var max_f: float = float(qinfo.get("max_food", rec.get("max_food", -1.0)))
+				# Look up authoritative live bldg_food_remaining & bldg_max_food arrays (handles Peasant 500 & Era IV 925!)
+				var b_ids: PackedInt32Array = world.latest_snapshot.get("bldg_ids", PackedInt32Array())
+				var b_foods: Variant = world.latest_snapshot.get("bldg_food_remaining", null)
+				var b_mfoods: Variant = world.latest_snapshot.get("bldg_max_food", null)
+				var has_food_arr: bool = b_foods is PackedFloat32Array or b_foods is Array
+				var has_mfood_arr: bool = b_mfoods is PackedFloat32Array or b_mfoods is Array
+				if has_food_arr or has_mfood_arr:
+					for bi_idx in range(b_ids.size()):
+						if b_ids[bi_idx] == bid:
+							if rem_f < 0.0 and has_food_arr and bi_idx < b_foods.size():
+								rem_f = float(b_foods[bi_idx])
+							if has_mfood_arr and bi_idx < b_mfoods.size():
+								var snap_mf: float = float(b_mfoods[bi_idx])
+								if snap_mf > 0.0:
+									max_f = snap_mf
+							break
+				if rem_f < 0.0:
+					rem_f = f_default
+				if max_f <= 0.0:
+					max_f = f_default
+				farm_max = maxi(1, int(round(maxf(max_f, rem_f))))
+				farm_rem = maxi(0, int(round(rem_f)))
+
 			var pills: Array = []
-			pills.append({ "k": "ГАР", "v": str(gar), "col": Color(0.76, 0.88, 0.98) })
+			if is_farm and farm_rem >= 0:
+				var f_ratio: float = float(farm_rem) / float(farm_max)
+				var f_col: Color = Color(0.98, 0.84, 0.42) if f_ratio > 0.35 else (Color(0.98, 0.62, 0.26) if f_ratio > 0.15 else Color(0.96, 0.38, 0.34))
+				pills.append({ "k": "РИС", "v": "%d / %d" % [farm_rem, farm_max], "col": f_col })
+			else:
+				pills.append({ "k": "ГАР", "v": str(gar), "col": Color(0.76, 0.88, 0.98) })
 			if pop_prov > 0:
 				pills.append({ "k": "ЛЮДИ", "v": "+%d" % pop_prov, "col": Color(0.72, 0.94, 0.62) })
 			var b_age: int = clampi(int(bmeta.get("age_req", 1)), 1, 4)
 			pills.append({ "k": "ЭП", "v": str(AGE_META[b_age]["roman"]), "col": COL_GOLD_BRIGHT })
-			var bpills_sig: String = "b_%d_%d_%d" % [bid, gar, pop_prov]
+			var bpills_sig: String = "b_%d_%d_%d_%d_%d" % [bid, gar, pop_prov, farm_rem, farm_max]
 			if force_rebuild_cmds or _last_pills_sig != bpills_sig:
 				_last_pills_sig = bpills_sig
 				_set_stat_pills(pills)
@@ -3304,6 +3475,11 @@ func _refresh_selection_and_commands(force_rebuild_cmds: bool) -> void:
 				_sel_queue_lbl.text = "В очереди: %d" % qcount
 				_sel_queue_bar.max_value = maxf(0.1, float(qinfo.get("total", 1.0)))
 				_sel_queue_bar.value = float(qinfo.get("progress", 0.0))
+			elif is_farm and farm_rem >= 0 and (int(rec.get("flags", 0)) & 1) != 0:
+				_sel_queue_box.visible = true
+				_sel_queue_lbl.text = "Запас риса: %d / %d" % [farm_rem, farm_max]
+				_sel_queue_bar.max_value = float(farm_max)
+				_sel_queue_bar.value = float(farm_rem)
 			else:
 				_sel_queue_box.visible = false
 
@@ -3704,7 +3880,7 @@ func _build_cmd_military_deck(lp: Dictionary, is_hero: bool, has_stealth: bool, 
 	rows_wrap.add_theme_constant_override("separation", 6 if is_hero else 8)
 	_cmd_host.add_child(rows_wrap)
 
-	# Row 1: ПРИКАЗЫ — Атака в движении [F], Патруль [P], Стоп [X], Держать [V] (ZERO clipping, ZERO WASD/QE conflicts!)
+	# Row 1: ПРИКАЗЫ — Атака в движении [F], Патруль [P], Стоп [X], Держать [Z] (ZERO clipping, ZERO WASD/QE conflicts!)
 	var r_orders := _make_labeled_cmd_row(rows_wrap, "ПРИКАЗЫ")
 
 	var atk_btn := _make_compact_btn("Атака в движении [F]", "", Vector2(158, row_h), COL_VERMILION_BG, 11, false, false)
@@ -3737,10 +3913,10 @@ func _build_cmd_military_deck(lp: Dictionary, is_hero: bool, has_stealth: bool, 
 	)
 	r_orders.add_child(stop_btn)
 
-	var hold_btn := _make_compact_btn("Держать [V]", "", Vector2(94, row_h), Color(0.16, 0.13, 0.09, 0.94), 11, false, false)
+	var hold_btn := _make_compact_btn("Держать [Z]", "", Vector2(94, row_h), Color(0.16, 0.13, 0.09, 0.94), 11, false, false)
 	hold_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hold_btn.size_flags_stretch_ratio = 1.05
-	hold_btn.tooltip_text = "Удерживать позицию: остановиться и не преследовать врага [V]"
+	hold_btn.tooltip_text = "Удерживать позицию: остановиться и не преследовать врага [Z]"
 	hold_btn.pressed.connect(func() -> void:
 		_issue_hold_position_command()
 		_play_click()
@@ -4677,7 +4853,7 @@ func _poll_calligraphy_banner_events(lp: Dictionary, age: int, brush_cds: Array)
 		_prev_age = age
 		_prev_kitsune_tier = k_tier
 		_prev_oni_tier = o_tier
-		for i in range(mini(3, brush_cds.size())):
+		for i in range(mini(4, brush_cds.size())):
 			_prev_brush_cds[i] = float(brush_cds[i])
 
 		var civ_key: String = str(lp.get("civ", "oda"))
@@ -4719,15 +4895,16 @@ func _poll_calligraphy_banner_events(lp: Dictionary, age: int, brush_cds: Array)
 	else:
 		_prev_age = age
 
-	# 2. Celestial Brush Casts (桜花 / 迅雷 / 疾風)
+	# 2. Celestial Brush Casts (桜花 / 迅雷 / 疾風 / 日輪)
 	var brush_specs := [
-		{ "kanji": "桜花", "title": "ЦВЕТЕНИЕ САКУРЫ", "sub": "Лепестки Аматэрасу исцеляют союзников", "col": Color(1.0, 0.68, 0.82) },
-		{ "kanji": "迅雷", "title": "НЕБЕСНАЯ ГРОЗА",  "sub": "Молния Ками обрушивается на врагов",  "col": Color(1.0, 0.86, 0.36) },
-		{ "kanji": "疾風", "title": "ВИХРЬ АМАТЭРАСУ", "sub": "Поток ветра ускоряет воинов клана",   "col": COL_SPIRIT },
+		{ "kanji": "桜花", "title": "ЦВЕТЕНИЕ САКУРЫ",   "sub": "Лепестки Аматэрасу исцеляют союзников",           "col": Color(1.0, 0.68, 0.82) },
+		{ "kanji": "迅雷", "title": "НЕБЕСНАЯ ГРОЗА",    "sub": "Молния Ками обрушивается на врагов",              "col": Color(1.0, 0.86, 0.36) },
+		{ "kanji": "疾風", "title": "ВИХРЬ АМАТЭРАСУ",   "sub": "Поток ветра ускоряет воинов клана",               "col": COL_SPIRIT },
+		{ "kanji": "日輪", "title": "РАССВЕТ АМАТЭРАСУ", "sub": "Солнечный свет рассеивает тьму и исцеляет клан", "col": Color(1.0, 0.722, 0.220) },
 	]
-	for i in range(mini(3, brush_cds.size())):
+	for i in range(mini(4, brush_cds.size())):
 		var cd_now: float = float(brush_cds[i])
-		if cd_now > 1.5 and _prev_brush_cds[i] <= 0.5:
+		if cd_now > 0.8 and _prev_brush_cds[i] <= 0.5:
 			var bs: Dictionary = brush_specs[i]
 			_calligraphy_banner.show_callout(
 				str(bs["kanji"]),
@@ -4883,7 +5060,13 @@ func _on_mode_changed(mname: String, detail: String) -> void:
 		_mode_banner.visible = true
 		_mode_lbl.text = "Строительство: %s  ·  [Space] — поворот  ·  ПКМ / [Esc] — отмена" % bname
 	elif mname == "brush":
-		var btitle: String = "Цветение" if detail == "bloom" else ("Гроза" if detail == "thunder" else "Вихрь")
+		var btitle: String = "Цветение"
+		if detail == "thunder":
+			btitle = "Гроза"
+		elif detail == "gale":
+			btitle = "Вихрь"
+		elif detail == "sunrise":
+			btitle = "Рассвет"
 		_mode_banner.visible = true
 		_mode_lbl.text = "Кисть Аматэрасу: %s  ·  ЛКМ — применить  ·  ПКМ / [Esc] — отмена" % btitle
 	elif mname == "attack_move":
@@ -5310,3 +5493,282 @@ func _cmd_repair(builders: PackedInt32Array, bid: int) -> void:
 		_send_net_cmd("repair", [builders, bid])
 	elif world != null and world.sim_bridge != null:
 		world.sim_bridge.CmdRepair(builders, bid)
+
+
+# =============================================================================
+# 14. Sacred Torii Ascension Pill, 4th Brush Nichirin Icon & Radial Cooldown Sweep
+# =============================================================================
+
+func _fetch_hud_state() -> Dictionary:
+	# On MP Clients, prefer authoritative Host-replicated NetworkManager.get_hud_state() over local map-only SimBridge!
+	if _is_net_client():
+		var nm := get_node_or_null("/root/NetworkManager")
+		if nm != null and nm.has_method("get_hud_state"):
+			var raw_net: Variant = nm.call("get_hud_state")
+			if raw_net is Dictionary:
+				var out_net := (raw_net as Dictionary).duplicate(false)
+				out_net["_from_net"] = true
+				return out_net
+		return {}
+	if world != null and world.sim_bridge != null and world.sim_bridge.has_method("GetHudState"):
+		var raw: Variant = world.sim_bridge.call("GetHudState")
+		if raw is Dictionary:
+			return raw as Dictionary
+	return {}
+
+
+func set_qa_sacred_ascension_preview(team: int, timer: float = 179.0) -> void:
+	# QA helper for --qa-sacred-ascension visual verification screenshots!
+	_qa_sacred_preview_team = team
+	_qa_sacred_preview_timer = maxf(0.0, timer)
+	if world != null:
+		_refresh_sacred_torii_pill(_fetch_hud_state(), world.latest_snapshot)
+
+
+func _refresh_sacred_torii_pill(hud_st: Dictionary, snap: Dictionary) -> void:
+	if _torii_pill_btn == null or _torii_lbl == null:
+		return
+
+	var owned: int = int(hud_st.get("sacred_sites_owned", snap.get("sacred_sites_owned", 0)))
+	var total: int = int(hud_st.get("sacred_sites_total", snap.get("sacred_sites_total", 3)))
+	var sv_team: int = int(hud_st.get("sacred_victory_team", snap.get("sacred_victory_team", -1)))
+	var sv_timer: float = float(hud_st.get("sacred_victory_timer", snap.get("sacred_victory_timer", 0.0)))
+
+	# Fallback calculation from sacred_sites (MP snapshot on Client, GetSacredSites() on Host/SP)
+	if not hud_st.has("sacred_sites_total"):
+		var s_arr: Array = []
+		if _is_net_client():
+			var snap_s: Variant = snap.get("sacred_sites", [])
+			if snap_s is Array:
+				s_arr = snap_s as Array
+		elif world != null and world.sim_bridge != null and world.sim_bridge.has_method("GetSacredSites"):
+			var raw_sites: Variant = world.sim_bridge.call("GetSacredSites")
+			if raw_sites is Array:
+				s_arr = raw_sites as Array
+		if not s_arr.is_empty():
+			total = s_arr.size()
+			owned = 0
+			for s_var in s_arr:
+				if s_var is Dictionary and int((s_var as Dictionary).get("owner_team", -1)) == world.local_team:
+					owned += 1
+
+	# Deterministic QA override (--qa-sacred-ascension)
+	if _qa_sacred_preview_team >= 0:
+		total = maxi(3, total)
+		owned = total if _qa_sacred_preview_team == world.local_team else owned
+		sv_team = _qa_sacred_preview_team
+		sv_timer = _qa_sacred_preview_timer
+
+	var show_pill: bool = total > 0
+	_torii_pill_btn.visible = show_pill
+	if not show_pill:
+		_torii_active_victory_team = -1
+		return
+
+	var prev_sv: int = _prev_sacred_victory_team
+	_torii_active_victory_team = sv_team
+
+	if sv_team >= 0:
+		var is_local: bool = (sv_team == world.local_team)
+		var sec_left: int = maxi(0, int(ceil(sv_timer)))
+		var mm: int = sec_left / 60
+		var ss: int = sec_left % 60
+		_torii_lbl.text = "Тории %d/%d · %d:%02d" % [total, total, mm, ss]
+		_torii_pill_btn.custom_minimum_size = Vector2(164.0, 38.0)
+		if is_local:
+			_torii_lbl.add_theme_color_override("font_color", COL_GOLD_BRIGHT)
+			if prev_sv != sv_team:
+				_apply_button_styles(_torii_pill_btn, Color(0.32, 0.16, 0.06, 0.97), COL_GOLD_BRIGHT, 8, 2, 10, 4, true)
+				if _torii_icon_ctrl != null and _torii_icon_ctrl.has_method("set_accent"):
+					_torii_icon_ctrl.call("set_accent", Color(1.0, 0.84, 0.28, 1.0))
+		else:
+			_torii_lbl.add_theme_color_override("font_color", Color(1.0, 0.72, 0.68, 1.0))
+			if prev_sv != sv_team:
+				_apply_button_styles(_torii_pill_btn, Color(0.38, 0.08, 0.08, 0.97), Color(1.0, 0.30, 0.24, 1.0), 8, 2, 10, 4, false)
+				if _torii_icon_ctrl != null and _torii_icon_ctrl.has_method("set_accent"):
+					_torii_icon_ctrl.call("set_accent", Color(1.0, 0.34, 0.26, 1.0))
+	else:
+		_torii_lbl.text = "Тории %d/%d" % [owned, total]
+		_torii_pill_btn.custom_minimum_size = Vector2(118.0, 38.0)
+		_torii_lbl.add_theme_color_override("font_color", COL_GOLD_BRIGHT if owned > 0 else COL_HEADING)
+		if prev_sv >= 0:
+			_apply_button_styles(_torii_pill_btn, Color(0.11, 0.082, 0.11, 0.94), COL_GOLD_LINE, 8, 1, 10, 4, false)
+			if _torii_icon_ctrl != null and _torii_icon_ctrl.has_method("set_accent"):
+				_torii_icon_ctrl.call("set_accent", Color(0.92, 0.26, 0.18, 1.0))
+
+	# Tactical alert banners on Ascension state transitions
+	if sv_team >= 0 and prev_sv < 0:
+		on_sacred_event("sacred_victory_started", sv_team)
+	elif sv_team < 0 and prev_sv >= 0 and int(snap.get("winner", -1)) < 0:
+		on_sacred_event("sacred_victory_broken", prev_sv)
+
+	_prev_sacred_victory_team = sv_team
+
+
+func on_sacred_event(ev_type: String, team: int = -1) -> void:
+	if _calligraphy_banner == null:
+		return
+	var is_local: bool = (world != null and team == world.local_team)
+	if ev_type == "sacred_victory_started":
+		if is_local:
+			_calligraphy_banner.show_callout(
+				"昇天",
+				"БОЖЕСТВЕННОЕ ВОЗНЕСЕНИЕ",
+				"Божественное Вознесение началось — удержите все 3 Тории 3:00!",
+				Color(1.0, 0.78, 0.24, 1.0),
+				2.6,
+				true
+			)
+		else:
+			_calligraphy_banner.show_callout(
+				"警鐘",
+				"ВРАЖЕСКОЕ ВОЗНЕСЕНИЕ!",
+				"Враг удерживает все 3 Тории — оспорьте святилище за 3:00!",
+				Color(0.98, 0.30, 0.24, 1.0),
+				2.6,
+				true
+			)
+	elif ev_type == "sacred_victory_broken":
+		_calligraphy_banner.show_callout(
+			"破陣",
+			"ВОЗНЕСЕНИЕ ПРЕРВАНО",
+			"Вознесение прервано — Тории оспорены!",
+			COL_GOLD_BRIGHT,
+			2.1,
+			false
+		)
+
+
+func _on_torii_pill_pressed() -> void:
+	_play_click()
+	if world == null or cam_input == null:
+		return
+	var sites: Array = []
+	if world.sim_bridge != null and world.sim_bridge.has_method("GetSacredSites"):
+		var raw: Variant = world.sim_bridge.call("GetSacredSites")
+		if raw is Array:
+			sites = raw as Array
+	if sites.is_empty():
+		var snap_sites: Variant = world.latest_snapshot.get("sacred_sites", [])
+		if snap_sites is Array:
+			sites = snap_sites as Array
+	if sites.is_empty():
+		return
+	var idx: int = _torii_cycle_cursor % sites.size()
+	_torii_cycle_cursor = (idx + 1) % sites.size()
+	var s_var: Variant = sites[idx]
+	if s_var is Dictionary:
+		var s: Dictionary = s_var as Dictionary
+		var sx: float = float(s.get("x", 0.0))
+		var sz: float = float(s.get("z", 0.0))
+		var sy: float = float(s.get("y", world.sample_terrain_height(sx, sz)))
+		cam_input.jump_to_world(Vector3(sx, sy, sz))
+
+
+func _make_sunrise_sun_disc_texture() -> ImageTexture:
+	if _sunrise_tex_cache != null:
+		return _sunrise_tex_cache
+
+	# Crisp 128x128 painted Edo inkwell Nichirin Sun-Disc in #ffb838 matching the other 3 brush seals (ZERO emojis!)
+	var sz := 128
+	var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+	var c := Vector2(sz * 0.5, sz * 0.5)
+	var bg_lacquer := Color(0.085, 0.062, 0.095, 1.0)
+	var gold_outer := Color(1.0, 0.722, 0.220, 1.0) # #ffb838
+	var gold_bright := Color(1.0, 0.910, 0.540, 1.0)
+	var vermilion := Color(0.920, 0.295, 0.140, 1.0)
+
+	for y in range(sz):
+		for x in range(sz):
+			var p := Vector2(float(x) + 0.5, float(y) + 0.5) - c
+			var r := p.length()
+			var ang := atan2(p.y, p.x)
+			var col := bg_lacquer
+
+			# Warm amber-gold dawn aura glowing from center
+			var halo_t := clampf(1.0 - r / 60.0, 0.0, 1.0)
+			col = col.lerp(Color(0.55, 0.28, 0.08, 1.0), halo_t * halo_t * 0.85)
+
+			# 12 crisp alternating Japanese Nichirin golden sunbeams
+			var ray_phase := fposmod(ang + PI, TAU / 12.0) / (TAU / 12.0)
+			var ray_dist := absf(ray_phase - 0.5) * 2.0
+			var ray_idx := int(floor(fposmod(ang + PI, TAU) / (TAU / 12.0)))
+			var ray_max_r := 56.0 if (ray_idx % 2 == 0) else 46.0
+			var ray_w := lerpf(0.46, 0.05, clampf((r - 22.0) / maxf(1.0, ray_max_r - 22.0), 0.0, 1.0))
+			if r >= 20.0 and r <= ray_max_r and ray_dist < ray_w:
+				var edge_aa := clampf((ray_w - ray_dist) * 8.0, 0.0, 1.0) * clampf((ray_max_r - r) * 0.65, 0.0, 1.0)
+				var ray_col := gold_bright.lerp(gold_outer, clampf((r - 22.0) / 30.0, 0.0, 1.0))
+				col = col.lerp(ray_col, edge_aa)
+
+			# Glowing crimson-gold solar halo ring
+			var ring_d := absf(r - 25.5)
+			if ring_d < 3.0:
+				var ring_aa := clampf((3.0 - ring_d) / 3.0, 0.0, 1.0)
+				col = col.lerp(vermilion, ring_aa * 0.92)
+
+			# Blazing golden solar core orb
+			if r < 23.5:
+				var disc_aa := clampf((23.5 - r) * 0.95, 0.0, 1.0)
+				var inner_t := clampf(r / 23.0, 0.0, 1.0)
+				var disc_col := Color(1.0, 0.985, 0.86, 1.0).lerp(gold_bright, inner_t * 0.65).lerp(gold_outer, pow(inner_t, 1.8) * 0.85)
+				col = col.lerp(disc_col, disc_aa)
+
+			img.set_pixel(x, y, col)
+
+	_sunrise_tex_cache = ImageTexture.create_from_image(img)
+	return _sunrise_tex_cache
+
+
+class _ToriiIconControl extends Control:
+	var accent_col: Color = Color(0.92, 0.26, 0.18, 1.0)
+
+	func set_accent(col: Color) -> void:
+		if accent_col != col:
+			accent_col = col
+			queue_redraw()
+
+	func _draw() -> void:
+		var w := size.x
+		var h := size.y
+		if w < 6.0 or h < 6.0:
+			return
+		var rim := Color(1.0, 0.90, 0.52, 0.96)
+		# Curved top kasagi beam (vermilion + gold trim)
+		draw_line(Vector2(w * 0.08, h * 0.24), Vector2(w * 0.50, h * 0.19), accent_col, 2.8, true)
+		draw_line(Vector2(w * 0.50, h * 0.19), Vector2(w * 0.92, h * 0.24), accent_col, 2.8, true)
+		draw_line(Vector2(w * 0.12, h * 0.16), Vector2(w * 0.88, h * 0.16), rim, 1.2, true)
+		# Lower nuki tie beam
+		draw_line(Vector2(w * 0.18, h * 0.42), Vector2(w * 0.82, h * 0.42), accent_col, 2.2, true)
+		# Two vertical hashira pillars
+		draw_line(Vector2(w * 0.30, h * 0.24), Vector2(w * 0.27, h * 0.88), accent_col, 2.4, true)
+		draw_line(Vector2(w * 0.70, h * 0.24), Vector2(w * 0.73, h * 0.88), accent_col, 2.4, true)
+		# Center gakuzuka plaque
+		draw_rect(Rect2(Vector2(w * 0.44, h * 0.24), Vector2(w * 0.12, h * 0.18)), rim, true)
+
+
+class _BrushCooldownSweep extends Control:
+	var _ratio: float = 0.0
+
+	func set_ratio(r: float) -> void:
+		var clamped := clampf(r, 0.0, 1.0)
+		if absf(clamped - _ratio) > 0.008:
+			_ratio = clamped
+			queue_redraw()
+
+	func _draw() -> void:
+		if _ratio <= 0.005:
+			return
+		var c := size * 0.5
+		var rad := minf(size.x, size.y) * 0.5
+		if rad < 4.0:
+			return
+		var segs := maxi(4, int(ceil(_ratio * 24.0)))
+		var pts := PackedVector2Array()
+		pts.append(c)
+		var start_a := -PI * 0.5
+		var sweep_a := TAU * _ratio
+		for i in range(segs + 1):
+			var a := start_a + sweep_a * (float(i) / float(segs))
+			pts.append(c + Vector2(cos(a), sin(a)) * rad)
+		draw_colored_polygon(pts, Color(0.05, 0.04, 0.06, 0.64))
+		draw_arc(c, rad - 1.0, start_a, start_a + sweep_a, segs, Color(1.0, 0.86, 0.44, 0.90), 2.0, true)

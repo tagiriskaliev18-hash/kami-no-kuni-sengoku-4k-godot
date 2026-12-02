@@ -20,6 +20,9 @@ namespace KamisOfSengoku.Sim
         private MapData? _clientMap;
         private byte[]? _clientFogBytes;
         private bool _clientRevealMap = false;
+        private readonly WorldSnapshotState _clientWorldState = new();
+        private readonly object _clientWorldLock = new();
+        private RenderSnapshot? _lastSerializedWorldSnap;
         private int _mapPlayerCount = 2;
         private CancellationTokenSource? _cts;
         private Task? _workerTask;
@@ -58,6 +61,7 @@ namespace KamisOfSengoku.Sim
                 _clientMap = null;
                 _clientFogBytes = null;
                 _clientRevealMap = false;
+                ResetClientWorldState();
 
                 EnumCodec.TryParseCiv(playerCiv, out var civ);
                 EnumCodec.TryParseDifficulty(difficulty, out var diff);
@@ -104,6 +108,7 @@ namespace KamisOfSengoku.Sim
                 _clientMap = null;
                 _clientFogBytes = null;
                 _clientRevealMap = false;
+                ResetClientWorldState();
 
                 EnumCodec.TryParseDifficulty(difficulty, out var diff);
 
@@ -210,12 +215,32 @@ namespace KamisOfSengoku.Sim
                 _localTeam = Math.Clamp(localTeam, 0, 4);
                 _mapPlayerCount = clampedCount;
                 _clientRevealMap = revealMap;
+                ResetClientWorldState();
                 _clientMap = MapGenerator.Generate(seed, clampedCount);
 
                 int cells = _clientMap.GridSize * _clientMap.GridSize;
                 _clientFogBytes = new byte[cells];
                 if (revealMap)
                     Array.Fill(_clientFogBytes, (byte)2);
+            }
+        }
+
+        private void ResetClientWorldState()
+        {
+            _lastSerializedWorldSnap = null;
+            lock (_clientWorldLock)
+            {
+                _clientWorldState.Tick = 0;
+                _clientWorldState.ElapsedSeconds = 0f;
+                _clientWorldState.Winner = -1;
+                _clientWorldState.PlayerCount = _mapPlayerCount;
+                _clientWorldState.SacredVictoryTeam = -1;
+                _clientWorldState.SacredVictoryTimer = 0f;
+                _clientWorldState.VictoryReason = "";
+                _clientWorldState.Players = Array.Empty<PlayerSnap>();
+                _clientWorldState.SacredSites = Array.Empty<SacredSiteSnap>();
+                _clientWorldState.SolarReveals = Array.Empty<SolarRevealSnap>();
+                _clientWorldState.HasKeyframe = false;
             }
         }
 
@@ -530,6 +555,9 @@ namespace KamisOfSengoku.Sim
             result["game_speed"] = snap.GameSpeed;
             result["ai_enabled"] = snap.AiEnabled;
             result["winner"] = snap.Winner;
+            result["sacred_victory_team"] = snap.SacredVictoryTeam;
+            result["sacred_victory_timer"] = snap.SacredVictoryTimer;
+            result["victory_reason"] = snap.VictoryReason;
             result["player_count"] = snap.PlayerCount;
             result["fog_version"] = snap.FogVersion;
             result["sunmo_peace_timer"] = snap.SunmoPeaceTimer;
@@ -629,6 +657,8 @@ namespace KamisOfSengoku.Sim
             var bMaxHp = new float[bLen];
             var bProg = new float[bLen];
             var bFlags = new int[bLen];
+            var bFood = new float[bLen];
+            var bMaxFood = new float[bLen];
             for (int i = 0; i < bLen; i++)
             {
                 ref readonly var b = ref snap.Buildings[i];
@@ -640,6 +670,8 @@ namespace KamisOfSengoku.Sim
                 bHp[i] = b.Hp;
                 bMaxHp[i] = b.MaxHp;
                 bProg[i] = b.BuildProgress;
+                bFood[i] = b.FoodRemaining;
+                bMaxFood[i] = b.MaxFood;
                 int fl = 0;
                 if (b.IsConstructed) fl |= 1;
                 if (b.DemonBurning) fl |= 2;
@@ -657,6 +689,8 @@ namespace KamisOfSengoku.Sim
             result["bldg_max_hp"] = bMaxHp;
             result["bldg_progress"] = bProg;
             result["bldg_flags"] = bFlags;
+            result["bldg_food_remaining"] = bFood;
+            result["bldg_max_food"] = bMaxFood;
 
             // Resources packed arrays
             int rLen = snap.Resources.Length;
@@ -763,6 +797,8 @@ namespace KamisOfSengoku.Sim
                     ["bloom_cd"] = pl.BloomCd,
                     ["thunder_cd"] = pl.ThunderCd,
                     ["gale_cd"] = pl.GaleCd,
+                    ["sunrise_cd"] = pl.SunriseCd,
+                    ["brush_cooldowns"] = new GArray { pl.BloomCd, pl.ThunderCd, pl.GaleCd, pl.SunriseCd },
                     ["pop"] = pl.Population,
                     ["pop_cap"] = pl.PopCap,
                     ["max_pop_cap"] = pl.MaxPopCap,
@@ -816,7 +852,173 @@ namespace KamisOfSengoku.Sim
                 });
             }
             result["treasures"] = treasArr;
+
+            result["sacred_sites"] = BuildSacredSitesArray(snap.SacredSites, sim.Map);
+            result["solar_reveals"] = BuildSolarRevealsArray(snap.SolarReveals);
             return result;
+        }
+
+        private GArray BuildSacredSitesArray(SacredSiteSnap[] sites, MapData? map)
+        {
+            var arr = new GArray();
+            for (int i = 0; i < sites.Length; i++)
+            {
+                ref readonly var s = ref sites[i];
+                float y = map != null ? map.SampleHeight(s.X, s.Z) : 0f;
+                arr.Add(new GDict
+                {
+                    ["id"] = s.Id,
+                    ["x"] = s.X,
+                    ["z"] = s.Z,
+                    ["y"] = y,
+                    ["name"] = s.Name,
+                    ["owner_team"] = s.OwnerTeam,
+                    ["capturing_team"] = s.CapturingTeam,
+                    ["progress"] = s.Progress,
+                    ["contested"] = s.Contested,
+                    ["radius"] = s.Radius,
+                });
+            }
+            return arr;
+        }
+
+        private static GArray BuildSolarRevealsArray(SolarRevealSnap[] reveals)
+        {
+            var arr = new GArray();
+            for (int i = 0; i < reveals.Length; i++)
+            {
+                ref readonly var b = ref reveals[i];
+                arr.Add(new GDict
+                {
+                    ["id"] = b.Id,
+                    ["team"] = b.Team,
+                    ["x"] = b.X,
+                    ["z"] = b.Z,
+                    ["radius"] = b.Radius,
+                    ["time_remaining"] = b.TimeRemaining,
+                });
+            }
+            return arr;
+        }
+
+        public GArray GetSacredSites()
+        {
+            var sim = _sim;
+            if (sim != null)
+                return BuildSacredSitesArray(sim.GetLatestSnapshot().SacredSites, sim.Map);
+            lock (_clientWorldLock)
+                return BuildSacredSitesArray(_clientWorldState.SacredSites, _clientMap);
+        }
+
+        public GArray GetSolarRevealBeacons()
+        {
+            var sim = _sim;
+            if (sim != null)
+                return BuildSolarRevealsArray(sim.GetLatestSnapshot().SolarReveals);
+            lock (_clientWorldLock)
+                return BuildSolarRevealsArray(_clientWorldState.SolarReveals);
+        }
+
+        public GDict GetHudState()
+        {
+            int team = Math.Clamp(_localTeam, 0, 4);
+            var sim = _sim;
+            if (sim != null)
+            {
+                var snap = sim.GetLatestSnapshot();
+                return BuildHudStateDict(team, snap.Winner, snap.SacredVictoryTeam, snap.SacredVictoryTimer,
+                    snap.VictoryReason, snap.Players, snap.SacredSites);
+            }
+            lock (_clientWorldLock)
+            {
+                if (!_clientWorldState.HasKeyframe)
+                    return new GDict();
+                return BuildHudStateDict(team, _clientWorldState.Winner, _clientWorldState.SacredVictoryTeam,
+                    _clientWorldState.SacredVictoryTimer, _clientWorldState.VictoryReason,
+                    _clientWorldState.Players, _clientWorldState.SacredSites);
+            }
+        }
+
+        private static GDict BuildHudStateDict(
+            int team, int winner, int sacredVictoryTeam, float sacredVictoryTimer,
+            string victoryReason, PlayerSnap[] players, SacredSiteSnap[] sites)
+        {
+            int owned = 0;
+            for (int i = 0; i < sites.Length; i++)
+                if (sites[i].OwnerTeam == team) owned++;
+
+            float bloomCd = 0f, thunderCd = 0f, galeCd = 0f, sunriseCd = 0f;
+            float brushCostMult = 1.0f;
+            float spirit = 0f, maxSpirit = 150f, alignment = 0f;
+            int age = 1, pop = 0, popCap = 0;
+            int wood = 0, food = 0, gold = 0, stone = 0;
+            if ((uint)team < (uint)players.Length)
+            {
+                ref readonly var pl = ref players[team];
+                bloomCd = pl.BloomCd;
+                thunderCd = pl.ThunderCd;
+                galeCd = pl.GaleCd;
+                sunriseCd = pl.SunriseCd;
+                brushCostMult = GameData.GetCiv(pl.Civ).Modifiers.BrushCostMultiplier;
+                spirit = pl.Spirit;
+                maxSpirit = pl.MaxSpirit;
+                alignment = pl.Alignment;
+                age = pl.Age;
+                pop = pl.Population;
+                popCap = pl.PopCap;
+                wood = (int)MathF.Floor(pl.Resources.Wood);
+                food = (int)MathF.Floor(pl.Resources.Food);
+                gold = (int)MathF.Floor(pl.Resources.Gold);
+                stone = (int)MathF.Floor(pl.Resources.Stone);
+            }
+
+            return new GDict
+            {
+                ["local_team"] = team,
+                ["winner"] = winner,
+                ["brush_cooldowns"] = new GArray { bloomCd, thunderCd, galeCd, sunriseCd },
+                ["brush_cost_mult"] = brushCostMult,
+                ["sacred_victory_team"] = sacredVictoryTeam,
+                ["sacred_victory_timer"] = sacredVictoryTimer,
+                ["victory_reason"] = victoryReason ?? "",
+                ["sacred_sites_owned"] = owned,
+                ["sacred_sites_total"] = sites.Length,
+                ["spirit"] = spirit,
+                ["max_spirit"] = maxSpirit,
+                ["age"] = age,
+                ["pop"] = pop,
+                ["pop_cap"] = popCap,
+                ["wood"] = wood,
+                ["food"] = food,
+                ["gold"] = gold,
+                ["stone"] = stone,
+                ["alignment"] = alignment,
+            };
+        }
+
+        public byte[] SerializeWorldSnapshot()
+        {
+            var sim = _sim;
+            if (sim == null) return Array.Empty<byte>();
+            var snap = sim.GetLatestSnapshot();
+            _lastSerializedWorldSnap = snap;
+            return WorldSnapshotCodec.SerializeKeyframe(snap);
+        }
+
+        public byte[] SerializeWorldSnapshotDelta()
+        {
+            var sim = _sim;
+            if (sim == null) return Array.Empty<byte>();
+            var snap = sim.GetLatestSnapshot();
+            var bytes = WorldSnapshotCodec.SerializeDelta(snap, _lastSerializedWorldSnap);
+            _lastSerializedWorldSnap = snap;
+            return bytes;
+        }
+
+        public bool ApplyWorldSnapshot(byte[] data)
+        {
+            lock (_clientWorldLock)
+                return WorldSnapshotCodec.Apply(data, _clientWorldState);
         }
 
         public float[] GetUnitHeroCooldowns(int heroId)

@@ -17,13 +17,13 @@ namespace SimSmokeTest
             Assert(GameData.Buildings.Length == 18, "Expected 18 building kinds");
             Assert(GameData.Techs.Length == 58, "Expected 58 techs");
             Assert(GameData.AgeTechs.Length == 3, "Expected 3 age transitions");
-            Assert(GameData.BrushPowers.Length == 3, "Expected 3 brush powers");
+            Assert(GameData.BrushPowers.Length == 4, "Expected 4 brush powers");
             Assert(GameData.GetUnit(UnitKind.OdaTanegashima).ModelName == "unit_oda_tanegashima", "Oda unique model mismatch");
             Assert(GameData.GetUnit(UnitKind.TakedaAkazonae).ModelName == "unit_takeda_akazonae", "Takeda unique model mismatch");
             Assert(GameData.GetUnit(UnitKind.TokugawaHatamoto).ModelName == "unit_tokugawa_hatamoto", "Tokugawa unique model mismatch");
             Assert(GameData.GetUnit(UnitKind.IgaJonin).ModelName == "unit_iga_jonin", "Iga unique model mismatch");
             Assert(GameData.GetUnit(UnitKind.UesugiYamabushi).ModelName == "unit_uesugi_yamabushi", "Uesugi unique model mismatch");
-            Console.WriteLine("[PASS] GameData verified (5 civs, 30 units + 5 dedicated unique models, 18 buildings, 58 techs, 3 brush powers, 3x4 hero skills)");
+            Console.WriteLine("[PASS] GameData verified (5 civs, 30 units + 5 dedicated unique models, 18 buildings, 58 techs, 4 brush powers, 3x4 hero skills)");
 
             // 2. Validate MapGenerator across 2, 3, 4, 5 player topologies
             foreach (int pc in new[] { 2, 3, 4, 5 })

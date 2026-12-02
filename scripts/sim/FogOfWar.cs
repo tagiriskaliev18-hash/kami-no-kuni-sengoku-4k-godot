@@ -108,7 +108,12 @@ namespace KamisOfSengoku.Sim
             FogVersion++;
         }
 
-        public void Update(float dt, List<UnitEntity> units, List<BuildingEntity> buildings, bool force = false)
+        public void Update(
+            float dt,
+            List<UnitEntity> units,
+            List<BuildingEntity> buildings,
+            bool force = false,
+            List<SolarRevealBeacon>? solarReveals = null)
         {
             _accumTime += dt;
             if (!force && _accumTime < UpdateInterval) return;
@@ -146,6 +151,16 @@ namespace KamisOfSengoku.Sim
                 if (b.Hp <= 0f || b.Team < 0 || b.Team > 4) continue;
                 float los = GameData.GetBuilding(b.Kind).Los;
                 RevealCircle(_fogByTeam[b.Team], b.X, b.Z, b.IsConstructed ? los : MathF.Max(8f, los * 0.6f), 2);
+            }
+
+            if (solarReveals != null)
+            {
+                for (int i = 0; i < solarReveals.Count; i++)
+                {
+                    var beacon = solarReveals[i];
+                    if (beacon.TimeRemaining <= 0f || beacon.Team < 0 || beacon.Team > 4) continue;
+                    RevealCircle(_fogByTeam[beacon.Team], beacon.X, beacon.Z, beacon.Radius, 2);
+                }
             }
 
             FogVersion++;

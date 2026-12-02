@@ -43,6 +43,9 @@ const SFX_FILES := {
 	"dragon_roar": "sfx_dragon_roar.wav",
 	"brush_bloom": "sfx_brush_bloom.wav",
 	"brush_gale": "sfx_brush_gale.wav",
+	"brush_arm": "sfx_brush_arm.wav",
+	"brush_sunrise": "sfx_brush_sunrise.wav",
+	"horagai_ascension": "sfx_horagai_ascension.wav",
 	"demon_summon": "sfx_demon_summon.wav",
 	"demon_feast": "sfx_demon_feast.wav",
 	"blood_slash": "sfx_blood_slash.wav",
@@ -78,6 +81,9 @@ const CATEGORY_COOLDOWNS_MS := {
 	"gather": 280,
 	"ozutsu": 280,
 	"ui": 55,
+	"brush_arm": 45,
+	"brush_sunrise": 450,
+	"horagai_ascension": 1800,
 	"stinger": 180,
 }
 
@@ -383,12 +389,18 @@ func _cue_category(base_cue: String) -> String:
 			return "ozutsu"
 		"ui_click", "order_ack":
 			return "ui"
+		"brush_arm":
+			return "brush_arm"
+		"brush_sunrise":
+			return "brush_sunrise"
+		"horagai_ascension":
+			return "horagai_ascension"
 		_:
 			return "stinger"
 
 
 func _is_ui_or_stinger_category(cat: String) -> bool:
-	return cat == "ui" or cat == "stinger"
+	return cat == "ui" or cat == "brush_arm" or cat == "brush_sunrise" or cat == "horagai_ascension" or cat == "stinger"
 
 
 func _resolve_cue_key(cue_name: String) -> String:
@@ -458,6 +470,14 @@ func play(cue_name: String, volume_db: float = 0.0, pitch_jitter: float = 0.06, 
 	player.play()
 
 
+func play_brush_arm() -> void:
+	play("brush_arm", -9.5, 0.04, 45)
+
+
+func on_sim_event(ev_type: String, detail: String = "") -> void:
+	play_sim_event(ev_type, detail)
+
+
 func play_sim_event(ev_type: String, detail: String = "") -> void:
 	var d := detail.to_lower()
 	match ev_type:
@@ -506,6 +526,9 @@ func play_sim_event(ev_type: String, detail: String = "") -> void:
 		"building_complete", "tech_researched", "unit_trained", "quest_completed", "treasure_claimed":
 			play("koto_chime", -6.5, 0.03, 240)
 		"building_destroyed":
+			if d == "farm_depleted":
+				play("wood_chop", -15.0, 0.08, 220)
+				return
 			notify_combat_event(3)
 			play("ozutsu_cannon", -8.0, 0.06, 300)
 		"age_up", "hero_summoned", "hero_level_up", "war_cry":
@@ -515,6 +538,15 @@ func play_sim_event(ev_type: String, detail: String = "") -> void:
 			play("koto_chime", -6.5, 0.02, 300)
 		"brush_bloom", "hero_solar_orbs", "hero_solar_aegis", "heal_pulse", "amaterasu_blessing", "sunmo_gift":
 			play("brush_bloom", -6.5, 0.03, 220)
+		"brush_sunrise":
+			play("brush_sunrise", -5.5, 0.03, 450)
+		"sacred_site_captured":
+			play("brush_bloom", -6.0, 0.03, 300)
+		"sacred_victory_started":
+			play("horagai_ascension", -4.0, 0.02, 1800)
+		"sacred_victory_broken":
+			notify_combat_event(2)
+			play("taiko_boom", -6.5, 0.03, 600)
 		"brush_thunder", "hero_solar_zenith_strike":
 			notify_combat_event(2)
 			play("thunder_strike", -6.5, 0.05, 250)

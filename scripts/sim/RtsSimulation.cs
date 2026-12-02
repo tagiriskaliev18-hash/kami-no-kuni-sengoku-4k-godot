@@ -91,6 +91,9 @@ namespace KamisOfSengoku.Sim
         public bool Paused { get; set; }
         public float GameSpeed { get; private set; } = 1.0f;
         public int Winner { get; private set; } = -1;
+        public int SacredVictoryTeam { get; private set; } = -1;
+        public float SacredVictoryTimer { get; private set; }
+        public string VictoryReason { get; private set; } = "";
         public float SunmoPeaceTimer { get; private set; }
         public int SunmoPeaceCasterTeam { get; private set; } = -1;
 
@@ -103,6 +106,8 @@ namespace KamisOfSengoku.Sim
         public List<ProjectileEntity> Projectiles { get; } = new List<ProjectileEntity>(128);
         public List<LavaFissureEntity> LavaFissures { get; } = new List<LavaFissureEntity>(16);
         public List<SolarSunEntity> SolarSuns { get; } = new List<SolarSunEntity>(8);
+        public List<SacredSiteEntity> SacredSites { get; } = new List<SacredSiteEntity>(4);
+        public List<SolarRevealBeacon> SolarReveals { get; } = new List<SolarRevealBeacon>(8);
 
         // O(1) lookup tables
         private readonly Dictionary<int, UnitEntity> _unitById = new(512);
@@ -256,6 +261,7 @@ namespace KamisOfSengoku.Sim
             SpawnInitialWorld(activeSet);
             SpawnQuestSettlements();
             SpawnPeasantSettlements();
+            SpawnSacredSites();
 
             if (Config.Mode == GameMode.StressTest400)
             {
@@ -266,7 +272,7 @@ namespace KamisOfSengoku.Sim
             foreach (int t in _activeTeams) RecomputePopulation(t);
             AutoStartVillageLife();
             _spatial.Rebuild(Units);
-            Fog.Update(0f, Units, Buildings, true);
+            Fog.Update(0f, Units, Buildings, true, SolarReveals);
             _latestSnapshot = BuildRenderSnapshot();
         }
 
@@ -302,6 +308,8 @@ namespace KamisOfSengoku.Sim
         public void SetGameSpeed(float speed) => GameSpeed = Math.Clamp(speed, 0.25f, 4.0f);
         public void EnqueueCommand(in SimCommand cmd) => _cmdQueue.Enqueue(cmd);
         public RenderSnapshot GetLatestSnapshot() => Volatile.Read(ref _latestSnapshot);
+        public byte[] SerializeWorldSnapshot() => WorldSnapshotCodec.SerializeKeyframe(GetLatestSnapshot());
+        public byte[] SerializeWorldSnapshotDelta(RenderSnapshot? previous) => WorldSnapshotCodec.SerializeDelta(GetLatestSnapshot(), previous);
 
         public int DrainEvents(List<SimEvent> destination, int maxCount = 256)
         {
@@ -551,6 +559,8 @@ namespace KamisOfSengoku.Sim
             UpdateAnimalsAndTreasures(effDt);
             UpdateResources(effDt);
             UpdateQuests(effDt);
+            UpdateSolarReveals(effDt);
+            UpdateSacredSites(effDt);
 
             if (_aiEnabled)
             {
@@ -558,7 +568,7 @@ namespace KamisOfSengoku.Sim
                     _ais[i].Update(effDt, this);
             }
 
-            Fog.Update(effDt, Units, Buildings, false);
+            Fog.Update(effDt, Units, Buildings, false, SolarReveals);
             CheckVictoryCondition();
 
             Volatile.Write(ref _latestSnapshot, BuildRenderSnapshot());
@@ -847,6 +857,9 @@ namespace KamisOfSengoku.Sim
                 FogVersion = Fog.FogVersion,
                 SunmoPeaceTimer = SunmoPeaceTimer,
                 SunmoPeaceCasterTeam = SunmoPeaceCasterTeam,
+                SacredVictoryTeam = SacredVictoryTeam,
+                SacredVictoryTimer = SacredVictoryTimer,
+                VictoryReason = VictoryReason,
                 SamuraiQuestPhase = _samuraiQuest.Phase,
                 EdoiaQuestPhase = _edoiaQuest.Phase,
                 ActiveDialogTitle = _activeDialog?.Title ?? "",
@@ -860,6 +873,8 @@ namespace KamisOfSengoku.Sim
                 LavaFissures = new LavaFissureSnap[LavaFissures.Count],
                 SolarSuns = new SolarSunSnap[SolarSuns.Count],
                 Treasures = new TreasureSnap[Treasures.Count],
+                SacredSites = new SacredSiteSnap[SacredSites.Count],
+                SolarReveals = new SolarRevealSnap[SolarReveals.Count],
             };
 
             for (int i = 0; i < TeamConstants.TotalTeams; i++) snap.Players[i] = new PlayerSnap(Players[i]);
@@ -871,6 +886,8 @@ namespace KamisOfSengoku.Sim
             for (int i = 0; i < LavaFissures.Count; i++) snap.LavaFissures[i] = new LavaFissureSnap(LavaFissures[i]);
             for (int i = 0; i < SolarSuns.Count; i++) snap.SolarSuns[i] = new SolarSunSnap(SolarSuns[i]);
             for (int i = 0; i < Treasures.Count; i++) snap.Treasures[i] = new TreasureSnap(Treasures[i]);
+            for (int i = 0; i < SacredSites.Count; i++) snap.SacredSites[i] = new SacredSiteSnap(SacredSites[i]);
+            for (int i = 0; i < SolarReveals.Count; i++) snap.SolarReveals[i] = new SolarRevealSnap(SolarReveals[i]);
             return snap;
         }
 
@@ -931,6 +948,7 @@ namespace KamisOfSengoku.Sim
             float maxHp = ComputeBuildingMaxHp(team, kind);
             float y = Map.SampleHeight(x, z);
 
+            float farmFood = stats.IsFarm ? ComputeFarmMaxFood(team) : 0f;
             var b = new BuildingEntity
             {
                 Id = _nextId++,
@@ -946,7 +964,8 @@ namespace KamisOfSengoku.Sim
                 Radius = stats.FootprintRadius,
                 IsConstructed = constructed,
                 BuildProgress = constructed ? 1f : 0.05f,
-                FoodRemaining = stats.IsFarm ? ComputeFarmMaxFood(team) : 0f,
+                FoodRemaining = farmFood,
+                MaxFood = farmFood,
             };
 
             if (kind == BuildingKind.TownCenter)
@@ -1482,7 +1501,7 @@ namespace KamisOfSengoku.Sim
 
         public void IssueGatherFarm(IReadOnlyList<int> unitIds, int farmId, bool queued)
         {
-            if (!_buildingById.TryGetValue(farmId, out var farm) || farm.Hp <= 0f || farm.Kind != BuildingKind.Farm) return;
+            if (!_buildingById.TryGetValue(farmId, out var farm) || farm.Hp <= 0f || farm.Kind != BuildingKind.Farm || farm.FoodRemaining <= 0.05f) return;
             var farmOrder = new UnitOrder { Kind = OrderKind.Gather, TargetId = farm.Id, HasTargetPos = true, TargetPos = new Vec2(farm.X, farm.Z) };
             // Strictly 1 villager per farm!
             for (int i = 0; i < unitIds.Count; i++)
@@ -1772,7 +1791,7 @@ namespace KamisOfSengoku.Sim
                 var p = Players[t];
                 if (p.Defeated) continue;
 
-                for (int c = 0; c < 3; c++)
+                for (int c = 0; c < p.BrushCooldowns.Length; c++)
                     if (p.BrushCooldowns[c] > 0f) p.BrushCooldowns[c] = MathF.Max(0f, p.BrushCooldowns[c] - dt);
                 if (p.SunmoGiftCooldown > 0f) p.SunmoGiftCooldown = MathF.Max(0f, p.SunmoGiftCooldown - dt);
                 if (p.AltarPrayerCooldown > 0f) p.AltarPrayerCooldown = MathF.Max(0f, p.AltarPrayerCooldown - dt);
@@ -2033,7 +2052,10 @@ namespace KamisOfSengoku.Sim
                 float newMax = ComputeBuildingMaxHp(team, b.Kind);
                 if (newMax > b.MaxHp) { b.Hp += (newMax - b.MaxHp); b.MaxHp = newMax; }
                 if (b.Kind == BuildingKind.Farm && ef.FarmFoodBonus > 0f)
+                {
                     b.FoodRemaining += ef.FarmFoodBonus;
+                    b.MaxFood = MathF.Max(b.FoodRemaining, b.MaxFood + ef.FarmFoodBonus);
+                }
             }
             if (ef.HousePopBonus > 0) RecomputePopulation(team);
         }
@@ -2063,7 +2085,7 @@ namespace KamisOfSengoku.Sim
 
         private void CheckVictoryCondition()
         {
-            if (Config.Mode == GameMode.Training || Config.Mode == GameMode.StressTest400) return;
+            if (Winner >= 0 || Config.Mode == GameMode.Training || Config.Mode == GameMode.StressTest400) return;
             int aliveCount = 0;
             int lastAlive = -1;
             for (int i = 0; i < _activeTeams.Length; i++)
@@ -2082,7 +2104,10 @@ namespace KamisOfSengoku.Sim
                 else { aliveCount++; lastAlive = t; }
             }
             if (aliveCount <= 1 && _activeTeams.Length > 1)
+            {
                 Winner = lastAlive;
+                VictoryReason = "conquest";
+            }
         }
 
         // =========================================================================
@@ -2224,7 +2249,7 @@ namespace KamisOfSengoku.Sim
 
             Players[team].Stats.UnitsTrained++;
             RecomputePopulation(team);
-            Fog.Update(0f, Units, Buildings, true);
+            Fog.Update(0f, Units, Buildings, true, SolarReveals);
             EmitEvent(SimEventType.UnitTrained, team, spawned.X, spawned.Y, spawned.Z, spawned.Id, EnumCodec.ToKey(uk));
             return spawned.Id;
         }
@@ -2285,9 +2310,8 @@ namespace KamisOfSengoku.Sim
         {
             var player = Players[0];
             player.Spirit = player.MaxSpirit;
-            player.BrushCooldowns[0] = 0f;
-            player.BrushCooldowns[1] = 0f;
-            player.BrushCooldowns[2] = 0f;
+            for (int c = 0; c < player.BrushCooldowns.Length; c++)
+                player.BrushCooldowns[c] = 0f;
             player.AltarPrayerCooldown = 0f;
             player.SunmoGiftCooldown = 0f;
             player.TownGuardCooldown = 0f;
@@ -2344,7 +2368,7 @@ namespace KamisOfSengoku.Sim
             {
                 _spatial.Rebuild(Units);
                 foreach (int t in touchedTeams) RecomputePopulation(t);
-                Fog.Update(0f, Units, Buildings, true);
+                Fog.Update(0f, Units, Buildings, true, SolarReveals);
             }
             return removed;
         }
@@ -2369,9 +2393,8 @@ namespace KamisOfSengoku.Sim
             if (!TeamConstants.IsPlayableTeam(team)) team = 0;
             var player = Players[team];
             player.Spirit = player.MaxSpirit;
-            player.BrushCooldowns[0] = 0f;
-            player.BrushCooldowns[1] = 0f;
-            player.BrushCooldowns[2] = 0f;
+            for (int c = 0; c < player.BrushCooldowns.Length; c++)
+                player.BrushCooldowns[c] = 0f;
             player.AltarPrayerCooldown = 0f;
             player.SunmoGiftCooldown = 0f;
             player.TownGuardCooldown = 0f;

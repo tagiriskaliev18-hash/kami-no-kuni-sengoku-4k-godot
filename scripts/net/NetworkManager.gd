@@ -32,13 +32,21 @@ const MAX_CMDS_PER_SEC := 45
 
 const DEFAULT_CIVS := ["oda", "takeda", "tokugawa", "iga", "uesugi"]
 const VALID_DIFFICULTIES := ["easy", "normal", "hard"]
+const VALID_BRUSH_POWERS := ["bloom", "thunder", "gale", "sunrise"]
+const CRITICAL_SYNC_EVENTS := [
+	"brush_sunrise",
+	"sacred_site_captured",
+	"sacred_victory_started",
+	"sacred_victory_broken",
+	"demon_feast_kill",
+]
 const SAMURAI_CODE_WORDS := [
 	"ODA", "RYU", "KAZE", "SORA", "TORA", "KUMO",
 	"MIZU", "KAGE", "SHIN", "RONIN", "KAMI", "TSUKI",
 ]
 
 const UNIT_STRIDE := 44
-const BLDG_STRIDE := 22
+const BLDG_STRIDE := 26 # +4B for finite farm food_remaining (u16) & max_food (u16)
 const RES_STRIDE := 18
 const ANIMAL_STRIDE := 18
 const PROJ_STRIDE := 20
@@ -108,6 +116,10 @@ var _snap_seq: int = 0
 var _force_next_keyframe: bool = true
 var _last_sent_fog_version: int = -1
 var _last_sent_winner: int = -1
+var _last_sent_sacred_victory_team: int = -1
+var _last_sent_victory_reason: String = ""
+var _prev_sacred_sig: String = ""
+var _prev_solar_sig: String = ""
 var _prev_units: Dictionary = {}
 var _prev_bldgs: Dictionary = {}
 var _prev_res: Dictionary = {}
@@ -125,6 +137,11 @@ var _client_units: Dictionary = {}
 var _client_bldgs: Dictionary = {}
 var _client_res: Dictionary = {}
 var _client_animals: Dictionary = {}
+var _client_sacred_sites: Array = []
+var _client_solar_reveals: Array = []
+var _client_sacred_victory_team: int = -1
+var _client_sacred_victory_timer: float = 0.0
+var _client_victory_reason: String = ""
 var _client_keyframe_wait_sec: float = 0.0
 var latest_remote_snapshot: Dictionary = {}
 var latest_remote_fog: PackedByteArray = PackedByteArray()
@@ -1084,7 +1101,11 @@ func host_broadcast_snapshot(
 	var now_sec := Time.get_ticks_usec() * 0.000001
 	var winner := int(snap.get("winner", -1))
 	var winner_changed := winner != _last_sent_winner and winner >= 0
-	var has_urgent := (not events.is_empty()) or (not fog_payload.is_empty()) or winner_changed
+	var sv_team := int(snap.get("sacred_victory_team", -1))
+	var v_reason := str(snap.get("victory_reason", ""))
+	var sacred_changed := (sv_team != _last_sent_sacred_victory_team) or (v_reason != _last_sent_victory_reason)
+	var has_critical_ev := _has_critical_event(events)
+	var has_urgent := (not events.is_empty()) or (not fog_payload.is_empty()) or winner_changed or sacred_changed
 
 	if not force_send and not _force_next_keyframe and not has_urgent:
 		if (now_sec - _snap_accum) < SNAPSHOT_INTERVAL:
@@ -1095,6 +1116,9 @@ func host_broadcast_snapshot(
 	_force_next_keyframe = false
 	if winner_changed:
 		_last_sent_winner = winner
+	if sacred_changed:
+		_last_sent_sacred_victory_team = sv_team
+		_last_sent_victory_reason = v_reason
 	_snap_seq += 1
 
 	var enc: Dictionary = _encode_delta_snapshot(snap, is_keyframe, events, fog_payload, fog_ver)
@@ -1102,9 +1126,17 @@ func host_broadcast_snapshot(
 	var comp: PackedByteArray = raw.compress(FileAccess.COMPRESSION_FASTLZ)
 	var b64: String = Marshalls.raw_to_base64(comp)
 
-	# Keyframes, removals, events, fog updates, and victory frames are marked full=true/isDelta=false
-	# within the first 160 bytes so mp-server.mjs zero-parse fast path NEVER drops/coalesces them!
-	var is_critical: bool = is_keyframe or bool(enc["has_removals"]) or has_urgent
+	# Keyframes, removals, critical/reliable events (brush_sunrise, sacred_site_captured,
+	# sacred_victory_started/broken, demon_feast_kill), fog updates, sacred/solar state
+	# transitions, and victory frames are marked full=true/isDelta=false within the first
+	# 160 bytes so mp-server.mjs zero-parse fast path NEVER drops/coalesces them!
+	var is_critical: bool = (
+		is_keyframe
+		or bool(enc["has_removals"])
+		or bool(enc.get("has_state_critical", false))
+		or has_urgent
+		or has_critical_ev
+	)
 	var cur_tick := int(snap.get("tick", 0))
 	var json_str := '{"type":"state_sync","isDelta":%s,"full":%s,"seq":%d,"tick":%d,"raw_len":%d,"b64":"%s"}' % [
 		"false" if is_critical else "true",
@@ -1203,7 +1235,7 @@ func _encode_delta_snapshot(
 		u_bin.encode_u16(o + 38, clampi(int(round(clampf(u_pprog[i], 0.0, 1.0) * 10000.0)), 0, 65535))
 		u_bin.encode_s32(o + 40, u_pby[i])
 
-	# --- BUILDINGS DELTA ---
+	# --- BUILDINGS DELTA (with finite rice-farm food_remaining & max_food) ---
 	var b_ids: PackedInt32Array = snap.get("bldg_ids", PackedInt32Array())
 	var b_kinds: PackedInt32Array = snap.get("bldg_kinds", PackedInt32Array())
 	var b_teams: PackedInt32Array = snap.get("bldg_teams", PackedInt32Array())
@@ -1213,6 +1245,8 @@ func _encode_delta_snapshot(
 	var b_mhp: PackedFloat32Array = snap.get("bldg_max_hp", PackedFloat32Array())
 	var b_prog: PackedFloat32Array = snap.get("bldg_progress", PackedFloat32Array())
 	var b_flags: PackedInt32Array = snap.get("bldg_flags", PackedInt32Array())
+	var b_food: PackedFloat32Array = snap.get("bldg_food_remaining", PackedFloat32Array())
+	var b_mfood: PackedFloat32Array = snap.get("bldg_max_food", PackedFloat32Array())
 
 	var b_seen: Dictionary = {}
 	var b_changed := PackedInt32Array()
@@ -1221,7 +1255,9 @@ func _encode_delta_snapshot(
 		var hp_i := clampi(int(round(b_hp[i] * 2.0)), 0, 65535)
 		var mhp_i := clampi(int(round(b_mhp[i] * 2.0)), 0, 65535)
 		var prog_i := clampi(int(round(clampf(b_prog[i], 0.0, 1.0) * 10000.0)), 0, 65535)
-		var sig: Array = [hp_i, mhp_i, prog_i, b_flags[i], b_teams[i]]
+		var food_i := clampi(int(round(b_food[i])), 0, 65535) if i < b_food.size() else 0
+		var mfood_i := clampi(int(round(b_mfood[i])), 0, 65535) if i < b_mfood.size() else 0
+		var sig: Array = [hp_i, mhp_i, prog_i, b_flags[i], b_teams[i], food_i, mfood_i]
 		b_seen[id] = sig
 		if is_keyframe or not _prev_bldgs.has(id) or _prev_bldgs[id] != sig:
 			b_changed.append(i)
@@ -1239,6 +1275,8 @@ func _encode_delta_snapshot(
 		var i := b_changed[out_i]
 		var o := out_i * BLDG_STRIDE
 		var p := b_pos[i]
+		var food_i := clampi(int(round(b_food[i])), 0, 65535) if i < b_food.size() else 0
+		var mfood_i := clampi(int(round(b_mfood[i])), 0, 65535) if i < b_mfood.size() else 0
 		b_bin.encode_s32(o + 0, b_ids[i])
 		b_bin[o + 4] = b_kinds[i] & 0xFF
 		b_bin[o + 5] = b_teams[i] & 0xFF
@@ -1251,6 +1289,8 @@ func _encode_delta_snapshot(
 		b_bin.encode_u16(o + 16, clampi(int(round(b_hp[i] * 2.0)), 0, 65535))
 		b_bin.encode_u16(o + 18, clampi(int(round(b_mhp[i] * 2.0)), 0, 65535))
 		b_bin.encode_u16(o + 20, clampi(int(round(clampf(b_prog[i], 0.0, 1.0) * 10000.0)), 0, 65535))
+		b_bin.encode_u16(o + 22, food_i)
+		b_bin.encode_u16(o + 24, mfood_i)
 
 	# --- RESOURCES DELTA ---
 	var r_ids: PackedInt32Array = snap.get("res_ids", PackedInt32Array())
@@ -1375,6 +1415,9 @@ func _encode_delta_snapshot(
 		"gs": float(snap.get("game_speed", 1.0)),
 		"ai": bool(snap.get("ai_enabled", false)),
 		"wn": int(snap.get("winner", -1)),
+		"svt": int(snap.get("sacred_victory_team", -1)),
+		"svtm": snappedf(float(snap.get("sacred_victory_timer", 0.0)), 0.05),
+		"vr": str(snap.get("victory_reason", "")),
 		"pc": int(snap.get("player_count", 2)),
 		"fv": fog_ver,
 		"sp": snappedf(float(snap.get("sunmo_peace_timer", 0.0)), 0.05),
@@ -1390,18 +1433,47 @@ func _encode_delta_snapshot(
 		"a": a_bin,
 		"ar": a_rm,
 		"pr": p_bin,
-		"pl": snap.get("players", []),
+		"pl": _normalize_players_array(snap.get("players", [])),
 		"lf": snap.get("lava_fissures", []),
 		"ss": snap.get("solar_suns", []),
 		"tr": snap.get("treasures", []),
 	}
+
+	var has_state_critical := false
+	var sacred_raw: Variant = snap.get("sacred_sites", [])
+	var sacred_arr: Array = sacred_raw if sacred_raw is Array else []
+	var sc_sig := _build_sacred_sites_sig(sacred_arr)
+	if is_keyframe or sc_sig != _prev_sacred_sig:
+		_prev_sacred_sig = sc_sig
+		pkt["sc"] = sacred_arr
+		has_state_critical = true
+
+	var solar_raw: Variant = snap.get("solar_reveals", [])
+	var solar_arr: Array = solar_raw if solar_raw is Array else []
+	var sr_sig := _build_solar_reveals_sig(solar_arr)
+	if is_keyframe or sr_sig != _prev_solar_sig:
+		_prev_solar_sig = sr_sig
+		pkt["sr"] = solar_arr
+		has_state_critical = true
+
+	# Also bundle C# WorldSnapshotCodec binary delta/keyframe so Client SimBridge
+	# GetHudState() / GetSacredSites() / GetSolarRevealBeacons() stay 100% live!
+	if _sim_bridge != null:
+		var ws_bin := PackedByteArray()
+		if is_keyframe and _sim_bridge.has_method("SerializeWorldSnapshot"):
+			ws_bin = _sim_bridge.SerializeWorldSnapshot()
+		elif _sim_bridge.has_method("SerializeWorldSnapshotDelta"):
+			ws_bin = _sim_bridge.SerializeWorldSnapshotDelta()
+		if not ws_bin.is_empty():
+			pkt["ws"] = ws_bin
+
 	if not events.is_empty():
 		pkt["ev"] = events
 	if not fog_payload.is_empty():
 		pkt["fg"] = fog_payload
 
 	var has_removals := (not u_rm.is_empty()) or (not b_rm.is_empty()) or (not r_rm.is_empty()) or (not a_rm.is_empty())
-	return {"pkt": pkt, "has_removals": has_removals}
+	return {"pkt": pkt, "has_removals": has_removals, "has_state_critical": has_state_critical}
 
 
 func _handle_incoming_state_sync(msg: Dictionary) -> void:
@@ -1466,6 +1538,27 @@ func _handle_incoming_state_sync(msg: Dictionary) -> void:
 	else:
 		deltas_received += 1
 
+	# Apply C# WorldSnapshotCodec binary state in strict seq order so Client SimBridge
+	# GetHudState() / GetSacredSites() / GetSolarRevealBeacons() mirror authoritative Host state!
+	if pkt.has("ws") and _sim_bridge != null and _sim_bridge.has_method("ApplyWorldSnapshot"):
+		var ws_raw: Variant = pkt.get("ws", PackedByteArray())
+		if ws_raw is PackedByteArray and not (ws_raw as PackedByteArray).is_empty():
+			var applied: bool = bool(_sim_bridge.ApplyWorldSnapshot(ws_raw))
+			if not applied:
+				_send_json({"type": "request_keyframe"})
+
+	if pkt.has("sc"):
+		var sc_raw: Variant = pkt.get("sc", [])
+		if sc_raw is Array:
+			_client_sacred_sites = sc_raw
+	if pkt.has("sr"):
+		var sr_raw: Variant = pkt.get("sr", [])
+		if sr_raw is Array:
+			_client_solar_reveals = sr_raw
+	_client_sacred_victory_team = int(pkt.get("svt", _client_sacred_victory_team))
+	_client_sacred_victory_timer = float(pkt.get("svtm", _client_sacred_victory_timer))
+	_client_victory_reason = str(pkt.get("vr", _client_victory_reason))
+
 	# Units
 	var u_rm: PackedInt32Array = pkt.get("ur", PackedInt32Array())
 	for rid in u_rm:
@@ -1497,7 +1590,7 @@ func _handle_incoming_state_sync(msg: Dictionary) -> void:
 			int(u_bin[o + 10]),
 		]
 
-	# Buildings
+	# Buildings (including finite rice-farm food_remaining & max_food)
 	var b_rm: PackedInt32Array = pkt.get("br", PackedInt32Array())
 	for rid in b_rm:
 		_client_bldgs.erase(rid)
@@ -1516,6 +1609,8 @@ func _handle_incoming_state_sync(msg: Dictionary) -> void:
 			b_bin.decode_u16(o + 18) * 0.5,
 			b_bin.decode_u16(o + 20) * 0.0001,
 			int(b_bin[o + 6]),
+			float(b_bin.decode_u16(o + 22)),
+			float(b_bin.decode_u16(o + 24)),
 		]
 
 	# Resources
@@ -1617,6 +1712,8 @@ func _materialize_client_snapshot(pkt: Dictionary) -> Dictionary:
 	var b_mhp := PackedFloat32Array(); b_mhp.resize(b_total)
 	var b_prog := PackedFloat32Array(); b_prog.resize(b_total)
 	var b_flags := PackedInt32Array(); b_flags.resize(b_total)
+	var b_food := PackedFloat32Array(); b_food.resize(b_total)
+	var b_mfood := PackedFloat32Array(); b_mfood.resize(b_total)
 	idx = 0
 	for rec in _client_bldgs.values():
 		b_ids[idx] = rec[0]
@@ -1628,6 +1725,8 @@ func _materialize_client_snapshot(pkt: Dictionary) -> Dictionary:
 		b_mhp[idx] = rec[6]
 		b_prog[idx] = rec[7]
 		b_flags[idx] = rec[8]
+		b_food[idx] = float(rec[9]) if rec.size() > 9 else 0.0
+		b_mfood[idx] = float(rec[10]) if rec.size() > 10 else 0.0
 		idx += 1
 
 	var r_total := _client_res.size()
@@ -1685,6 +1784,13 @@ func _materialize_client_snapshot(pkt: Dictionary) -> Dictionary:
 		p_tgt[i] = Vector3(p_bin.decode_s16(o + 12) * 0.01, p_bin.decode_s16(o + 14) * 0.01, p_bin.decode_s16(o + 16) * 0.01)
 		p_prog[i] = p_bin.decode_u16(o + 18) * 0.0001
 
+	var players_norm := _normalize_players_array(pkt.get("pl", []))
+	var owned_sites := 0
+	var lt := maxi(0, local_team)
+	for s_item in _client_sacred_sites:
+		if s_item is Dictionary and int((s_item as Dictionary).get("owner_team", -1)) == lt:
+			owned_sites += 1
+
 	return {
 		"tick": int(pkt.get("tk", 0)),
 		"elapsed": float(pkt.get("el", 0.0)),
@@ -1692,6 +1798,11 @@ func _materialize_client_snapshot(pkt: Dictionary) -> Dictionary:
 		"game_speed": float(pkt.get("gs", 1.0)),
 		"ai_enabled": bool(pkt.get("ai", false)),
 		"winner": int(pkt.get("wn", -1)),
+		"sacred_victory_team": _client_sacred_victory_team,
+		"sacred_victory_timer": _client_sacred_victory_timer,
+		"victory_reason": _client_victory_reason,
+		"sacred_sites_owned": owned_sites,
+		"sacred_sites_total": _client_sacred_sites.size(),
 		"player_count": int(pkt.get("pc", 2)),
 		"fog_version": int(pkt.get("fv", 0)),
 		"sunmo_peace_timer": float(pkt.get("sp", 0.0)),
@@ -1728,6 +1839,8 @@ func _materialize_client_snapshot(pkt: Dictionary) -> Dictionary:
 		"bldg_max_hp": b_mhp,
 		"bldg_progress": b_prog,
 		"bldg_flags": b_flags,
+		"bldg_food_remaining": b_food,
+		"bldg_max_food": b_mfood,
 		"resource_count": r_total,
 		"res_ids": r_ids,
 		"res_kinds": r_kinds,
@@ -1751,11 +1864,143 @@ func _materialize_client_snapshot(pkt: Dictionary) -> Dictionary:
 		"proj_positions": p_pos,
 		"proj_targets": p_tgt,
 		"proj_progress": p_prog,
-		"players": pkt.get("pl", []),
+		"players": players_norm,
 		"lava_fissures": pkt.get("lf", []),
 		"solar_suns": pkt.get("ss", []),
 		"treasures": pkt.get("tr", []),
+		"sacred_sites": _client_sacred_sites,
+		"solar_reveals": _client_solar_reveals,
 	}
+
+
+func get_client_snapshot() -> Dictionary:
+	return latest_remote_snapshot
+
+
+func get_sacred_sites() -> Array:
+	if _role == "client":
+		return _client_sacred_sites.duplicate(true)
+	if _sim_bridge != null and _sim_bridge.has_method("GetSacredSites"):
+		var raw: Variant = _sim_bridge.call("GetSacredSites")
+		if raw is Array:
+			return raw as Array
+	return []
+
+
+func get_solar_reveals() -> Array:
+	if _role == "client":
+		return _client_solar_reveals.duplicate(true)
+	if _sim_bridge != null and _sim_bridge.has_method("GetSolarRevealBeacons"):
+		var raw: Variant = _sim_bridge.call("GetSolarRevealBeacons")
+		if raw is Array:
+			return raw as Array
+	return []
+
+
+func get_hud_state() -> Dictionary:
+	if _sim_bridge != null and _sim_bridge.has_method("GetHudState"):
+		var raw: Variant = _sim_bridge.call("GetHudState")
+		if raw is Dictionary and (raw as Dictionary).has("brush_cooldowns"):
+			var d: Dictionary = raw as Dictionary
+			if _role != "client" or int(d.get("sacred_sites_total", 0)) > 0 or _client_sacred_sites.is_empty():
+				return d
+
+	var snap: Dictionary = latest_remote_snapshot
+	var lt := maxi(0, local_team)
+	var lp: Dictionary = {}
+	var players: Variant = snap.get("players", [])
+	if players is Array:
+		for p in players:
+			if p is Dictionary and int((p as Dictionary).get("team", -1)) == lt:
+				lp = p as Dictionary
+				break
+	var bloom_cd := float(lp.get("bloom_cd", 0.0))
+	var thunder_cd := float(lp.get("thunder_cd", 0.0))
+	var gale_cd := float(lp.get("gale_cd", 0.0))
+	var sunrise_cd := float(lp.get("sunrise_cd", 0.0))
+	return {
+		"local_team": lt,
+		"winner": int(snap.get("winner", -1)),
+		"brush_cooldowns": [bloom_cd, thunder_cd, gale_cd, sunrise_cd],
+		"sunrise_cd": sunrise_cd,
+		"sacred_victory_team": _client_sacred_victory_team,
+		"sacred_victory_timer": _client_sacred_victory_timer,
+		"victory_reason": _client_victory_reason,
+		"sacred_sites_owned": int(snap.get("sacred_sites_owned", 0)),
+		"sacred_sites_total": _client_sacred_sites.size(),
+		"spirit": float(lp.get("spirit", 0.0)),
+		"max_spirit": float(lp.get("max_spirit", 150.0)),
+		"age": int(lp.get("age", 1)),
+	}
+
+
+static func _has_critical_event(events: Array) -> bool:
+	for ev in events:
+		if ev is Dictionary and CRITICAL_SYNC_EVENTS.has(str((ev as Dictionary).get("type", ""))):
+			return true
+	return false
+
+
+static func _build_sacred_sites_sig(sites: Array) -> String:
+	if sites.is_empty():
+		return ""
+	var parts := PackedStringArray()
+	for s in sites:
+		if not (s is Dictionary):
+			continue
+		var d: Dictionary = s
+		parts.append("%d:%d:%d:%d:%d" % [
+			int(d.get("id", 0)),
+			int(d.get("owner_team", -1)),
+			int(d.get("capturing_team", -1)),
+			int(round(float(d.get("progress", 0.0)) * 100.0)),
+			1 if bool(d.get("contested", false)) else 0,
+		])
+	return "|".join(parts)
+
+
+static func _build_solar_reveals_sig(reveals: Array) -> String:
+	if reveals.is_empty():
+		return ""
+	var parts := PackedStringArray()
+	for r in reveals:
+		if not (r is Dictionary):
+			continue
+		var d: Dictionary = r
+		parts.append("%d:%d:%d:%d:%d:%d" % [
+			int(d.get("id", 0)),
+			int(d.get("team", -1)),
+			int(round(float(d.get("x", 0.0)) * 10.0)),
+			int(round(float(d.get("z", 0.0)) * 10.0)),
+			int(round(float(d.get("radius", 20.0)) * 10.0)),
+			int(round(float(d.get("time_remaining", 0.0)) * 4.0)),
+		])
+	return "|".join(parts)
+
+
+static func _normalize_players_array(raw_players: Variant) -> Array:
+	if not (raw_players is Array):
+		return []
+	var out: Array = []
+	for item in (raw_players as Array):
+		if not (item is Dictionary):
+			continue
+		var p: Dictionary = (item as Dictionary).duplicate(false)
+		var b_cd := float(p.get("bloom_cd", 0.0))
+		var t_cd := float(p.get("thunder_cd", 0.0))
+		var g_cd := float(p.get("gale_cd", 0.0))
+		var s_cd := float(p.get("sunrise_cd", 0.0))
+		var raw_cds: Variant = p.get("brush_cooldowns", null)
+		if raw_cds is Array and (raw_cds as Array).size() >= 4:
+			var arr := raw_cds as Array
+			b_cd = float(arr[0])
+			t_cd = float(arr[1])
+			g_cd = float(arr[2])
+			s_cd = float(arr[3])
+		p["sunrise_cd"] = s_cd
+		p["brush_cooldowns"] = [b_cd, t_cd, g_cd, s_cd]
+		out.append(p)
+	return out
 
 
 func pop_remote_events() -> Array:
@@ -1874,7 +2119,11 @@ func _dispatch_team_cmd(team: int, cmd_name: String, args: Array) -> void:
 				_sim_bridge.CmdAgeUpForTeam(team, int(args[0]))
 		"cast_brush":
 			if args.size() >= 3:
-				_sim_bridge.CmdCastBrushForTeam(team, str(args[0]), float(args[1]), float(args[2]))
+				var brush_key := str(args[0]).strip_edges().to_lower()
+				if VALID_BRUSH_POWERS.has(brush_key):
+					_sim_bridge.CmdCastBrushForTeam(team, brush_key, float(args[1]), float(args[2]))
+				else:
+					return
 		"cast_hero_skill":
 			if args.size() >= 4:
 				_sim_bridge.CmdCastHeroSkillForTeam(team, int(args[0]), int(args[1]), float(args[2]), float(args[3]), int(args[4]) if args.size() >= 5 else -1)
@@ -2170,6 +2419,10 @@ func _reset_match_replication_state() -> void:
 	_force_next_keyframe = true
 	_last_sent_fog_version = -1
 	_last_sent_winner = -1
+	_last_sent_sacred_victory_team = -1
+	_last_sent_victory_reason = ""
+	_prev_sacred_sig = ""
+	_prev_solar_sig = ""
 	_prev_units.clear()
 	_prev_bldgs.clear()
 	_prev_res.clear()
@@ -2188,6 +2441,11 @@ func _reset_match_replication_state() -> void:
 	_client_bldgs.clear()
 	_client_res.clear()
 	_client_animals.clear()
+	_client_sacred_sites.clear()
+	_client_solar_reveals.clear()
+	_client_sacred_victory_team = -1
+	_client_sacred_victory_timer = 0.0
+	_client_victory_reason = ""
 	_client_keyframe_wait_sec = 0.0
 	latest_remote_snapshot = {}
 	latest_remote_fog = PackedByteArray()

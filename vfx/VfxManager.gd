@@ -24,6 +24,7 @@ const MAX_FEAST_WISPS := 30
 const MAX_BURN_VFX := 32
 const MAX_PARTICLE_POOL := 44
 const MAX_BEAM_POOL := 24
+const MAX_ORIGAMI_CRANES := 18
 
 enum ParticleKind {
 	CLOUD = 0,
@@ -82,9 +83,13 @@ var _particle_cursor: int = 0
 var _beam_pool: Array[Dictionary] = []
 var _beam_cursor: int = 0
 
+var _origami_crane_pool: Array[Dictionary] = []
+var _origami_crane_cursor: int = 0
+
 # Persistent entity visuals
 var _fissure_nodes: Dictionary = {} # id -> Dictionary { root, vein_mat, light, flames, smoke }
 var _sun_nodes: Dictionary = {}     # id -> Dictionary { root, mandala, enso, rays, flash, ground_seal, ground_mat, light }
+var _solar_reveal_nodes: Dictionary = {} # id -> Dictionary { root, outer_ring, inner_mandala, outer_mat, inner_mat, rays, ray_mat }
 
 # Procedurally painted Okami / Ukiyo-e brush textures (built once in _ready)
 var _tex_enso_ring: ImageTexture
@@ -116,6 +121,9 @@ var _mesh_sun_sphere: SphereMesh
 var _mesh_sun_halo: SphereMesh
 var _mesh_feast_orb: SphereMesh
 var _mesh_solar_rays: ArrayMesh
+var _mesh_crane_body: ArrayMesh
+var _mesh_crane_wing_l: ArrayMesh
+var _mesh_crane_wing_r: ArrayMesh
 
 var _curve_cloud_scale: CurveTexture
 var _curve_petal_scale: CurveTexture
@@ -327,6 +335,37 @@ func _dispatch_event(ev_type: String, pos: Vector3, detail: String = "", attacke
 			_spawn_particles(pos + Vector3(0.0, 1.4, 0.0), Color(0.45, 0.96, 0.72), 64, 1.8, 7.2, 2.8, 0.38, Vector3(0.0, 1.0, 0.0), 4.0, ParticleKind.PETAL)
 			_spawn_light(pos + Vector3(0.0, 3.5, 0.0), Color(0.32, 0.96, 0.82), 5.4, 22.0, 1.15)
 			_spawn_ono(pos + Vector3(0.0, 3.5, 0.0), "烈風!", Color(0.35, 1.0, 0.76), Color(0.78, 1.0, 0.92), 1.35, 1.15)
+
+		"brush_sunrise":
+			spawn_brush_sunrise(pos)
+
+		"sacred_site_captured":
+			_spawn_ring(pos + Vector3(0.0, 0.22, 0.0), Color(1.0, 0.78, 0.24), 1.4, 11.2, 1.55, 2.6, _tex_enso_ring, 1.1)
+			_spawn_ring(pos + Vector3(0.0, 0.36, 0.0), Color(1.0, 0.92, 0.52), 1.0, 8.2, 1.35, 2.4, _tex_solar_mandala, -1.45, 0.24)
+			_spawn_energy_pillar(pos + Vector3(0.0, 0.15, 0.0), 20.0, Color(1.0, 0.92, 0.52), Color(1.0, 0.68, 0.18), 0.92, 1.20)
+			_spawn_particles(pos + Vector3(0.0, 1.6, 0.0), Color(1.0, 0.76, 0.86), 88, 2.3, 4.6, 1.4, 0.42, Vector3(0.0, 1.0, 0.0), 4.8, ParticleKind.PETAL)
+			_spawn_particles(pos + Vector3(0.0, 1.4, 0.0), Color(1.0, 0.88, 0.36), 54, 1.6, 5.4, 1.8, 0.28, Vector3(0.0, 1.0, 0.0), 4.0, ParticleKind.SPARK)
+			_spawn_particles(pos + Vector3(0.0, 1.3, 0.0), Color(1.0, 0.97, 0.84), 24, 2.0, 3.4, 1.6, 0.54, Vector3(0.0, 1.0, 0.0), 3.6, ParticleKind.OFUDA)
+			_spawn_light(pos + Vector3(0.0, 5.2, 0.0), Color(1.0, 0.84, 0.38), 9.5, 28.0, 1.55)
+			_spawn_ono(pos + Vector3(0.0, 4.0, 0.0), "神域!", Color(1.0, 0.94, 0.46), Color(1.0, 0.66, 0.16), 1.42, 1.35)
+
+		"sacred_victory_started":
+			_spawn_energy_pillar(pos + Vector3(0.0, 0.15, 0.0), 30.0, Color(1.0, 0.96, 0.66), Color(1.0, 0.72, 0.18), 1.65, 2.2)
+			_spawn_ring(pos + Vector3(0.0, 0.22, 0.0), Color(1.0, 0.74, 0.22), 1.8, 16.0, 1.85, 2.9, _tex_enso_ring, 0.9)
+			_spawn_ring(pos + Vector3(0.0, 0.38, 0.0), Color(1.0, 0.94, 0.58), 1.2, 11.0, 1.55, 2.8, _tex_solar_mandala, -1.35, 0.35, true)
+			_spawn_origami_cranes(pos, 6)
+			_spawn_particles(pos + Vector3(0.0, 1.8, 0.0), Color(1.0, 0.84, 0.42), 96, 2.4, 6.0, 2.0, 0.32, Vector3(0.0, 1.0, 0.0), 5.6, ParticleKind.SPARK)
+			_spawn_particles(pos + Vector3(0.0, 1.6, 0.0), Color(1.0, 0.78, 0.88), 96, 2.5, 4.8, 1.5, 0.44, Vector3(0.0, 1.0, 0.0), 6.0, ParticleKind.PETAL)
+			_spawn_particles(pos + Vector3(0.0, 1.4, 0.0), Color(1.0, 0.97, 0.84), 32, 2.2, 3.8, 1.7, 0.56, Vector3(0.0, 1.0, 0.0), 4.5, ParticleKind.OFUDA)
+			_spawn_light(pos + Vector3(0.0, 6.0, 0.0), Color(1.0, 0.86, 0.40), 12.0, 36.0, 2.0)
+			_spawn_ono(pos + Vector3(0.0, 4.4, 0.0), "昇天!!", Color(1.0, 0.96, 0.52), Color(1.0, 0.56, 0.14), 1.55, 1.6)
+
+		"sacred_victory_broken":
+			_spawn_ring(pos + Vector3(0.0, 0.22, 0.0), Color(0.95, 0.18, 0.16), 1.2, 12.2, 1.35, 2.6, _tex_enso_ring, -1.8)
+			_spawn_particles(pos + Vector3(0.0, 1.2, 0.0), Color(0.22, 0.16, 0.24), 40, 1.8, 4.2, 1.5, 1.1, Vector3(0.0, 1.0, 0.0), 4.0, ParticleKind.CLOUD)
+			_spawn_particles(pos + Vector3(0.0, 1.4, 0.0), Color(1.0, 0.26, 0.20), 48, 1.2, 5.8, -4.0, 0.28, Vector3(0.0, 1.0, 0.0), 3.6, ParticleKind.SPARK)
+			_spawn_light(pos + Vector3(0.0, 4.0, 0.0), Color(0.95, 0.22, 0.18), 8.0, 24.0, 1.1)
+			_spawn_ono(pos + Vector3(0.0, 3.8, 0.0), "中断!", Color(1.0, 0.28, 0.24), Color(0.24, 0.06, 0.10), 1.38, 1.25)
 
 		# ---------------- ALTAR HERO SKILLS ----------------
 		"hero_lava_fissure":
@@ -624,12 +663,17 @@ func _dispatch_event(ev_type: String, pos: Vector3, detail: String = "", attacke
 			_spawn_particles(pos + Vector3(0.0, 1.5, 0.0), Color(1.0, 0.90, 0.48), 28, 1.2, 4.0, 1.4, 0.24, Vector3(0.0, 1.0, 0.0), 2.2, ParticleKind.SPARK)
 
 		"building_destroyed":
-			_spawn_starburst(pos + Vector3(0.0, 1.8, 0.0), Color(1.0, 0.50, 0.14), 5.0, 0.48, 2.7)
-			_spawn_ring(pos + Vector3(0.0, 0.24, 0.0), Color(1.0, 0.38, 0.10), 1.0, 10.0, 1.15, 2.6, _tex_enso_ring, 1.5)
-			_spawn_particles(pos + Vector3(0.0, 1.2, 0.0), Color(1.0, 0.46, 0.12), 70, 1.55, 6.0, -2.0, 0.78, Vector3(0.0, 1.0, 0.0), 2.6, ParticleKind.FLAME)
-			_spawn_particles(pos + Vector3(0.0, 1.8, 0.0), Color(0.22, 0.19, 0.22), 48, 2.35, 3.6, 1.9, 1.35, Vector3(0.0, 1.0, 0.0), 2.5, ParticleKind.CLOUD)
-			_spawn_light(pos + Vector3(0.0, 4.0, 0.0), Color(1.0, 0.42, 0.10), 10.5, 26.0, 1.25)
-			spawn_scorch_decal(pos, 8.8, true)
+			if detail == "farm_depleted":
+				# Gentle harvest depletion: soft golden rice-stalk chaff & earth dust puff (no fire/crater!)
+				_spawn_particles(pos + Vector3(0.0, 0.45, 0.0), Color(0.92, 0.78, 0.36), 24, 1.35, 2.8, -1.6, 0.36, Vector3(0.0, 1.0, 0.0), 2.2, ParticleKind.PETAL)
+				_spawn_particles(pos + Vector3(0.0, 0.35, 0.0), Color(0.84, 0.76, 0.60), 16, 1.40, 1.8, 0.45, 0.78, Vector3(0.0, 1.0, 0.0), 2.4, ParticleKind.CLOUD)
+			else:
+				_spawn_starburst(pos + Vector3(0.0, 1.8, 0.0), Color(1.0, 0.50, 0.14), 5.0, 0.48, 2.7)
+				_spawn_ring(pos + Vector3(0.0, 0.24, 0.0), Color(1.0, 0.38, 0.10), 1.0, 10.0, 1.15, 2.6, _tex_enso_ring, 1.5)
+				_spawn_particles(pos + Vector3(0.0, 1.2, 0.0), Color(1.0, 0.46, 0.12), 70, 1.55, 6.0, -2.0, 0.78, Vector3(0.0, 1.0, 0.0), 2.6, ParticleKind.FLAME)
+				_spawn_particles(pos + Vector3(0.0, 1.8, 0.0), Color(0.22, 0.19, 0.22), 48, 2.35, 3.6, 1.9, 1.35, Vector3(0.0, 1.0, 0.0), 2.5, ParticleKind.CLOUD)
+				_spawn_light(pos + Vector3(0.0, 4.0, 0.0), Color(1.0, 0.42, 0.10), 10.5, 26.0, 1.25)
+				spawn_scorch_decal(pos, 8.8, true)
 
 		"age_up", "hero_summoned", "hero_level_up":
 			_spawn_energy_pillar(pos + Vector3(0.0, 0.15, 0.0), 18.5, Color(1.0, 0.90, 0.44), Color(1.0, 0.68, 0.24), 0.76, 1.15)
@@ -664,6 +708,162 @@ func _dispatch_event(ev_type: String, pos: Vector3, detail: String = "", attacke
 			_spawn_ring(pos + Vector3(0.0, 0.20, 0.0), Color(0.88, 0.12, 0.18), 1.2, 11.5, 1.25, 2.4, _tex_enso_ring, -1.8)
 			_spawn_decal(pos, _tex_cursed_seal, Vector3(10.0, 4.0, 10.0), Color(0.90, 0.16, 0.22, 0.82), 14.0)
 			_spawn_particles(pos + Vector3(0.0, 1.2, 0.0), Color(0.26, 0.12, 0.18), 32, 1.6, 3.6, 1.4, 1.0, Vector3(0.0, 1.0, 0.0), 3.0, ParticleKind.CLOUD)
+
+
+func spawn_brush_sunrise(pos: Vector3) -> void:
+	# 1. Triple concentric hand-brushed solar ground rings (16.5m Sun Gold #ffb838, 11.5m vermilion-amber, 6.5m ivory-gold core)
+	_spawn_ring(pos + Vector3(0.0, 0.18, 0.0), Color(1.0, 0.722, 0.220), 1.6, 16.5, 1.95, 2.8, _tex_enso_ring, 0.92, 0.0, false)
+	_spawn_ring(pos + Vector3(0.0, 0.30, 0.0), Color(1.0, 0.440, 0.140), 1.2, 11.5, 1.65, 2.6, _tex_solar_mandala, -1.35, 0.24, false)
+	_spawn_ring(pos + Vector3(0.0, 0.42, 0.0), Color(1.0, 0.960, 0.780), 0.9, 6.5, 1.35, 3.2, _tex_solar_mandala, 2.10, 0.36, true)
+
+	# 2. Dramatic vertical golden sunburst light shafts / rays + radiant solar starburst flash
+	_spawn_energy_pillar(pos + Vector3(0.0, 0.12, 0.0), 28.0, Color(1.0, 0.95, 0.68), Color(1.0, 0.72, 0.20), 1.80, 1.65)
+	for shaft_i in range(3):
+		var a := float(shaft_i) * (TAU / 3.0) + 0.38
+		var off := Vector3(cos(a) * 2.8, 0.12, sin(a) * 2.8)
+		_spawn_energy_pillar(pos + off, 21.5, Color(1.0, 0.88, 0.48), Color(1.0, 0.52, 0.14), 0.78, 1.25)
+	_spawn_starburst(pos + Vector3(0.0, 2.2, 0.0), Color(1.0, 0.86, 0.34), 7.0, 0.72, 3.0)
+
+	# 3. Rising solar flare embers, sakura blossom petals & fluttering Ofuda talismans
+	_spawn_particles(pos + Vector3(0.0, 1.0, 0.0), Color(1.0, 0.82, 0.26), 95, 2.1, 6.6, 2.2, 0.30, Vector3(0.0, 1.0, 0.0), 5.6, ParticleKind.SPARK)
+	_spawn_particles(pos + Vector3(0.0, 1.3, 0.0), Color(1.0, 0.78, 0.86), 115, 2.6, 5.2, 1.4, 0.44, Vector3(0.0, 1.0, 0.0), 6.4, ParticleKind.PETAL)
+	_spawn_particles(pos + Vector3(0.0, 1.1, 0.0), Color(1.0, 0.96, 0.82), 36, 2.3, 4.0, 1.6, 0.56, Vector3(0.0, 1.0, 0.0), 4.8, ParticleKind.OFUDA)
+	_spawn_light(pos + Vector3(0.0, 5.5, 0.0), Color(1.0, 0.84, 0.42), 11.5, 34.0, 1.85)
+	_spawn_decal(pos, _tex_solar_mandala, Vector3(16.5, 4.0, 16.5), Color(1.0, 0.80, 0.30, 0.76), 12.0)
+
+	# 4. 6 white-crimson origami cranes spiraling skyward from cast center!
+	_spawn_origami_cranes(pos, 6)
+
+	# 5. Bold 日輪!! manga onomatopoeia popup!
+	_spawn_ono(pos + Vector3(0.0, 4.4, 0.0), "日輪!!", Color(1.0, 0.94, 0.46), Color(1.0, 0.46, 0.14), 1.55, 1.55)
+
+
+func _spawn_origami_cranes(center: Vector3, count: int = 6) -> void:
+	if _origami_crane_pool.is_empty():
+		return
+	var base_phase := randf_range(0.0, TAU)
+	for i in range(count):
+		var slot: Dictionary = _origami_crane_pool[_origami_crane_cursor]
+		_origami_crane_cursor = (_origami_crane_cursor + 1) % _origami_crane_pool.size()
+		var root: Node3D = slot["root"]
+		var ang0 := base_phase + (float(i) / float(maxi(1, count))) * TAU
+		var r0 := 1.45 + float(i % 2) * 0.65
+		var r1 := 8.8 + float(i % 3) * 1.4
+		var h_gain := 13.5 + float(i % 3) * 1.8
+		var dur := 2.65 + float(i % 2) * 0.35
+		root.position = center + Vector3(cos(ang0) * r0, 0.85 + float(i) * 0.18, sin(ang0) * r0)
+		root.scale = Vector3.ONE * 0.45
+		root.visible = true
+		slot["origin"] = center
+		slot["angle0"] = ang0
+		slot["r0"] = r0
+		slot["r1"] = r1
+		slot["h0"] = 0.85 + float(i) * 0.18
+		slot["h_gain"] = h_gain
+		slot["spin"] = 1.85 + float(i % 2) * 0.28
+		slot["flap_phase"] = float(i) * 1.05
+		slot["life"] = dur
+		slot["max_life"] = dur
+
+
+func sync_solar_reveals(beacons: Array, terrain_sampler: Callable = Callable(), delta: float = 0.016, local_team: int = -1) -> void:
+	var active_ids: Dictionary = {}
+	var pulse_t := _elapsed_time
+	for b in beacons:
+		if not (b is Dictionary):
+			continue
+		var bid: int = int(b.get("id", -1))
+		if bid < 0:
+			continue
+		# Hide enemy team's Solar Reveal Beacon ground halo (keep local team & QA preview team < 0 visible!)
+		var b_team: int = int(b.get("team", -1))
+		if local_team >= 0 and b_team >= 0 and b_team != local_team:
+			continue
+		var time_rem: float = float(b.get("time_remaining", 0.0))
+		if time_rem <= 0.02:
+			continue
+		active_ids[bid] = true
+		var bx: float = float(b.get("x", 0.0))
+		var bz: float = float(b.get("z", 0.0))
+		var brad: float = clampf(float(b.get("radius", 20.0)), 6.0, 32.0)
+		var by: float = float(b.get("y", terrain_sampler.call(bx, bz) if terrain_sampler.is_valid() else 0.0))
+
+		var rec: Dictionary
+		if _solar_reveal_nodes.has(bid):
+			rec = _solar_reveal_nodes[bid]
+		else:
+			rec = _create_solar_reveal_visual()
+			add_child(rec["root"])
+			_solar_reveal_nodes[bid] = rec
+
+		var root: Node3D = rec["root"]
+		root.position = Vector3(bx, by + 0.18, bz)
+
+		var fade := clampf(time_rem / 2.2, 0.0, 1.0)
+		var pulse := 0.88 + 0.12 * sin(pulse_t * 3.6 + float(bid) * 1.3)
+		var outer_ring: MeshInstance3D = rec["outer_ring"]
+		var inner_mandala: MeshInstance3D = rec["inner_mandala"]
+		var outer_mat: StandardMaterial3D = rec["outer_mat"]
+		var inner_mat: StandardMaterial3D = rec["inner_mat"]
+
+		outer_ring.scale = Vector3(brad, 1.0, brad)
+		outer_ring.rotate_y(delta * 0.28)
+		outer_mat.albedo_color = Color(1.0 * 1.75, 0.76 * 1.75, 0.24 * 1.75, 0.42 * fade * pulse)
+
+		var inner_r := brad * 0.56
+		inner_mandala.scale = Vector3(inner_r, 1.0, inner_r)
+		inner_mandala.rotate_y(-delta * 0.52)
+		inner_mat.albedo_color = Color(1.0 * 1.95, 0.90 * 1.95, 0.48 * 1.95, 0.34 * fade * pulse)
+
+	for bid in _solar_reveal_nodes.keys():
+		if not active_ids.has(bid):
+			var old_rec: Dictionary = _solar_reveal_nodes[bid]
+			var old_root: Node3D = old_rec["root"]
+			if is_instance_valid(old_root):
+				old_root.queue_free()
+			_solar_reveal_nodes.erase(bid)
+
+
+func _create_solar_reveal_visual() -> Dictionary:
+	var root := Node3D.new()
+	root.name = "SolarRevealBeaconHalo"
+
+	var outer_ring := MeshInstance3D.new()
+	outer_ring.mesh = _mesh_ground_quad
+	outer_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var outer_mat := StandardMaterial3D.new()
+	outer_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	outer_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	outer_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	outer_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	outer_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	outer_mat.albedo_texture = _tex_enso_ring
+	outer_mat.render_priority = 3
+	outer_ring.material_override = outer_mat
+	root.add_child(outer_ring)
+
+	var inner_mandala := MeshInstance3D.new()
+	inner_mandala.mesh = _mesh_ground_quad
+	inner_mandala.position = Vector3(0.0, 0.08, 0.0)
+	inner_mandala.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var inner_mat := StandardMaterial3D.new()
+	inner_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	inner_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	inner_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	inner_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	inner_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	inner_mat.albedo_texture = _tex_solar_mandala
+	inner_mat.render_priority = 3
+	inner_mandala.material_override = inner_mat
+	root.add_child(inner_mandala)
+
+	return {
+		"root": root,
+		"outer_ring": outer_ring,
+		"inner_mandala": inner_mandala,
+		"outer_mat": outer_mat,
+		"inner_mat": inner_mat,
+	}
 
 
 func sync_persistent(lava_fissures: Array, solar_suns: Array, terrain_sampler: Callable, delta: float) -> void:
@@ -1034,6 +1234,40 @@ func update(delta: float) -> void:
 			p.emitting = false
 			p.visible = false
 
+	# 9. Pooled White-Crimson Origami Cranes spiraling skyward (Amaterasu Sunrise & Sacred Ascension!)
+	for slot in _origami_crane_pool:
+		var t: float = float(slot["life"])
+		if t <= 0.0:
+			continue
+		t -= delta
+		slot["life"] = t
+		var root: Node3D = slot["root"]
+		if t <= 0.0:
+			root.visible = false
+			continue
+		var max_l: float = maxf(0.1, float(slot["max_life"]))
+		var prog := clampf(1.0 - (t / max_l), 0.0, 1.0)
+		var ease_r := 1.0 - pow(1.0 - prog, 2.0)
+		var ang := float(slot["angle0"]) + prog * float(slot["spin"]) * TAU * 0.68
+		var rad := lerpf(float(slot["r0"]), float(slot["r1"]), ease_r)
+		var cur_y := float(slot["h0"]) + float(slot["h_gain"]) * pow(prog, 0.88)
+		var origin: Vector3 = slot["origin"]
+		root.position = origin + Vector3(cos(ang) * rad, cur_y, sin(ang) * rad)
+		# Face tangent to ascending spiral with slight upward pitch & graceful inward bank
+		var tx := -sin(ang)
+		var tz := cos(ang)
+		root.rotation = Vector3(-0.26, atan2(tx, tz), 0.24)
+		var sc := lerpf(0.38, 1.15, smoothstep(0.0, 0.16, prog)) * (1.0 - smoothstep(0.76, 1.0, prog) * 0.85)
+		root.scale = Vector3.ONE * maxf(0.05, sc)
+		var flap := sin(_elapsed_time * 13.5 + float(slot["flap_phase"])) * 0.62
+		var wl: MeshInstance3D = slot["wing_l"]
+		var wr: MeshInstance3D = slot["wing_r"]
+		wl.rotation.z = flap + 0.12
+		wr.rotation.z = -flap - 0.12
+		var alpha := smoothstep(0.0, 0.12, prog) * (1.0 - smoothstep(0.70, 1.0, prog))
+		var mat: StandardMaterial3D = slot["mat"]
+		mat.albedo_color = Color(1.18, 1.12, 1.04, clampf(alpha, 0.0, 1.0))
+
 
 # =============================================================================
 # Pool Creation & Zero-Allocation Spawners
@@ -1397,6 +1631,43 @@ func _init_pools() -> void:
 			"core_color": Color.WHITE, "outer_color": Color.WHITE,
 			"core_boost": 3.5, "outer_boost": 2.2,
 			"kind": BeamKind.LIGHTNING, "seed": float(i) * 1.93
+		})
+
+	for _ci in range(MAX_ORIGAMI_CRANES):
+		var c_root := Node3D.new()
+		c_root.visible = false
+		var c_mat := StandardMaterial3D.new()
+		c_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		c_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		c_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		c_mat.vertex_color_use_as_albedo = true
+		c_mat.albedo_color = Color(1.18, 1.12, 1.04, 1.0)
+		c_mat.render_priority = 6
+
+		var body_mi := MeshInstance3D.new()
+		body_mi.mesh = _mesh_crane_body
+		body_mi.material_override = c_mat
+		body_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		c_root.add_child(body_mi)
+
+		var wl_mi := MeshInstance3D.new()
+		wl_mi.mesh = _mesh_crane_wing_l
+		wl_mi.material_override = c_mat
+		wl_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		c_root.add_child(wl_mi)
+
+		var wr_mi := MeshInstance3D.new()
+		wr_mi.mesh = _mesh_crane_wing_r
+		wr_mi.material_override = c_mat
+		wr_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		c_root.add_child(wr_mi)
+
+		add_child(c_root)
+		_origami_crane_pool.append({
+			"root": c_root, "wing_l": wl_mi, "wing_r": wr_mi, "mat": c_mat,
+			"origin": Vector3.ZERO, "angle0": 0.0, "r0": 1.5, "r1": 8.0,
+			"h0": 1.0, "h_gain": 12.0, "spin": 1.8, "flap_phase": 0.0,
+			"life": 0.0, "max_life": 2.6,
 		})
 
 
@@ -2653,6 +2924,71 @@ func _build_shared_meshes_and_curves() -> void:
 			st.add_vertex(v1)
 			st.add_vertex(v2)
 	_mesh_solar_rays = st.commit()
+
+	# Sculpted folded Japanese Origami Crane (Orizuru — crisp washi white + vermilion-crimson wingtips & crown!)
+	var c_ivory := Color(1.0, 0.98, 0.93)
+	var c_shade := Color(0.92, 0.86, 0.78)
+	var c_crimson := Color(0.92, 0.16, 0.14)
+	var c_gold := Color(1.0, 0.80, 0.28)
+
+	var st_b := SurfaceTool.new()
+	st_b.begin(Mesh.PRIMITIVE_TRIANGLES)
+	# Folded diamond fuselage (top ridge + tapered breast)
+	var b_nose := Vector3(0.0, 0.08, 0.34)
+	var b_tail := Vector3(0.0, 0.10, -0.34)
+	var b_top := Vector3(0.0, 0.22, 0.0)
+	var b_bot := Vector3(0.0, -0.06, 0.0)
+	var b_l := Vector3(-0.14, 0.06, 0.0)
+	var b_r := Vector3(0.14, 0.06, 0.0)
+	# Upper body facets
+	for tri in [
+		[b_nose, b_top, b_l, c_ivory, c_ivory, c_shade],
+		[b_nose, b_r, b_top, c_ivory, c_shade, c_ivory],
+		[b_tail, b_l, b_top, c_shade, c_shade, c_ivory],
+		[b_tail, b_top, b_r, c_shade, c_ivory, c_shade],
+		[b_nose, b_l, b_bot, c_ivory, c_shade, c_shade],
+		[b_nose, b_bot, b_r, c_ivory, c_shade, c_shade],
+		[b_tail, b_bot, b_l, c_shade, c_shade, c_shade],
+		[b_tail, b_r, b_bot, c_shade, c_shade, c_shade],
+	]:
+		st_b.set_color(tri[3]); st_b.add_vertex(tri[0])
+		st_b.set_color(tri[4]); st_b.add_vertex(tri[1])
+		st_b.set_color(tri[5]); st_b.add_vertex(tri[2])
+	# Uplifted slender origami neck + crimson head crest + uplifted tail fin
+	var neck_tip := Vector3(0.0, 0.44, 0.56)
+	var beak_tip := Vector3(0.0, 0.38, 0.72)
+	var tail_tip := Vector3(0.0, 0.46, -0.68)
+	st_b.set_color(c_ivory); st_b.add_vertex(Vector3(-0.05, 0.08, 0.24))
+	st_b.set_color(c_ivory); st_b.add_vertex(Vector3(0.05, 0.08, 0.24))
+	st_b.set_color(c_crimson); st_b.add_vertex(neck_tip)
+	st_b.set_color(c_crimson); st_b.add_vertex(neck_tip)
+	st_b.set_color(c_crimson); st_b.add_vertex(Vector3(0.0, 0.34, 0.48))
+	st_b.set_color(c_gold); st_b.add_vertex(beak_tip)
+	st_b.set_color(c_ivory); st_b.add_vertex(Vector3(-0.05, 0.10, -0.22))
+	st_b.set_color(c_ivory); st_b.add_vertex(Vector3(0.05, 0.10, -0.22))
+	st_b.set_color(c_crimson); st_b.add_vertex(tail_tip)
+	_mesh_crane_body = st_b.commit()
+
+	# Left & Right broad folded origami wings (ivory inner -> vermilion-crimson outer tip!)
+	var st_wl := SurfaceTool.new()
+	st_wl.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st_wl.set_color(c_ivory); st_wl.add_vertex(Vector3(-0.06, 0.08, 0.22))
+	st_wl.set_color(c_shade); st_wl.add_vertex(Vector3(-0.06, 0.08, -0.24))
+	st_wl.set_color(c_crimson); st_wl.add_vertex(Vector3(-0.98, 0.18, -0.06))
+	st_wl.set_color(c_ivory); st_wl.add_vertex(Vector3(-0.06, 0.08, 0.22))
+	st_wl.set_color(c_crimson); st_wl.add_vertex(Vector3(-0.98, 0.18, -0.06))
+	st_wl.set_color(c_gold); st_wl.add_vertex(Vector3(-0.76, 0.14, 0.18))
+	_mesh_crane_wing_l = st_wl.commit()
+
+	var st_wr := SurfaceTool.new()
+	st_wr.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st_wr.set_color(c_ivory); st_wr.add_vertex(Vector3(0.06, 0.08, 0.22))
+	st_wr.set_color(c_crimson); st_wr.add_vertex(Vector3(0.98, 0.18, -0.06))
+	st_wr.set_color(c_shade); st_wr.add_vertex(Vector3(0.06, 0.08, -0.24))
+	st_wr.set_color(c_ivory); st_wr.add_vertex(Vector3(0.06, 0.08, 0.22))
+	st_wr.set_color(c_gold); st_wr.add_vertex(Vector3(0.76, 0.14, 0.18))
+	st_wr.set_color(c_crimson); st_wr.add_vertex(Vector3(0.98, 0.18, -0.06))
+	_mesh_crane_wing_r = st_wr.commit()
 
 	# Smooth particle scale curves (never pop in or out!)
 	_curve_cloud_scale = _make_curve_tex([Vector2(0.0, 0.42), Vector2(0.28, 1.05), Vector2(0.75, 1.28), Vector2(1.0, 0.72)])

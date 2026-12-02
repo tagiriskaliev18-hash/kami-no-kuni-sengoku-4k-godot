@@ -317,7 +317,7 @@ namespace KamisOfSengoku.Sim
     {
         public static readonly AgeInfo[] Ages = new AgeInfo[5]; // 1..4
         public static readonly TeamColorInfo[] TeamColors = new TeamColorInfo[9];
-        public static readonly BrushPowerDef[] BrushPowers = new BrushPowerDef[3];
+        public static readonly BrushPowerDef[] BrushPowers = new BrushPowerDef[4];
         public static readonly CivDef[] Civs = new CivDef[5];
         public static readonly UnitStats[] Units = new UnitStats[30];
         public static readonly BuildingStats[] Buildings = new BuildingStats[18];
@@ -522,6 +522,12 @@ namespace KamisOfSengoku.Sim
                 Id = BrushPowerId.Gale, Name = "Вихрь Ками", NameEn = "Galestorm", Kanji = "疾風",
                 Description = "Кисть Ветра окружает союзников священным потоком: ускоряет передвижение и темп атаки на 10 секунд.",
                 SpiritCost = 50f, Cooldown = 22f, Radius = 11f, Hotkey = "7", IconPath = "icons/brush_gale.png", Color = "#46b5a7"
+            };
+            BrushPowers[(int)BrushPowerId.Sunrise] = new BrushPowerDef
+            {
+                Id = BrushPowerId.Sunrise, Name = "Рассвет Аматэрасу", NameEn = "Sunrise", Kanji = "日輪",
+                Description = "Кисть Солнца разгоняет туман войны (20м, 14с), исцеляет (+35 HP) и усиливает союзников сиянием солнца на 10с, снимает невидимость синоби и обжигает демонов (45 урона).",
+                SpiritCost = 75f, Cooldown = 40f, Radius = 16f, Hotkey = "V", IconPath = "icons/brush_bloom.png", Color = "#ffb838"
             };
         }
 
@@ -1035,7 +1041,7 @@ namespace KamisOfSengoku.Sim
                 Cost = new Resources(60, 0, 0, 0), BuildTime = 14f, AgeReq = 1,
                 ResearchableTechs = new[] { TechId.FarmSeedSelection, TechId.FarmFertilizer, TechId.FarmDoubleCrop, TechId.FarmGoldenHarvest },
                 ModelKey = "farm", ModelName = "bldg_jp_farm", IconPath = "icons/bldg_jp_farm.png", DecalRadius = 2.8f, Los = 6f,
-                IsFarm = true, FarmFoodAmount = 260f
+                IsFarm = true, FarmFoodAmount = 300f
             });
 
             SetB(new BuildingStats
@@ -1226,10 +1232,10 @@ namespace KamisOfSengoku.Sim
             SetT(new TechDef { Id = TechId.MiningQuarryChisels, Name = "Каменотёсы Исигаки", NameEn = "Ishigaki Stone Chisels", Description = "+24% добыча камня.", Cost = new Resources(100, 110, 70, 0), ResearchTime = 26f, AgeReq = 3, ResearchedAt = BuildingKind.MiningCamp, IconPath = "icons/tech_stone_base.png", Effects = new TechEffects { StoneGatherMultiplier = 1.24f } });
             SetT(new TechDef { Id = TechId.MiningDeepShafts, Name = "Глубокие рудники Садо", NameEn = "Deep Sado Shafts", Description = "+22% золото/камень, +3 ноша.", Cost = new Resources(140, 140, 120, 50), ResearchTime = 32f, AgeReq = 4, ResearchedAt = BuildingKind.MiningCamp, IconPath = "icons/tech_mining_pick.png", Effects = new TechEffects { GoldGatherMultiplier = 1.22f, StoneGatherMultiplier = 1.22f, VillagerCarryBonus = 3f } });
 
-            SetT(new TechDef { Id = TechId.FarmSeedSelection, Name = "Отборные зёрна", NameEn = "Selected Rice Seed", Description = "+60 пищи на всех рисовых полях.", Cost = new Resources(45, 45, 0, 0), ResearchTime = 18f, AgeReq = 1, ResearchedAt = BuildingKind.Farm, IconPath = "icons/tech_rice_harvest.png", Effects = new TechEffects { FarmFoodBonus = 60f } });
-            SetT(new TechDef { Id = TechId.FarmFertilizer, Name = "Плодородный ил", NameEn = "River Silt Fertilizer", Description = "+16% скорость жатвы.", Cost = new Resources(75, 75, 25, 0), ResearchTime = 22f, AgeReq = 2, ResearchedAt = BuildingKind.Farm, IconPath = "icons/tech_rice_harvest.png", Effects = new TechEffects { FarmGatherMultiplier = 1.16f } });
-            SetT(new TechDef { Id = TechId.FarmDoubleCrop, Name = "Двойной урожай", NameEn = "Double Rice Cropping", Description = "+110 пищи на рисовых полях.", Cost = new Resources(110, 100, 60, 0), ResearchTime = 26f, AgeReq = 3, ResearchedAt = BuildingKind.Farm, IconPath = "icons/tech_rice_harvest.png", Effects = new TechEffects { FarmFoodBonus = 110f } });
-            SetT(new TechDef { Id = TechId.FarmGoldenHarvest, Name = "Золотая жатва", NameEn = "Golden Harvest", Description = "+22% жатва, +100 пищи полям.", Cost = new Resources(140, 120, 100, 0), ResearchTime = 30f, AgeReq = 4, ResearchedAt = BuildingKind.Farm, IconPath = "icons/tech_rice_harvest.png", Effects = new TechEffects { FarmGatherMultiplier = 1.22f, FarmFoodBonus = 100f } });
+            SetT(new TechDef { Id = TechId.FarmSeedSelection, Name = "Отборные зёрна", NameEn = "Selected Rice Seed", Description = "+8% скорость жатвы, +75 риса на рисовых полях.", Cost = new Resources(45, 45, 0, 0), ResearchTime = 18f, AgeReq = 1, ResearchedAt = BuildingKind.Farm, IconPath = "icons/tech_rice_harvest.png", Effects = new TechEffects { FarmGatherMultiplier = 1.08f, FarmFoodBonus = 75f } });
+            SetT(new TechDef { Id = TechId.FarmFertilizer, Name = "Плодородный ил", NameEn = "River Silt Fertilizer", Description = "+16% скорость жатвы, +125 риса на рисовых полях.", Cost = new Resources(75, 75, 25, 0), ResearchTime = 22f, AgeReq = 2, ResearchedAt = BuildingKind.Farm, IconPath = "icons/tech_rice_harvest.png", Effects = new TechEffects { FarmGatherMultiplier = 1.16f, FarmFoodBonus = 125f } });
+            SetT(new TechDef { Id = TechId.FarmDoubleCrop, Name = "Двойной урожай", NameEn = "Double Rice Cropping", Description = "+15% скорость жатвы, +175 риса на рисовых полях.", Cost = new Resources(110, 100, 60, 0), ResearchTime = 26f, AgeReq = 3, ResearchedAt = BuildingKind.Farm, IconPath = "icons/tech_rice_harvest.png", Effects = new TechEffects { FarmGatherMultiplier = 1.15f, FarmFoodBonus = 175f } });
+            SetT(new TechDef { Id = TechId.FarmGoldenHarvest, Name = "Золотая жатва", NameEn = "Golden Harvest", Description = "+25% скорость жатвы, +250 риса на рисовых полях.", Cost = new Resources(140, 120, 100, 0), ResearchTime = 30f, AgeReq = 4, ResearchedAt = BuildingKind.Farm, IconPath = "icons/tech_rice_harvest.png", Effects = new TechEffects { FarmGatherMultiplier = 1.25f, FarmFoodBonus = 250f } });
 
             SetT(new TechDef { Id = TechId.DojoYariDrills, Name = "Строй копий Яри", NameEn = "Yari Wall Drills", Description = "+15 HP и +1 атака асигару.", Cost = new Resources(45, 75, 25, 0), ResearchTime = 20f, AgeReq = 1, ResearchedAt = BuildingKind.Dojo, IconPath = "icons/age_kamakura.png", Effects = new TechEffects { AshigaruHpBonus = 15f, AshigaruAttackBonus = 1f } });
             SetT(new TechDef { Id = TechId.DojoKendoStance, Name = "Стойка Кэндо", NameEn = "Kendo Sword Stance", Description = "+20 HP самураям, +1 атака ближнего боя.", Cost = new Resources(0, 120, 80, 0), ResearchTime = 26f, AgeReq = 2, ResearchedAt = BuildingKind.Dojo, IconPath = "icons/tech_tamahagane.png", Effects = new TechEffects { SamuraiHpBonus = 20f, MeleeAttackBonus = 1f } });

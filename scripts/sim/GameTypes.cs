@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Text;
 
 namespace KamisOfSengoku.Sim
 {
@@ -62,6 +64,7 @@ namespace KamisOfSengoku.Sim
         Bloom = 0,
         Thunder = 1,
         Gale = 2,
+        Sunrise = 3,
     }
 
     public enum UnitKind : byte
@@ -458,6 +461,10 @@ namespace KamisOfSengoku.Sim
         DemonSuuibaBloodNova = 77,
         DemonFeastKill = 78,
         ToastNotice = 79,
+        BrushSunrise = 80,
+        SacredSiteCaptured = 81,
+        SacredVictoryStarted = 82,
+        SacredVictoryBroken = 83,
     }
 
     public struct Vec2
@@ -751,6 +758,7 @@ namespace KamisOfSengoku.Sim
         public bool Selected;
         public int ControlGroup = -1;
         public float FoodRemaining;
+        public float MaxFood;
         public bool DemonBurning;
         public bool GateLocked;
         public float GateOpenProgress;
@@ -888,6 +896,29 @@ namespace KamisOfSengoku.Sim
         public int RewardUnitCount;
     }
 
+    public sealed class SolarRevealBeacon
+    {
+        public int Id;
+        public int Team;
+        public float X;
+        public float Z;
+        public float Radius;
+        public float TimeRemaining;
+    }
+
+    public sealed class SacredSiteEntity
+    {
+        public int Id;
+        public float X;
+        public float Z;
+        public string Name = "";
+        public int OwnerTeam = -1;
+        public int CapturingTeam = -1;
+        public float Progress;
+        public bool Contested;
+        public float Radius = 7.5f;
+    }
+
     public struct PlayerStats
     {
         public int UnitsTrained;
@@ -908,7 +939,7 @@ namespace KamisOfSengoku.Sim
         public Resources Resources;
         public float Spirit;
         public float MaxSpirit = 150f;
-        public readonly float[] BrushCooldowns = new float[3];
+        public readonly float[] BrushCooldowns = new float[4];
         public int Population;
         public int PopCap;
         public int MaxPopCap = 100;
@@ -1148,6 +1179,7 @@ namespace KamisOfSengoku.Sim
         public readonly bool IsConstructed;
         public readonly float BuildProgress;
         public readonly float FoodRemaining;
+        public readonly float MaxFood;
         public readonly bool DemonBurning;
         public readonly bool GateLocked;
         public readonly float GateOpenProgress;
@@ -1172,6 +1204,7 @@ namespace KamisOfSengoku.Sim
             IsConstructed = b.IsConstructed;
             BuildProgress = b.BuildProgress;
             FoodRemaining = b.FoodRemaining;
+            MaxFood = b.MaxFood;
             DemonBurning = b.DemonBurning;
             GateLocked = b.GateLocked;
             GateOpenProgress = b.GateOpenProgress;
@@ -1362,6 +1395,75 @@ namespace KamisOfSengoku.Sim
         }
     }
 
+    public readonly struct SolarRevealSnap
+    {
+        public readonly int Id;
+        public readonly int Team;
+        public readonly float X;
+        public readonly float Z;
+        public readonly float Radius;
+        public readonly float TimeRemaining;
+
+        public SolarRevealSnap(SolarRevealBeacon b)
+        {
+            Id = b.Id;
+            Team = b.Team;
+            X = b.X;
+            Z = b.Z;
+            Radius = b.Radius;
+            TimeRemaining = b.TimeRemaining;
+        }
+
+        public SolarRevealSnap(int id, int team, float x, float z, float radius, float timeRemaining)
+        {
+            Id = id;
+            Team = team;
+            X = x;
+            Z = z;
+            Radius = radius;
+            TimeRemaining = timeRemaining;
+        }
+    }
+
+    public readonly struct SacredSiteSnap
+    {
+        public readonly int Id;
+        public readonly float X;
+        public readonly float Z;
+        public readonly string Name;
+        public readonly int OwnerTeam;
+        public readonly int CapturingTeam;
+        public readonly float Progress;
+        public readonly bool Contested;
+        public readonly float Radius;
+
+        public SacredSiteSnap(SacredSiteEntity s)
+        {
+            Id = s.Id;
+            X = s.X;
+            Z = s.Z;
+            Name = s.Name;
+            OwnerTeam = s.OwnerTeam;
+            CapturingTeam = s.CapturingTeam;
+            Progress = s.Progress;
+            Contested = s.Contested;
+            Radius = s.Radius;
+        }
+
+        public SacredSiteSnap(int id, float x, float z, string name, int ownerTeam, int capturingTeam, float progress, bool contested, float radius)
+        {
+            Id = id;
+            X = x;
+            Z = z;
+            Name = name;
+            OwnerTeam = ownerTeam;
+            CapturingTeam = capturingTeam;
+            Progress = progress;
+            Contested = contested;
+            Radius = radius;
+        }
+    }
+
     public readonly struct PlayerSnap
     {
         public readonly int Team;
@@ -1375,6 +1477,7 @@ namespace KamisOfSengoku.Sim
         public readonly float BloomCd;
         public readonly float ThunderCd;
         public readonly float GaleCd;
+        public readonly float SunriseCd;
         public readonly int Population;
         public readonly int PopCap;
         public readonly int MaxPopCap;
@@ -1401,6 +1504,7 @@ namespace KamisOfSengoku.Sim
             BloomCd = p.BrushCooldowns[0];
             ThunderCd = p.BrushCooldowns[1];
             GaleCd = p.BrushCooldowns[2];
+            SunriseCd = p.BrushCooldowns[3];
             Population = p.Population;
             PopCap = p.PopCap;
             MaxPopCap = p.MaxPopCap;
@@ -1413,6 +1517,39 @@ namespace KamisOfSengoku.Sim
             ResearchedTechCount = p.ResearchedTechs.Count;
             EnemiesKilled = p.Stats.EnemiesKilled;
             UnitsLost = p.Stats.UnitsLost;
+        }
+
+        public PlayerSnap(
+            int team, CivId civ, string name, int age, int ageUpInProgress, Resources resources,
+            float spirit, float maxSpirit, float bloomCd, float thunderCd, float galeCd, float sunriseCd,
+            int population, int popCap, int maxPopCap, float alignment,
+            float altarPrayerCooldown, float townGuardCooldown, bool sunmoGiftUnlocked, float sunmoGiftCooldown,
+            bool defeated, int researchedTechCount, int enemiesKilled, int unitsLost)
+        {
+            Team = team;
+            Civ = civ;
+            Name = name;
+            Age = age;
+            AgeUpInProgress = ageUpInProgress;
+            Resources = resources;
+            Spirit = spirit;
+            MaxSpirit = maxSpirit;
+            BloomCd = bloomCd;
+            ThunderCd = thunderCd;
+            GaleCd = galeCd;
+            SunriseCd = sunriseCd;
+            Population = population;
+            PopCap = popCap;
+            MaxPopCap = maxPopCap;
+            Alignment = alignment;
+            AltarPrayerCooldown = altarPrayerCooldown;
+            TownGuardCooldown = townGuardCooldown;
+            SunmoGiftUnlocked = sunmoGiftUnlocked;
+            SunmoGiftCooldown = sunmoGiftCooldown;
+            Defeated = defeated;
+            ResearchedTechCount = researchedTechCount;
+            EnemiesKilled = enemiesKilled;
+            UnitsLost = unitsLost;
         }
     }
 
@@ -1431,6 +1568,9 @@ namespace KamisOfSengoku.Sim
         public int FogVersion;
         public float SunmoPeaceTimer;
         public int SunmoPeaceCasterTeam = -1;
+        public int SacredVictoryTeam = -1;
+        public float SacredVictoryTimer;
+        public string VictoryReason = "";
         public SamuraiQuestPhase SamuraiQuestPhase;
         public EdoiaQuestPhase EdoiaQuestPhase;
         public string ActiveDialogTitle = "";
@@ -1445,6 +1585,343 @@ namespace KamisOfSengoku.Sim
         public LavaFissureSnap[] LavaFissures = Array.Empty<LavaFissureSnap>();
         public SolarSunSnap[] SolarSuns = Array.Empty<SolarSunSnap>();
         public TreasureSnap[] Treasures = Array.Empty<TreasureSnap>();
+        public SacredSiteSnap[] SacredSites = Array.Empty<SacredSiteSnap>();
+        public SolarRevealSnap[] SolarReveals = Array.Empty<SolarRevealSnap>();
+    }
+
+    /// <summary>
+    /// Replicated world-state snapshot container used by multiplayer clients when applying
+    /// keyframe or delta binary packets produced by <see cref="WorldSnapshotCodec"/>.
+    /// </summary>
+    public sealed class WorldSnapshotState
+    {
+        public int Tick;
+        public float ElapsedSeconds;
+        public int Winner = -1;
+        public int PlayerCount = 2;
+        public int SacredVictoryTeam = -1;
+        public float SacredVictoryTimer;
+        public string VictoryReason = "";
+        public PlayerSnap[] Players = Array.Empty<PlayerSnap>();
+        public SacredSiteSnap[] SacredSites = Array.Empty<SacredSiteSnap>();
+        public SolarRevealSnap[] SolarReveals = Array.Empty<SolarRevealSnap>();
+        public bool HasKeyframe;
+    }
+
+    /// <summary>
+    /// Compact little-endian binary codec for keyframe & delta world-state replication
+    /// (4 Celestial Brush cooldowns, Sacred Sites, Sacred Victory countdown, VictoryReason, SolarRevealBeacons).
+    /// </summary>
+    public static class WorldSnapshotCodec
+    {
+        private const uint Magic = 0x314D4B4Fu; // "OKM1"
+        private const byte FormatVersion = 1;
+        private const byte FlagDelta = 1 << 0;
+        private const byte MaskHeader = 1 << 0;
+        private const byte MaskPlayers = 1 << 1;
+        private const byte MaskSacredSites = 1 << 2;
+        private const byte MaskSolarReveals = 1 << 3;
+
+        public static byte[] SerializeKeyframe(RenderSnapshot snap) => SerializeInternal(snap, null);
+
+        public static byte[] SerializeDelta(RenderSnapshot curr, RenderSnapshot? prev) =>
+            SerializeInternal(curr, prev);
+
+        private static byte[] SerializeInternal(RenderSnapshot curr, RenderSnapshot? prev)
+        {
+            bool isDelta = prev != null;
+            byte sectionMask;
+            if (!isDelta)
+            {
+                sectionMask = MaskHeader | MaskPlayers | MaskSacredSites | MaskSolarReveals;
+            }
+            else
+            {
+                sectionMask = 0;
+                if (HeaderChanged(curr, prev!)) sectionMask |= MaskHeader;
+                if (PlayersChanged(curr.Players, prev!.Players)) sectionMask |= MaskPlayers;
+                if (SacredSitesChanged(curr.SacredSites, prev!.SacredSites)) sectionMask |= MaskSacredSites;
+                if (SolarRevealsChanged(curr.SolarReveals, prev!.SolarReveals)) sectionMask |= MaskSolarReveals;
+            }
+
+            using var ms = new MemoryStream(256);
+            using var bw = new BinaryWriter(ms, Encoding.UTF8, leaveOpen: true);
+
+            bw.Write(Magic);
+            bw.Write(FormatVersion);
+            bw.Write((byte)(isDelta ? FlagDelta : 0));
+            bw.Write(sectionMask);
+            bw.Write(curr.Tick);
+            bw.Write(curr.ElapsedSeconds);
+
+            if ((sectionMask & MaskHeader) != 0)
+            {
+                bw.Write((sbyte)curr.Winner);
+                bw.Write((byte)Math.Clamp(curr.PlayerCount, 0, 8));
+                bw.Write((sbyte)curr.SacredVictoryTeam);
+                bw.Write(curr.SacredVictoryTimer);
+                bw.Write(curr.VictoryReason ?? "");
+            }
+
+            if ((sectionMask & MaskPlayers) != 0)
+            {
+                int pCount = Math.Min(curr.Players.Length, TeamConstants.TotalTeams);
+                bw.Write((byte)pCount);
+                for (int i = 0; i < pCount; i++)
+                {
+                    ref readonly var p = ref curr.Players[i];
+                    bw.Write((byte)p.Team);
+                    bw.Write((byte)p.Civ);
+                    bw.Write(p.Name ?? "");
+                    bw.Write((byte)p.Age);
+                    bw.Write((byte)p.AgeUpInProgress);
+                    bw.Write(p.Resources.Wood);
+                    bw.Write(p.Resources.Food);
+                    bw.Write(p.Resources.Gold);
+                    bw.Write(p.Resources.Stone);
+                    bw.Write(p.Spirit);
+                    bw.Write(p.MaxSpirit);
+                    bw.Write(p.BloomCd);
+                    bw.Write(p.ThunderCd);
+                    bw.Write(p.GaleCd);
+                    bw.Write(p.SunriseCd);
+                    bw.Write((short)Math.Clamp(p.Population, 0, short.MaxValue));
+                    bw.Write((short)Math.Clamp(p.PopCap, 0, short.MaxValue));
+                    bw.Write((short)Math.Clamp(p.MaxPopCap, 0, short.MaxValue));
+                    bw.Write(p.Alignment);
+                    bw.Write(p.Defeated);
+                }
+            }
+
+            if ((sectionMask & MaskSacredSites) != 0)
+            {
+                int sCount = Math.Min(curr.SacredSites.Length, 32);
+                bw.Write((byte)sCount);
+                for (int i = 0; i < sCount; i++)
+                {
+                    ref readonly var s = ref curr.SacredSites[i];
+                    bw.Write(s.Id);
+                    bw.Write(s.X);
+                    bw.Write(s.Z);
+                    bw.Write(s.Name ?? "");
+                    bw.Write((sbyte)s.OwnerTeam);
+                    bw.Write((sbyte)s.CapturingTeam);
+                    bw.Write(s.Progress);
+                    bw.Write(s.Contested);
+                    bw.Write(s.Radius);
+                }
+            }
+
+            if ((sectionMask & MaskSolarReveals) != 0)
+            {
+                int bCount = Math.Min(curr.SolarReveals.Length, 256);
+                bw.Write((ushort)bCount);
+                for (int i = 0; i < bCount; i++)
+                {
+                    ref readonly var b = ref curr.SolarReveals[i];
+                    bw.Write(b.Id);
+                    bw.Write((sbyte)b.Team);
+                    bw.Write(b.X);
+                    bw.Write(b.Z);
+                    bw.Write(b.Radius);
+                    bw.Write(b.TimeRemaining);
+                }
+            }
+
+            bw.Flush();
+            return ms.ToArray();
+        }
+
+        public static bool Apply(byte[]? data, WorldSnapshotState target)
+        {
+            if (data == null || data.Length < 15 || target == null)
+                return false;
+
+            try
+            {
+                using var ms = new MemoryStream(data, writable: false);
+                using var br = new BinaryReader(ms, Encoding.UTF8, leaveOpen: true);
+
+                uint magic = br.ReadUInt32();
+                byte version = br.ReadByte();
+                byte flags = br.ReadByte();
+                byte sectionMask = br.ReadByte();
+                if (magic != Magic || version != FormatVersion)
+                    return false;
+
+                bool isDelta = (flags & FlagDelta) != 0;
+                if (isDelta && !target.HasKeyframe)
+                    return false;
+
+                int tick = br.ReadInt32();
+                float elapsed = br.ReadSingle();
+
+                int winner = target.Winner;
+                int playerCount = target.PlayerCount;
+                int sacredTeam = target.SacredVictoryTeam;
+                float sacredTimer = target.SacredVictoryTimer;
+                string victoryReason = target.VictoryReason;
+
+                if ((sectionMask & MaskHeader) != 0)
+                {
+                    winner = br.ReadSByte();
+                    playerCount = br.ReadByte();
+                    sacredTeam = br.ReadSByte();
+                    sacredTimer = br.ReadSingle();
+                    victoryReason = br.ReadString();
+                }
+
+                PlayerSnap[]? players = null;
+                if ((sectionMask & MaskPlayers) != 0)
+                {
+                    int pCount = br.ReadByte();
+                    if (pCount > TeamConstants.TotalTeams) return false;
+                    players = new PlayerSnap[pCount];
+                    for (int i = 0; i < pCount; i++)
+                    {
+                        int team = br.ReadByte();
+                        var civ = (CivId)br.ReadByte();
+                        string name = br.ReadString();
+                        int age = br.ReadByte();
+                        int ageUp = br.ReadByte();
+                        var res = new Resources(br.ReadSingle(), br.ReadSingle(), br.ReadSingle(), br.ReadSingle());
+                        float spirit = br.ReadSingle();
+                        float maxSpirit = br.ReadSingle();
+                        float bloomCd = br.ReadSingle();
+                        float thunderCd = br.ReadSingle();
+                        float galeCd = br.ReadSingle();
+                        float sunriseCd = br.ReadSingle();
+                        int pop = br.ReadInt16();
+                        int popCap = br.ReadInt16();
+                        int maxPopCap = br.ReadInt16();
+                        float alignment = br.ReadSingle();
+                        bool defeated = br.ReadBoolean();
+                        players[i] = new PlayerSnap(
+                            team, civ, name, age, ageUp, res, spirit, maxSpirit,
+                            bloomCd, thunderCd, galeCd, sunriseCd,
+                            pop, popCap, maxPopCap, alignment,
+                            0f, 0f, false, 0f, defeated, 0, 0, 0);
+                    }
+                }
+
+                SacredSiteSnap[]? sites = null;
+                if ((sectionMask & MaskSacredSites) != 0)
+                {
+                    int sCount = br.ReadByte();
+                    if (sCount > 32) return false;
+                    sites = new SacredSiteSnap[sCount];
+                    for (int i = 0; i < sCount; i++)
+                    {
+                        int id = br.ReadInt32();
+                        float x = br.ReadSingle();
+                        float z = br.ReadSingle();
+                        string name = br.ReadString();
+                        int owner = br.ReadSByte();
+                        int capturing = br.ReadSByte();
+                        float progress = br.ReadSingle();
+                        bool contested = br.ReadBoolean();
+                        float radius = br.ReadSingle();
+                        sites[i] = new SacredSiteSnap(id, x, z, name, owner, capturing, progress, contested, radius);
+                    }
+                }
+
+                SolarRevealSnap[]? reveals = null;
+                if ((sectionMask & MaskSolarReveals) != 0)
+                {
+                    int bCount = br.ReadUInt16();
+                    if (bCount > 256) return false;
+                    reveals = new SolarRevealSnap[bCount];
+                    for (int i = 0; i < bCount; i++)
+                    {
+                        int id = br.ReadInt32();
+                        int team = br.ReadSByte();
+                        float x = br.ReadSingle();
+                        float z = br.ReadSingle();
+                        float radius = br.ReadSingle();
+                        float timeRem = br.ReadSingle();
+                        reveals[i] = new SolarRevealSnap(id, team, x, z, radius, timeRem);
+                    }
+                }
+
+                // Commit atomically only after full buffer validation succeeds
+                target.Tick = tick;
+                target.ElapsedSeconds = elapsed;
+                target.Winner = winner;
+                target.PlayerCount = playerCount;
+                target.SacredVictoryTeam = sacredTeam;
+                target.SacredVictoryTimer = sacredTimer;
+                target.VictoryReason = victoryReason;
+                if (players != null) target.Players = players;
+                if (sites != null) target.SacredSites = sites;
+                if (reveals != null) target.SolarReveals = reveals;
+                if (!isDelta) target.HasKeyframe = true;
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static bool HeaderChanged(RenderSnapshot a, RenderSnapshot b) =>
+            a.Winner != b.Winner ||
+            a.PlayerCount != b.PlayerCount ||
+            a.SacredVictoryTeam != b.SacredVictoryTeam ||
+            MathF.Abs(a.SacredVictoryTimer - b.SacredVictoryTimer) > 0.005f ||
+            !string.Equals(a.VictoryReason, b.VictoryReason, StringComparison.Ordinal);
+
+        private static bool PlayersChanged(PlayerSnap[] a, PlayerSnap[] b)
+        {
+            if (a.Length != b.Length) return true;
+            for (int i = 0; i < a.Length; i++)
+            {
+                ref readonly var pa = ref a[i];
+                ref readonly var pb = ref b[i];
+                if (pa.Age != pb.Age || pa.AgeUpInProgress != pb.AgeUpInProgress ||
+                    pa.Population != pb.Population || pa.PopCap != pb.PopCap || pa.Defeated != pb.Defeated ||
+                    MathF.Abs(pa.Spirit - pb.Spirit) > 0.01f ||
+                    MathF.Abs(pa.BloomCd - pb.BloomCd) > 0.01f ||
+                    MathF.Abs(pa.ThunderCd - pb.ThunderCd) > 0.01f ||
+                    MathF.Abs(pa.GaleCd - pb.GaleCd) > 0.01f ||
+                    MathF.Abs(pa.SunriseCd - pb.SunriseCd) > 0.01f ||
+                    MathF.Abs(pa.Resources.Wood - pb.Resources.Wood) > 0.25f ||
+                    MathF.Abs(pa.Resources.Food - pb.Resources.Food) > 0.25f ||
+                    MathF.Abs(pa.Resources.Gold - pb.Resources.Gold) > 0.25f ||
+                    MathF.Abs(pa.Resources.Stone - pb.Resources.Stone) > 0.25f ||
+                    MathF.Abs(pa.Alignment - pb.Alignment) > 0.25f)
+                    return true;
+            }
+            return false;
+        }
+
+        private static bool SacredSitesChanged(SacredSiteSnap[] a, SacredSiteSnap[] b)
+        {
+            if (a.Length != b.Length) return true;
+            for (int i = 0; i < a.Length; i++)
+            {
+                ref readonly var sa = ref a[i];
+                ref readonly var sb = ref b[i];
+                if (sa.Id != sb.Id || sa.OwnerTeam != sb.OwnerTeam || sa.CapturingTeam != sb.CapturingTeam ||
+                    sa.Contested != sb.Contested || MathF.Abs(sa.Progress - sb.Progress) > 0.002f)
+                    return true;
+            }
+            return false;
+        }
+
+        private static bool SolarRevealsChanged(SolarRevealSnap[] a, SolarRevealSnap[] b)
+        {
+            if (a.Length != b.Length) return true;
+            for (int i = 0; i < a.Length; i++)
+            {
+                ref readonly var ra = ref a[i];
+                ref readonly var rb = ref b[i];
+                if (ra.Id != rb.Id || ra.Team != rb.Team ||
+                    MathF.Abs(ra.X - rb.X) > 0.02f || MathF.Abs(ra.Z - rb.Z) > 0.02f ||
+                    MathF.Abs(ra.Radius - rb.Radius) > 0.02f || MathF.Abs(ra.TimeRemaining - rb.TimeRemaining) > 0.02f)
+                    return true;
+            }
+            return false;
+        }
     }
 
     public static class EnumCodec
@@ -1559,7 +2036,7 @@ namespace KamisOfSengoku.Sim
             "hero_vitality_1", "hero_mastery_1", "hero_ascension_2",
         };
 
-        private static readonly string[] BrushNames = { "bloom", "thunder", "gale" };
+        private static readonly string[] BrushNames = { "bloom", "thunder", "gale", "sunrise" };
         private static readonly string[] ResourceNames = { "wood", "food", "gold", "stone" };
         private static readonly string[] AnimNames =
         {
@@ -1594,6 +2071,7 @@ namespace KamisOfSengoku.Sim
             "demon_possess_emerge", "demon_jorogumo_morph", "demon_jorogumo_impale", "demon_jorogumo_eat",
             "demon_poison_tick", "demon_ondeko_dance", "demon_ondeko_spin", "demon_suuiba_leap",
             "demon_suuiba_blood_nova", "demon_feast_kill", "toast_notice",
+            "brush_sunrise", "sacred_site_captured", "sacred_victory_started", "sacred_victory_broken",
         };
 
         static EnumCodec()
@@ -1623,6 +2101,7 @@ namespace KamisOfSengoku.Sim
             if (string.Equals(s, "bloom", StringComparison.OrdinalIgnoreCase)) { id = BrushPowerId.Bloom; return true; }
             if (string.Equals(s, "thunder", StringComparison.OrdinalIgnoreCase)) { id = BrushPowerId.Thunder; return true; }
             if (string.Equals(s, "gale", StringComparison.OrdinalIgnoreCase)) { id = BrushPowerId.Gale; return true; }
+            if (string.Equals(s, "sunrise", StringComparison.OrdinalIgnoreCase)) { id = BrushPowerId.Sunrise; return true; }
             id = BrushPowerId.Bloom;
             return false;
         }

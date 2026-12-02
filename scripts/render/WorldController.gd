@@ -31,6 +31,7 @@ const SHADER_GRASS := "res://shaders/meadow_grass.gdshader"
 const SHADER_SPIRIT_FIRE := "res://shaders/spirit_fire.gdshader"
 const SIM_BRIDGE_CS := "res://scripts/sim/SimBridge.cs"
 const UNIT_HEALTH_OVERLAY_SCRIPT := preload("res://scripts/ui/UnitHealthOverlay.gd")
+const CELESTIAL_BRUSH_OVERLAY_PATH := "res://scripts/ui/CelestialBrushOverlay.gd"
 
 # UnitSnap.StatusFlags bitmasks (exact match with GameTypes.cs)
 const FLAG_GARRISONED := 1 << 0
@@ -205,8 +206,25 @@ var _contact_shadow_mm: MultiMeshInstance3D
 var _hp_bar_mm: MultiMeshInstance3D
 var _hp_bg_mm: MultiMeshInstance3D
 var _hp_overlay: Control
+var brush_overlay: Node = null
 var _scaf_min_y_cache: float = 0.0
 var _scaf_min_y_measured: bool = false
+
+# 3-Torii Sacred Sites & Ascension Halos
+var _sacred_sites_root: Node3D
+var _sacred_site_visuals: Dictionary = {} # site_id -> Dictionary
+var _landmark_torii_nodes: Array[Node3D] = []
+var _cached_sacred_sites: Array = []
+var _sacred_victory_team: int = -1
+var _sacred_victory_timer: float = 0.0
+
+# Optional QA preview CLI flags (--qa-brush-arm=, --qa-brush-cast=, --qa-sacred-ascension)
+var _qa_brush_arm_power: String = ""
+var _qa_brush_cast_power: String = ""
+var _qa_sacred_ascension: bool = false
+var _qa_frame_count: int = 0
+var _qa_actions_done: bool = false
+var _qa_sample_stroke_step: int = 0
 
 # Special Hero/Demon overlay meshes
 var _mandala_mesh: TorusMesh
@@ -265,6 +283,22 @@ func _ready() -> void:
 	_hp_overlay.name = "UnitHealthOverlay"
 	hp_layer.add_child(_hp_overlay)
 	_hp_overlay.call("setup", self)
+
+	# Mount Interactive Sumi-e Celestial Brush Canvas Overlay cleanly if available (Task 3)
+	if ResourceLoader.exists(CELESTIAL_BRUSH_OVERLAY_PATH):
+		var bo_script: Variant = load(CELESTIAL_BRUSH_OVERLAY_PATH)
+		if bo_script != null:
+			var bo_inst: Node = bo_script.new() as Node
+			if bo_inst != null:
+				bo_inst.name = "CelestialBrushOverlay"
+				add_child(bo_inst)
+				brush_overlay = bo_inst
+
+	_sacred_sites_root = Node3D.new()
+	_sacred_sites_root.name = "SacredToriiSites"
+	_env_root.add_child(_sacred_sites_root)
+
+	_parse_qa_masterpiece_flags()
 
 	_build_shared_aura_assets()
 	_build_shared_living_vfx_assets()
@@ -341,6 +375,8 @@ func _process(delta: float) -> void:
 	_cull_units_staggered()
 	_interpolate_entities(dt)
 	_update_living_world(dt)
+	sync_sacred_sites(dt)
+	_tick_qa_masterpiece_hooks()
 	_update_selection_and_hp_overlays()
 	if vfx_manager != null:
 		vfx_manager.update(dt)
@@ -1154,6 +1190,7 @@ func _build_landmarks_and_lanterns() -> void:
 		node.position = Vector3(tx, ty, tz)
 		node.rotation.y = tang
 		lm_root.add_child(node)
+		_landmark_torii_nodes.append(node)
 
 	# Ford lanterns & drum bridge railings (uses real prop_drum_bridge.tscn if imported)
 	var fords: Array = sim_bridge.GetFords() if sim_bridge != null else []
@@ -2987,7 +3024,7 @@ func _poll_and_sync_snapshot(delta: float) -> void:
 		var sm := get_node_or_null("/root/SoundManager")
 		vfx_manager.process_events(events, sm, Callable(self, "_lookup_unit_event_info"), local_team)
 
-	# Sync persistent hero VFX (Lava Fissures & Descending Solar Suns)
+	# Sync persistent hero VFX (Lava Fissures, Descending Solar Suns & Amaterasu Solar Reveal Beacons)
 	if vfx_manager != null:
 		vfx_manager.sync_persistent(
 			snap.get("lava_fissures", []),
@@ -2995,6 +3032,35 @@ func _poll_and_sync_snapshot(delta: float) -> void:
 			Callable(self, "sample_terrain_height"),
 			delta
 		)
+		var beacons: Array = []
+		if not is_mp_client and sim_bridge != null and sim_bridge.has_method("GetSolarRevealBeacons"):
+			beacons = (sim_bridge.call("GetSolarRevealBeacons") as Array).duplicate()
+		else:
+			beacons = (snap.get("solar_reveals", []) as Array).duplicate()
+		if _qa_brush_cast_power == "sunrise" and _qa_actions_done:
+			var qa_base := get_local_base_position()
+			beacons.append({
+				"id": 9999, "team": -1,
+				"x": qa_base.x, "z": qa_base.z, "y": sample_terrain_height(qa_base.x, qa_base.z),
+				"radius": 16.5, "time_remaining": 14.0
+			})
+		if vfx_manager.has_method("sync_solar_reveals"):
+			vfx_manager.call("sync_solar_reveals", beacons, Callable(self, "sample_terrain_height"), delta, local_team)
+
+	# Refresh 3-Torii Sacred Sites & Ascension Victory state (SP/Host + MP Client safe!)
+	if not is_mp_client and sim_bridge != null and sim_bridge.has_method("GetSacredSites"):
+		_cached_sacred_sites = sim_bridge.call("GetSacredSites") as Array
+	elif snap.has("sacred_sites"):
+		_cached_sacred_sites = snap.get("sacred_sites", []) as Array
+
+	if not _qa_sacred_ascension:
+		if not is_mp_client and sim_bridge != null and sim_bridge.has_method("GetHudState"):
+			var hstate: Dictionary = sim_bridge.call("GetHudState") as Dictionary
+			_sacred_victory_team = int(hstate.get("sacred_victory_team", -1))
+			_sacred_victory_timer = float(hstate.get("sacred_victory_timer", 0.0))
+		else:
+			_sacred_victory_team = int(snap.get("sacred_victory_team", _sacred_victory_team))
+			_sacred_victory_timer = float(snap.get("sacred_victory_timer", _sacred_victory_timer))
 
 	# Update Fog-of-War GPU texture ONLY when fog_version changes
 	var fog_changed := false
@@ -5839,3 +5905,528 @@ func _set_collider_meta(root: Node, etype: String, eid: int) -> void:
 			cur.set_meta("entity_id", eid)
 		for ch in cur.get_children():
 			stack.append(ch)
+
+
+# =============================================================================
+# 8. Celestial Brush Overlay Accessor, 3-Torii Sacred Sites & QA Masterpiece Hooks
+# =============================================================================
+
+func get_brush_overlay() -> Node:
+	return brush_overlay
+
+
+func get_sacred_sites() -> Array:
+	return _cached_sacred_sites
+
+
+func get_first_sacred_site_position() -> Vector3:
+	var sites := _get_effective_sacred_sites()
+	if sites.is_empty():
+		return Vector3(99999.0, 0.0, 0.0)
+	var base := get_local_base_position()
+	var best_pos := Vector3(99999.0, 0.0, 0.0)
+	var best_d2 := 1e14
+	for s_v in sites:
+		if not (s_v is Dictionary):
+			continue
+		var s: Dictionary = s_v
+		var sx: float = float(s.get("x", 0.0))
+		var sz: float = float(s.get("z", 0.0))
+		var sy: float = float(s.get("y", sample_terrain_height(sx, sz)))
+		var p := Vector3(sx, maxf(0.0, sy), sz)
+		var d2 := Vector2(p.x - base.x, p.z - base.z).length_squared()
+		if d2 < best_d2:
+			best_d2 = d2
+			best_pos = p
+	return best_pos
+
+
+func _get_effective_sacred_sites() -> Array:
+	if not _cached_sacred_sites.is_empty():
+		return _cached_sacred_sites
+	# Only synthesize preview sites when explicit --qa-sacred-ascension CLI flag is passed and C# has not returned sites yet
+	if _qa_sacred_ascension:
+		var base := get_local_base_position()
+		var p0 := Vector3(clampf(base.x + 14.0, -96.0, 96.0), 0.0, clampf(base.z + 10.0, -96.0, 96.0))
+		var p1 := Vector3(0.0, 0.0, 0.0)
+		var p2 := Vector3(-p0.x, 0.0, -p0.z)
+		return [
+			{ "id": 101, "x": p0.x, "z": p0.z, "y": sample_terrain_height(p0.x, p0.z), "name": "Священные Тории Зари", "owner_team": local_team, "capturing_team": local_team, "progress": 1.0, "contested": false, "radius": 7.5 },
+			{ "id": 102, "x": p1.x, "z": p1.z, "y": sample_terrain_height(p1.x, p1.z), "name": "Священные Тории Долины", "owner_team": local_team, "capturing_team": local_team, "progress": 1.0, "contested": false, "radius": 7.5 },
+			{ "id": 103, "x": p2.x, "z": p2.z, "y": sample_terrain_height(p2.x, p2.z), "name": "Священные Тории Небес", "owner_team": local_team, "capturing_team": local_team, "progress": 1.0, "contested": false, "radius": 7.5 },
+		]
+	return []
+
+
+func sync_sacred_sites(delta: float) -> void:
+	if _sacred_sites_root == null:
+		return
+	var sites := _get_effective_sacred_sites()
+	var ascension_active: bool = (_sacred_victory_team >= 0) or _qa_sacred_ascension
+	var active_ids: Dictionary = {}
+
+	for s_v in sites:
+		if not (s_v is Dictionary):
+			continue
+		var site: Dictionary = s_v
+		var sid: int = int(site.get("id", -1))
+		if sid < 0:
+			continue
+		active_ids[sid] = true
+
+		var vis: Dictionary
+		if _sacred_site_visuals.has(sid):
+			vis = _sacred_site_visuals[sid]
+		else:
+			vis = _create_sacred_site_visual(site)
+			_sacred_site_visuals[sid] = vis
+
+		var owner_team: int = int(site.get("owner_team", -1))
+		var cap_team: int = int(site.get("capturing_team", owner_team))
+		var progress: float = clampf(float(site.get("progress", 0.0)), 0.0, 1.0)
+		var contested: bool = bool(site.get("contested", false))
+		var rad: float = clampf(float(site.get("radius", 7.5)), 4.0, 14.0)
+
+		var neutral_col := Color(0.94, 0.84, 0.56)
+		var owner_col := get_team_color(owner_team) if owner_team >= 0 else neutral_col
+		var cap_col := get_team_color(cap_team) if cap_team >= 0 else owner_col
+		if _qa_sacred_ascension and owner_team < 0:
+			owner_col = get_team_color(local_team)
+			cap_col = owner_col
+			progress = 1.0
+
+		# Update ceremonial Nobori clan banners on left/right posts
+		var banner_mat: ShaderMaterial = vis.get("banner_mat", null) as ShaderMaterial
+		if banner_mat != null:
+			var bcol := owner_col if owner_team >= 0 else Color(0.92, 0.88, 0.78)
+			banner_mat.set_shader_parameter("albedo_tint", bcol)
+
+		# Outer capture circle ring (team color, gold neutral, or pulsing crimson when contested!)
+		var outer_ring: MeshInstance3D = vis["outer_ring"]
+		var outer_mat: StandardMaterial3D = vis["outer_mat"]
+		outer_ring.scale = Vector3(rad, 0.08, rad)
+		if contested:
+			var cpulse := 0.65 + 0.35 * sin(_sim_time * 7.2 + float(sid))
+			outer_mat.albedo_color = Color(1.0 * 2.0, 0.16 * 2.0, 0.14 * 2.0, 0.78 * cpulse)
+		elif ascension_active:
+			var gpulse := 0.85 + 0.15 * sin(_sim_time * 4.2 + float(sid))
+			outer_mat.albedo_color = Color(1.0 * 2.2, 0.80 * 2.2, 0.24 * 2.2, 0.86 * gpulse)
+		else:
+			var rc := owner_col.lerp(Color(1.0, 0.90, 0.56), 0.28)
+			outer_mat.albedo_color = Color(rc.r * 1.4, rc.g * 1.4, rc.b * 1.4, 0.64)
+
+		# Live radial capture progress arc (rebuilt ONLY when progress delta > 0.004 -> zero per-frame alloc!)
+		var arc_mi: MeshInstance3D = vis["arc_mi"]
+		var arc_im: ImmediateMesh = vis["arc_im"]
+		var arc_mat: StandardMaterial3D = vis["arc_mat"]
+		var last_p: float = float(vis.get("last_progress", -1.0))
+		if absf(progress - last_p) > 0.004 or absf(rad - float(vis.get("last_rad", -1.0))) > 0.05:
+			_rebuild_capture_arc_mesh(arc_im, rad * 0.88, rad * 0.96, progress)
+			vis["last_progress"] = progress
+			vis["last_rad"] = rad
+		arc_mi.visible = progress > 0.01
+		var acol := Color(1.0, 0.80, 0.24) if ascension_active else cap_col.lerp(Color(1.0, 0.94, 0.72), 0.22)
+		arc_mat.albedo_color = Color(acol.r * 1.85, acol.g * 1.85, acol.b * 1.85, 0.82)
+
+		# Contested pulsing crimson warning ring
+		var contested_ring: MeshInstance3D = vis["contested_ring"]
+		var contested_mat: StandardMaterial3D = vis["contested_mat"]
+		contested_ring.visible = contested
+		if contested:
+			var pulse_c := 0.5 + 0.5 * sin(_sim_time * 8.4 + float(sid) * 1.9)
+			var cr := rad * lerpf(0.76, 0.86, pulse_c)
+			contested_ring.scale = Vector3(cr, 0.10, cr)
+			contested_mat.albedo_color = Color(2.4, 0.26, 0.22, lerpf(0.45, 0.95, pulse_c))
+
+		# Amplified Golden Ascension Halo + Luminous Sky Light Pillar when Sacred Victory is active!
+		var asc_group: Node3D = vis["ascension_group"]
+		asc_group.visible = ascension_active
+		if ascension_active:
+			var shimmer := 0.86 + 0.14 * sin(_sim_time * 4.8 + float(sid) * 2.1)
+			var halo_low: MeshInstance3D = vis["halo_low"]
+			var halo_high: MeshInstance3D = vis["halo_high"]
+			var pillar_outer: MeshInstance3D = vis["pillar_outer"]
+			var pillar_core: MeshInstance3D = vis["pillar_core"]
+			var halo_low_mat: StandardMaterial3D = vis["halo_low_mat"]
+			var halo_high_mat: StandardMaterial3D = vis["halo_high_mat"]
+			var pillar_outer_mat: StandardMaterial3D = vis["pillar_outer_mat"]
+			var pillar_core_mat: StandardMaterial3D = vis["pillar_core_mat"]
+			var asc_light: OmniLight3D = vis["asc_light"]
+
+			halo_low.rotate_y(delta * 0.65)
+			halo_high.rotate_y(-delta * 1.05)
+			halo_high.position.y = 7.3 + 0.35 * sin(_sim_time * 2.4 + float(sid))
+			pillar_outer.rotate_y(delta * 0.45)
+			pillar_core.rotate_y(-delta * 0.80)
+
+			halo_low_mat.albedo_color = Color(1.95 * shimmer, 1.48 * shimmer, 0.42 * shimmer, 0.76)
+			halo_high_mat.albedo_color = Color(2.25 * shimmer, 1.78 * shimmer, 0.58 * shimmer, 0.84)
+			pillar_outer_mat.albedo_color = Color(1.45 * shimmer, 1.06 * shimmer, 0.28 * shimmer, 0.20)
+			pillar_core_mat.albedo_color = Color(1.85 * shimmer, 1.56 * shimmer, 0.78 * shimmer, 0.28)
+			asc_light.light_energy = 5.2 * shimmer
+
+	for sid in _sacred_site_visuals.keys():
+		if not active_ids.has(sid):
+			var old_vis: Dictionary = _sacred_site_visuals[sid]
+			var old_root: Node3D = old_vis.get("root", null) as Node3D
+			if old_root != null and is_instance_valid(old_root):
+				old_root.queue_free()
+			_sacred_site_visuals.erase(sid)
+
+
+func _create_sacred_site_visual(site: Dictionary) -> Dictionary:
+	var sx: float = float(site.get("x", 0.0))
+	var sz: float = float(site.get("z", 0.0))
+	var sy: float = float(site.get("y", sample_terrain_height(sx, sz)))
+	var rad: float = clampf(float(site.get("radius", 7.5)), 4.0, 14.0)
+
+	var root := Node3D.new()
+	root.name = "SacredSite_%d" % int(site.get("id", 0))
+	root.position = Vector3(sx, sy, sz)
+	_sacred_sites_root.add_child(root)
+
+	# Reuse existing decorative prop_torii_gate if already standing within 4.5m; else spawn an iconic Sacred Torii!
+	var bound_existing := false
+	for lnode in _landmark_torii_nodes:
+		if is_instance_valid(lnode):
+			var d2 := Vector2(lnode.position.x - sx, lnode.position.z - sz).length_squared()
+			if d2 <= 20.25:
+				bound_existing = true
+				break
+
+	if not bound_existing:
+		var torii_prefab := _factory.find_prefab("prop_torii_gate")
+		var gate: Node3D
+		if torii_prefab != null:
+			gate = torii_prefab.instantiate() as Node3D
+			_normalize_static_lod_ranges(gate)
+		else:
+			var verm := _factory.make_comic_material(Color(0.88, 0.14, 0.10), false, Color.WHITE, false, 0.42, 0.08)
+			var lacq := _factory.make_comic_material(Color(0.08, 0.07, 0.11), false, Color.WHITE, false, 0.30, 0.18)
+			gate = _make_procedural_torii(vermilion_or_default(verm), lacq)
+		gate.scale = Vector3.ONE * 1.16
+		gate.rotation.y = atan2(-sx, -sz)
+		root.add_child(gate)
+
+	# Ceremonial twin Clan Nobori banners flanking the Sacred Torii
+	var banner_mat := ShaderMaterial.new()
+	banner_mat.shader = load(SHADER_MASTER) as Shader
+	banner_mat.set_shader_parameter("albedo_tint", Color(0.92, 0.88, 0.78))
+	banner_mat.set_shader_parameter("roughness_default", 0.78)
+	banner_mat.set_shader_parameter("metallic_default", 0.02)
+	banner_mat.set_shader_parameter("wind_sway", true)
+	banner_mat.set_shader_parameter("wind_amp", 0.05)
+	var pole_mat := _factory.make_comic_material(Color(0.18, 0.12, 0.08), false, Color.WHITE, false, 0.76, 0.06)
+	for side_x: float in [-3.4, 3.4]:
+		var pole := MeshInstance3D.new()
+		var pc := CylinderMesh.new()
+		pc.top_radius = 0.055; pc.bottom_radius = 0.075; pc.height = 4.4; pc.radial_segments = 8
+		pole.mesh = pc
+		pole.material_override = pole_mat
+		pole.position = Vector3(side_x, 2.2, 0.45)
+		root.add_child(pole)
+
+		var cloth := MeshInstance3D.new()
+		var cb := BoxMesh.new()
+		cb.size = Vector3(0.68, 2.15, 0.04)
+		cloth.mesh = cb
+		cloth.material_override = banner_mat
+		cloth.position = Vector3(side_x + (0.36 if side_x > 0.0 else -0.36), 3.05, 0.45)
+		root.add_child(cloth)
+
+	# 1. Ground Capture Circle (radius = 7.5m)
+	var outer_mesh := TorusMesh.new()
+	outer_mesh.inner_radius = 0.955
+	outer_mesh.outer_radius = 1.0
+	outer_mesh.rings = 48
+	outer_mesh.ring_segments = 6
+	var outer_mat := StandardMaterial3D.new()
+	outer_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	outer_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	outer_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	outer_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	outer_mat.render_priority = 2
+	var outer_ring := MeshInstance3D.new()
+	outer_ring.mesh = outer_mesh
+	outer_ring.material_override = outer_mat
+	outer_ring.position = Vector3(0.0, 0.16, 0.0)
+	outer_ring.scale = Vector3(rad, 0.08, rad)
+	outer_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(outer_ring)
+
+	# 2. Live Radial Capture Progress Arc (flat ImmediateMesh strip)
+	var arc_im := ImmediateMesh.new()
+	var arc_mat := StandardMaterial3D.new()
+	arc_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	arc_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	arc_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	arc_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	arc_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	arc_mat.render_priority = 3
+	var arc_mi := MeshInstance3D.new()
+	arc_mi.mesh = arc_im
+	arc_mi.material_override = arc_mat
+	arc_mi.position = Vector3(0.0, 0.21, 0.0)
+	arc_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(arc_mi)
+
+	# 3. Contested Crimson Pulse Ring
+	var contested_mesh := TorusMesh.new()
+	contested_mesh.inner_radius = 0.92
+	contested_mesh.outer_radius = 1.0
+	contested_mesh.rings = 40
+	contested_mesh.ring_segments = 6
+	var contested_mat := StandardMaterial3D.new()
+	contested_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	contested_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	contested_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	contested_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	contested_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	contested_mat.render_priority = 4
+	var contested_ring := MeshInstance3D.new()
+	contested_ring.mesh = contested_mesh
+	contested_ring.material_override = contested_mat
+	contested_ring.position = Vector3(0.0, 0.24, 0.0)
+	contested_ring.visible = false
+	contested_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(contested_ring)
+
+	# 4. Golden Ascension Halo + Luminous 42m Sky Light Pillar (visible during 180s Sacred Victory countdown!)
+	var asc_group := Node3D.new()
+	asc_group.name = "AscensionHaloGroup"
+	asc_group.visible = false
+	root.add_child(asc_group)
+
+	var mandala_tex: Texture2D = vfx_manager._tex_solar_mandala if (vfx_manager != null and vfx_manager._tex_solar_mandala != null) else null
+	var halo_plane := PlaneMesh.new()
+	halo_plane.size = Vector2(2.0, 2.0)
+
+	var halo_low_mat := StandardMaterial3D.new()
+	halo_low_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	halo_low_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	halo_low_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	halo_low_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	halo_low_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	halo_low_mat.albedo_texture = mandala_tex
+	halo_low_mat.render_priority = 4
+	var halo_low := MeshInstance3D.new()
+	halo_low.mesh = halo_plane
+	halo_low.material_override = halo_low_mat
+	halo_low.position = Vector3(0.0, 0.30, 0.0)
+	halo_low.scale = Vector3(rad * 1.12, 1.0, rad * 1.12)
+	halo_low.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	asc_group.add_child(halo_low)
+
+	var halo_high_mat := StandardMaterial3D.new()
+	halo_high_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	halo_high_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	halo_high_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	halo_high_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	halo_high_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	halo_high_mat.albedo_texture = mandala_tex
+	halo_high_mat.render_priority = 5
+	var halo_high := MeshInstance3D.new()
+	halo_high.mesh = halo_plane
+	halo_high.material_override = halo_high_mat
+	halo_high.position = Vector3(0.0, 7.3, 0.0)
+	halo_high.scale = Vector3(5.6, 1.0, 5.6)
+	halo_high.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	asc_group.add_child(halo_high)
+
+	var pillar_outer_mesh := CylinderMesh.new()
+	pillar_outer_mesh.top_radius = 1.05
+	pillar_outer_mesh.bottom_radius = 2.55
+	pillar_outer_mesh.height = 42.0
+	pillar_outer_mesh.radial_segments = 16
+	pillar_outer_mesh.cap_top = false
+	pillar_outer_mesh.cap_bottom = false
+	var pillar_outer_mat := StandardMaterial3D.new()
+	pillar_outer_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	pillar_outer_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	pillar_outer_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	pillar_outer_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	pillar_outer_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	pillar_outer_mat.render_priority = 4
+	var pillar_outer := MeshInstance3D.new()
+	pillar_outer.mesh = pillar_outer_mesh
+	pillar_outer.material_override = pillar_outer_mat
+	pillar_outer.position = Vector3(0.0, 21.0, 0.0)
+	pillar_outer.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	asc_group.add_child(pillar_outer)
+
+	var pillar_core_mesh := CylinderMesh.new()
+	pillar_core_mesh.top_radius = 0.36
+	pillar_core_mesh.bottom_radius = 0.98
+	pillar_core_mesh.height = 46.0
+	pillar_core_mesh.radial_segments = 12
+	pillar_core_mesh.cap_top = false
+	pillar_core_mesh.cap_bottom = false
+	var pillar_core_mat := StandardMaterial3D.new()
+	pillar_core_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	pillar_core_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	pillar_core_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	pillar_core_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	pillar_core_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	pillar_core_mat.render_priority = 5
+	var pillar_core := MeshInstance3D.new()
+	pillar_core.mesh = pillar_core_mesh
+	pillar_core.material_override = pillar_core_mat
+	pillar_core.position = Vector3(0.0, 23.0, 0.0)
+	pillar_core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	asc_group.add_child(pillar_core)
+
+	var asc_light := OmniLight3D.new()
+	asc_light.position = Vector3(0.0, 5.2, 0.0)
+	asc_light.light_color = Color(1.0, 0.84, 0.36)
+	asc_light.omni_range = 24.0
+	asc_light.light_energy = 5.6
+	asc_light.shadow_enabled = false
+	asc_group.add_child(asc_light)
+
+	return {
+		"root": root,
+		"banner_mat": banner_mat,
+		"outer_ring": outer_ring,
+		"outer_mat": outer_mat,
+		"arc_mi": arc_mi,
+		"arc_im": arc_im,
+		"arc_mat": arc_mat,
+		"contested_ring": contested_ring,
+		"contested_mat": contested_mat,
+		"ascension_group": asc_group,
+		"halo_low": halo_low,
+		"halo_high": halo_high,
+		"pillar_outer": pillar_outer,
+		"pillar_core": pillar_core,
+		"halo_low_mat": halo_low_mat,
+		"halo_high_mat": halo_high_mat,
+		"pillar_outer_mat": pillar_outer_mat,
+		"pillar_core_mat": pillar_core_mat,
+		"asc_light": asc_light,
+		"last_progress": -1.0,
+		"last_rad": -1.0,
+	}
+
+
+func vermilion_or_default(m: Material) -> Material:
+	return m
+
+
+func _rebuild_capture_arc_mesh(im: ImmediateMesh, inner_r: float, outer_r: float, progress: float) -> void:
+	im.clear_surfaces()
+	var p := clampf(progress, 0.0, 1.0)
+	if p <= 0.005:
+		return
+	var segs := maxi(4, int(ceil(48.0 * p)))
+	var max_ang := p * TAU
+	im.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in range(segs):
+		var a0 := (float(i) / float(segs)) * max_ang
+		var a1 := (float(i + 1) / float(segs)) * max_ang
+		var c0 := cos(a0); var s0 := sin(a0)
+		var c1 := cos(a1); var s1 := sin(a1)
+		var p0 := Vector3(c0 * inner_r, 0.0, s0 * inner_r)
+		var p1 := Vector3(c0 * outer_r, 0.0, s0 * outer_r)
+		var p2 := Vector3(c1 * outer_r, 0.0, s1 * outer_r)
+		var p3 := Vector3(c1 * inner_r, 0.0, s1 * inner_r)
+		im.surface_add_vertex(p0)
+		im.surface_add_vertex(p1)
+		im.surface_add_vertex(p2)
+		im.surface_add_vertex(p0)
+		im.surface_add_vertex(p2)
+		im.surface_add_vertex(p3)
+	im.surface_end()
+
+
+func _parse_qa_masterpiece_flags() -> void:
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--qa-brush-arm="):
+			_qa_brush_arm_power = arg.substr(15).strip_edges().to_lower()
+		elif arg.begins_with("--qa-brush-cast="):
+			_qa_brush_cast_power = arg.substr(16).strip_edges().to_lower()
+		elif arg == "--qa-sacred-ascension":
+			_qa_sacred_ascension = true
+
+
+func _tick_qa_masterpiece_hooks() -> void:
+	if _qa_brush_arm_power.is_empty() and _qa_brush_cast_power.is_empty() and not _qa_sacred_ascension:
+		return
+	_qa_frame_count += 1
+
+	# Fire primary QA preview triggers once camera, HUD & CelestialBrushOverlay are fully ready
+	if not _qa_actions_done and _qa_frame_count >= 16:
+		_qa_actions_done = true
+		var parent_n := get_parent()
+		var cam_in: Node = parent_n.get_node_or_null("RtsCameraInput") if parent_n != null else null
+		var hud_n: Node = parent_n.get_node_or_null("RtsHud") if parent_n != null else null
+
+		if _qa_sacred_ascension:
+			_sacred_victory_team = local_team
+			_sacred_victory_timer = 179.0
+			if hud_n != null and hud_n.has_method("set_qa_sacred_ascension_preview"):
+				hud_n.call("set_qa_sacred_ascension_preview", local_team, 179.0)
+			var gs := get_node_or_null("/root/GameSettings")
+			var has_explicit_focus := gs != null and not str(gs.qa_focus_target).is_empty()
+			if not has_explicit_focus and cam_in != null and cam_in.has_method("jump_to_world"):
+				var sp := get_first_sacred_site_position()
+				if sp != Vector3(99999.0, 0.0, 0.0):
+					cam_in.call("jump_to_world", sp)
+
+		if not _qa_brush_arm_power.is_empty():
+			if cam_in != null and cam_in.has_method("start_brush_mode"):
+				cam_in.call("start_brush_mode", _qa_brush_arm_power, true)
+			elif brush_overlay != null and brush_overlay.has_method("set_active_power"):
+				brush_overlay.call("set_active_power", _qa_brush_arm_power)
+			if brush_overlay != null and brush_overlay.has_method("qa_paint_demo_stroke"):
+				brush_overlay.call("qa_paint_demo_stroke", _qa_brush_arm_power)
+
+		if not _qa_brush_cast_power.is_empty():
+			var base := get_local_base_position()
+			var cast_pos := Vector3(base.x, sample_terrain_height(base.x, base.z), base.z)
+			if vfx_manager != null:
+				if _qa_brush_cast_power == "sunrise":
+					vfx_manager.spawn_brush_sunrise(cast_pos)
+					vfx_manager.sync_solar_reveals([
+						{ "id": 9999, "team": -1, "x": cast_pos.x, "z": cast_pos.z, "y": cast_pos.y, "radius": 16.5, "time_remaining": 14.0 }
+					], Callable(self, "sample_terrain_height"), 0.016, local_team)
+				else:
+					vfx_manager._dispatch_event("brush_" + _qa_brush_cast_power, cast_pos)
+			if brush_overlay != null and brush_overlay.has_method("trigger_cast_stamp"):
+				var vp := get_viewport()
+				var scr := (vp.get_visible_rect().size * 0.5) if vp != null else Vector2(960.0, 540.0)
+				if vp != null and vp.get_camera_3d() != null and not vp.get_camera_3d().is_position_behind(cast_pos):
+					scr = vp.get_camera_3d().unproject_position(cast_pos + Vector3(0.0, 2.2, 0.0))
+				brush_overlay.call("trigger_cast_stamp", _qa_brush_cast_power, scr)
+
+	# Continuously trace graceful curved Sumi-e brush strokes while --qa-brush-arm is active so any --shot-frame captures live ink!
+	if not _qa_brush_arm_power.is_empty() and _qa_frame_count >= 20:
+		var vp := get_viewport()
+		if vp != null:
+			var sz := vp.get_visible_rect().size
+			var phase := float(_qa_sample_stroke_step) * 0.14
+			var sx := sz.x * (0.50 + 0.24 * sin(phase))
+			var sy := sz.y * (0.44 + 0.14 * sin(phase * 2.0))
+			var ev := InputEventMouseMotion.new()
+			ev.position = Vector2(sx, sy)
+			ev.relative = Vector2(cos(phase) * 18.0, cos(phase * 2.0) * 14.0)
+			if brush_overlay != null and brush_overlay.has_method("_input"):
+				brush_overlay.call("_input", ev)
+			else:
+				vp.push_input(ev)
+		_qa_sample_stroke_step += 1
+
+	# Re-fire Sunrise burst ~22 frames before configured QA shot_frame so rings, shafts, cranes & 日輪!! are at peak glory!
+	var gs_qa := get_node_or_null("/root/GameSettings")
+	var target_shot_f: int = int(gs_qa.shot_frame) if gs_qa != null else 140
+	var peak_burst_f := maxi(28, target_shot_f - 22)
+	if not _qa_brush_cast_power.is_empty() and _qa_frame_count == peak_burst_f:
+		var base := get_local_base_position()
+		var cast_pos := Vector3(base.x, sample_terrain_height(base.x, base.z), base.z)
+		if vfx_manager != null and _qa_brush_cast_power == "sunrise":
+			vfx_manager.spawn_brush_sunrise(cast_pos)
+		if brush_overlay != null and brush_overlay.has_method("trigger_cast_stamp"):
+			var vp := get_viewport()
+			var scr := (vp.get_visible_rect().size * 0.5) if vp != null else Vector2(960.0, 540.0)
+			if vp != null and vp.get_camera_3d() != null and not vp.get_camera_3d().is_position_behind(cast_pos):
+				scr = vp.get_camera_3d().unproject_position(cast_pos + Vector3(0.0, 2.2, 0.0))
+			brush_overlay.call("trigger_cast_stamp", _qa_brush_cast_power, scr)

@@ -866,15 +866,21 @@ namespace KamisOfSengoku.Sim
                     }
                 }
 
+                // 3 balanced starting woodlines per clan (Sakura, Pine, and sheltered Bamboo/Maple backline)
                 groveCenters.Add(new GroveSpec
                 {
                     X = bp.X - fwdX * 17f - rightX * 13f, Z = bp.Z - fwdZ * 17f - rightZ * 13f,
-                    Radius = 12.5f, Count = 11, Species = NatureKind.TreeSakura
+                    Radius = 15.5f, Count = 18, Species = NatureKind.TreeSakura
                 });
                 groveCenters.Add(new GroveSpec
                 {
                     X = bp.X - fwdX * 16f + rightX * 15f, Z = bp.Z - fwdZ * 16f + rightZ * 15f,
-                    Radius = 13.5f, Count = 12, Species = NatureKind.TreePine
+                    Radius = 16.5f, Count = 19, Species = NatureKind.TreePine
+                });
+                groveCenters.Add(new GroveSpec
+                {
+                    X = bp.X - fwdX * 26f + rightX * 1f, Z = bp.Z - fwdZ * 26f + rightZ * 1f,
+                    Radius = 16.0f, Count = 18, Species = (team % 2 == 0) ? NatureKind.TreeBamboo : NatureKind.TreeMaple
                 });
 
                 if (TryFindValidSpotNear(bp.X + fwdX * 13.5f, bp.Z + fwdZ * 13.5f, out var tPos, 0.32f, 4f))
@@ -1107,18 +1113,28 @@ namespace KamisOfSengoku.Sim
                 map.PeasantSettlements.Add(ps);
             }
 
-            // 5. Ecological Miyazaki Forest Groves (Pure-Species Biome Regions + Strict Poisson-Disk Spacing!)
-            var placedTrees = new List<(float x, float z, NatureKind kind)>(384);
+            // 5. Lush Abundant Ecological Miyazaki Forest Groves (~680-800 Trees, 125 Wood, Pure-Species Biome Regions + Strict Poisson-Disk Spacing!)
+            var placedTrees = new List<(float x, float z, NatureKind kind)>(896);
+            const int treeHashDim = 32;
+            const float treeHashCell = MapData.MapWorldSize / treeHashDim; // ~9.375m (>= 7.8m cross-species radius)
+            var treeHash = new List<int>[treeHashDim * treeHashDim];
             int nonTreeResourceCount = map.InitialResources.Count;
 
-            bool IsEcologicalTreeSpotClear(float tx, float tz, NatureKind species, float basePad = 14.5f, float questPad = 12.5f, float roadPad = 4.6f)
+            int TreeHashIdx(float x, float z, out int hx, out int hz)
+            {
+                hx = Math.Clamp((int)MathF.Floor((x + half) / treeHashCell), 0, treeHashDim - 1);
+                hz = Math.Clamp((int)MathF.Floor((z + half) / treeHashCell), 0, treeHashDim - 1);
+                return hz * treeHashDim + hx;
+            }
+
+            bool IsEcologicalTreeSpotClear(float tx, float tz, NatureKind species, float basePad = 13.5f, float questPad = 12.0f, float roadPad = 4.4f)
             {
                 if (IsTooCloseToSettlement(tx, tz, basePad, questPad)) return false;
                 if (IsOnRoadOrFord(tx, tz, roadPad)) return false;
-                if (!IsTerrainValidForSpawn(tx, tz, 0.32f, 0.84f)) return false;
-                if (topo.RiverDist(tx, tz) < 8.5f) return false;
+                if (!IsTerrainValidForSpawn(tx, tz, 0.30f, 0.83f)) return false;
+                if (topo.RiverDist(tx, tz) < 8.2f) return false;
 
-                // Keep clear of mines, berries, and buildings
+                // Keep clear of mines, berries, player buildings, and rural hamlet buildings
                 for (int i = 0; i < nonTreeResourceCount; i++)
                 {
                     var r = map.InitialResources[i];
@@ -1129,6 +1145,15 @@ namespace KamisOfSengoku.Sim
                     var b = map.InitialBuildings[i];
                     if (Dist2D(tx, tz, b.X, b.Z) < 6.5f) return false;
                 }
+                for (int pi = 0; pi < map.PeasantSettlements.Count; pi++)
+                {
+                    var ps = map.PeasantSettlements[pi];
+                    for (int bi = 0; bi < ps.Buildings.Count; bi++)
+                    {
+                        var bb = ps.Buildings[bi];
+                        if (Dist2D(tx, tz, bb.X, bb.Z) < 4.6f) return false;
+                    }
+                }
 
                 // Strict Poisson-disk trunk spacing (same species) + wide ecological buffer between DIFFERENT species
                 float sameMin = GetSpeciesMinSpacing(species);
@@ -1136,14 +1161,26 @@ namespace KamisOfSengoku.Sim
                 const float crossSpeciesMin = 7.8f;
                 const float crossMinSq = crossSpeciesMin * crossSpeciesMin;
 
-                for (int i = 0; i < placedTrees.Count; i++)
+                TreeHashIdx(tx, tz, out int cx, out int cz);
+                int minX = Math.Max(0, cx - 1), maxX = Math.Min(treeHashDim - 1, cx + 1);
+                int minZ = Math.Max(0, cz - 1), maxZ = Math.Min(treeHashDim - 1, cz + 1);
+                for (int hz = minZ; hz <= maxZ; hz++)
                 {
-                    var pt = placedTrees[i];
-                    float dx = tx - pt.x;
-                    float dz = tz - pt.z;
-                    float dSq = dx * dx + dz * dz;
-                    float reqSq = pt.kind == species ? sameMinSq : crossMinSq;
-                    if (dSq < reqSq) return false;
+                    int row = hz * treeHashDim;
+                    for (int hx = minX; hx <= maxX; hx++)
+                    {
+                        var bucket = treeHash[row + hx];
+                        if (bucket == null) continue;
+                        for (int k = 0; k < bucket.Count; k++)
+                        {
+                            var pt = placedTrees[bucket[k]];
+                            float dx = tx - pt.x;
+                            float dz = tz - pt.z;
+                            float dSq = dx * dx + dz * dz;
+                            float reqSq = pt.kind == species ? sameMinSq : crossMinSq;
+                            if (dSq < reqSq) return false;
+                        }
+                    }
                 }
                 return true;
             }
@@ -1157,9 +1194,18 @@ namespace KamisOfSengoku.Sim
                     Z = tz,
                     Rotation = rng.NextFloat() * MathF.PI * 2f,
                     Scale = PickSpeciesScale(ref rng, species),
-                    Amount = 100f
+                    Amount = 125f
                 });
+                int idx = placedTrees.Count;
                 placedTrees.Add((tx, tz, species));
+                int hIdx = TreeHashIdx(tx, tz, out _, out _);
+                var bucket = treeHash[hIdx];
+                if (bucket == null)
+                {
+                    bucket = new List<int>(8);
+                    treeHash[hIdx] = bucket;
+                }
+                bucket.Add(idx);
             }
 
             // 5a. Pure Hanami Sakura framing sunny Torii avenues, sacred shrines & peasant hamlet borders
@@ -1187,11 +1233,11 @@ namespace KamisOfSengoku.Sim
                 var ps = map.PeasantSettlements[pi];
                 // Sunny homesteads framed by pure Sakura; quiet riverside cottages sheltered by pure Bamboo
                 NatureKind villageTree = ps.IsHomestead ? NatureKind.TreeSakura : NatureKind.TreeBamboo;
-                int count = ps.IsHomestead ? 3 : 5;
+                int count = ps.IsHomestead ? 4 : 6;
                 for (int k = 0; k < count; k++)
                 {
                     float ang = k * (MathF.PI * 2f / count) + rng.NextFloat() * 0.55f;
-                    float dist = (ps.IsHomestead ? 9.8f : 7.8f) + rng.NextFloat() * 2.8f;
+                    float dist = (ps.IsHomestead ? 10.2f : 8.2f) + rng.NextFloat() * 3.2f;
                     float tx = ps.Center.X + MathF.Cos(ang) * dist;
                     float tz = ps.Center.Z + MathF.Sin(ang) * dist;
                     if (IsEcologicalTreeSpotClear(tx, tz, villageTree, 12.5f, 11.0f, 4.4f))
@@ -1213,40 +1259,44 @@ namespace KamisOfSengoku.Sim
                     {
                         X = f.X + bankX * (side * 22f) + roadX * (side * 14f),
                         Z = f.Z + bankZ * (side * 22f) + roadZ * (side * 14f),
-                        Radius = 11.5f,
-                        Count = 15,
+                        Radius = 15.0f,
+                        Count = 28,
                         Species = NatureKind.TreeBamboo
                     });
                 }
             }
-            groveCenters.Add(new GroveSpec { X = -24, Z = -22, Radius = 11.5f, Count = 15, Species = NatureKind.TreeBamboo });
-            groveCenters.Add(new GroveSpec { X = 24,  Z = 22,  Radius = 11.5f, Count = 15, Species = NatureKind.TreeBamboo });
+            groveCenters.Add(new GroveSpec { X = -24, Z = -22, Radius = 14.5f, Count = 26, Species = NatureKind.TreeBamboo });
+            groveCenters.Add(new GroveSpec { X = 24,  Z = 22,  Radius = 14.5f, Count = 26, Species = NatureKind.TreeBamboo });
 
-            // 5c. Pure Sunny Sakura Meadows (Hanami)
-            groveCenters.Add(new GroveSpec { X = -24, Z = 44, Radius = 13.0f, Count = 10, Species = NatureKind.TreeSakura });
-            groveCenters.Add(new GroveSpec { X = 24,  Z = -44, Radius = 13.0f, Count = 10, Species = NatureKind.TreeSakura });
+            // 5c. Pure Sunny Sakura Meadows (Hanami — 4 outer groves)
+            groveCenters.Add(new GroveSpec { X = -24, Z = 44,  Radius = 16.5f, Count = 20, Species = NatureKind.TreeSakura });
+            groveCenters.Add(new GroveSpec { X = 24,  Z = -44, Radius = 16.5f, Count = 20, Species = NatureKind.TreeSakura });
+            groveCenters.Add(new GroveSpec { X = -58, Z = 86,  Radius = 18.0f, Count = 22, Species = NatureKind.TreeSakura });
+            groveCenters.Add(new GroveSpec { X = 58,  Z = -86, Radius = 18.0f, Count = 22, Species = NatureKind.TreeSakura });
 
-            // 5d. Pure Autumn Maple Slopes (Momiji) crowning hillsides & scenic overlooks
-            groveCenters.Add(new GroveSpec { X = -112, Z = 34,  Radius = 16.5f, Count = 14, Species = NatureKind.TreeMaple });
-            groveCenters.Add(new GroveSpec { X = 112,  Z = -34, Radius = 16.5f, Count = 14, Species = NatureKind.TreeMaple });
-            groveCenters.Add(new GroveSpec { X = -36,  Z = -112, Radius = 16.0f, Count = 13, Species = NatureKind.TreeMaple });
-            groveCenters.Add(new GroveSpec { X = 36,   Z = 112, Radius = 16.0f, Count = 13, Species = NatureKind.TreeMaple });
-            groveCenters.Add(new GroveSpec { X = -74,  Z = -18, Radius = 14.5f, Count = 11, Species = NatureKind.TreeMaple });
-            groveCenters.Add(new GroveSpec { X = 74,   Z = 18,  Radius = 14.5f, Count = 11, Species = NatureKind.TreeMaple });
+            // 5d. Pure Autumn Maple Slopes (Momiji — 6 scenic hillside groves)
+            groveCenters.Add(new GroveSpec { X = -112, Z = 34,   Radius = 21.0f, Count = 24, Species = NatureKind.TreeMaple });
+            groveCenters.Add(new GroveSpec { X = 112,  Z = -34,  Radius = 21.0f, Count = 24, Species = NatureKind.TreeMaple });
+            groveCenters.Add(new GroveSpec { X = -36,  Z = -112, Radius = 21.0f, Count = 24, Species = NatureKind.TreeMaple });
+            groveCenters.Add(new GroveSpec { X = 36,   Z = 112,  Radius = 21.0f, Count = 24, Species = NatureKind.TreeMaple });
+            groveCenters.Add(new GroveSpec { X = -74,  Z = -18,  Radius = 18.5f, Count = 20, Species = NatureKind.TreeMaple });
+            groveCenters.Add(new GroveSpec { X = 74,   Z = 18,   Radius = 18.5f, Count = 20, Species = NatureKind.TreeMaple });
 
-            // 5e. Pure Mountain Pine/Cedar Woods (Sugi/Matsu) along outer valley ridges & passes
-            groveCenters.Add(new GroveSpec { X = -118, Z = 118,  Radius = 18.0f, Count = 15, Species = NatureKind.TreePine });
-            groveCenters.Add(new GroveSpec { X = 118,  Z = -118, Radius = 18.0f, Count = 15, Species = NatureKind.TreePine });
-            groveCenters.Add(new GroveSpec { X = -118, Z = -118, Radius = 18.0f, Count = 15, Species = NatureKind.TreePine });
-            groveCenters.Add(new GroveSpec { X = 118,  Z = 118,  Radius = 18.0f, Count = 15, Species = NatureKind.TreePine });
-            groveCenters.Add(new GroveSpec { X = -124, Z = -42,  Radius = 16.0f, Count = 13, Species = NatureKind.TreePine });
-            groveCenters.Add(new GroveSpec { X = 124,  Z = 42,   Radius = 16.0f, Count = 13, Species = NatureKind.TreePine });
+            // 5e. Pure Mountain Pine/Cedar Woods (Sugi/Matsu — 8 lush outer valley ridges & passes)
+            groveCenters.Add(new GroveSpec { X = -118, Z = 118,  Radius = 24.0f, Count = 28, Species = NatureKind.TreePine });
+            groveCenters.Add(new GroveSpec { X = 118,  Z = -118, Radius = 24.0f, Count = 28, Species = NatureKind.TreePine });
+            groveCenters.Add(new GroveSpec { X = -118, Z = -118, Radius = 24.0f, Count = 28, Species = NatureKind.TreePine });
+            groveCenters.Add(new GroveSpec { X = 118,  Z = 118,  Radius = 24.0f, Count = 28, Species = NatureKind.TreePine });
+            groveCenters.Add(new GroveSpec { X = -124, Z = -42,  Radius = 22.0f, Count = 24, Species = NatureKind.TreePine });
+            groveCenters.Add(new GroveSpec { X = 124,  Z = 42,   Radius = 22.0f, Count = 24, Species = NatureKind.TreePine });
+            groveCenters.Add(new GroveSpec { X = -82,  Z = -116, Radius = 22.0f, Count = 24, Species = NatureKind.TreePine });
+            groveCenters.Add(new GroveSpec { X = 82,   Z = 116,  Radius = 22.0f, Count = 24, Species = NatureKind.TreePine });
 
             foreach (var grove in groveCenters)
             {
                 int placed = 0;
                 int attempts = 0;
-                int maxAttempts = grove.Count * 16;
+                int maxAttempts = grove.Count * 22;
                 while (placed < grove.Count && attempts < maxAttempts)
                 {
                     attempts++;
@@ -1260,28 +1310,28 @@ namespace KamisOfSengoku.Sim
                 }
             }
 
-            // 5f. Ecological Biome Fill Pass (strictly zoned by elevation, river proximity & rim — NEVER random species soup!)
+            // 5f. Ecological Biome Fill Pass (targets ~740 trees across valley, strictly zoned by elevation/river/rim!)
             int fallbackAttempts = 0;
-            while (placedTrees.Count < 305 && fallbackAttempts < 1400)
+            while (placedTrees.Count < 740 && fallbackAttempts < 9500)
             {
                 fallbackAttempts++;
-                float tx = (rng.NextFloat() * 2f - 1f) * (half - 9f);
-                float tz = (rng.NextFloat() * 2f - 1f) * (half - 9f);
+                float tx = (rng.NextFloat() * 2f - 1f) * (half - 8f);
+                float tz = (rng.NextFloat() * 2f - 1f) * (half - 8f);
                 float h = map.SampleHeight(tx, tz);
                 float rDist = topo.RiverDist(tx, tz);
                 float rim = MathF.Max(MathF.Abs(tx), MathF.Abs(tz));
 
                 NatureKind kind;
-                if (h >= 2.45f || rim >= 108f)
+                if (h >= 2.40f || rim >= 104f)
                     kind = NatureKind.TreePine;
-                else if (h >= 1.68f)
+                else if (h >= 1.65f)
                     kind = NatureKind.TreeMaple;
-                else if (rDist >= 9.5f && rDist <= 23.0f)
+                else if (rDist >= 9.0f && rDist <= 24.0f)
                     kind = NatureKind.TreeBamboo;
                 else
                     kind = NatureKind.TreeSakura;
 
-                if (!IsEcologicalTreeSpotClear(tx, tz, kind, 16f, 14f, 5.2f)) continue;
+                if (!IsEcologicalTreeSpotClear(tx, tz, kind, 15.0f, 13.0f, 4.8f)) continue;
                 AddEcologicalTree(tx, tz, kind);
             }
 

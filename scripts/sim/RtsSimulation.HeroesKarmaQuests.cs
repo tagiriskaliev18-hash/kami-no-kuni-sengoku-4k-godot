@@ -333,6 +333,50 @@ namespace KamisOfSengoku.Sim
                 return true;
             }
 
+            if (powerId == BrushPowerId.Sunrise)
+            {
+                SolarReveals.Add(new SolarRevealBeacon
+                {
+                    Id = _nextId++,
+                    Team = team,
+                    X = cx,
+                    Z = cz,
+                    Radius = 20f,
+                    TimeRemaining = 14f,
+                });
+                Fog.Update(0f, Units, Buildings, true, SolarReveals);
+
+                for (int k = 0; k < _brushTargets.Count; k++)
+                {
+                    var u = _brushTargets[k];
+                    if (u.Hp <= 0f || u.GarrisonedInId >= 0) continue;
+                    if (u.Team == team)
+                    {
+                        u.Hp = MathF.Min(u.MaxHp, u.Hp + 35f);
+                        u.SolarBuffTimer = MathF.Max(u.SolarBuffTimer, 10f);
+                        u.BuffTimer = MathF.Max(u.BuffTimer, 10f);
+                    }
+                    else if (AreTeamsHostile(team, u.Team))
+                    {
+                        if (u.StealthTimer > 0f) u.StealthTimer = 0f;
+                        bool isShinobi = u.Kind == UnitKind.Shinobi || u.Kind == UnitKind.IgaJonin;
+                        if (isShinobi || IsDemonUnit(u))
+                            ApplyDamageToUnit(u, 45f, DamageType.Spirit, team, 0.25f);
+                    }
+                }
+
+                for (int i = 0; i < Animals.Count; i++)
+                {
+                    var a = Animals[i];
+                    if (a.Dead || !a.IsMythic || !a.IsHostile) continue;
+                    if (Hypot(a.X - cx, a.Z - cz) <= power.Radius)
+                        ApplyDamageToAnimal(a, 45f, null);
+                }
+
+                EmitEvent(SimEventType.BrushSunrise, team, cx, cy, cz, -1, "sunrise");
+                return true;
+            }
+
             // Gale
             for (int k = 0; k < _brushTargets.Count; k++)
             {
@@ -1043,6 +1087,11 @@ namespace KamisOfSengoku.Sim
                 {
                     var bb = ps.Buildings[b];
                     var ent = SpawnBuildingEntity(TeamConstants.NeutralPeasants, bb.Kind, bb.X, bb.Z, bb.Rotation, true);
+                    if (bb.Kind == BuildingKind.Farm)
+                    {
+                        ent.FoodRemaining = 500f;
+                        ent.MaxFood = 500f;
+                    }
                     q.BuildingIds.Add(ent.Id);
                 }
                 for (int p = 0; p < ps.PeasantSpawns.Count; p++)
@@ -1121,6 +1170,308 @@ namespace KamisOfSengoku.Sim
                         EmitEvent(SimEventType.ShumonRaid, targetTeam, targetPos.X, 2f, targetPos.Z, -1, raiders.Count.ToString());
                     }
                 }
+            }
+        }
+
+        // =========================================================================
+        // SOLAR REVEAL BEACONS (SUNRISE BRUSH) & 3-TORII SACRED VICTORY
+        // =========================================================================
+
+        private void UpdateSolarReveals(float dt)
+        {
+            for (int i = SolarReveals.Count - 1; i >= 0; i--)
+            {
+                SolarReveals[i].TimeRemaining -= dt;
+                if (SolarReveals[i].TimeRemaining <= 0f)
+                    SolarReveals.RemoveAt(i);
+            }
+        }
+
+        private void SpawnSacredSites()
+        {
+            SacredSites.Clear();
+            string[] siteNames =
+            {
+                "Тории Инари · 稲荷",
+                "Врата Аматэрасу · 天照",
+                "Святилище Хатимана · 八幡",
+            };
+
+            bool IsSpotClearForSacredSite(float x, float z, float minBldgDist)
+            {
+                if (MathF.Abs(x) > MapData.MapHalf - 16f || MathF.Abs(z) > MapData.MapHalf - 16f) return false;
+                if (Map.IsWater(x, z) || Map.SampleHeight(x, z) < 0.25f || Map.SampleNormal(x, z).Y < 0.80f) return false;
+                if (!Nav.IsWorldWalkable(x, z)) return false;
+
+                for (int t = 0; t < Map.PlayerCount; t++)
+                {
+                    if (!Map.HasPlayerBase[t]) continue;
+                    var bp = Map.PlayerBases[t];
+                    if (Hypot(x - bp.X, z - bp.Z) < 26f) return false;
+                }
+                for (int i = 0; i < SacredSites.Count; i++)
+                {
+                    if (Hypot(x - SacredSites[i].X, z - SacredSites[i].Z) < 22f) return false;
+                }
+                if (minBldgDist > 0f)
+                {
+                    for (int i = 0; i < Buildings.Count; i++)
+                    {
+                        var b = Buildings[i];
+                        if (b.Hp <= 0f) continue;
+                        if (Hypot(x - b.X, z - b.Z) < minBldgDist + b.Radius) return false;
+                    }
+                }
+                return true;
+            }
+
+            bool TryPlaceNear(float gx, float gz, float minBldgDist, out float outX, out float outZ)
+            {
+                for (float rad = 0f; rad <= 18f; rad += 2.5f)
+                {
+                    int steps = rad == 0f ? 1 : 12;
+                    for (int s = 0; s < steps; s++)
+                    {
+                        float ang = (s / (float)steps) * MathF.PI * 2f;
+                        float cx = gx + MathF.Cos(ang) * rad;
+                        float cz = gz + MathF.Sin(ang) * rad;
+                        if (IsSpotClearForSacredSite(cx, cz, minBldgDist))
+                        {
+                            outX = cx;
+                            outZ = cz;
+                            return true;
+                        }
+                    }
+                }
+                outX = gx;
+                outZ = gz;
+                return false;
+            }
+
+            var candidates = new List<Vec2>(24);
+            for (int i = 0; i < Map.ToriiSpots.Count; i++)
+                candidates.Add(new Vec2(Map.ToriiSpots[i].X, Map.ToriiSpots[i].Z));
+
+            Vec2[] symmetricAnchors =
+            {
+                new(0f, 0f), new(-34f, -34f), new(34f, 34f),
+                new(-34f, 34f), new(34f, -34f),
+                new(0f, -48f), new(0f, 48f), new(-48f, 0f), new(48f, 0f),
+                new(-58f, -18f), new(58f, 18f), new(-18f, 58f), new(18f, -58f),
+                new(-66f, 0f), new(66f, 0f), new(0f, -66f), new(0f, 66f),
+            };
+            candidates.AddRange(symmetricAnchors);
+
+            // Pass 1: strict building clearance (9m); Pass 2: relaxed building clearance (4m) if map is crowded
+            for (int pass = 0; pass < 2 && SacredSites.Count < 3; pass++)
+            {
+                float minBldgDist = pass == 0 ? 9f : 4f;
+                for (int i = 0; i < candidates.Count && SacredSites.Count < 3; i++)
+                {
+                    var c = candidates[i];
+                    if (TryPlaceNear(c.X, c.Z, minBldgDist, out float sx, out float sz))
+                    {
+                        int idx = SacredSites.Count;
+                        SacredSites.Add(new SacredSiteEntity
+                        {
+                            Id = _nextId++,
+                            X = sx,
+                            Z = sz,
+                            Name = siteNames[idx],
+                            OwnerTeam = -1,
+                            CapturingTeam = -1,
+                            Progress = 0f,
+                            Contested = false,
+                            Radius = 7.5f,
+                        });
+                    }
+                }
+            }
+        }
+
+        private void UpdateSacredSites(float dt)
+        {
+            if (SacredSites.Count == 0) return;
+
+            Span<int> present = stackalloc int[5];
+            Span<bool> boosted = stackalloc bool[5];
+
+            for (int si = 0; si < SacredSites.Count; si++)
+            {
+                var site = SacredSites[si];
+                present.Clear();
+                boosted.Clear();
+
+                float radSq = site.Radius * site.Radius;
+                for (int ui = 0; ui < Units.Count; ui++)
+                {
+                    var u = Units[ui];
+                    if (u.Hp <= 0f || u.GarrisonedInId >= 0 || !TeamConstants.IsPlayableTeam(u.Team)) continue;
+                    if (Players[u.Team].Defeated) continue;
+                    if (u.Kind == UnitKind.Villager || u.Kind == UnitKind.PeacefulPeasant ||
+                        u.Kind == UnitKind.EdoiaVillager || u.Kind == UnitKind.QuestWife)
+                        continue;
+
+                    float dx = u.X - site.X;
+                    float dz = u.Z - site.Z;
+                    if (dx * dx + dz * dz > radSq) continue;
+
+                    present[u.Team]++;
+                    if (u.Kind == UnitKind.Sohei || u.Kind == UnitKind.UesugiYamabushi ||
+                        u.Kind == UnitKind.Daimyo || GameData.GetUnit(u.Kind).IsAltarHero)
+                    {
+                        boosted[u.Team] = true;
+                    }
+                }
+
+                // Clear ownership if owning team has been defeated
+                if (site.OwnerTeam >= 0 && (!TeamConstants.IsPlayableTeam(site.OwnerTeam) || Players[site.OwnerTeam].Defeated))
+                {
+                    site.OwnerTeam = -1;
+                    site.CapturingTeam = -1;
+                    site.Progress = 0f;
+                }
+
+                int teamsPresent = 0;
+                int activeTeam = -1;
+                for (int t = 0; t < 5; t++)
+                {
+                    if (present[t] > 0)
+                    {
+                        teamsPresent++;
+                        activeTeam = t;
+                    }
+                }
+
+                if (teamsPresent >= 2)
+                {
+                    site.Contested = true;
+                }
+                else if (teamsPresent == 1 && activeTeam >= 0)
+                {
+                    site.Contested = false;
+                    float captureStep = (dt / 15f) * (boosted[activeTeam] ? 1.45f : 1.0f);
+
+                    if (site.OwnerTeam >= 0 && site.OwnerTeam != activeTeam)
+                    {
+                        site.Progress = MathF.Max(0f, site.Progress - captureStep * 1.25f);
+                        if (site.Progress <= 0f)
+                        {
+                            site.OwnerTeam = -1;
+                            site.CapturingTeam = activeTeam;
+                        }
+                    }
+                    else if (site.OwnerTeam < 0)
+                    {
+                        if (site.CapturingTeam >= 0 && site.CapturingTeam != activeTeam)
+                        {
+                            site.Progress = MathF.Max(0f, site.Progress - captureStep);
+                            if (site.Progress <= 0f)
+                                site.CapturingTeam = activeTeam;
+                        }
+                        else
+                        {
+                            site.CapturingTeam = activeTeam;
+                            site.Progress = MathF.Min(1f, site.Progress + captureStep);
+                            if (site.Progress >= 1f)
+                            {
+                                site.OwnerTeam = activeTeam;
+                                site.CapturingTeam = -1;
+                                EmitEvent(SimEventType.SacredSiteCaptured, activeTeam,
+                                    site.X, Map.SampleHeight(site.X, site.Z) + 1.5f, site.Z, site.Id, site.Name);
+                            }
+                        }
+                    }
+                    else
+                    {
+                        site.Progress = 1f;
+                        site.CapturingTeam = -1;
+                    }
+                }
+                else
+                {
+                    site.Contested = false;
+                    if (site.OwnerTeam < 0 && site.Progress > 0f)
+                    {
+                        site.Progress = MathF.Max(0f, site.Progress - dt / 25f);
+                        if (site.Progress <= 0f) site.CapturingTeam = -1;
+                    }
+                    else if (site.OwnerTeam >= 0 && site.Progress < 1f)
+                    {
+                        site.Progress = MathF.Min(1f, site.Progress + dt / 15f);
+                    }
+                }
+
+                // Passive Gold (+1.5/s) & Spirit (+0.6/s) trickle for uncontested owned site
+                if (site.OwnerTeam >= 0 && !site.Contested && !Players[site.OwnerTeam].Defeated)
+                {
+                    var owner = Players[site.OwnerTeam];
+                    owner.Resources.Gold += 1.5f * dt;
+                    owner.Spirit = MathF.Min(owner.MaxSpirit, owner.Spirit + 0.6f * dt);
+                }
+            }
+
+            // 3-Torii Sacred Victory Countdown ("Божественное Вознесение", 180s)
+            // Disabled in Training, StressTest400, or single-team matches!
+            if (Config.Mode == GameMode.Training || Config.Mode == GameMode.StressTest400 ||
+                _activeTeams.Length < 2 || SacredSites.Count < 3)
+            {
+                SacredVictoryTeam = -1;
+                SacredVictoryTimer = 0f;
+                return;
+            }
+
+            int dominantTeam = -1;
+            for (int i = 0; i < _activeTeams.Length; i++)
+            {
+                int t = _activeTeams[i];
+                if (!TeamConstants.IsPlayableTeam(t) || Players[t].Defeated) continue;
+                bool ownsAllUncontested = true;
+                for (int si = 0; si < SacredSites.Count; si++)
+                {
+                    var s = SacredSites[si];
+                    if (s.OwnerTeam != t || s.Contested || s.Progress < 1f - 1e-6f)
+                    {
+                        ownsAllUncontested = false;
+                        break;
+                    }
+                }
+                if (ownsAllUncontested)
+                {
+                    dominantTeam = t;
+                    break;
+                }
+            }
+
+            var anchor = SacredSites[0];
+            float anchorY = Map.SampleHeight(anchor.X, anchor.Z) + 2f;
+
+            if (dominantTeam >= 0)
+            {
+                if (SacredVictoryTeam != dominantTeam)
+                {
+                    if (SacredVictoryTeam >= 0)
+                        EmitEvent(SimEventType.SacredVictoryBroken, SacredVictoryTeam, anchor.X, anchorY, anchor.Z, -1, "");
+                    SacredVictoryTeam = dominantTeam;
+                    SacredVictoryTimer = 180f;
+                    EmitEvent(SimEventType.SacredVictoryStarted, dominantTeam, anchor.X, anchorY, anchor.Z, -1, "180");
+                }
+                else if (Winner < 0)
+                {
+                    SacredVictoryTimer = MathF.Max(0f, SacredVictoryTimer - dt);
+                    if (SacredVictoryTimer <= 0f)
+                    {
+                        Winner = dominantTeam;
+                        VictoryReason = "sacred";
+                    }
+                }
+            }
+            else if (SacredVictoryTeam >= 0)
+            {
+                int prevTeam = SacredVictoryTeam;
+                SacredVictoryTeam = -1;
+                SacredVictoryTimer = 0f;
+                EmitEvent(SimEventType.SacredVictoryBroken, prevTeam, anchor.X, anchorY, anchor.Z, -1, "");
             }
         }
     }

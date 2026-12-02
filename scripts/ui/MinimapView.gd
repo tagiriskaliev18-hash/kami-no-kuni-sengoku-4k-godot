@@ -35,6 +35,10 @@ var _terrain_rect: TextureRect
 var _last_fog_ver: int = -1
 var _dragging_lmb: bool = false
 var _redraw_accum: float = 0.0
+var _pulse_time: float = 0.0
+var _cached_sacred_sites: Array = []
+var _cached_sacred_victory_team: int = -1
+var _sacred_poll_accum: float = 0.0
 
 
 func setup(p_world: WorldController, p_cam: RtsCameraInput) -> void:
@@ -51,14 +55,42 @@ func setup(p_world: WorldController, p_cam: RtsCameraInput) -> void:
 func _process(delta: float) -> void:
 	if world == null:
 		return
+	_pulse_time += minf(delta, 0.05)
 	var fog_ver: int = int(world.latest_snapshot.get("fog_version", -1))
 	if fog_ver != _last_fog_ver:
 		_last_fog_ver = fog_ver
 		_refresh_fog_texture()
+	_sacred_poll_accum += delta
+	if _sacred_poll_accum >= 0.16:
+		_sacred_poll_accum = 0.0
+		_poll_sacred_sites_state()
 	_redraw_accum += delta
 	if _redraw_accum >= 0.08:
 		_redraw_accum = 0.0
 		queue_redraw()
+
+
+func _poll_sacred_sites_state() -> void:
+	_cached_sacred_sites.clear()
+	_cached_sacred_victory_team = -1
+	if world == null:
+		return
+	var sb := world.sim_bridge
+	if sb != null and sb.has_method("GetSacredSites"):
+		var raw: Variant = sb.call("GetSacredSites")
+		if raw is Array:
+			_cached_sacred_sites = raw as Array
+	if _cached_sacred_sites.is_empty():
+		var snap_sites: Variant = world.latest_snapshot.get("sacred_sites", [])
+		if snap_sites is Array:
+			_cached_sacred_sites = snap_sites as Array
+
+	if sb != null and sb.has_method("GetHudState"):
+		var hs: Variant = sb.call("GetHudState")
+		if hs is Dictionary:
+			_cached_sacred_victory_team = int((hs as Dictionary).get("sacred_victory_team", -1))
+	if _cached_sacred_victory_team < 0:
+		_cached_sacred_victory_team = int(world.latest_snapshot.get("sacred_victory_team", -1))
 
 
 func _gui_input(event: InputEvent) -> void:
@@ -127,6 +159,51 @@ func _draw() -> void:
 		var col := Color(1.0, 0.90, 0.30) if (is_hero and team == world.local_team) else world.get_team_color(team)
 		var r := 2.8 if is_hero else 1.7
 		draw_rect(Rect2(mp - Vector2(r, r), Vector2(r * 2.0, r * 2.0)), col, true)
+
+	# Draw 3 Sacred Torii Sites (always visible as strategic objectives!)
+	if not _cached_sacred_sites.is_empty():
+		var pulse_gold := 0.5 + 0.5 * sin(_pulse_time * 5.2)
+		var pulse_warn := 0.5 + 0.5 * sin(_pulse_time * 9.5)
+		for s_var in _cached_sacred_sites:
+			if not (s_var is Dictionary):
+				continue
+			var s: Dictionary = s_var as Dictionary
+			var sx := float(s.get("x", 0.0))
+			var sz := float(s.get("z", 0.0))
+			var owner_team := int(s.get("owner_team", -1))
+			var contested := bool(s.get("contested", false))
+			var mp := Vector2(
+				clampf((sx + half) * inv_w * size.x, 6.0, size.x - 6.0),
+				clampf((sz + half) * inv_w * size.y, 6.0, size.y - 6.0)
+			)
+
+			# Outer halo: crimson contested blink / blazing golden Ascension / team aura
+			if contested:
+				var cr_col := Color(1.0, 0.22, 0.18, 0.45 + 0.50 * pulse_warn)
+				draw_arc(mp, 6.8 + pulse_warn * 2.6, 0.0, TAU, 18, cr_col, 2.0, true)
+			elif _cached_sacred_victory_team >= 0 and owner_team == _cached_sacred_victory_team:
+				var asc_col := Color(1.0, 0.84, 0.24, 0.50 + 0.45 * pulse_gold)
+				draw_arc(mp, 7.2 + pulse_gold * 3.0, 0.0, TAU, 20, asc_col, 2.0, true)
+				draw_arc(mp, 5.4, 0.0, TAU, 16, Color(1.0, 0.96, 0.72, 0.85), 1.2, true)
+			elif owner_team >= 0:
+				var tc := world.get_team_color(owner_team)
+				draw_arc(mp, 6.4, 0.0, TAU, 16, Color(tc.r, tc.g, tc.b, 0.72), 1.5, true)
+
+			# Crisp Torii diamond medallion (vermilion/ivory when neutral, team-colored when owned)
+			var d_rad := 4.8
+			var diamond := PackedVector2Array([
+				mp + Vector2(0.0, -d_rad),
+				mp + Vector2(d_rad, 0.0),
+				mp + Vector2(0.0, d_rad),
+				mp + Vector2(-d_rad, 0.0),
+			])
+			var fill_col := Color(0.86, 0.24, 0.16, 0.96) if owner_team < 0 else world.get_team_color(owner_team)
+			var rim_col := Color(0.99, 0.95, 0.84, 0.96) if owner_team < 0 else Color(1.0, 0.88, 0.46, 0.98)
+			draw_colored_polygon(diamond, fill_col)
+			var diamond_outline := PackedVector2Array([diamond[0], diamond[1], diamond[2], diamond[3], diamond[0]])
+			draw_polyline(diamond_outline, rim_col, 1.4, true)
+			# Iconic miniature Torii top bar accent inside diamond
+			draw_line(mp + Vector2(-2.6, -1.2), mp + Vector2(2.6, -1.2), Color(1.0, 0.97, 0.88, 0.95), 1.3, true)
 
 	# Draw Camera Frustum Polygon
 	if cam_input != null:

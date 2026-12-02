@@ -4,6 +4,15 @@ extends SceneTree
 # Kami no Kuni: Sengoku Legends 4K — Live Render Cloud 2-Process Soak Test
 # Tests 100% Cloud WebSocket Multiplayer against live Render.com server:
 #   wss://okami-age-of-shoguns.onrender.com/ws
+# Verifies:
+#   - Live Render room browser discovery, Godot room isolation, clan switching
+#   - Full main_battlefield.tscn mount + bit-identical deterministic MapChecksum
+#   - 15 Hz FastLZ binary delta snapshots + C# WorldSnapshotCodec HUD parity
+#   - Real gameplay commands: Move, Build House, Shift-queued Build Finite Farm
+#     (300/300 rice), Train Villager, 4th Brush "sunrise" (SolarRevealBeacon +
+#     4-slot brush_cooldowns + sunrise_cd + brush_sunrise reliable event)
+#   - 3-Torii Sacred Sites & Sacred Victory metadata sync + Per-Team RLE Fog
+#   - Anti-cheat cross-team command rejection & 0 errors
 #
 # Usage (run Host + Client concurrently in 2 separate headless Godot processes):
 #   Host:
@@ -40,21 +49,22 @@ var _host_launch_triggered: bool = false
 var _client_list_poll_accum: float = 0.0
 var _client_room_found_in_browser: bool = false
 var _client_join_sent: bool = false
-var _client_saw_pref_uesugi: bool = false
-var _client_switched_to_takeda: bool = false
-var _client_verified_takeda_sync: bool = false
+var _client_saw_pref_takeda: bool = false
+var _client_switched_to_uesugi: bool = false
+var _client_verified_uesugi_sync: bool = false
 var _chat_from_peer_received: bool = false
 var _ingame_chat_sent: bool = false
 
 # Gameplay replication verification
 var _cmds_sent: bool = false
-var _queued_build_sent: bool = false
+var _queued_farm_sent: bool = false
+var _sunrise_sent: bool = false
 var _train_sent: bool = false
 var _feast_injected: bool = false
 var _build_retry_idx: int = 0
 var _build_retry_timer: float = 0.0
-var _qbuild_retry_idx: int = 0
-var _qbuild_retry_timer: float = 0.0
+var _qfarm_retry_idx: int = 0
+var _qfarm_retry_timer: float = 0.0
 var _t1_villagers: PackedInt32Array = PackedInt32Array()
 var _t1_tc_id: int = -1
 var _cmd_unit_id: int = -1
@@ -65,10 +75,15 @@ var _init_t1_pop: int = -1
 var _init_t1_bldgs: int = 0
 var _verified_move: bool = false
 var _verified_build: bool = false
-var _verified_queued_build: bool = false
+var _verified_queued_farm: bool = false
+var _verified_farm_food: bool = false
 var _verified_train: bool = false
-var _verified_brush: bool = false
-var _verified_brush_event: bool = false
+var _verified_sunrise_cd: bool = false
+var _verified_sunrise_event: bool = false
+var _verified_solar_reveals: bool = false
+var _verified_sacred_sites: bool = false
+var _verified_sacred_meta: bool = false
+var _verified_hud_state_sync: bool = false
 var _verified_feast_event: bool = false
 var _verified_fog: bool = false
 var _verified_client_map: bool = false
@@ -191,7 +206,7 @@ func _process(delta: float) -> bool:
 		_host_launch_delay += dt
 		if _host_launch_delay >= 0.35:
 			_host_launch_triggered = true
-			print("[HOST] Client joined + clan 'takeda' synced + chat verified! Launching pure 1v1 PvP match over Render!")
+			print("[HOST] Client joined + clan 'uesugi' synced + chat verified! Launching pure 1v1 PvP match over Render!")
 			_nm.launch_match()
 
 	if _match_started:
@@ -228,7 +243,7 @@ func _process(delta: float) -> bool:
 		else:
 			if not _ingame_chat_sent and _match_elapsed >= 3.0:
 				_ingame_chat_sent = true
-				_nm.send_chat("В атаку через Render Cloud!")
+				_nm.send_chat("Рассвет Аматэрасу над долиной!")
 			if _match_elapsed >= _soak_duration:
 				_conclude_client()
 				return true
@@ -270,14 +285,14 @@ func _on_rooms_list(rooms: Array) -> void:
 		if code == _room_code:
 			_client_room_found_in_browser = true
 			_client_join_sent = true
-			print("[CLIENT] Found room '%s' in live Render room browser! host=%s players=%d/%d is_godot=%s -> Joining with preferred clan 'uesugi'..." % [
+			print("[CLIENT] Found room '%s' in live Render room browser! host=%s players=%d/%d is_godot=%s -> Joining with preferred clan 'takeda'..." % [
 				code,
 				str(r.get("hostName", "")),
 				int(r.get("humanCount", 0)),
 				int(r.get("playerCount", 0)),
 				str(r.get("is_godot_room", false)),
 			])
-			var jerr: Error = _nm.join_room(_room_code, "ClientTakeda", "uesugi")
+			var jerr: Error = _nm.join_room(_room_code, "ClientUesugi", "takeda")
 			if jerr != OK:
 				_fail("join_room failed with error %d" % jerr)
 			break
@@ -297,31 +312,31 @@ func _on_lobby_state(state: Dictionary) -> void:
 			_nm.set_all_ai_enabled(false)
 			if not _host_slot1_seeded:
 				_host_slot1_seeded = true
-				# Seed slot 1 to 'iga' so Client's join('uesugi') -> switch('takeda') proves real clan sync!
+				# Seed slot 1 to 'iga' so Client's join('takeda') -> switch('uesugi') proves real clan sync!
 				_nm.set_slot_civ(1, "iga")
 			print("[HOST] Cloud room '%s' OPEN on Render (seed=424242, AI bots OFF, slot 1 pre-set to 'iga')" % rcode)
 
 		if sl.size() >= 2 and not _host_launch_pending:
 			var s1: Dictionary = sl[1]
 			var client_in := bool(s1.get("is_human", false)) and bool(s1.get("connected", false))
-			var client_takeda := str(s1.get("civ", "")) == "takeda"
-			if client_in and client_takeda and _chat_from_peer_received:
+			var client_uesugi := str(s1.get("civ", "")) == "uesugi"
+			if client_in and client_uesugi and _chat_from_peer_received:
 				_host_launch_pending = true
 				_host_launch_delay = 0.0
-				_nm.send_chat("В бой через Render Cloud, клан Такэда!")
+				_nm.send_chat("В бой через Render Cloud, клан Уэсуги!")
 	else:
 		var my_team := int(state.get("local_team", -1))
 		if my_team == 1 and sl.size() >= 2:
 			var my_civ := str(sl[1].get("civ", ""))
-			if my_civ == "uesugi" and not _client_saw_pref_uesugi:
-				_client_saw_pref_uesugi = true
-				print("[CLIENT] Verified preferred join clan 'uesugi' on slot 1; now switching via set_local_clan('takeda') + sending chat...")
-				_nm.set_local_clan("takeda")
-				_nm.send_chat("Клан Такэда готов в облаке Render!")
-				_client_switched_to_takeda = true
-			elif _client_switched_to_takeda and my_civ == "takeda" and not _client_verified_takeda_sync:
-				_client_verified_takeda_sync = true
-				print("[CLIENT] Confirmed Render broadcast updated slot 1 clan -> 'takeda' (get_local_clan=%s)" % _nm.get_local_clan())
+			if my_civ == "takeda" and not _client_saw_pref_takeda:
+				_client_saw_pref_takeda = true
+				print("[CLIENT] Verified preferred join clan 'takeda' on slot 1; now switching via set_local_clan('uesugi') + sending chat...")
+				_nm.set_local_clan("uesugi")
+				_nm.send_chat("Клан Уэсуги готов призвать Рассвет Аматэрасу!")
+				_client_switched_to_uesugi = true
+			elif _client_switched_to_uesugi and my_civ == "uesugi" and not _client_verified_uesugi_sync:
+				_client_verified_uesugi_sync = true
+				print("[CLIENT] Confirmed Render broadcast updated slot 1 clan -> 'uesugi' (get_local_clan=%s)" % _nm.get_local_clan())
 
 
 func _on_chat(sender_name: String, sender_team: int, text: String, ts: String) -> void:
@@ -336,10 +351,10 @@ func _on_chat(sender_name: String, sender_team: int, text: String, ts: String) -
 func _on_match_launch(init_dict: Dictionary) -> void:
 	_match_started = true
 	_match_elapsed = 0.0
-	var slot_civs: PackedStringArray = init_dict.get("slot_civs", PackedStringArray(["oda", "takeda", "tokugawa", "iga", "uesugi"]))
+	var slot_civs: PackedStringArray = init_dict.get("slot_civs", PackedStringArray(["oda", "uesugi", "tokugawa", "iga", "takeda"]))
 	var human_teams: PackedInt32Array = init_dict.get("human_teams", PackedInt32Array([0, 1]))
 	var active_teams: PackedInt32Array = init_dict.get("active_teams", PackedInt32Array([0, 1]))
-	var player_names: PackedStringArray = init_dict.get("player_names", PackedStringArray(["HostOda", "ClientTakeda", "", "", ""]))
+	var player_names: PackedStringArray = init_dict.get("player_names", PackedStringArray(["HostOda", "ClientUesugi", "", "", ""]))
 	var map_players := int(init_dict.get("map_player_count", 2))
 	var diff := str(init_dict.get("difficulty", "normal"))
 	var seed_val := int(init_dict.get("seed", 424242))
@@ -351,7 +366,7 @@ func _on_match_launch(init_dict: Dictionary) -> void:
 		ctype == "godot4k"
 		and slot_civs.size() >= 2
 		and slot_civs[0] == "oda"
-		and slot_civs[1] == "takeda"
+		and slot_civs[1] == "uesugi"
 		and seed_val == 424242
 	)
 	if not _verified_match_clans:
@@ -377,11 +392,14 @@ func _on_match_launch(init_dict: Dictionary) -> void:
 		if _role == "host":
 			_host_ai_count = int(_sim.GetAiCount())
 			_host_map_checksum = int(_sim.GetMapChecksum())
-			print("[HOST] Mounted FULL main_battlefield.tscn in %.1f ms (local_team=%d civs=%s/%s ai_count=%d checksum=%d)" % [
-				boot_ms, w_team, slot_civs[0], slot_civs[1], _host_ai_count, _host_map_checksum
+			var host_sites: Array = _sim.GetSacredSites() if _sim.has_method("GetSacredSites") else []
+			print("[HOST] Mounted FULL main_battlefield.tscn in %.1f ms (local_team=%d civs=%s/%s ai_count=%d sacred_sites=%d checksum=%d)" % [
+				boot_ms, w_team, slot_civs[0], slot_civs[1], _host_ai_count, host_sites.size(), _host_map_checksum
 			])
 			if _host_ai_count != 0:
 				_errors.append("Expected 0 AI bots in pure 1v1 PvP, got %d" % _host_ai_count)
+			if host_sites.size() != 3:
+				_errors.append("Host expected 3 Sacred Torii sites, got %d" % host_sites.size())
 		else:
 			_client_map_checksum = int(_sim.GetMapChecksum())
 			var heights: PackedFloat32Array = _sim.GetMapHeights()
@@ -444,8 +462,9 @@ func _on_match_launch(init_dict: Dictionary) -> void:
 func _on_remote_events(events: Array) -> void:
 	for ev in events:
 		var ev_type := str(ev.get("type", ""))
-		if ev_type == "brush_bloom" and int(ev.get("team", -1)) == 1:
-			_verified_brush_event = true
+		if ev_type == "brush_sunrise" and int(ev.get("team", -1)) == 1:
+			_verified_sunrise_event = true
+			print("[CLIENT] Received reliable 'brush_sunrise' event for Team 1 over Render Cloud!")
 		elif ev_type == "demon_feast_kill":
 			_verified_feast_event = true
 
@@ -477,7 +496,28 @@ func _on_remote_snapshot(snap: Dictionary) -> void:
 	var b_ids: PackedInt32Array = snap.get("bldg_ids", PackedInt32Array())
 	var b_kinds: PackedInt32Array = snap.get("bldg_kinds", PackedInt32Array())
 	var b_teams: PackedInt32Array = snap.get("bldg_teams", PackedInt32Array())
+	var b_food: PackedFloat32Array = snap.get("bldg_food_remaining", PackedFloat32Array())
+	var b_mfood: PackedFloat32Array = snap.get("bldg_max_food", PackedFloat32Array())
 	var players: Array = snap.get("players", [])
+
+	# Verify 3-Torii Sacred Sites & Sacred Victory metadata replication (snapshot + Client SimBridge!)
+	if not _verified_sacred_sites:
+		var snap_sites: Variant = snap.get("sacred_sites", [])
+		var sim_sites: Array = _sim.GetSacredSites() if (_sim != null and _sim.has_method("GetSacredSites")) else []
+		if snap_sites is Array and (snap_sites as Array).size() == 3 and sim_sites.size() == 3:
+			var valid_all := true
+			for s_item in (snap_sites as Array):
+				if not (s_item is Dictionary) or not (s_item as Dictionary).has("owner_team") or not (s_item as Dictionary).has("radius"):
+					valid_all = false
+					break
+			if valid_all:
+				_verified_sacred_sites = true
+				print("[CLIENT] Verified 3 Sacred Torii sites replicated in both remote snapshot AND SimBridge.GetSacredSites()!")
+
+	if not _verified_sacred_meta:
+		if snap.has("sacred_victory_team") and snap.has("sacred_victory_timer") and snap.has("victory_reason"):
+			if int(snap.get("sacred_victory_team", -99)) == -1 and str(snap.get("victory_reason", "x")) == "":
+				_verified_sacred_meta = true
 
 	var p1: Dictionary = {}
 	for p in players:
@@ -489,8 +529,12 @@ func _on_remote_snapshot(snap: Dictionary) -> void:
 	for i in range(b_ids.size()):
 		if b_teams[i] == 1:
 			cur_t1_bldgs += 1
+			# Check finite rice farm food replication (BuildingKind.Farm == 5, starts at 300/300 rice!)
+			if b_kinds[i] == 5 and i < b_food.size() and i < b_mfood.size():
+				if b_food[i] >= 250.0 and b_mfood[i] >= 299.0:
+					_verified_farm_food = true
 
-	# Issue real gameplay commands + Shift-queued 2nd house + 1 spoofed anti-cheat probe
+	# Issue real gameplay commands + anti-cheat spoof probe once initial snapshot arrives
 	if not _cmds_sent and u_ids.size() > 0 and b_ids.size() > 0 and not p1.is_empty():
 		var t1_combat_unit := -1
 		var t1_combat_pos := Vector3.ZERO
@@ -521,10 +565,9 @@ func _on_remote_snapshot(snap: Dictionary) -> void:
 			var base1: Vector3 = _sim.GetBasePosition(1)
 			_cmd_target_pos = Vector3(base1.x - 12.0, base1.y, base1.z + 12.0)
 
-			print("[CLIENT] Sending real gameplay commands over Render: CmdMove(samurai=%d), CmdBuild(house #1), CmdCastBrush(bloom), + AntiCheat spoof probe" % t1_combat_unit)
+			print("[CLIENT] Sending real gameplay commands over Render: CmdMove(samurai=%d), CmdBuild(house #1), + AntiCheat spoof probe" % t1_combat_unit)
 			_nm.send_game_cmd("move", [PackedInt32Array([t1_combat_unit]), _cmd_target_pos.x, _cmd_target_pos.z, false, false])
 			_nm.send_game_cmd("build", [t1_vills, "house", base1.x - 8.5, base1.z + 2.5, 0.0, false])
-			_nm.send_game_cmd("cast_brush", ["bloom", base1.x, base1.z])
 			if t0_unit >= 0:
 				# Anti-cheat probe: Client (team 1) attempts to move Host's team-0 unit -> MUST be rejected by Host!
 				_nm.send_game_cmd("move", [PackedInt32Array([t0_unit]), 0.0, 0.0, false, false])
@@ -540,12 +583,12 @@ func _on_remote_snapshot(snap: Dictionary) -> void:
 
 		if cur_t1_bldgs >= _init_t1_bldgs + 1:
 			_verified_build = true
-			# Once House #1 foundation exists, test Shift-queued 2nd House (trailing queued=true)!
-			if not _queued_build_sent:
-				_queued_build_sent = true
+			# Once House #1 foundation exists, test Shift-queued Finite Rice Farm (300/300 food, trailing queued=true)!
+			if not _queued_farm_sent:
+				_queued_farm_sent = true
 				var base1: Vector3 = _sim.GetBasePosition(1)
-				print("[CLIENT] House #1 placed! Sending Shift-queued CmdBuild(house #2, queued=true) over Render...")
-				_nm.send_game_cmd("build", [_t1_villagers, "house", base1.x + 8.5, base1.z - 2.5, 0.0, true])
+				print("[CLIENT] House #1 placed! Sending Shift-queued CmdBuild(farm, queued=true) over Render...")
+				_nm.send_game_cmd("build", [_t1_villagers, "farm", base1.x + 8.5, base1.z - 2.5, 0.0, true])
 		elif not _verified_build and _build_retry_idx < 3:
 			_build_retry_timer += 0.067
 			if _build_retry_timer >= 0.6:
@@ -557,20 +600,60 @@ func _on_remote_snapshot(snap: Dictionary) -> void:
 				_nm.send_game_cmd("build", [_t1_villagers, "house", base1.x + off.x, base1.z + off.y, 0.0, false])
 
 		if cur_t1_bldgs >= _init_t1_bldgs + 2:
-			_verified_queued_build = true
-		elif _queued_build_sent and not _verified_queued_build and _qbuild_retry_idx < 3:
-			_qbuild_retry_timer += 0.067
-			if _qbuild_retry_timer >= 0.7:
-				_qbuild_retry_timer = 0.0
-				_qbuild_retry_idx += 1
+			_verified_queued_farm = true
+		elif _queued_farm_sent and not _verified_queued_farm and _qfarm_retry_idx < 3:
+			_qfarm_retry_timer += 0.067
+			if _qfarm_retry_timer >= 0.7:
+				_qfarm_retry_timer = 0.0
+				_qfarm_retry_idx += 1
 				var base1: Vector3 = _sim.GetBasePosition(1)
 				var q_offsets := [Vector2(2.5, -8.5), Vector2(-8.5, -6.5), Vector2(9.5, 6.5)]
-				var qoff: Vector2 = q_offsets[mini(_qbuild_retry_idx - 1, q_offsets.size() - 1)]
-				_nm.send_game_cmd("build", [_t1_villagers, "house", base1.x + qoff.x, base1.z + qoff.y, 0.0, true])
+				var qoff: Vector2 = q_offsets[mini(_qfarm_retry_idx - 1, q_offsets.size() - 1)]
+				_nm.send_game_cmd("build", [_t1_villagers, "farm", base1.x + qoff.x, base1.z + qoff.y, 0.0, true])
 
 		if not p1.is_empty():
-			if float(p1.get("bloom_cd", 0.0)) > 0.1 or _verified_brush_event:
-				_verified_brush = true
+			# Cast 4th Celestial Brush "sunrise" as soon as Uesugi reaches >= 64 Spirit (~1.8s into match!)
+			var spirit_v := float(p1.get("spirit", 0.0))
+			if not _sunrise_sent and spirit_v >= 64.0:
+				_sunrise_sent = true
+				var base1: Vector3 = _sim.GetBasePosition(1)
+				print("[CLIENT] Spirit=%.1f >= 64! Casting 4th Brush 'sunrise' (Рассвет Аматэрасу) over Render..." % spirit_v)
+				_nm.send_game_cmd("cast_brush", ["sunrise", base1.x - 4.0, base1.z + 4.0])
+
+			# Verify 4-slot brush_cooldowns & sunrise_cd on snapshot player dict
+			var s_cd := float(p1.get("sunrise_cd", 0.0))
+			var b_cds: Variant = p1.get("brush_cooldowns", [])
+			if s_cd > 5.0 and b_cds is Array and (b_cds as Array).size() == 4 and float((b_cds as Array)[3]) > 5.0:
+				_verified_sunrise_cd = true
+
+			# Verify SolarRevealBeacon replication in BOTH remote snapshot AND Client SimBridge!
+			if not _verified_solar_reveals:
+				var snap_rev: Variant = snap.get("solar_reveals", [])
+				var sim_rev: Array = _sim.GetSolarRevealBeacons() if (_sim != null and _sim.has_method("GetSolarRevealBeacons")) else []
+				if snap_rev is Array and not (snap_rev as Array).is_empty() and not sim_rev.is_empty():
+					for rb in (snap_rev as Array):
+						if rb is Dictionary and int((rb as Dictionary).get("team", -1)) == 1 and float((rb as Dictionary).get("radius", 0.0)) >= 19.5 and float((rb as Dictionary).get("time_remaining", 0.0)) > 0.0:
+							_verified_solar_reveals = true
+							print("[CLIENT] Verified SolarRevealBeacon (team=1 radius=%.1fm rem=%.1fs) synced to snapshot & SimBridge!" % [
+								float((rb as Dictionary).get("radius", 0.0)),
+								float((rb as Dictionary).get("time_remaining", 0.0)),
+							])
+							break
+
+			# Verify C# SimBridge.GetHudState() on Client received WorldSnapshotCodec parity!
+			if not _verified_hud_state_sync and _verified_sunrise_cd and _sim != null and _sim.has_method("GetHudState"):
+				var hst: Dictionary = _sim.GetHudState()
+				var hcds: Variant = hst.get("brush_cooldowns", [])
+				if (
+					hcds is Array
+					and (hcds as Array).size() == 4
+					and float((hcds as Array)[3]) > 5.0
+					and int(hst.get("sacred_sites_total", 0)) == 3
+					and int(hst.get("sacred_victory_team", -99)) == -1
+				):
+					_verified_hud_state_sync = true
+					print("[CLIENT] Verified SimBridge.GetHudState() parity on MP Client (sunrise_cd=%.1fs, sacred_sites_total=3)!" % float((hcds as Array)[3]))
+
 			var cur_pop := int(p1.get("pop", 0))
 			var cur_cap := int(p1.get("pop_cap", 5))
 			# As soon as House completes (PopCap 5 -> 10), queue a Villager at Team-1 Town Center!
@@ -593,13 +676,13 @@ func _conclude_host() -> void:
 	if snaps_tx < 120:
 		_errors.append("Host sent fewer than 120 snapshots (%d)" % snaps_tx)
 	if cmds_t1 < 5:
-		_errors.append("Expected >=5 executed commands (move+build1+queuedBuild2+train+brush) for team 1 on Host, got %d" % cmds_t1)
+		_errors.append("Expected >=5 executed commands (move+buildHouse+queuedFarm+train+sunrise) for team 1 on Host, got %d" % cmds_t1)
 	if rejected < 1:
 		_errors.append("Expected >=1 anti-cheat rejected cross-team command on Host, got %d" % rejected)
 	if not _chat_from_peer_received:
 		_errors.append("Host did not receive lobby chat from Client")
 	if not _verified_match_clans:
-		_errors.append("Host did not verify godot4k/oda+takeda match init config")
+		_errors.append("Host did not verify godot4k/oda+uesugi match init config")
 	if int(tel.get("cloud_ping_ms", 0)) <= 0:
 		_errors.append("Host cloud_ping_ms was not measured (>0 expected)")
 
@@ -636,9 +719,9 @@ func _conclude_client() -> void:
 	var deltas := int(tel.get("deltas_received", 0))
 	if not _client_room_found_in_browser:
 		_errors.append("Client did not discover room '%s' via live Render rooms_list" % _room_code)
-	if not _client_saw_pref_uesugi or not _client_verified_takeda_sync or not _verified_match_clans:
-		_errors.append("Client clan sync failed (pref_uesugi=%s switched_takeda=%s match_clans=%s)" % [
-			str(_client_saw_pref_uesugi), str(_client_verified_takeda_sync), str(_verified_match_clans)
+	if not _client_saw_pref_takeda or not _client_verified_uesugi_sync or not _verified_match_clans:
+		_errors.append("Client clan sync failed (pref_takeda=%s switched_uesugi=%s match_clans=%s)" % [
+			str(_client_saw_pref_takeda), str(_client_verified_uesugi_sync), str(_verified_match_clans)
 		])
 	if snaps_rx < 100:
 		_errors.append("Expected >=100 snapshots received on Client over Render, got %d" % snaps_rx)
@@ -656,12 +739,24 @@ func _conclude_client() -> void:
 		_errors.append("CmdMove replication check failed")
 	if not _verified_build:
 		_errors.append("CmdBuild(house #1) replication check failed")
-	if not _verified_queued_build:
-		_errors.append("Shift-queued CmdBuild(house #2, queued=true) replication check failed")
+	if not _verified_queued_farm:
+		_errors.append("Shift-queued CmdBuild(farm, queued=true) replication check failed")
+	if not _verified_farm_food:
+		_errors.append("Finite rice farm bldg_food_remaining/bldg_max_food (300/300) replication check failed")
 	if not _verified_train:
 		_errors.append("CmdTrain replication check failed")
-	if not _verified_brush:
-		_errors.append("CmdCastBrush replication check failed")
+	if not _verified_sunrise_cd:
+		_errors.append("4th Brush 'sunrise' sunrise_cd / 4-slot brush_cooldowns replication check failed")
+	if not _verified_sunrise_event:
+		_errors.append("Reliable 'brush_sunrise' event replication check failed")
+	if not _verified_solar_reveals:
+		_errors.append("SolarRevealBeacon replication check failed")
+	if not _verified_sacred_sites:
+		_errors.append("3-Torii sacred_sites.size() == 3 replication check failed")
+	if not _verified_sacred_meta:
+		_errors.append("Sacred Victory metadata (sacred_victory_team/timer/victory_reason) check failed")
+	if not _verified_hud_state_sync:
+		_errors.append("Client SimBridge.GetHudState() WorldSnapshotCodec sync check failed")
 	if not _verified_fog:
 		_errors.append("Per-team RLE Fog-of-War replication check failed")
 	if not _verified_feast_event:
@@ -676,13 +771,13 @@ func _conclude_client() -> void:
 		_errors.append("Client did not receive Host lobby chat reply")
 
 	var status := "PASS" if _errors.is_empty() else "FAIL"
-	print("[CLIENT_RESULT %s] Server=%s Room=%s FullWorld=%s RoomBrowser=%s ClanSync=%s Snapshots=%d(KF=%d,Delta=%d) AvgSnapBW=%.2fKB/s CloudRTT=%dms E2ERTT=%dms Jitter=%.2fms Quality=%s FogUpdates=%d FeastEvent=%s MapChecksum=%d Cmds=(move:%s,build:%s,qbuild:%s,train:%s,brush:%s) TickRegressions=%d Errors=%d" % [
+	print("[CLIENT_RESULT %s] Server=%s Room=%s FullWorld=%s RoomBrowser=%s ClanSync=%s Snapshots=%d(KF=%d,Delta=%d) AvgSnapBW=%.2fKB/s CloudRTT=%dms E2ERTT=%dms Jitter=%.2fms Quality=%s FogUpdates=%d SacredSites3=%s Sunrise=(cd:%s,ev:%s,beacon:%s,hud:%s) FarmFood=%s FeastEvent=%s MapChecksum=%d Cmds=(move:%s,house:%s,qfarm:%s,train:%s) TickRegressions=%d Errors=%d" % [
 		status,
 		_server_url,
 		_room_code,
 		str(_mount_battlefield),
 		str(_client_room_found_in_browser),
-		str(_client_saw_pref_uesugi and _client_verified_takeda_sync and _verified_match_clans),
+		str(_client_saw_pref_takeda and _client_verified_uesugi_sync and _verified_match_clans),
 		snaps_rx,
 		kfs,
 		deltas,
@@ -692,13 +787,18 @@ func _conclude_client() -> void:
 		float(tel.get("jitter_ms", 0.0)),
 		str(tel.get("quality_label", "")),
 		int(tel.get("fog_updates_received", 0)),
+		str(_verified_sacred_sites and _verified_sacred_meta),
+		str(_verified_sunrise_cd),
+		str(_verified_sunrise_event),
+		str(_verified_solar_reveals),
+		str(_verified_hud_state_sync),
+		str(_verified_farm_food),
 		str(_verified_feast_event),
 		_client_map_checksum,
 		str(_verified_move),
 		str(_verified_build),
-		str(_verified_queued_build),
+		str(_verified_queued_farm),
 		str(_verified_train),
-		str(_verified_brush),
 		_tick_regressions,
 		_errors.size(),
 	])

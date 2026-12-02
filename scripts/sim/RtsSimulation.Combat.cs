@@ -1039,9 +1039,24 @@ namespace KamisOfSengoku.Sim
             foreach (var tid in Players[u.Team].ResearchedTechs)
                 carryCap += GameData.GetTech(tid).Effects.VillagerCarryBonus;
 
-            // Check Farm gathering first
-            if (_buildingById.TryGetValue(u.Order.TargetId, out var farm) && farm.Kind == BuildingKind.Farm && farm.Hp > 0f && farm.IsConstructed)
+            // Check Farm gathering first (finite rice field!)
+            if (_buildingById.TryGetValue(u.Order.TargetId, out var farm) && farm.Kind == BuildingKind.Farm)
             {
+                if (farm.Hp <= 0f || !farm.IsConstructed || farm.FoodRemaining <= 0.05f)
+                {
+                    if (farm.Hp > 0f && farm.IsConstructed && farm.FoodRemaining <= 0.05f)
+                    {
+                        farm.FoodRemaining = 0f;
+                        farm.Hp = 0f;
+                        farm.Selected = false;
+                        _navDirty = true;
+                        EmitEvent(SimEventType.BuildingDestroyed, farm.Team, farm.X, farm.Y, farm.Z, farm.Id, "farm_depleted");
+                    }
+                    if (u.HasCarryKind && u.CarryAmount > 0.05f) SendToDropoff(u);
+                    else ReassignVillagerAfterFarmDepleted(u, farm.Id);
+                    return;
+                }
+
                 float dist = Hypot(farm.X - u.X, farm.Z - u.Z);
                 if (dist > farm.Radius + 1.1f)
                 {
@@ -1052,16 +1067,32 @@ namespace KamisOfSengoku.Sim
                 u.Vx = 0f; u.Vz = 0f;
                 u.AnimState = UnitAnimState.Farm;
                 u.GatherTool = VillagerTool.Hoe;
+                u.LastGatherNodeId = farm.Id;
+                u.HasTargetGatherKind = true;
+                u.TargetGatherKind = ResourceKind.Food;
                 float rate = ComputeGatherRate(u.Team, ResourceKind.Food, true);
                 u.HasCarryKind = true;
                 u.CarryKind = ResourceKind.Food;
-                float taken = MathF.Min(rate * dt, MathF.Max(0f, carryCap - u.CarryAmount));
+                float taken = MathF.Min(farm.FoodRemaining, MathF.Min(rate * dt, MathF.Max(0f, carryCap - u.CarryAmount)));
                 u.CarryAmount += taken;
-                farm.FoodRemaining = MathF.Max(1f, farm.FoodRemaining - taken * 0.25f); // Rice paddies regenerate richly
-                if (u.CarryAmount >= carryCap - 0.05f)
+                farm.FoodRemaining = MathF.Max(0f, farm.FoodRemaining - taken);
+                bool depleted = farm.FoodRemaining <= 0.05f;
+                if (depleted)
+                {
+                    farm.FoodRemaining = 0f;
+                    farm.Hp = 0f;
+                    farm.Selected = false;
+                    _navDirty = true;
+                    EmitEvent(SimEventType.BuildingDestroyed, farm.Team, farm.X, farm.Y, farm.Z, farm.Id, "farm_depleted");
+                }
+                if (u.CarryAmount >= carryCap - 0.05f || (depleted && u.CarryAmount > 0.05f))
                 {
                     EmitEvent(SimEventType.FarmGather, u.Team, u.X, u.Y + 0.6f, u.Z, u.Id);
                     SendToDropoff(u);
+                }
+                else if (depleted)
+                {
+                    ReassignVillagerAfterFarmDepleted(u, farm.Id);
                 }
                 return;
             }
@@ -1070,6 +1101,11 @@ namespace KamisOfSengoku.Sim
             if (!_resourceById.TryGetValue(u.Order.TargetId, out var node) || node.Depleted || node.Amount <= 0f)
             {
                 if (TryAdvanceQueuedOrder(u)) return;
+                if (u.HasTargetGatherKind && u.TargetGatherKind == ResourceKind.Food)
+                {
+                    ReassignVillagerAfterFarmDepleted(u, u.Order.TargetId);
+                    return;
+                }
                 var next = FindNearestResourceNode(u.X, u.Z, u.HasTargetGatherKind ? u.TargetGatherKind : ResourceKind.Wood, false);
                 if (next != null) AssignGatherNode(u, next);
                 else u.Order = new UnitOrder { Kind = OrderKind.Idle };
@@ -1159,7 +1195,8 @@ namespace KamisOfSengoku.Sim
             // Resume gathering previous or nearest node of same resource kind
             if (u.LastGatherNodeId >= 0)
             {
-                if (_buildingById.TryGetValue(u.LastGatherNodeId, out var farm) && farm.Kind == BuildingKind.Farm && farm.Hp > 0f)
+                if (_buildingById.TryGetValue(u.LastGatherNodeId, out var farm) &&
+                    farm.Kind == BuildingKind.Farm && farm.Hp > 0f && farm.IsConstructed && farm.FoodRemaining > 0.05f)
                 {
                     u.Order = new UnitOrder { Kind = OrderKind.Gather, TargetId = farm.Id, HasTargetPos = true, TargetPos = new Vec2(farm.X, farm.Z) };
                     AssignUnitPath(u, farm.X, farm.Z, false);
@@ -1172,8 +1209,60 @@ namespace KamisOfSengoku.Sim
                 }
             }
 
-            var next = FindNearestResourceNode(u.X, u.Z, u.HasTargetGatherKind ? u.TargetGatherKind : u.CarryKind, false);
+            var desiredKind = u.HasTargetGatherKind ? u.TargetGatherKind : u.CarryKind;
+            if (desiredKind == ResourceKind.Food)
+            {
+                ReassignVillagerAfterFarmDepleted(u, u.LastGatherNodeId);
+                return;
+            }
+
+            var next = FindNearestResourceNode(u.X, u.Z, desiredKind, false);
             if (next != null) AssignGatherNode(u, next);
+            else u.Order = new UnitOrder { Kind = OrderKind.Idle };
+        }
+
+        private void ReassignVillagerAfterFarmDepleted(UnitEntity u, int excludedFarmId)
+        {
+            if (TryAdvanceQueuedOrder(u)) return;
+
+            BuildingEntity? bestFreeFarm = null;
+            float bestFreeDist = float.PositiveInfinity;
+            BuildingEntity? bestAnyFarm = null;
+            float bestAnyDist = float.PositiveInfinity;
+
+            for (int i = 0; i < Buildings.Count; i++)
+            {
+                var b = Buildings[i];
+                if (b.Id == excludedFarmId || b.Team != u.Team || b.Kind != BuildingKind.Farm ||
+                    b.Hp <= 0f || !b.IsConstructed || b.FoodRemaining <= 0.05f)
+                    continue;
+                float d = Hypot(b.X - u.X, b.Z - u.Z);
+                if (d < bestAnyDist) { bestAnyDist = d; bestAnyFarm = b; }
+
+                bool occupied = false;
+                for (int ui = 0; ui < Units.Count; ui++)
+                {
+                    var o = Units[ui];
+                    if (o.Id == u.Id || o.Team != u.Team || o.Hp <= 0f) continue;
+                    if (o.Order.Kind == OrderKind.Gather && o.Order.TargetId == b.Id) { occupied = true; break; }
+                    if (o.Order.Kind == OrderKind.ReturnResource && o.LastGatherNodeId == b.Id) { occupied = true; break; }
+                }
+                if (!occupied && d < bestFreeDist) { bestFreeDist = d; bestFreeFarm = b; }
+            }
+
+            var chosenFarm = bestFreeFarm ?? bestAnyFarm;
+            if (chosenFarm != null)
+            {
+                u.LastGatherNodeId = chosenFarm.Id;
+                u.HasTargetGatherKind = true;
+                u.TargetGatherKind = ResourceKind.Food;
+                u.Order = new UnitOrder { Kind = OrderKind.Gather, TargetId = chosenFarm.Id, HasTargetPos = true, TargetPos = new Vec2(chosenFarm.X, chosenFarm.Z) };
+                AssignUnitPath(u, chosenFarm.X, chosenFarm.Z, false);
+                return;
+            }
+
+            var nextFood = FindNearestResourceNode(u.X, u.Z, ResourceKind.Food, false);
+            if (nextFood != null) AssignGatherNode(u, nextFood);
             else u.Order = new UnitOrder { Kind = OrderKind.Idle };
         }
 
@@ -1228,6 +1317,9 @@ namespace KamisOfSengoku.Sim
                         return;
                     if (b.Kind == BuildingKind.Farm)
                     {
+                        u.LastGatherNodeId = b.Id;
+                        u.HasTargetGatherKind = true;
+                        u.TargetGatherKind = ResourceKind.Food;
                         u.Order = new UnitOrder { Kind = OrderKind.Gather, TargetId = b.Id, HasTargetPos = true, TargetPos = new Vec2(b.X, b.Z) };
                         return;
                     }

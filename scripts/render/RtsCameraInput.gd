@@ -229,6 +229,17 @@ func _unhandled_input(event: InputEvent) -> void:
 			start_brush_mode("gale")
 			get_viewport().set_input_as_handled()
 			return
+		elif k == KEY_8 or (k == KEY_V and not ke.ctrl_pressed and not ke.alt_pressed):
+			start_brush_mode("sunrise")
+			get_viewport().set_input_as_handled()
+			return
+		elif k == KEY_R:
+			# CRITICAL: [R] remains 100% dedicated to 45-deg wall/gate/building rotation (NEVER triggers Sunrise!)
+			if input_mode == InputMode.BUILD:
+				pending_build_rot = fmod(pending_build_rot + PI * 0.25, TAU)
+				_play_ui_sound("ui_click")
+				get_viewport().set_input_as_handled()
+				return
 		elif k == KEY_SPACE or k == KEY_TAB:
 			if input_mode == InputMode.BUILD:
 				pending_build_rot = fmod(pending_build_rot + PI * 0.25, TAU)
@@ -300,6 +311,7 @@ func jump_to_world(world_pos: Vector3) -> void:
 
 
 func start_build_mode(bldg_key: String, footprint_radius: float) -> void:
+	_notify_brush_overlay("")
 	input_mode = InputMode.BUILD
 	pending_build_key = bldg_key
 	pending_build_radius = maxf(1.5, footprint_radius)
@@ -307,11 +319,88 @@ func start_build_mode(bldg_key: String, footprint_radius: float) -> void:
 	mode_changed.emit("build", bldg_key)
 
 
-func start_brush_mode(brush_key: String) -> void:
+func _can_cast_brush(brush_key: String) -> bool:
+	if world == null:
+		return true
+	var key := brush_key.to_lower()
+	var slot_idx := 0
+	var cd_key := "bloom_cd"
+	var base_cost := 40.0
+	match key:
+		"bloom":
+			slot_idx = 0; cd_key = "bloom_cd"; base_cost = 40.0
+		"thunder":
+			slot_idx = 1; cd_key = "thunder_cd"; base_cost = 65.0
+		"gale":
+			slot_idx = 2; cd_key = "gale_cd"; base_cost = 50.0
+		"sunrise":
+			slot_idx = 3; cd_key = "sunrise_cd"; base_cost = 75.0
+		_:
+			return false
+
+	var lp: Dictionary = world.get_local_player_dict() if world.has_method("get_local_player_dict") else {}
+	var hstate: Dictionary = {}
+	if lp.is_empty() and world.sim_bridge != null and world.sim_bridge.has_method("GetHudState"):
+		hstate = world.sim_bridge.call("GetHudState") as Dictionary
+
+	var cd_val := 0.0
+	var cds: Variant = lp.get("brush_cooldowns", hstate.get("brush_cooldowns", []))
+	if cds is Array and slot_idx < (cds as Array).size():
+		cd_val = float((cds as Array)[slot_idx])
+	elif lp.has(cd_key):
+		cd_val = float(lp.get(cd_key, 0.0))
+	elif hstate.has(cd_key):
+		cd_val = float(hstate.get(cd_key, 0.0))
+	if cd_val > 0.05:
+		return false
+
+	var gs := get_node_or_null("/root/GameSettings")
+	if gs != null and str(gs.mode).to_lower() == "training":
+		return true
+
+	var civ_key := str(lp.get("civ", hstate.get("civ", ""))).to_lower()
+	var cost_mult := 0.85 if civ_key == "uesugi" else 1.0
+	var req_spirit := ceilf(base_cost * cost_mult)
+	var cur_spirit := float(lp.get("spirit", hstate.get("spirit", 9999.0)))
+	return cur_spirit + 0.01 >= req_spirit
+
+
+func start_brush_mode(brush_key: String, force_qa: bool = false) -> void:
+	if not force_qa and not _can_cast_brush(brush_key):
+		_play_ui_sound("ui_click")
+		return
 	input_mode = InputMode.BRUSH
 	pending_brush_key = brush_key
-	pending_brush_radius = 12.0 if brush_key == "bloom" else (6.0 if brush_key == "thunder" else 11.0)
+	match brush_key:
+		"bloom":
+			pending_brush_radius = 12.0
+		"thunder":
+			pending_brush_radius = 6.0
+		"sunrise":
+			pending_brush_radius = 16.0
+		_:
+			pending_brush_radius = 11.0
+	_notify_brush_overlay(brush_key)
+	var sm := get_node_or_null("/root/SoundManager")
+	if sm != null and sm.has_method("play_brush_arm"):
+		sm.call("play_brush_arm")
 	mode_changed.emit("brush", brush_key)
+
+
+func _notify_brush_overlay(power: String) -> void:
+	if world == null or not world.has_method("get_brush_overlay"):
+		return
+	var bo: Node = world.call("get_brush_overlay")
+	if bo != null and is_instance_valid(bo) and bo.has_method("set_active_power"):
+		bo.call("set_active_power", power)
+
+
+func _trigger_brush_stamp(power: String, screen_pos: Vector2) -> void:
+	if world == null or not world.has_method("get_brush_overlay"):
+		return
+	var bo: Node = world.call("get_brush_overlay")
+	if bo != null and is_instance_valid(bo) and bo.has_method("trigger_cast_stamp"):
+		bo.call("trigger_cast_stamp", power, screen_pos)
 
 
 func _get_hero_skill_spec(kind: int, slot_index: int) -> Dictionary:
@@ -353,6 +442,7 @@ func start_hero_skill(hero_id: int, slot_index: int) -> void:
 		return
 
 	# Stage 2: Enter live 3D ground-projection targeting mode (line / circle / unit)
+	_notify_brush_overlay("")
 	input_mode = InputMode.HERO_SKILL
 	pending_hero_id = hero_id
 	pending_hero_slot = slot_index
@@ -362,6 +452,8 @@ func start_hero_skill(hero_id: int, slot_index: int) -> void:
 
 
 func cancel_mode() -> void:
+	if input_mode == InputMode.BRUSH or not pending_brush_key.is_empty():
+		_notify_brush_overlay("")
 	input_mode = InputMode.NORMAL
 	pending_build_key = ""
 	pending_brush_key = ""
@@ -473,8 +565,21 @@ func _on_left_press(screen_pos: Vector2, shift: bool) -> void:
 				cancel_mode()
 			return
 		InputMode.BRUSH:
-			_cmd_cast_brush(pending_brush_key, hit.x, hit.z)
-			_spawn_order_marker(hit, Color(1.0, 0.72, 0.88))
+			var cast_power := pending_brush_key
+			if not _can_cast_brush(cast_power):
+				_play_ui_sound("ui_click")
+				cancel_mode()
+				return
+			_cmd_cast_brush(cast_power, hit.x, hit.z)
+			_trigger_brush_stamp(cast_power, screen_pos)
+			var marker_col := Color(1.0, 0.72, 0.88)
+			if cast_power == "thunder":
+				marker_col = Color(0.62, 0.90, 1.0)
+			elif cast_power == "gale":
+				marker_col = Color(0.32, 0.96, 0.82)
+			elif cast_power == "sunrise":
+				marker_col = Color(1.0, 0.74, 0.22)
+			_spawn_order_marker(hit, marker_col)
 			cancel_mode()
 			return
 		InputMode.HERO_SKILL:
@@ -774,6 +879,15 @@ func _apply_qa_focus_if_needed() -> void:
 					ok = true
 			if not ok:
 				found = Vector3(0.0, 0.0, 0.0)
+				ok = true
+		elif tgt == "sacred":
+			if world.has_method("get_first_sacred_site_position"):
+				var sp: Vector3 = world.call("get_first_sacred_site_position")
+				if sp != Vector3(99999.0, 0.0, 0.0):
+					found = sp
+					ok = true
+			if not ok:
+				found = Vector3(0.0, maxf(0.0, world.sample_terrain_height(0.0, 0.0)), 0.0)
 				ok = true
 		elif tgt == "hamlet":
 			# Prefer a neutral hamlet Minka house or rice paddy close to the center/river
@@ -1075,6 +1189,8 @@ func _update_3d_cursors(delta: float) -> void:
 			col = Color(0.65, 0.88, 1.0, 0.90)
 		elif pending_brush_key == "gale":
 			col = Color(0.32, 0.92, 0.82, 0.90)
+		elif pending_brush_key == "sunrise":
+			col = Color(1.0, 0.722, 0.220, 0.94)
 		_target_decal_mat.albedo_color = col
 	elif input_mode == InputMode.HERO_SKILL:
 		_build_ghost.visible = false
@@ -1257,8 +1373,12 @@ func _is_net_client() -> bool:
 
 func _send_net_cmd(cmd_name: String, args: Array) -> void:
 	var nm := get_node_or_null("/root/NetworkManager")
-	if nm != null and nm.has_method("send_cmd"):
-		nm.send_cmd(cmd_name, args)
+	if nm == null:
+		return
+	if nm.has_method("send_game_cmd"):
+		nm.call("send_game_cmd", cmd_name, args)
+	elif nm.has_method("send_cmd"):
+		nm.call("send_cmd", cmd_name, args)
 
 
 var _sim_method_arg_counts: Dictionary = {}
