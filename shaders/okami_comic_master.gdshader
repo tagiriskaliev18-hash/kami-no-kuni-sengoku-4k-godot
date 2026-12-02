@@ -44,10 +44,10 @@ uniform vec3 shadow_tint_color : source_color = vec3(0.36, 0.44, 0.68); // Lumin
 uniform vec3 rim_light_color : source_color = vec3(1.0, 0.91, 0.62);   // Radiant golden sunlit rim
 uniform vec3 sss_color : source_color = vec3(1.0, 0.74, 0.84);         // Translucent sakura/wing glow
 uniform float cel_softness : hint_range(0.005, 0.25) = 0.036;
-uniform float brush_wobble : hint_range(0.0, 0.25) = 0.105;
-uniform float hatch_strength : hint_range(0.0, 1.0) = 0.34;
-uniform float halftone_strength : hint_range(0.0, 1.0) = 0.12;
-uniform float cavity_ink_strength : hint_range(0.0, 1.0) = 0.54;
+uniform float brush_wobble : hint_range(0.0, 0.25) = 0.115;
+uniform float hatch_strength : hint_range(0.0, 1.0) = 0.62;
+uniform float halftone_strength : hint_range(0.0, 1.0) = 0.16;
+uniform float cavity_ink_strength : hint_range(0.0, 1.0) = 0.64;
 uniform float rim_strength : hint_range(0.0, 2.0) = 0.85;
 uniform float sss_strength : hint_range(0.0, 2.0) = 0.0;
 uniform float pigment_vibrance : hint_range(0.8, 1.6) = 1.20;
@@ -84,25 +84,35 @@ float sumi_crosshatch(vec3 wp, vec3 wn, float deep_factor, float dist_fade) {
 		return 0.0;
 	}
 	vec2 p = triplanar_uv(wp, wn);
+	// Primary Vagabond Takehiko Inoue 38-deg G-Pen diagonal hatching with per-stroke pressure taper
 	vec2 d1 = vec2(p.x * 0.7880 + p.y * 0.6157, -p.x * 0.6157 + p.y * 0.7880);
-	float n1 = vnoise(d1 * 1.35);
-	float r1 = abs(fract(d1.y * 2.4 + (n1 - 0.5) * 0.36) - 0.5) * 2.0;
-	float fw1 = clamp(fwidth(d1.y * 2.4), 0.01, 0.45);
-	float aa1 = 1.0 - smoothstep(0.22, 0.42, fw1);
-	float line1 = (1.0 - smoothstep(0.10, 0.32 + fw1 * 0.5, r1))
-		* smoothstep(0.28, 0.80, vnoise(vec2(d1.x * 1.6, d1.y * 6.0)) + 0.18) * aa1;
+	float n1 = vnoise(vec2(d1.x * 0.95, d1.y * 1.45));
+	float ph1 = d1.y * 3.15 + (n1 - 0.5) * 0.38;
+	float fw1 = clamp(fwidth(ph1), 0.012, 0.55);
+	float aa1 = 1.0 - smoothstep(0.26, 0.48, fw1);
+	float r1 = abs(fract(ph1) - 0.5) * 2.0;
+	float id1 = floor(ph1);
+	float press1 = vnoise(vec2(d1.x * 0.72, id1 * 1.73 + 2.1));
+	float w1 = mix(0.14, 0.34, smoothstep(0.20, 0.82, press1));
+	float line1 = (1.0 - smoothstep(max(0.02, w1 - fw1 * 0.55), w1 + 0.09 + fw1 * 0.80, r1))
+		* smoothstep(0.20, 0.60, vnoise(vec2(d1.x * 1.65, id1 * 2.41)) + press1 * 0.42) * aa1;
 
+	// Secondary crossed G-Pen strokes in deep shadows (authentic double crosshatching!)
 	float line2 = 0.0;
-	if (deep_factor > 0.15) {
+	if (deep_factor > 0.12) {
 		vec2 d2 = vec2(p.x * 0.6157 - p.y * 0.7880, p.x * 0.7880 + p.y * 0.6157);
-		float n2 = vnoise(d2 * 1.45 + vec2(4.7, 9.2));
-		float r2 = abs(fract(d2.y * 2.2 + (n2 - 0.5) * 0.34) - 0.5) * 2.0;
-		float fw2 = clamp(fwidth(d2.y * 2.2), 0.01, 0.45);
-		float aa2 = 1.0 - smoothstep(0.22, 0.42, fw2);
-		line2 = (1.0 - smoothstep(0.10, 0.30 + fw2 * 0.5, r2))
-			* smoothstep(0.32, 0.82, vnoise(vec2(d2.x * 1.8, d2.y * 5.8)) + 0.14) * aa2 * deep_factor;
+		float n2 = vnoise(vec2(d2.x * 1.05, d2.y * 1.55) + vec2(4.7, 9.2));
+		float ph2 = d2.y * 2.85 + (n2 - 0.5) * 0.36;
+		float fw2 = clamp(fwidth(ph2), 0.012, 0.55);
+		float aa2 = 1.0 - smoothstep(0.26, 0.48, fw2);
+		float r2 = abs(fract(ph2) - 0.5) * 2.0;
+		float id2 = floor(ph2);
+		float press2 = vnoise(vec2(d2.x * 0.78, id2 * 1.91 + 5.3));
+		float w2 = mix(0.13, 0.32, smoothstep(0.22, 0.82, press2));
+		line2 = (1.0 - smoothstep(max(0.02, w2 - fw2 * 0.55), w2 + 0.09 + fw2 * 0.80, r2))
+			* smoothstep(0.22, 0.64, vnoise(vec2(d2.x * 1.80, id2 * 2.27)) + press2 * 0.38) * aa2 * deep_factor;
 	}
-	return clamp(max(line1, line2 * 0.75), 0.0, 1.0) * dist_fade;
+	return clamp(max(line1, line2 * 0.90), 0.0, 1.0) * dist_fade;
 }
 
 float benday_dots(vec3 wp, vec3 wn, float dist_fade) {
@@ -176,24 +186,36 @@ void fragment() {
 		clamped_lum = 0.88;
 	}
 
-	// Distance-faded texture cavity ink + signature Okami G-Pen interior creases & Sumi-e grazing ink rim
+	// Subtle hand-painted Okami / Ghibli watercolor pigment variation on solid architecture & cloth
+	if (!use_alpha_scissor) {
+		vec2 paint_uv = triplanar_uv(v_world_pos, v_world_norm);
+		float paint_wash = vnoise(paint_uv * 1.85) * 0.60 + vnoise(paint_uv * 4.50 + vec2(5.1, 9.3)) * 0.40;
+		base_col *= mix(0.93, 1.07, paint_wash);
+	}
+
+	// Distance-faded texture cavity ink + signature Vagabond G-Pen interior creases & Sumi-e grazing ink rim
 	float far_blend = smoothstep(36.0, 96.0, v_cam_dist);
 	float dark_guard = mix(0.45, 1.0, smoothstep(0.04, 0.22, clamped_lum));
 	float ink_total = 0.0;
 
-	float cavity_dist = mix(1.0, 0.44, smoothstep(26.0, 88.0, v_cam_dist));
-	float eff_cavity = min(cavity_ink_strength, 0.62);
-	float ink_crease = (1.0 - mask.r) * eff_cavity * mask.g * cavity_dist * dark_guard;
-	base_col = mix(base_col, vec3(0.018, 0.014, 0.028), clamp(ink_crease, 0.0, 0.58));
+	float cavity_dist = mix(1.0, 0.48, smoothstep(28.0, 88.0, v_cam_dist));
+	// Calibrated boost so baked .tscn prefabs (0.42) & defaults (0.64) both land cleanly at strong woodblock ink
+	float eff_cavity = use_alpha_scissor ? clamp(cavity_ink_strength, 0.0, 0.30) : clamp(cavity_ink_strength * 1.52, 0.0, 0.72);
+	vec3 tex_n_raw = texture(tex_normal, UV).rgb * 2.0 - 1.0;
+	float norm_crease = use_alpha_scissor ? 0.0 : smoothstep(0.32, 0.78, length(tex_n_raw.xy)) * 0.42;
+	float ao_crease = (has_orm_map && !use_alpha_scissor) ? (1.0 - smoothstep(0.35, 0.85, orm.r)) * 0.55 : 0.0;
+	float combined_cavity = max(1.0 - mask.r, max(norm_crease, ao_crease));
+	float ink_crease = combined_cavity * eff_cavity * mask.g * cavity_dist * dark_guard;
+	base_col = mix(base_col, vec3(0.018, 0.014, 0.028), clamp(ink_crease, 0.0, 0.64));
 
 	if (!use_alpha_scissor) {
 		// 1. Bold Vagabond / Takehiko Inoue G-Pen interior crease inking across armor plates, robes, woodwork & stone
-		float g_pen = smoothstep(0.20, 0.52, length(fwidth(NORMAL)) * 1.48) * mix(0.64, 0.26, far_blend) * dark_guard;
+		float g_pen = smoothstep(0.17, 0.46, length(fwidth(NORMAL)) * 1.62) * mix(0.68, 0.30, far_blend) * dark_guard;
 
 		// 2. Bold Sumi-e calligraphy ink rim along grazing silhouettes (fwidth-stabilized)
 		float rim = 1.0 - clamp(abs(dot(NORMAL, VIEW)), 0.0, 1.0);
 		float rim_fw = clamp(fwidth(rim), 0.015, 0.16);
-		float ink_rim = smoothstep(0.58 - rim_fw * 0.5, 0.83 + rim_fw * 0.7, rim)
+		float ink_rim = smoothstep(0.57 - rim_fw * 0.5, 0.82 + rim_fw * 0.7, rim)
 			* (1.0 - smoothstep(0.10, 0.16, rim_fw) * 0.40) * 0.90 * dark_guard;
 
 		ink_total = clamp(max(g_pen, ink_rim), 0.0, 0.92);
@@ -228,60 +250,81 @@ void fragment() {
 }
 
 void light() {
-	vec4 mask = texture(tex_comic_mask, UV);
-	float ndotl = dot(NORMAL, LIGHT);
-	float cam_dist = v_cam_dist;
-	// Close-up (6-32m) shows crisp hand-inked hatch & Ben-Day dots; far (40-92m) clears smoothly to graphic cel!
-	float detail_fade = 1.0 - smoothstep(28.0, 78.0, cam_dist);
+	// CRITICAL Forward+ guard: OmniLight3D / SpotLight3D lanterns must contribute EXACT 0.0 outside omni_range!
+	// Without LIGHT_IS_DIRECTIONAL branching, non-zero shadow_col lights up square Forward+ cluster tiles!
+	if (!LIGHT_IS_DIRECTIONAL) {
+		float att = ATTENUATION * smoothstep(0.0, 0.06, ATTENUATION);
+		if (att > 0.0001) {
+			float ndotl_o = max(dot(NORMAL, LIGHT), 0.0);
+			float cel_o = mix(0.28, 1.05, smoothstep(0.06, 0.48, ndotl_o));
+			DIFFUSE_LIGHT += ALBEDO * cel_o * att * LIGHT_COLOR / PI;
+			if (!use_alpha_scissor && canopy_glow_strength <= 0.01 && ROUGHNESS < 0.68) {
+				vec3 hv_o = normalize(LIGHT + VIEW);
+				float glossy_o = 1.0 - smoothstep(0.42, 0.66, ROUGHNESS);
+				float spec_o = pow(max(dot(NORMAL, hv_o), 0.0), mix(24.0, 96.0, 1.0 - ROUGHNESS));
+				SPECULAR_LIGHT += LIGHT_COLOR * mix(vec3(1.0), ALBEDO, METALLIC) * smoothstep(0.46, 0.58, spec_o) * glossy_o * 0.35 * att;
+			}
+		}
+	} else {
+		vec4 mask = texture(tex_comic_mask, UV);
+		float ndotl = dot(NORMAL, LIGHT);
+		float cam_dist = v_cam_dist;
+		// Close-up (6-48m) shows crisp hand-inked hatch & Ben-Day dots; far (52-88m) clears smoothly to graphic cel!
+		float detail_fade = 1.0 - smoothstep(34.0, 84.0, cam_dist);
 
-	vec2 b_uv = triplanar_uv(v_world_pos, v_world_norm);
-	float brush_field = vnoise(vec2(b_uv.x * 1.2, b_uv.y * 2.8));
-	float brush = (brush_field - 0.5) * brush_wobble * (0.45 + 0.55 * detail_fade);
-	float lvl = ndotl * ATTENUATION + brush;
+		vec2 b_uv = triplanar_uv(v_world_pos, v_world_norm);
+		float brush_field = vnoise(vec2(b_uv.x * 1.2, b_uv.y * 2.8));
+		float brush = (brush_field - 0.5) * brush_wobble * (0.45 + 0.55 * detail_fade);
+		float lvl = ndotl * ATTENUATION + brush;
 
-	// Vivid 3-band Miyazaki / Vagabond graphic cel ramp with luminous Ghibli cobalt-indigo shadows
-	float band_mid = smoothstep(0.08 - cel_softness, 0.08 + cel_softness, lvl);
-	float band_hi = smoothstep(0.52 - cel_softness, 0.52 + cel_softness, lvl);
-	float deep_shadow = 1.0 - smoothstep(-0.32, 0.08, lvl);
+		// Vivid 3-band Miyazaki / Vagabond graphic cel ramp with luminous Ghibli cobalt-indigo shadows
+		float band_mid = smoothstep(0.08 - cel_softness, 0.08 + cel_softness, lvl);
+		float band_hi = smoothstep(0.52 - cel_softness, 0.52 + cel_softness, lvl);
+		float deep_shadow = 1.0 - smoothstep(-0.30, 0.08, lvl);
 
-	// Watercolor pigment pooling along shadow-to-light brush terminator
-	float pigment_edge = band_mid * (1.0 - smoothstep(0.12, 0.38, lvl));
-	vec3 shadow_col = mix(shadow_tint_color * 1.18, shadow_tint_color * 0.88, deep_shadow * 0.55);
-	vec3 mid_col = mix(vec3(1.04, 1.02, 0.98), vec3(0.96, 0.94, 1.06), pigment_edge * 0.32);
-	vec3 lit_band = mix(shadow_col, mid_col, band_mid);
-	lit_band = mix(lit_band, vec3(1.16, 1.11, 0.96), band_hi);
+		// Watercolor pigment pooling along shadow-to-light brush terminator
+		float pigment_edge = band_mid * (1.0 - smoothstep(0.12, 0.38, lvl));
+		vec3 shadow_col = mix(shadow_tint_color * 1.18, shadow_tint_color * 0.88, deep_shadow * 0.55);
+		vec3 mid_col = mix(vec3(1.04, 1.02, 0.98), vec3(0.96, 0.94, 1.06), pigment_edge * 0.32);
+		vec3 lit_band = mix(shadow_col, mid_col, band_mid);
+		lit_band = mix(lit_band, vec3(1.14, 1.10, 0.96), band_hi);
 
-	// Crisp Takehiko Inoue Vagabond dry-brush Sumi-e crosshatch & subtle screentone in shadow bands
-	float shadow_zone = 1.0 - band_mid;
-	float hatch_w = mask.b;
-	float eff_hatch = min(hatch_strength, 0.42);
-	float eff_dots = min(halftone_strength, 0.18);
-	float hatch = sumi_crosshatch(v_world_pos, v_world_norm, deep_shadow, detail_fade) * eff_hatch * shadow_zone * hatch_w;
-	float dots = benday_dots(v_world_pos, v_world_norm, detail_fade) * eff_dots * (shadow_zone * (0.35 + 0.65 * deep_shadow)) * hatch_w;
-	lit_band *= (1.0 - clamp(hatch + dots * 0.50, 0.0, 0.42));
+		// Unmistakable Takehiko Inoue Vagabond G-Pen crosshatch (mid-shadow single strokes + deep-shadow double crosshatch!)
+		// Calibrated for baked .tscn prefabs (0.22 -> 0.62) while keeping alpha-scissor foliage airy & delicate!
+		float shadow_zone = 1.0 - band_mid;
+		float hatch_w = mask.b;
+		float eff_hatch = use_alpha_scissor
+			? clamp(hatch_strength * 1.35, 0.0, 0.24)
+			: clamp(hatch_strength * 2.82, 0.0, 0.70);
+		float eff_dots = use_alpha_scissor ? 0.0 : clamp(halftone_strength * 1.35, 0.0, 0.22);
+		float hatch = sumi_crosshatch(v_world_pos, v_world_norm, deep_shadow, detail_fade) * eff_hatch * shadow_zone * hatch_w;
+		float dots = benday_dots(v_world_pos, v_world_norm, detail_fade) * eff_dots * (shadow_zone * (0.35 + 0.65 * deep_shadow)) * hatch_w;
+		float hatch_ink = clamp(hatch + dots * 0.45, 0.0, 0.66);
+		lit_band = mix(lit_band, vec3(0.055, 0.048, 0.105), hatch_ink);
 
-	// Subsurface Scattering / Backlit translucency
-	float sss_factor = pow(clamp(dot(VIEW, -LIGHT + NORMAL * 0.45), 0.0, 1.0), 2.5) * sss_strength * mask.a;
-	vec3 sss_contrib = sss_color * sss_factor * (0.35 + 0.65 * ATTENUATION);
+		// Subsurface Scattering / Backlit translucency
+		float sss_factor = pow(clamp(dot(VIEW, -LIGHT + NORMAL * 0.45), 0.0, 1.0), 2.5) * sss_strength * mask.a;
+		vec3 sss_contrib = sss_color * sss_factor * (0.35 + 0.65 * ATTENUATION);
 
-	// Strong radiant Miyazaki golden sunlit rim highlight tucked cleanly inside the black calligraphy ink rim
-	float rim_v = 1.0 - clamp(abs(dot(NORMAL, VIEW)), 0.0, 1.0);
-	float ink_rim_guard = use_alpha_scissor ? 0.0 : smoothstep(0.62, 0.85, rim_v);
-	float rim_mask = smoothstep(0.36, 0.64, rim_v) * (1.0 - ink_rim_guard)
-		* smoothstep(-0.12, 0.36, ndotl * ATTENUATION + 0.26) * max(0.28, v_world_norm.y);
-	vec3 rim = rim_light_color * rim_mask * rim_strength;
+		// Strong radiant Miyazaki golden sunlit rim highlight tucked cleanly inside the black calligraphy ink rim
+		float rim_v = 1.0 - clamp(abs(dot(NORMAL, VIEW)), 0.0, 1.0);
+		float ink_rim_guard = use_alpha_scissor ? 0.0 : smoothstep(0.62, 0.85, rim_v);
+		float rim_mask = smoothstep(0.36, 0.64, rim_v) * (1.0 - ink_rim_guard)
+			* smoothstep(-0.12, 0.36, ndotl * ATTENUATION + 0.26) * max(0.28, v_world_norm.y);
+		vec3 rim = rim_light_color * rim_mask * rim_strength;
 
-	DIFFUSE_LIGHT += (ALBEDO * lit_band + sss_contrib + rim) * LIGHT_COLOR / PI;
+		DIFFUSE_LIGHT += (ALBEDO * lit_band + sss_contrib + rim) * LIGHT_COLOR / PI;
 
-	// Stylized stepped comic specular highlight STRICTLY for steel blades, gold trim & lacquered armor (ROUGHNESS < 0.65)
-	// Completely suppressed on foliage, bark & matte surfaces (ZERO white plastic polka-dots on pine/maple/sakura canopies!)
-	if (!use_alpha_scissor && canopy_glow_strength <= 0.01 && ROUGHNESS < 0.68) {
-		vec3 half_vec = normalize(LIGHT + VIEW);
-		float glossy_mask = 1.0 - smoothstep(0.42, 0.66, ROUGHNESS);
-		float spec_pow = mix(24.0, 96.0, 1.0 - ROUGHNESS);
-		float spec = pow(max(dot(NORMAL, half_vec), 0.0), spec_pow);
-		float spec_step = smoothstep(0.46, 0.56, spec) * glossy_mask * (1.0 - ink_rim_guard) * ATTENUATION;
-		vec3 spec_tint = mix(vec3(1.0), ALBEDO, METALLIC);
-		SPECULAR_LIGHT += LIGHT_COLOR * spec_tint * spec_step * (0.42 + METALLIC * 0.48);
+		// Stylized stepped comic specular highlight STRICTLY for steel blades, gold trim & lacquered armor (ROUGHNESS < 0.68)
+		// Completely suppressed on foliage, bark & matte surfaces (ZERO white plastic polka-dots on pine/maple/sakura canopies!)
+		if (!use_alpha_scissor && canopy_glow_strength <= 0.01 && ROUGHNESS < 0.68) {
+			vec3 half_vec = normalize(LIGHT + VIEW);
+			float glossy_mask = 1.0 - smoothstep(0.42, 0.66, ROUGHNESS);
+			float spec_pow = mix(24.0, 96.0, 1.0 - ROUGHNESS);
+			float spec = pow(max(dot(NORMAL, half_vec), 0.0), spec_pow);
+			float spec_step = smoothstep(0.46, 0.56, spec) * glossy_mask * (1.0 - ink_rim_guard) * ATTENUATION;
+			vec3 spec_tint = mix(vec3(1.0), ALBEDO, METALLIC);
+			SPECULAR_LIGHT += LIGHT_COLOR * spec_tint * spec_step * (0.42 + METALLIC * 0.48);
+		}
 	}
 }

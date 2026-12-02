@@ -500,6 +500,19 @@ func _apply_graphics_preset() -> void:
 	if gs == null:
 		return
 	gs.apply_to_scene(get_viewport(), env, sun, sobel_mat, terrain_mat, water_mat)
+	if sun != null:
+		if int(gs.graphics_preset) >= 2:
+			sun.directional_shadow_max_distance = 185.0
+		sun.directional_shadow_pancake_size = 58.0
+		sun.directional_shadow_fade_start = 0.88
+		sun.directional_shadow_split_1 = 0.12
+		sun.directional_shadow_split_2 = 0.30
+		sun.directional_shadow_split_3 = 0.60
+		sun.directional_shadow_blend_splits = true
+		sun.shadow_bias = 0.022
+		sun.shadow_normal_bias = 0.35
+	if sobel_mat != null:
+		sobel_mat.set_shader_parameter("outline_thickness", 2.15 if int(gs.graphics_preset) >= 3 else 2.00)
 
 	var grass_ratio: float = gs.get_grass_ratio()
 	for i in range(_grass_chunks.size()):
@@ -588,13 +601,15 @@ func _build_lighting_and_sky() -> void:
 	sun.name = "SunDirectionalLight"
 	sun.shadow_enabled = true
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
-	sun.directional_shadow_split_1 = 0.08
-	sun.directional_shadow_split_2 = 0.22
-	sun.directional_shadow_split_3 = 0.52
+	sun.directional_shadow_split_1 = 0.12
+	sun.directional_shadow_split_2 = 0.30
+	sun.directional_shadow_split_3 = 0.60
 	sun.directional_shadow_blend_splits = true
-	sun.directional_shadow_max_distance = 155.0
-	sun.shadow_bias = 0.038
-	sun.shadow_normal_bias = 1.25
+	sun.directional_shadow_max_distance = 185.0
+	sun.directional_shadow_pancake_size = 58.0
+	sun.directional_shadow_fade_start = 0.88
+	sun.shadow_bias = 0.022
+	sun.shadow_normal_bias = 0.35
 	sun.light_volumetric_fog_energy = 2.35
 	_env_root.add_child(sun)
 
@@ -1079,6 +1094,9 @@ func _build_hokusai_water() -> void:
 
 	water_mat = ShaderMaterial.new()
 	water_mat.shader = load(SHADER_WATER) as Shader
+	# CRITICAL: render_priority = 1 draws AFTER sobel_quad (0, ALPHA=1.0) so Sobel never overwrites the river,
+	# while remaining hardware depth-tested behind bridges/units/reeds & underneath mist/rings (priority >= 2)!
+	water_mat.render_priority = 1
 	water_mat.set_shader_parameter("world_size", world_size)
 	water_mat.set_shader_parameter("use_fog_map", true)
 	water_mat.set_shader_parameter("fog_map", _fog_tex)
@@ -1089,10 +1107,12 @@ func _build_hokusai_water() -> void:
 	var mi := MeshInstance3D.new()
 	mi.name = "HokusaiWater4K"
 	mi.mesh = plane
-	mi.position = Vector3(0.0, 0.0, 0.0)
+	mi.position = Vector3(0.0, 0.14, 0.0)
 	mi.material_override = water_mat
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_env_root.add_child(mi)
+	if terrain_mat != null:
+		terrain_mat.set_shader_parameter("water_level", 0.14)
 
 
 func _spawn_water_ripple(wx: float, wz: float, strength: float = 0.85) -> void:
@@ -1326,12 +1346,25 @@ func _build_chunked_grass() -> void:
 		gmat.set_shader_parameter("tip_color", Color(0.54, 0.66, 0.24))
 		gmat.set_shader_parameter("wind_strength", 0.16)
 		gmat.set_shader_parameter("wind_speed", 2.15)
-		gmat.set_shader_parameter("fade_start", 48.0)
-		gmat.set_shader_parameter("fade_end", 82.0)
+		gmat.set_shader_parameter("fade_start", 92.0)
+		gmat.set_shader_parameter("fade_end", 152.0)
 		tuft_mesh.surface_set_material(0, gmat)
 	else:
 		var gmat_fb := _factory.make_comic_material(Color(0.32, 0.48, 0.20), false, Color.WHITE, false, 0.85, 0.0)
 		tuft_mesh.surface_set_material(0, gmat_fb)
+
+	# Collect initial buildings & hamlet rice paddies so wild meadow grass NEVER pokes through paddy water or floors!
+	var bldg_exclusions: Array[Vector3] = [] # (x, z, excl_radius_sq)
+	if sim_bridge != null and sim_bridge.has_method("GetSnapshot"):
+		var init_snap: Dictionary = sim_bridge.GetSnapshot()
+		var b_cnt: int = int(init_snap.get("building_count", 0))
+		var b_pos: PackedVector3Array = init_snap.get("bldg_positions", PackedVector3Array())
+		var b_knd: PackedInt32Array = init_snap.get("bldg_kinds", PackedInt32Array())
+		for bi in range(mini(b_cnt, b_pos.size())):
+			var bk: int = b_knd[bi] if bi < b_knd.size() else 0
+			var bmeta: Dictionary = buildings_meta[bk] if bk >= 0 and bk < buildings_meta.size() else {}
+			var brad: float = float(bmeta.get("radius", 3.0)) + 1.05
+			bldg_exclusions.append(Vector3(b_pos[bi].x, b_pos[bi].z, brad * brad))
 
 	var per_chunk_budget := int(MAX_GRASS_TOTAL / (GRASS_CHUNKS * GRASS_CHUNKS))
 	var chunk_size := world_size / float(GRASS_CHUNKS)
@@ -1362,6 +1395,16 @@ func _build_chunked_grass() -> void:
 				if ab_idx + 3 < biome_weights.size():
 					if biome_weights[ab_idx] < 105 or biome_weights[ab_idx + 2] > 48:
 						continue
+				# Skip wild meadow grass inside initial buildings & hamlet rice paddies!
+				var inside_bldg := false
+				for ex in bldg_exclusions:
+					var edx := anchor_x - ex.x
+					var edz := anchor_z - ex.y
+					if edx * edx + edz * edz < ex.z:
+						inside_bldg = true
+						break
+				if inside_bldg:
+					continue
 
 				# Spawn 2-3 clustered tufts per natural meadow clump for organic density!
 				var clump_n := rng.randi_range(2, 3)
@@ -1405,8 +1448,8 @@ func _build_chunked_grass() -> void:
 			mmi.name = "GrassChunk_%d_%d" % [cx, cz]
 			mmi.multimesh = mm
 			mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			mmi.visibility_range_end = 80.0
-			mmi.visibility_range_end_margin = 10.0
+			mmi.visibility_range_end = 158.0
+			mmi.visibility_range_end_margin = 22.0
 			grass_root.add_child(mmi)
 			_grass_chunks.append(mmi)
 			_grass_chunk_totals.append(transforms.size())
@@ -1481,8 +1524,8 @@ func _build_ambient_valley_details() -> void:
 		rmat.set_shader_parameter("tip_color", Color(0.56, 0.58, 0.28))
 		rmat.set_shader_parameter("wind_strength", 0.22)
 		rmat.set_shader_parameter("wind_speed", 1.85)
-		rmat.set_shader_parameter("fade_start", 55.0)
-		rmat.set_shader_parameter("fade_end", 95.0)
+		rmat.set_shader_parameter("fade_start", 92.0)
+		rmat.set_shader_parameter("fade_end", 152.0)
 		reed_mesh.surface_set_material(0, rmat)
 
 	var reed_xforms: Array[Transform3D] = []
@@ -1515,7 +1558,8 @@ func _build_ambient_valley_details() -> void:
 		rmmi.name = "RiverbankReeds"
 		rmmi.multimesh = rmm
 		rmmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		rmmi.visibility_range_end = 98.0
+		rmmi.visibility_range_end = 158.0
+		rmmi.visibility_range_end_margin = 22.0
 		details_root.add_child(rmmi)
 
 	# 3. Soaring Japanese Red-Crowned Cranes (Tsuru, 7 birds) — real sculpted prop_crane.tscn if present, else feathered curved-wing mesh!
@@ -2193,7 +2237,7 @@ func _build_resource_multimeshes() -> void:
 					mmi_c.multimesh = mm_c
 					mmi_c.custom_aabb = box_aabb
 					mmi_c.visibility_range_begin = 0.0
-					mmi_c.visibility_range_end = 92.0
+					mmi_c.visibility_range_end = 105.0
 					mmi_c.visibility_range_begin_margin = 0.0
 					mmi_c.visibility_range_end_margin = 0.0
 					mmi_c.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
@@ -2209,12 +2253,12 @@ func _build_resource_multimeshes() -> void:
 					mmi_f.name = "ResFar_%d_%d_%d" % [kind_i, cx, cz]
 					mmi_f.multimesh = mm_f
 					mmi_f.custom_aabb = box_aabb
-					mmi_f.visibility_range_begin = 92.0
+					mmi_f.visibility_range_begin = 105.0
 					mmi_f.visibility_range_begin_margin = 0.0
 					mmi_f.visibility_range_end = 360.0
 					mmi_f.visibility_range_end_margin = 0.0
 					mmi_f.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
-					mmi_f.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+					mmi_f.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 					res_root.add_child(mmi_f)
 
 					chunk_list.append([mmi_c, mmi_f])
@@ -4201,7 +4245,10 @@ func _sync_buildings(snap: Dictionary) -> void:
 		var was_constructed := bool(rec.get("was_constructed", constructed))
 		# NEVER squish building Y-scale! Keep uniform base_scale on ModelRoot & smoothly rise out of earth during construction!
 		node.scale = Vector3.ONE
-		node.position = pos
+		var draw_pos := pos
+		if bool(rec.get("is_farm", false)):
+			draw_pos.y = float(rec.get("terrace_y", pos.y))
+		node.position = draw_pos
 		node.rotation.y = rot
 		var mroot: Node3D = rec.get("model_root", null)
 		if mroot != null and is_instance_valid(mroot):
@@ -4209,7 +4256,7 @@ func _sync_buildings(snap: Dictionary) -> void:
 			mroot.position.y = 0.0 if constructed else (-mh * (1.0 - clampf(prog, 0.0, 1.0)) * 0.88)
 
 		# Construction Bamboo Scaffolding (non-scaled sibling grounded at y = 0) & Era III/IV Architectural Crowns!
-		_sync_building_scaffolding_and_era(rec, constructed, was_constructed, prog, pos, team, kind)
+		_sync_building_scaffolding_and_era(rec, constructed, was_constructed, prog, draw_pos, team, kind)
 		rec["was_constructed"] = constructed
 
 		# Highlight hull outline on selected/hovered building (lazy override!)
@@ -4232,9 +4279,54 @@ func _sync_buildings(snap: Dictionary) -> void:
 			_bldg_pool.erase(bid)
 
 
+func _compute_farm_terrace_y(wx: float, wz: float, base_y: float) -> float:
+	var max_h := maxf(base_y, sample_terrain_height(wx, wz))
+	const OFF := 2.2
+	var samples := [
+		Vector2(-OFF, -OFF), Vector2(OFF, -OFF), Vector2(-OFF, OFF), Vector2(OFF, OFF),
+		Vector2(-OFF, 0.0), Vector2(OFF, 0.0), Vector2(0.0, -OFF), Vector2(0.0, OFF),
+	]
+	for s in samples:
+		max_h = maxf(max_h, sample_terrain_height(wx + s.x, wz + s.y))
+	return max_h + 0.06
+
+
+func _clear_grass_under_building(pos: Vector3, excl_radius: float) -> void:
+	if _grass_chunks.is_empty():
+		return
+	var r2 := excl_radius * excl_radius
+	var half := world_size * 0.5
+	var chunk_size := world_size / float(GRASS_CHUNKS)
+	var min_cx := clampi(int(floor((pos.x - excl_radius + half) / chunk_size)), 0, GRASS_CHUNKS - 1)
+	var max_cx := clampi(int(floor((pos.x + excl_radius + half) / chunk_size)), 0, GRASS_CHUNKS - 1)
+	var min_cz := clampi(int(floor((pos.z - excl_radius + half) / chunk_size)), 0, GRASS_CHUNKS - 1)
+	var max_cz := clampi(int(floor((pos.z + excl_radius + half) / chunk_size)), 0, GRASS_CHUNKS - 1)
+	var zero_xf := Transform3D(Basis.IDENTITY.scaled(Vector3.ZERO), Vector3(0.0, -100.0, 0.0))
+	for mmi in _grass_chunks:
+		if not is_instance_valid(mmi) or mmi.multimesh == null:
+			continue
+		var parts := mmi.name.split("_")
+		if parts.size() >= 3:
+			var cx := int(parts[1])
+			var cz := int(parts[2])
+			if cx < min_cx or cx > max_cx or cz < min_cz or cz > max_cz:
+				continue
+		var mm := mmi.multimesh
+		var cnt := mm.instance_count
+		for idx in range(cnt):
+			var xf := mm.get_instance_transform(idx)
+			var dx := xf.origin.x - pos.x
+			var dz := xf.origin.z - pos.z
+			if dx * dx + dz * dz < r2:
+				mm.set_instance_transform(idx, zero_xf)
+
+
 func _create_building_stub(bid: int, kind: int, team: int, pos: Vector3, rot: float) -> Dictionary:
 	var meta: Dictionary = buildings_meta[kind] if kind >= 0 and kind < buildings_meta.size() else {}
 	var rad: float = float(meta.get("radius", 2.5))
+	var mname: String = str(meta.get("model_name", ""))
+	var is_farm := mname.to_lower().contains("farm") or bool(meta.get("is_farm", false))
+	var terrace_y := _compute_farm_terrace_y(pos.x, pos.z, pos.y) if is_farm else pos.y
 	return {
 		"id": bid,
 		"node": null,
@@ -4242,6 +4334,8 @@ func _create_building_stub(bid: int, kind: int, team: int, pos: Vector3, rot: fl
 		"team": team,
 		"cull_bucket": bid & 3,
 		"radius": rad,
+		"is_farm": is_farm,
+		"terrace_y": terrace_y,
 		"pos": pos,
 		"rot": rot,
 		"hp": float(meta.get("hp", 1000.0)),
@@ -4270,15 +4364,32 @@ func _materialize_building_visual(rec: Dictionary) -> void:
 	var pos: Vector3 = rec["pos"]
 	var rot: float = float(rec["rot"])
 	var rad: float = float(rec["radius"])
+	var is_farm: bool = bool(rec.get("is_farm", false))
+	var draw_pos := pos
+	if is_farm:
+		draw_pos.y = float(rec.get("terrace_y", pos.y))
 	var meta: Dictionary = buildings_meta[kind] if kind >= 0 and kind < buildings_meta.size() else {}
 	var mname: String = str(meta.get("model_name", "bldg_jp_house"))
 	var tcol := get_team_color(team)
 
 	var node := _factory.instantiate_building(mname, kind, tcol, rad)
 	node.name = "Building_%d" % bid
-	node.position = pos
+	node.position = draw_pos
 	node.rotation.y = rot
 	node.scale = Vector3.ONE
+	# Terraced Japanese tanada earthen-timber retaining skirt under rice paddies so slopes NEVER poke through water!
+	if is_farm:
+		var skirt_w := clampf(rad * 2.06, 4.4, 6.0)
+		var skirt_box := BoxMesh.new()
+		skirt_box.size = Vector3(skirt_w, 0.78, skirt_w)
+		var skirt_mi := MeshInstance3D.new()
+		skirt_mi.name = "TanadaRetainingSkirt"
+		skirt_mi.mesh = skirt_box
+		skirt_mi.position = Vector3(0.0, -0.39, 0.0)
+		skirt_mi.material_override = _factory.make_comic_material(Color(0.39, 0.30, 0.20), false, Color.WHITE, false, 0.90, 0.02)
+		skirt_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		node.add_child(skirt_mi)
+	_clear_grass_under_building(pos, rad + 1.05)
 	var fl: int = int(rec["flags"])
 	var prog: float = float(rec["progress"])
 	var constructed := (fl & 1) != 0

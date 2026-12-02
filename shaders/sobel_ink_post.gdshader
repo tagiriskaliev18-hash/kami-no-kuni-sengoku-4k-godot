@@ -13,18 +13,18 @@ uniform sampler2D normal_roughness_texture : hint_normal_roughness_texture, filt
 
 group_uniforms ink_outline;
 uniform bool enable_ink_pass = true;
-uniform vec3 ink_color : source_color = vec3(0.030, 0.022, 0.048); // Crisp Vagabond / Okami Indian sumi-e ink
-uniform float outline_thickness : hint_range(0.5, 4.0) = 1.90;
-uniform float depth_threshold : hint_range(0.01, 1.5) = 0.095;
-uniform float normal_threshold : hint_range(0.05, 2.5) = 0.62;
+uniform vec3 ink_color : source_color = vec3(0.024, 0.018, 0.036); // Deep warm Vagabond / Okami Indian sumi-e ink
+uniform float outline_thickness : hint_range(0.5, 4.0) = 2.15;
+uniform float depth_threshold : hint_range(0.01, 1.5) = 0.088;
+uniform float normal_threshold : hint_range(0.05, 2.5) = 0.50;
 uniform float luma_threshold : hint_range(0.1, 2.0) = 1.15;
 uniform float luma_edge_weight : hint_range(0.0, 1.0) = 0.0;
-uniform float ink_opacity : hint_range(0.0, 1.0) = 0.90;
+uniform float ink_opacity : hint_range(0.0, 1.0) = 0.94;
 uniform float fade_start : hint_range(20.0, 200.0) = 88.0;
 uniform float fade_end : hint_range(40.0, 300.0) = 175.0;
 
 group_uniforms washi_and_grading;
-uniform float washi_grain_strength : hint_range(0.0, 0.12) = 0.024;
+uniform float washi_grain_strength : hint_range(0.0, 0.12) = 0.048;
 uniform bool enable_color_grading = true;
 uniform vec3 shadow_indigo_tint : source_color = vec3(0.16, 0.22, 0.42);
 uniform vec3 highlight_warm_tint : source_color = vec3(1.045, 1.005, 0.935);
@@ -79,11 +79,11 @@ void fragment() {
 	float center_depth = linearize_depth(uv, INV_PROJECTION_MATRIX, far_clamp);
 
 	if (enable_ink_pass && center_depth < eff_fade_end) {
-		// Enforce >= 1.05 texel step on filter_nearest depth/normal buffers so Sobel ALWAYS samples real neighbors!
-		float res_scale = clamp(VIEWPORT_SIZE.y / 2160.0, 0.55, 1.35);
-		float close_taper = mix(0.92, 1.12, smoothstep(8.0, 28.0, center_depth));
-		float far_taper = mix(1.0, 0.72, smoothstep(42.0, eff_fade_end, center_depth));
-		float px_step = max(1.05, outline_thickness * res_scale * close_taper * far_taper);
+		// Resolution-invariant crisp fude calligraphy lineweight at both 1080p and 4K
+		float res_scale = clamp(VIEWPORT_SIZE.y / 1440.0, 0.78, 1.55);
+		float close_taper = mix(1.06, 1.24, smoothstep(8.0, 28.0, center_depth));
+		float far_taper = mix(1.0, 0.72, smoothstep(44.0, eff_fade_end, center_depth));
+		float px_step = max(1.15, outline_thickness * res_scale * close_taper * far_taper);
 		vec2 texel = (1.0 / max(VIEWPORT_SIZE, vec2(1.0))) * px_step;
 
 		vec2 o_tl = clamp(uv + vec2(-texel.x, -texel.y), vec2(0.001), vec2(0.999));
@@ -111,16 +111,17 @@ void fragment() {
 		float depth_grad = sqrt(d_gx * d_gx + d_gy * d_gy);
 
 		vec3 center_norm = sample_view_normal(uv);
-		// World-space normal upwardness: strongly suppress normal noise on flat terrain, roads & grass (world_norm.y > 0.65)
+		// Suppress normal noise ONLY on truly flat horizontal terrain/roads (world_norm.y > 0.84),
+		// preserving crisp ink creases on sloped Minka thatched roofs, eaves, bridges & soldier shoulders!
 		vec3 world_norm = normalize((INV_VIEW_MATRIX * vec4(center_norm, 0.0)).xyz);
-		float flat_ground_suppress = 1.0 - smoothstep(0.55, 0.72, world_norm.y) * 0.96;
+		float flat_ground_suppress = 1.0 - smoothstep(0.84, 0.95, world_norm.y) * 0.90;
 
 		float grazing = pow(1.0 - clamp(abs(center_norm.z), 0.0, 1.0), 2.2);
-		float adj_depth_thresh = depth_threshold * (1.0 + grazing * 4.2);
-		float depth_edge = smoothstep(adj_depth_thresh * 0.72, adj_depth_thresh * 1.48, depth_grad);
+		float adj_depth_thresh = depth_threshold * (1.0 + grazing * 4.0);
+		float depth_edge = smoothstep(adj_depth_thresh * 0.68, adj_depth_thresh * 1.42, depth_grad);
 
-		// 2. Crisp Architectural & Silhouette Normal Sobel (suppressed on flat upward terrain/roads)
-		float normal_dist_fade = 1.0 - smoothstep(34.0, 96.0, center_depth);
+		// 2. Crisp Architectural & Character Normal Sobel (Minka roofs, beams, armor plates, hats)
+		float normal_dist_fade = 1.0 - smoothstep(38.0, 102.0, center_depth);
 		float normal_edge = 0.0;
 		if (normal_dist_fade > 0.02 && flat_ground_suppress > 0.08) {
 			vec3 n_tl = sample_view_normal(o_tl);
@@ -135,20 +136,46 @@ void fragment() {
 			vec3 n_gx = -n_tl - 2.0 * n_ml - n_bl + n_tr + 2.0 * n_mr + n_br;
 			vec3 n_gy = -n_tl - 2.0 * n_tc - n_tr + n_bl + 2.0 * n_bc + n_br;
 			float normal_grad = sqrt(dot(n_gx, n_gx) + dot(n_gy, n_gy));
-			normal_edge = smoothstep(normal_threshold * 0.72, normal_threshold * 1.32, normal_grad)
-				* flat_ground_suppress * normal_dist_fade * 0.84;
+			normal_edge = smoothstep(normal_threshold * 0.68, normal_threshold * 1.28, normal_grad)
+				* flat_ground_suppress * normal_dist_fade * 0.90;
+		}
+
+		// 3. Delicate screen-space Vagabond diagonal sumi-e pen hatching in deep cast shadows (luma < 0.22)
+		float ss_hatch_fade = 1.0 - smoothstep(36.0, 88.0, center_depth);
+		float pre_luma = dot(scene_col, vec3(0.299, 0.587, 0.114));
+		float deep_cast_mask = (1.0 - smoothstep(0.08, 0.225, pre_luma)) * smoothstep(0.012, 0.052, pre_luma);
+		if (ss_hatch_fade > 0.01 && deep_cast_mask > 0.01) {
+			float ss_scale = clamp(1080.0 / max(VIEWPORT_SIZE.y, 1.0), 0.45, 1.25);
+			vec2 sp = uv * VIEWPORT_SIZE * ss_scale;
+			vec2 sd = vec2(sp.x * 0.7880 + sp.y * 0.6157, -sp.x * 0.6157 + sp.y * 0.7880);
+			float jitter = (value_noise(vec2(sd.x * 0.025, sd.y * 0.055)) - 0.5) * 0.36;
+			float ph = sd.y * 0.155 + jitter;
+			float rib = abs(fract(ph) - 0.5) * 2.0;
+			float pen_press = value_noise(vec2(sd.x * 0.032, floor(ph) * 1.91));
+			float stroke_w = mix(0.14, 0.30, pen_press);
+			float ss_line = (1.0 - smoothstep(stroke_w * 0.45, stroke_w + 0.14, rib))
+				* smoothstep(0.20, 0.62, value_noise(vec2(sd.x * 0.058, floor(ph) * 2.71)) + 0.24);
+			float very_deep = 1.0 - smoothstep(0.045, 0.135, pre_luma);
+			if (very_deep > 0.05) {
+				vec2 sd2 = vec2(sp.x * 0.6157 - sp.y * 0.7880, sp.x * 0.7880 + sp.y * 0.6157);
+				float ph2 = sd2.y * 0.142 + (value_noise(sd2 * 0.028 + vec2(4.2, 8.7)) - 0.5) * 0.34;
+				float rib2 = abs(fract(ph2) - 0.5) * 2.0;
+				float ss_line2 = (1.0 - smoothstep(0.10, 0.28, rib2)) * very_deep * 0.72;
+				ss_line = max(ss_line, ss_line2);
+			}
+			scene_col = mix(scene_col, ink_color, ss_line * deep_cast_mask * ss_hatch_fade * 0.44);
 		}
 
 		// Smooth atmospheric fade with distance
 		float dist_fade = 1.0 - smoothstep(eff_fade_start, eff_fade_end, center_depth);
-		float fude_var = 0.86 + 0.14 * value_noise(uv * vec2(150.0, 88.0));
+		float fude_var = 0.84 + 0.16 * value_noise(uv * vec2(170.0, 96.0));
 		float edge_mask = clamp(max(depth_edge, normal_edge), 0.0, 1.0) * dist_fade * ink_opacity * fude_var;
 
 		// Protect BOTH bright HDR spirit-fire/lanterns AND deep lacquer from over-darkening
 		float hdr_luma = dot(scene_col, vec3(0.299, 0.587, 0.114));
 		float glow_protect = 1.0 - smoothstep(1.25, 2.8, hdr_luma) * 0.82;
-		float dark_protect = mix(0.62, 1.0, smoothstep(0.02, 0.16, hdr_luma));
-		vec3 tinted_ink = mix(ink_color, scene_col * 0.16 + ink_color * 0.84, 0.20);
+		float dark_protect = mix(0.66, 1.0, smoothstep(0.02, 0.15, hdr_luma));
+		vec3 tinted_ink = mix(ink_color, scene_col * 0.14 + ink_color * 0.86, 0.18);
 		scene_col = mix(scene_col, tinted_ink, edge_mask * glow_protect * dark_protect);
 	}
 
@@ -166,13 +193,27 @@ void fragment() {
 		scene_col = graded;
 	}
 
-	// Ultra-subtle Washi rice-paper weave
+	// Tactile Okami HD handmade Washi rice-paper weave (kozo mulberry fibers + warm watercolor pigment tooth)
 	if (washi_grain_strength > 0.001) {
-		vec2 p_uv = uv * vec2(VIEWPORT_SIZE.x / 6.0, VIEWPORT_SIZE.y / 6.0);
-		float fiber_h = value_noise(vec2(p_uv.x * 0.35, p_uv.y * 1.45));
-		float fiber_v = value_noise(vec2(p_uv.x * 1.35, p_uv.y * 0.40) + vec2(19.3, 7.1));
-		float paper = (fiber_h * 0.55 + fiber_v * 0.45) - 0.5;
-		scene_col *= (1.0 + paper * washi_grain_strength * 1.5);
+		float p_scale = clamp(1080.0 / max(VIEWPORT_SIZE.y, 1.0), 0.45, 1.2);
+		vec2 px = uv * VIEWPORT_SIZE * p_scale;
+		// 1. Laid bamboo-screen horizontal & vertical kozo paper fibers
+		float fiber_h = value_noise(vec2(px.x * 0.045, px.y * 0.34));
+		float fiber_v = value_noise(vec2(px.x * 0.28, px.y * 0.052) + vec2(19.3, 7.1));
+		// 2. Organic fine cold-press watercolor pigment tooth
+		float tooth = value_noise(px * 0.42 + vec2(3.7, 11.9));
+		// 3. Delicate long organic mulberry cellulose strands (signature Okami HD parchment feel)
+		float strand_a = value_noise(vec2(px.x * 0.018 + px.y * 0.010, px.y * 0.19 - px.x * 0.05) + vec2(27.4, 5.2));
+		float strand_b = value_noise(vec2(px.x * 0.16 + px.y * 0.04, px.y * 0.022 - px.x * 0.012) + vec2(8.1, 31.6));
+		float kozo_strand = smoothstep(0.77, 0.93, max(strand_a, strand_b));
+
+		float paper_val = (fiber_h * 0.40 + fiber_v * 0.32 + tooth * 0.28) - 0.5;
+		float sky_soften = mix(1.0, 0.65, smoothstep(eff_fade_end * 0.8, eff_fade_end * 1.4, center_depth));
+		float eff_washi = washi_grain_strength * sky_soften;
+
+		vec3 paper_tint = mix(vec3(0.96, 0.95, 0.97), vec3(1.032, 1.012, 0.968), clamp(paper_val + 0.5, 0.0, 1.0));
+		scene_col *= mix(vec3(1.0), paper_tint * (1.0 + paper_val * 1.85), clamp(eff_washi * 1.75, 0.0, 0.22));
+		scene_col += vec3(0.028, 0.024, 0.016) * kozo_strand * eff_washi * 13.5;
 	}
 
 	ALBEDO = scene_col;

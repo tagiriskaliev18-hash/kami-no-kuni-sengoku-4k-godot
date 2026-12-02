@@ -6,6 +6,7 @@ namespace KamisOfSengoku.Sim
     public sealed partial class RtsSimulation
     {
         private readonly List<(UnitEntity unit, float dist)> _sortScratch = new(16);
+        private readonly Dictionary<int, float> _unitStuckTimers = new(128);
 
         private void UpdateUnits(float dt)
         {
@@ -356,6 +357,7 @@ namespace KamisOfSengoku.Sim
                     float nx = Math.Clamp(u.X + u.KnockVx * dt, -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
                     float nz = Math.Clamp(u.Z + u.KnockVz * dt, -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
                     if (IsUnitFlying(u) || Nav.IsWorldWalkable(nx, nz)) { u.X = nx; u.Z = nz; }
+                    ResolveSolidBuildingCollision(u);
                     float decay = MathF.Exp(-8.5f * dt);
                     u.KnockVx *= decay;
                     u.KnockVz *= decay;
@@ -428,6 +430,10 @@ namespace KamisOfSengoku.Sim
                 // Process current unit order
                 ProcessUnitOrder(u, stats, dt);
 
+                // Every-tick anti-trap guard: guarantee NO grounded unit is ever trapped inside a solid building!
+                if (!IsUnitFlying(u) && u.GarrisonedInId < 0)
+                    ResolveSolidBuildingCollision(u);
+
                 // Update ground/flight altitude
                 float groundH = Map.SampleHeight(u.X, u.Z);
                 u.Y = IsUnitFlying(u) ? groundH + 3.2f : groundH;
@@ -441,11 +447,118 @@ namespace KamisOfSengoku.Sim
             }
         }
 
+        private bool TryAdvanceQueuedOrder(UnitEntity u)
+        {
+            while (u.QueuedOrders.Count > 0)
+            {
+                var next = u.QueuedOrders[0];
+                u.QueuedOrders.RemoveAt(0);
+
+                switch (next.Kind)
+                {
+                    case OrderKind.Build:
+                        if (_buildingById.TryGetValue(next.TargetId, out var bb) && bb.Hp > 0f && !bb.IsConstructed)
+                        {
+                            u.IsAutoAcquireOrder = false;
+                            u.Order = new UnitOrder { Kind = OrderKind.Build, TargetId = bb.Id, HasTargetPos = true, TargetPos = new Vec2(bb.X, bb.Z) };
+                            AssignUnitPath(u, bb.X, bb.Z, false);
+                            return true;
+                        }
+                        break;
+
+                    case OrderKind.Repair:
+                        if (_buildingById.TryGetValue(next.TargetId, out var rb) && rb.Hp > 0f && (!rb.IsConstructed || rb.Hp < rb.MaxHp))
+                        {
+                            u.IsAutoAcquireOrder = false;
+                            u.Order = new UnitOrder { Kind = rb.IsConstructed ? OrderKind.Repair : OrderKind.Build, TargetId = rb.Id, HasTargetPos = true, TargetPos = new Vec2(rb.X, rb.Z) };
+                            AssignUnitPath(u, rb.X, rb.Z, false);
+                            return true;
+                        }
+                        break;
+
+                    case OrderKind.Move:
+                    case OrderKind.AttackMove:
+                        if (next.HasTargetPos)
+                        {
+                            u.IsAutoAcquireOrder = false;
+                            u.GuardPos = next.TargetPos;
+                            u.HasGuardPos = true;
+                            u.Order = next;
+                            AssignUnitPath(u, next.TargetPos.X, next.TargetPos.Z, false);
+                            return true;
+                        }
+                        break;
+
+                    case OrderKind.Gather:
+                        if (_buildingById.TryGetValue(next.TargetId, out var farm) && farm.Kind == BuildingKind.Farm && farm.Hp > 0f)
+                        {
+                            bool occupied = false;
+                            for (int j = 0; j < Units.Count; j++)
+                            {
+                                var o = Units[j];
+                                if (o.Id != u.Id && o.Hp > 0f && o.Order.Kind == OrderKind.Gather && o.Order.TargetId == farm.Id)
+                                { occupied = true; break; }
+                            }
+                            if (!occupied)
+                            {
+                                u.HasTargetGatherKind = true;
+                                u.TargetGatherKind = ResourceKind.Food;
+                                u.LastGatherNodeId = farm.Id;
+                                u.Order = new UnitOrder { Kind = OrderKind.Gather, TargetId = farm.Id, HasTargetPos = true, TargetPos = new Vec2(farm.X, farm.Z) };
+                                AssignUnitPath(u, farm.X, farm.Z, false);
+                                return true;
+                            }
+                        }
+                        else if (_resourceById.TryGetValue(next.TargetId, out var node) && !node.Depleted && node.Amount > 0f)
+                        {
+                            AssignGatherNode(u, node);
+                            return true;
+                        }
+                        break;
+
+                    case OrderKind.AttackUnit:
+                        if (_unitById.TryGetValue(next.TargetId, out var tu) && tu.Hp > 0f && tu.GarrisonedInId < 0 && AreTeamsHostile(u.Team, tu.Team))
+                        {
+                            u.IsAutoAcquireOrder = false;
+                            u.HasGuardPos = false;
+                            u.Order = new UnitOrder { Kind = OrderKind.AttackUnit, TargetId = tu.Id, HasTargetPos = true, TargetPos = new Vec2(tu.X, tu.Z) };
+                            AssignUnitPath(u, tu.X, tu.Z, false);
+                            return true;
+                        }
+                        break;
+
+                    case OrderKind.AttackBuilding:
+                        if (_buildingById.TryGetValue(next.TargetId, out var tb) && tb.Hp > 0f && AreTeamsHostile(u.Team, tb.Team))
+                        {
+                            u.IsAutoAcquireOrder = false;
+                            u.HasGuardPos = false;
+                            u.Order = new UnitOrder { Kind = OrderKind.AttackBuilding, TargetId = tb.Id, HasTargetPos = true, TargetPos = new Vec2(tb.X, tb.Z) };
+                            AssignUnitPath(u, tb.X, tb.Z, false);
+                            return true;
+                        }
+                        break;
+
+                    case OrderKind.AttackAnimal:
+                        if (_animalById.TryGetValue(next.TargetId, out var ta) && !ta.Dead && !ta.IsSacred)
+                        {
+                            u.IsAutoAcquireOrder = false;
+                            u.HasGuardPos = false;
+                            u.Order = new UnitOrder { Kind = OrderKind.AttackAnimal, TargetId = ta.Id, HasTargetPos = true, TargetPos = new Vec2(ta.X, ta.Z) };
+                            AssignUnitPath(u, ta.X, ta.Z, false);
+                            return true;
+                        }
+                        break;
+                }
+            }
+            return false;
+        }
+
         private void ProcessUnitOrder(UnitEntity u, UnitStats stats, float dt)
         {
             switch (u.Order.Kind)
             {
                 case OrderKind.Idle:
+                    if (u.QueuedOrders.Count > 0 && TryAdvanceQueuedOrder(u)) break;
                     u.Vx = 0f; u.Vz = 0f;
                     if (u.Kind == UnitKind.PeacefulPeasant || u.Kind == UnitKind.EdoiaVillager)
                     {
@@ -469,6 +582,7 @@ namespace KamisOfSengoku.Sim
                     }
                     if (!MoveAlongWaypoints(u, stats, dt))
                     {
+                        if (TryAdvanceQueuedOrder(u)) break;
                         u.Order = new UnitOrder { Kind = OrderKind.Idle };
                         if (u.Kind == UnitKind.PeacefulPeasant || u.Kind == UnitKind.EdoiaVillager)
                         {
@@ -525,6 +639,79 @@ namespace KamisOfSengoku.Sim
             }
         }
 
+        private bool IsSpotClearOfSolidBuildings(float x, float z, float clearancePad)
+        {
+            for (int bi = 0; bi < Buildings.Count; bi++)
+            {
+                var b = Buildings[bi];
+                if (b.Hp <= 0f || b.Kind == BuildingKind.Farm) continue;
+                if (b.Kind == BuildingKind.Gate && b.IsConstructed && !b.GateLocked) continue;
+                float minD = b.Radius + clearancePad;
+                float dx = x - b.X;
+                float dz = z - b.Z;
+                if (dx * dx + dz * dz < minD * minD) return false;
+            }
+            return true;
+        }
+
+        private void ResolveSolidBuildingCollision(UnitEntity u)
+        {
+            if (IsUnitFlying(u) || u.GarrisonedInId >= 0) return;
+            int skipGarrisonId = u.Order.Kind == OrderKind.Garrison ? u.Order.TargetId : -1;
+            bool pushed = false;
+
+            for (int pass = 0; pass < 2; pass++)
+            {
+                bool passHit = false;
+                for (int bi = 0; bi < Buildings.Count; bi++)
+                {
+                    var b = Buildings[bi];
+                    if (b.Hp <= 0f || b.Id == skipGarrisonId || b.Kind == BuildingKind.Farm) continue;
+                    if (b.Kind == BuildingKind.Gate && b.IsConstructed && !b.GateLocked) continue;
+
+                    float minDist = b.Radius + u.Radius + 0.25f;
+                    float bdx = u.X - b.X;
+                    float bdz = u.Z - b.Z;
+                    float distSq = bdx * bdx + bdz * bdz;
+                    if (distSq >= minDist * minDist) continue;
+
+                    float dist = MathF.Sqrt(distSq);
+                    float nx, nz;
+                    if (dist > 1e-4f)
+                    {
+                        nx = bdx / dist;
+                        nz = bdz / dist;
+                    }
+                    else
+                    {
+                        float ang = ((unchecked((uint)u.Id * 2654435761u)) % 360u) * (MathF.PI / 180f);
+                        nx = MathF.Cos(ang);
+                        nz = MathF.Sin(ang);
+                    }
+                    u.X = Math.Clamp(b.X + nx * minDist, -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
+                    u.Z = Math.Clamp(b.Z + nz * minDist, -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
+                    passHit = true;
+                    pushed = true;
+                }
+                if (!passHit) break;
+            }
+
+            // If boxed in between adjacent buildings or pushed onto a blocked nav cell, eject cleanly to nearest walkable cell!
+            if (pushed && (!IsSpotClearOfSolidBuildings(u.X, u.Z, u.Radius + 0.20f) || !Nav.IsWorldWalkable(u.X, u.Z)))
+            {
+                var cell = Map.WorldToCell(u.X, u.Z);
+                if (Nav.TryFindNearestWalkableCell(cell.cx, cell.cz, out int wcx, out int wcz, 12))
+                {
+                    var w = Map.CellToWorld(wcx, wcz);
+                    if (IsSpotClearOfSolidBuildings(w.X, w.Z, u.Radius + 0.15f))
+                    {
+                        u.X = Math.Clamp(w.X, -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
+                        u.Z = Math.Clamp(w.Z, -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
+                    }
+                }
+            }
+        }
+
         private void UpdatePeasantAmbientIdle(UnitEntity u, float dt)
         {
             if (!u.HasHomePos)
@@ -532,6 +719,7 @@ namespace KamisOfSengoku.Sim
                 u.HasHomePos = true;
                 u.HomePos = new Vec2(u.X, u.Z);
             }
+            ResolveSolidBuildingCollision(u);
 
             if (!_peasantAmbientTimers.TryGetValue(u.Id, out float timer))
             {
@@ -551,21 +739,24 @@ namespace KamisOfSengoku.Sim
                 return;
             }
 
-            // Pick a peaceful stroll destination 2.5-6.5m around HomePos (near cottages, rice paddies & mills)
+            // Pick a peaceful stroll destination 2.5-6.5m around HomePos strictly clear of houses/mills
+            // and route around buildings using A* pathfinding!
             _peasantAmbientTimers[u.Id] = 4.0f + _rng.NextFloat() * 5.0f;
             float baseAng = _rng.NextFloat() * MathF.PI * 2f;
-            for (int attempt = 0; attempt < 8; attempt++)
+            for (int attempt = 0; attempt < 12; attempt++)
             {
-                float ang = baseAng + attempt * (MathF.PI * 0.25f);
+                float ang = baseAng + attempt * (MathF.PI / 6f);
                 float dist = 2.5f + _rng.NextFloat() * 4.0f;
                 float tx = Math.Clamp(u.HomePos.X + MathF.Cos(ang) * dist, -MapData.MapHalf + 4f, MapData.MapHalf - 4f);
                 float tz = Math.Clamp(u.HomePos.Z + MathF.Sin(ang) * dist, -MapData.MapHalf + 4f, MapData.MapHalf - 4f);
-                if (!Nav.IsWorldWalkable(tx, tz) || Hypot(tx - u.X, tz - u.Z) < 1.6f) continue;
+                if (!Nav.IsWorldWalkable(tx, tz) || !IsSpotClearOfSolidBuildings(tx, tz, 1.8f) || Hypot(tx - u.X, tz - u.Z) < 1.6f)
+                    continue;
 
                 u.GatherTool = VillagerTool.None;
+                _unitStuckTimers[u.Id] = 0f;
                 u.Order = new UnitOrder { Kind = OrderKind.Move, HasTargetPos = true, TargetPos = new Vec2(tx, tz), TargetId = -1 };
-                u.Waypoints.Clear();
-                u.Waypoints.Add(new Vec2(tx, tz));
+                AssignUnitPath(u, tx, tz, false);
+                if (u.Waypoints.Count == 0) u.Waypoints.Add(new Vec2(tx, tz));
                 return;
             }
 
@@ -602,15 +793,16 @@ namespace KamisOfSengoku.Sim
                 ? MathF.Atan2(peasant.Z - threat.Z, peasant.X - threat.X)
                 : _rng.NextFloat() * MathF.PI * 2f;
 
-            for (int attempt = 0; attempt < 6; attempt++)
+            for (int attempt = 0; attempt < 8; attempt++)
             {
                 float ang = awayAng + (attempt == 0 ? 0f : (attempt % 2 == 1 ? 0.55f : -0.55f) * ((attempt + 1) / 2));
                 float fx = Math.Clamp(peasant.X + MathF.Cos(ang) * 7.5f, -MapData.MapHalf + 4f, MapData.MapHalf - 4f);
                 float fz = Math.Clamp(peasant.Z + MathF.Sin(ang) * 7.5f, -MapData.MapHalf + 4f, MapData.MapHalf - 4f);
-                if (!Nav.IsWorldWalkable(fx, fz)) continue;
+                if (!Nav.IsWorldWalkable(fx, fz) || !IsSpotClearOfSolidBuildings(fx, fz, 1.4f)) continue;
+                _unitStuckTimers[peasant.Id] = 0f;
                 peasant.Order = new UnitOrder { Kind = OrderKind.Move, HasTargetPos = true, TargetPos = new Vec2(fx, fz), TargetId = -1 };
-                peasant.Waypoints.Clear();
-                peasant.Waypoints.Add(new Vec2(fx, fz));
+                AssignUnitPath(peasant, fx, fz, false);
+                if (peasant.Waypoints.Count == 0) peasant.Waypoints.Add(new Vec2(fx, fz));
                 break;
             }
         }
@@ -675,6 +867,7 @@ namespace KamisOfSengoku.Sim
                 (target.StealthTimer > 0f && target.Team != u.Team))
             {
                 u.IsAutoAcquireOrder = false;
+                if (TryAdvanceQueuedOrder(u)) return;
                 u.Order = new UnitOrder { Kind = OrderKind.Idle };
                 if (SunmoPeaceTimer <= 0f && u.Kind != UnitKind.Villager && stats.Attack > 0f)
                     TryAutoAcquireTarget(u, stats);
@@ -773,7 +966,8 @@ namespace KamisOfSengoku.Sim
                 b.Hp <= 0f || !AreTeamsHostile(u.Team, b.Team))
             {
                 u.IsAutoAcquireOrder = false;
-                u.Order = new UnitOrder { Kind = OrderKind.Idle };
+                if (!TryAdvanceQueuedOrder(u))
+                    u.Order = new UnitOrder { Kind = OrderKind.Idle };
                 return;
             }
             float dist = Hypot(b.X - u.X, b.Z - u.Z);
@@ -797,7 +991,8 @@ namespace KamisOfSengoku.Sim
             if (!_animalById.TryGetValue(u.Order.TargetId, out var a) || a.Dead || a.IsSacred)
             {
                 u.IsAutoAcquireOrder = false;
-                u.Order = new UnitOrder { Kind = OrderKind.Idle };
+                if (!TryAdvanceQueuedOrder(u))
+                    u.Order = new UnitOrder { Kind = OrderKind.Idle };
                 return;
             }
             if (u.IsAutoAcquireOrder && u.HasGuardPos && u.Stance != Stance.StandGround)
@@ -874,6 +1069,7 @@ namespace KamisOfSengoku.Sim
             // Regular resource node
             if (!_resourceById.TryGetValue(u.Order.TargetId, out var node) || node.Depleted || node.Amount <= 0f)
             {
+                if (TryAdvanceQueuedOrder(u)) return;
                 var next = FindNearestResourceNode(u.X, u.Z, u.HasTargetGatherKind ? u.TargetGatherKind : ResourceKind.Wood, false);
                 if (next != null) AssignGatherNode(u, next);
                 else u.Order = new UnitOrder { Kind = OrderKind.Idle };
@@ -939,7 +1135,7 @@ namespace KamisOfSengoku.Sim
                 return;
             }
             float dist = Hypot(drop.X - u.X, drop.Z - u.Z);
-            if (dist > drop.Radius + u.Radius + 1.2f)
+            if (dist > drop.Radius + u.Radius + 1.55f)
             {
                 if (u.Waypoints.Count == 0) AssignUnitPath(u, drop.X, drop.Z, false);
                 MoveAlongWaypoints(u, stats, dt);
@@ -955,6 +1151,10 @@ namespace KamisOfSengoku.Sim
                 EmitEvent(SimEventType.ResourceDropoff, u.Team, drop.X, drop.Y + 1.2f, drop.Z, u.Id, $"{EnumCodec.ToKey(u.CarryKind)}:{MathF.Round(u.CarryAmount)}");
                 u.CarryAmount = 0f;
             }
+
+            // If player Shift-queued a building/move/order while gathering, cleanly transition right after drop-off!
+            if (u.QueuedOrders.Count > 0 && TryAdvanceQueuedOrder(u))
+                return;
 
             // Resume gathering previous or nearest node of same resource kind
             if (u.LastGatherNodeId >= 0)
@@ -981,17 +1181,19 @@ namespace KamisOfSengoku.Sim
         {
             if (!_buildingById.TryGetValue(u.Order.TargetId, out var b) || b.Hp <= 0f)
             {
-                u.Order = new UnitOrder { Kind = OrderKind.Idle };
+                if (!TryAdvanceQueuedOrder(u))
+                    u.Order = new UnitOrder { Kind = OrderKind.Idle };
                 return;
             }
             if (b.IsConstructed && b.Hp >= b.MaxHp)
             {
-                u.Order = new UnitOrder { Kind = OrderKind.Idle };
+                if (!TryAdvanceQueuedOrder(u))
+                    u.Order = new UnitOrder { Kind = OrderKind.Idle };
                 return;
             }
 
             float dist = Hypot(b.X - u.X, b.Z - u.Z);
-            if (dist > b.Radius + u.Radius + 1.25f)
+            if (dist > b.Radius + u.Radius + 1.55f)
             {
                 if (u.Waypoints.Count == 0) AssignUnitPath(u, b.X, b.Z, false);
                 MoveAlongWaypoints(u, stats, dt);
@@ -1022,6 +1224,8 @@ namespace KamisOfSengoku.Sim
                     Players[b.Team].Stats.BuildingsBuilt++;
                     RecomputePopulation(b.Team);
                     EmitEvent(SimEventType.BuildingComplete, b.Team, b.X, b.Y + 1.5f, b.Z, b.Id, EnumCodec.ToKey(b.Kind));
+                    if (TryAdvanceQueuedOrder(u))
+                        return;
                     if (b.Kind == BuildingKind.Farm)
                     {
                         u.Order = new UnitOrder { Kind = OrderKind.Gather, TargetId = b.Id, HasTargetPos = true, TargetPos = new Vec2(b.X, b.Z) };
@@ -1033,7 +1237,11 @@ namespace KamisOfSengoku.Sim
             else
             {
                 b.Hp = MathF.Min(b.MaxHp, b.Hp + 28f * dt);
-                if (b.Hp >= b.MaxHp) u.Order = new UnitOrder { Kind = OrderKind.Idle };
+                if (b.Hp >= b.MaxHp)
+                {
+                    if (!TryAdvanceQueuedOrder(u))
+                        u.Order = new UnitOrder { Kind = OrderKind.Idle };
+                }
             }
         }
 
@@ -1041,17 +1249,19 @@ namespace KamisOfSengoku.Sim
         {
             if (!_buildingById.TryGetValue(u.Order.TargetId, out var b) || b.Hp <= 0f || !b.IsConstructed)
             {
-                u.Order = new UnitOrder { Kind = OrderKind.Idle };
+                if (!TryAdvanceQueuedOrder(u))
+                    u.Order = new UnitOrder { Kind = OrderKind.Idle };
                 return;
             }
             var bStats = GameData.GetBuilding(b.Kind);
             if (b.GarrisonedUnitIds.Count >= bStats.GarrisonCap)
             {
-                u.Order = new UnitOrder { Kind = OrderKind.Idle };
+                if (!TryAdvanceQueuedOrder(u))
+                    u.Order = new UnitOrder { Kind = OrderKind.Idle };
                 return;
             }
             float dist = Hypot(b.X - u.X, b.Z - u.Z);
-            if (dist <= b.Radius + 1.5f)
+            if (dist <= b.Radius + u.Radius + 1.35f)
             {
                 u.GarrisonedInId = b.Id;
                 b.GarrisonedUnitIds.Add(u.Id);
@@ -1101,6 +1311,42 @@ namespace KamisOfSengoku.Sim
             float nx = Math.Clamp(u.X + vx * dt, -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
             float nz = Math.Clamp(u.Z + vz * dt, -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
 
+            // Tangential perimeter slide: if candidate step enters a solid building's perimeter,
+            // deflect smoothly along the tangent around that building toward the waypoint!
+            if (!IsUnitFlying(u))
+            {
+                int skipGarrisonId = u.Order.Kind == OrderKind.Garrison ? u.Order.TargetId : -1;
+                for (int bi = 0; bi < Buildings.Count; bi++)
+                {
+                    var b = Buildings[bi];
+                    if (b.Hp <= 0f || b.Id == skipGarrisonId || b.Kind == BuildingKind.Farm) continue;
+                    if (b.Kind == BuildingKind.Gate && b.IsConstructed && !b.GateLocked) continue;
+
+                    float minDist = b.Radius + u.Radius + 0.25f;
+                    float cdx = nx - b.X;
+                    float cdz = nz - b.Z;
+                    if (cdx * cdx + cdz * cdz >= minDist * minDist) continue;
+
+                    float rdx = u.X - b.X;
+                    float rdz = u.Z - b.Z;
+                    float rLen = Hypot(rdx, rdz);
+                    float rnX = rLen > 1e-4f ? rdx / rLen : 1f;
+                    float rnZ = rLen > 1e-4f ? rdz / rLen : 0f;
+
+                    // Choose the tangent (-rnZ, rnX) or (rnZ, -rnX) best aligned with desired travel direction
+                    float t1X = -rnZ, t1Z = rnX;
+                    float dot1 = t1X * dirX + t1Z * dirZ;
+                    float tanX = dot1 >= 0f ? t1X : -t1X;
+                    float tanZ = dot1 >= 0f ? t1Z : -t1Z;
+
+                    vx = tanX * spd + rnX * (spd * 0.25f);
+                    vz = tanZ * spd + rnZ * (spd * 0.25f);
+                    nx = Math.Clamp(u.X + vx * dt, -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
+                    nz = Math.Clamp(u.Z + vz * dt, -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
+                    break;
+                }
+            }
+
             if (IsUnitFlying(u) || Nav.IsWorldWalkable(nx, nz))
             {
                 u.X = nx; u.Z = nz;
@@ -1113,13 +1359,65 @@ namespace KamisOfSengoku.Sim
             {
                 u.Z = nz;
             }
+            else if (!Nav.IsWorldWalkable(u.X, u.Z) && !Map.IsWater(nx, nz) && IsSpotClearOfSolidBuildings(nx, nz, u.Radius + 0.22f))
+            {
+                // Anti-trap escape: if unit is currently standing on a blocked nav cell margin (outside solid buildings),
+                // allow stepping cleanly out toward its walkable A* waypoint instead of freezing in place!
+                u.X = nx; u.Z = nz;
+            }
+
+            // Solid building push-out collision: no villager or soldier may ever clip into a house or wall!
+            ResolveSolidBuildingCollision(u);
 
             float invDt = dt > 1e-4f ? 1f / dt : 0f;
             float actVx = (u.X - prevX) * invDt;
             float actVz = (u.Z - prevZ) * invDt;
+            float actSpeed = Hypot(actVx, actVz);
             u.Vx = actVx;
             u.Vz = actVz;
-            if (Hypot(actVx, actVz) > 0.35f)
+
+            if (u.Kind == UnitKind.PeacefulPeasant || u.Kind == UnitKind.EdoiaVillager)
+            {
+                if (actSpeed < 0.15f)
+                {
+                    float stuck = (_unitStuckTimers.TryGetValue(u.Id, out float s0) ? s0 : 0f) + dt;
+                    _unitStuckTimers[u.Id] = stuck;
+                    if (stuck > 0.6f)
+                    {
+                        _unitStuckTimers[u.Id] = 0f;
+                        u.Waypoints.Clear();
+                        u.Vx = 0f;
+                        u.Vz = 0f;
+                        return false;
+                    }
+                }
+                else
+                {
+                    _unitStuckTimers[u.Id] = 0f;
+                }
+            }
+            else if (!IsUnitFlying(u))
+            {
+                // Stuck re-path: if any active grounded unit makes < 0.12m progress over 0.5s (< 0.24 m/s),
+                // automatically re-route via A* around blocking buildings/obstacles!
+                if (actSpeed < 0.24f)
+                {
+                    float stuck = (_unitStuckTimers.TryGetValue(u.Id, out float s0) ? s0 : 0f) + dt;
+                    _unitStuckTimers[u.Id] = stuck;
+                    if (stuck >= 0.5f)
+                    {
+                        _unitStuckTimers[u.Id] = 0f;
+                        var finalGoal = u.Order.HasTargetPos ? u.Order.TargetPos : u.Waypoints[u.Waypoints.Count - 1];
+                        AssignUnitPath(u, finalGoal.X, finalGoal.Z, true);
+                    }
+                }
+                else
+                {
+                    _unitStuckTimers[u.Id] = 0f;
+                }
+            }
+
+            if (actSpeed > 0.35f)
                 u.Rotation = LerpAngle(u.Rotation, MathF.Atan2(actVx, actVz), MathF.Min(1f, dt * 8.5f));
 
             // Cavalry / Akazonae charge buildup while running
@@ -1794,6 +2092,8 @@ namespace KamisOfSengoku.Sim
             }
 
             CancelPendingAttack(target);
+            target.QueuedOrders.Clear();
+            _unitStuckTimers.Remove(target.Id);
             target.GatherTool = VillagerTool.None;
             target.AnimState = UnitAnimState.Death;
             target.DeathTimer = 0f;

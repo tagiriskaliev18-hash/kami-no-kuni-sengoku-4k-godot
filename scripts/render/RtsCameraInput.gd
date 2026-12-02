@@ -440,22 +440,36 @@ func _is_valid_devour_target(uid: int, hero_pos: Vector3, max_range: float) -> b
 
 func _on_left_press(screen_pos: Vector2, shift: bool) -> void:
 	var hit := _raycast_ground(screen_pos)
+	var queued: bool = shift or Input.is_key_pressed(KEY_SHIFT)
 	match input_mode:
 		InputMode.ATTACK_MOVE:
 			if not world.selected_unit_ids.is_empty():
-				_cmd_move(world.selected_unit_ids, hit.x, hit.z, true)
+				_cmd_move(world.selected_unit_ids, hit.x, hit.z, true, queued)
 				_spawn_order_marker(hit, Color(1.0, 0.28, 0.22))
 				_play_ui_sound("order_ack")
-			cancel_mode()
+			if not queued:
+				cancel_mode()
 			return
 		InputMode.BUILD:
-			if _last_build_valid and not pending_build_key.is_empty():
+			var build_hit := hit
+			var build_rot := pending_build_rot
+			var was_snapped := false
+			if queued:
+				var snap_info := _compute_magnetic_build_snap(hit)
+				if bool(snap_info["snapped"]):
+					build_hit = snap_info["pos"] as Vector3
+					build_rot = float(snap_info["rot"])
+					pending_build_rot = build_rot
+					was_snapped = true
+			var build_ok := build_hit.y > 0.12 and absf(build_hit.x) < world.world_size * 0.46 and absf(build_hit.z) < world.world_size * 0.46
+			if build_ok and not pending_build_key.is_empty():
 				var builders := _get_selected_villagers()
 				if not builders.is_empty():
-					_cmd_build(builders, pending_build_key, hit.x, hit.z, pending_build_rot)
-					_spawn_order_marker(hit, Color(0.32, 0.96, 0.56))
+					_cmd_build(builders, pending_build_key, build_hit.x, build_hit.z, build_rot, queued)
+					_spawn_order_marker(build_hit, Color(1.0, 0.86, 0.30) if was_snapped else Color(0.32, 0.96, 0.56))
 					_play_ui_sound("order_ack")
-			if not shift:
+			# While Shift is held, keep BUILD ghost placement active so players can queue multiple buildings!
+			if not queued:
 				cancel_mode()
 			return
 		InputMode.BRUSH:
@@ -586,6 +600,7 @@ func _issue_context_right_click(screen_pos: Vector2) -> void:
 	if world.selected_unit_ids.is_empty():
 		return
 
+	var queued: bool = Input.is_key_pressed(KEY_SHIFT)
 	var picked := _pick_entity_at(screen_pos)
 	var hit := _raycast_ground(screen_pos)
 	var villagers := _get_selected_villagers()
@@ -594,7 +609,7 @@ func _issue_context_right_click(screen_pos: Vector2) -> void:
 		var tid: int = int(picked["id"])
 		var rec := world.get_unit_record(tid)
 		if int(rec.get("team", -1)) != world.local_team:
-			_cmd_attack_unit(world.selected_unit_ids, tid)
+			_cmd_attack_unit(world.selected_unit_ids, tid, queued)
 			_spawn_order_marker(rec.get("target_pos", hit), Color(1.0, 0.24, 0.18))
 			_play_ui_sound("order_ack")
 			return
@@ -604,7 +619,7 @@ func _issue_context_right_click(screen_pos: Vector2) -> void:
 		var rec := world.get_building_record(bid)
 		var bpos: Vector3 = rec.get("pos", hit)
 		if int(rec.get("team", -1)) != world.local_team:
-			_cmd_attack_building(world.selected_unit_ids, bid)
+			_cmd_attack_building(world.selected_unit_ids, bid, queued)
 			_spawn_order_marker(bpos, Color(1.0, 0.24, 0.18))
 			_play_ui_sound("order_ack")
 			return
@@ -614,12 +629,12 @@ func _issue_context_right_click(screen_pos: Vector2) -> void:
 			var max_hp: float = float(rec.get("max_hp", 1.0))
 			var constructed := (int(rec.get("flags", 0)) & 1) != 0
 			if not villagers.is_empty() and (not constructed or hp < max_hp * 0.99):
-				_cmd_repair(villagers, bid)
+				_cmd_repair(villagers, bid, queued)
 				_spawn_order_marker(bpos, Color(0.35, 0.95, 0.55))
 				_play_ui_sound("order_ack")
 				return
 			elif kind == 5 and not villagers.is_empty(): # Rice Farm
-				_cmd_gather_farm(villagers, bid)
+				_cmd_gather_farm(villagers, bid, queued)
 				_spawn_order_marker(bpos, Color(0.95, 0.85, 0.32))
 				_play_ui_sound("order_ack")
 				return
@@ -630,7 +645,7 @@ func _issue_context_right_click(screen_pos: Vector2) -> void:
 				return
 
 	elif picked["type"] == "animal":
-		_cmd_hunt_animal(world.selected_unit_ids, int(picked["id"]))
+		_cmd_hunt_animal(world.selected_unit_ids, int(picked["id"]), queued)
 		_spawn_order_marker(hit, Color(1.0, 0.56, 0.20))
 		_play_ui_sound("order_ack")
 		return
@@ -639,13 +654,13 @@ func _issue_context_right_click(screen_pos: Vector2) -> void:
 	if not villagers.is_empty():
 		var res_id := world.find_nearest_resource_id(hit, 3.8)
 		if res_id >= 0:
-			_cmd_gather(villagers, res_id)
+			_cmd_gather(villagers, res_id, queued)
 			_spawn_order_marker(hit, Color(0.42, 0.95, 0.56))
 			_play_ui_sound("order_ack")
 			return
 
 	# Default ground move
-	_cmd_move(world.selected_unit_ids, hit.x, hit.z, false)
+	_cmd_move(world.selected_unit_ids, hit.x, hit.z, false, queued)
 	_spawn_order_marker(hit, Color(1.0, 0.88, 0.38))
 	_play_ui_sound("order_ack")
 
@@ -750,6 +765,29 @@ func _apply_qa_focus_if_needed() -> void:
 			if up != Vector3(99999.0, 0.0, 0.0):
 				found = up + Vector3(0.0, 0.7, 0.0)
 				ok = true
+		elif tgt == "river":
+			if world.sim_bridge != null and world.sim_bridge.has_method("GetFords"):
+				var fords: Array = world.sim_bridge.GetFords()
+				if not fords.is_empty():
+					var f0: Dictionary = fords[0]
+					found = Vector3(float(f0.get("x", 0.0)), maxf(0.0, float(f0.get("y", 0.0))), float(f0.get("z", 0.0)))
+					ok = true
+			if not ok:
+				found = Vector3(0.0, 0.0, 0.0)
+				ok = true
+		elif tgt == "hamlet":
+			# Prefer a neutral hamlet Minka house or rice paddy close to the center/river
+			var best_d2 := 1e12
+			for rec_v in world.get_all_building_records().values():
+				var rec: Dictionary = rec_v
+				var bk: int = int(rec.get("kind", -1))
+				if bk == 1 or bk == 5 or int(rec.get("team", -1)) == 5:
+					var bp: Vector3 = rec.get("pos", Vector3.ZERO)
+					var d2 := bp.x * bp.x + bp.z * bp.z
+					if d2 < best_d2:
+						best_d2 = d2
+						found = Vector3(bp.x, maxf(0.0, bp.y), bp.z)
+						ok = true
 		if ok:
 			target_focus = found
 			focus = found
@@ -1003,12 +1041,26 @@ func _update_3d_cursors(delta: float) -> void:
 		_target_decal.visible = false
 		_hero_range_ring.visible = false
 		_hero_line_beam.visible = false
-		_build_ghost.position = _last_ground_hit + Vector3(0, 1.2, 0)
+		var ghost_pos := _last_ground_hit
+		var snapped := false
+		if Input.is_key_pressed(KEY_SHIFT):
+			var snap_info := _compute_magnetic_build_snap(_last_ground_hit)
+			if bool(snap_info["snapped"]):
+				ghost_pos = snap_info["pos"] as Vector3
+				pending_build_rot = float(snap_info["rot"])
+				snapped = true
+		_build_ghost.position = ghost_pos + Vector3(0, 1.2, 0)
 		_build_ghost.rotation.y = pending_build_rot
 		var d := pending_build_radius * 1.7
 		_build_ghost.scale = Vector3(d, 1.0, d)
-		_last_build_valid = _last_ground_hit.y > 0.12 and absf(_last_ground_hit.x) < world.world_size * 0.46 and absf(_last_ground_hit.z) < world.world_size * 0.46
-		_build_ghost_mat.albedo_color = Color(0.24, 0.96, 0.48, 0.45) if _last_build_valid else Color(0.98, 0.22, 0.18, 0.52)
+		_last_build_valid = ghost_pos.y > 0.12 and absf(ghost_pos.x) < world.world_size * 0.46 and absf(ghost_pos.z) < world.world_size * 0.46
+		if not _last_build_valid:
+			_build_ghost_mat.albedo_color = Color(0.98, 0.22, 0.18, 0.52)
+		elif snapped:
+			# Tactile bright burnished gold glow when magnetically snapped flush to a neighboring building!
+			_build_ghost_mat.albedo_color = Color(1.0, 0.84, 0.24, 0.60)
+		else:
+			_build_ghost_mat.albedo_color = Color(0.24, 0.96, 0.48, 0.45)
 	elif input_mode == InputMode.BRUSH:
 		_build_ghost.visible = false
 		_hero_range_ring.visible = false
@@ -1209,60 +1261,171 @@ func _send_net_cmd(cmd_name: String, args: Array) -> void:
 		nm.send_cmd(cmd_name, args)
 
 
-func _cmd_move(unit_ids: PackedInt32Array, x: float, z: float, attack_move: bool) -> void:
+var _sim_method_arg_counts: Dictionary = {}
+
+
+func _compute_magnetic_build_snap(raw_hit: Vector3) -> Dictionary:
+	var result := { "pos": raw_hit, "rot": pending_build_rot, "snapped": false }
+	if world == null:
+		return result
+	var bldgs: Array = world.get_all_building_records().values()
+	if bldgs.is_empty():
+		return result
+
+	var low_key := pending_build_key.to_lower()
+	var is_wall_or_gate := low_key.contains("wall") or low_key.contains("gate")
+	var margin := 0.08 if is_wall_or_gate else 0.42
+	var hit_xz := Vector2(raw_hit.x, raw_hit.z)
+
+	var best_cand_d2 := 1e12
+	var best_xz := hit_xz
+	var best_rot := pending_build_rot
+	var found_snap := false
+
+	for rec_v in bldgs:
+		var rec: Dictionary = rec_v
+		var bpos: Vector3 = rec.get("pos", Vector3.ZERO)
+		var brad: float = maxf(1.2, float(rec.get("radius", 2.5)))
+		var brot: float = float(rec.get("rot", 0.0))
+		var b_xz := Vector2(bpos.x, bpos.z)
+		var max_pull := brad + pending_build_radius + 3.0
+		if hit_xz.distance_to(b_xz) > max_pull:
+			continue
+
+		var snap_dist := brad + pending_build_radius + margin
+		var fwd := Vector2(sin(brot), cos(brot))
+		var right := Vector2(cos(brot), -sin(brot))
+		var dirs := [fwd, -fwd, right, -right]
+		for d_vec in dirs:
+			var cand_xz: Vector2 = b_xz + (d_vec as Vector2) * snap_dist
+			var cd2 := hit_xz.distance_squared_to(cand_xz)
+			if cd2 >= best_cand_d2:
+				continue
+			# Reject candidate slots already occupied by another existing building
+			var blocked := false
+			for other_v in bldgs:
+				var orec: Dictionary = other_v
+				var opos: Vector3 = orec.get("pos", Vector3.ZERO)
+				var orad: float = maxf(1.0, float(orec.get("radius", 2.5)))
+				var min_sep := orad + pending_build_radius - 0.12
+				if cand_xz.distance_squared_to(Vector2(opos.x, opos.z)) < min_sep * min_sep:
+					blocked = true
+					break
+			if blocked:
+				continue
+			best_cand_d2 = cd2
+			best_xz = cand_xz
+			best_rot = brot
+			found_snap = true
+
+	if found_snap:
+		var sy := world.sample_terrain_height(best_xz.x, best_xz.y)
+		result["pos"] = Vector3(best_xz.x, sy, best_xz.y)
+		result["rot"] = best_rot
+		result["snapped"] = true
+	return result
+
+
+func _sim_supports_arg_count(method_name: String, target_count: int) -> bool:
+	if world == null or world.sim_bridge == null:
+		return false
+	if not _sim_method_arg_counts.has(method_name):
+		var max_args := -1
+		for m in world.sim_bridge.get_method_list():
+			if str(m.get("name", "")) == method_name:
+				var a: Array = m.get("args", [])
+				max_args = maxi(max_args, a.size())
+		_sim_method_arg_counts[method_name] = max_args
+	return int(_sim_method_arg_counts[method_name]) >= target_count
+
+
+func _sim_call_cmd(method_name: String, base_args: Array, queued: bool) -> void:
+	if world == null or world.sim_bridge == null:
+		return
+	var call_args := base_args.duplicate()
+	if _sim_supports_arg_count(method_name, base_args.size() + 1):
+		call_args.append(queued)
+	world.sim_bridge.callv(method_name, call_args)
+
+
+func _cmd_move(unit_ids: PackedInt32Array, x: float, z: float, attack_move: bool, queued: bool = false) -> void:
 	if _is_net_client():
-		_send_net_cmd("move", [unit_ids, x, z, attack_move])
+		var args := [unit_ids, x, z, attack_move]
+		if queued:
+			args.append(true)
+		_send_net_cmd("move", args)
 	elif world.sim_bridge != null:
-		world.sim_bridge.CmdMove(unit_ids, x, z, attack_move)
+		_sim_call_cmd("CmdMove", [unit_ids, x, z, attack_move], queued)
 
 
-func _cmd_attack_unit(unit_ids: PackedInt32Array, target_uid: int) -> void:
+func _cmd_attack_unit(unit_ids: PackedInt32Array, target_uid: int, queued: bool = false) -> void:
 	if _is_net_client():
-		_send_net_cmd("attack_unit", [unit_ids, target_uid])
+		var args := [unit_ids, target_uid]
+		if queued:
+			args.append(true)
+		_send_net_cmd("attack_unit", args)
 	elif world.sim_bridge != null:
-		world.sim_bridge.CmdAttackUnit(unit_ids, target_uid)
+		_sim_call_cmd("CmdAttackUnit", [unit_ids, target_uid], queued)
 
 
-func _cmd_attack_building(unit_ids: PackedInt32Array, target_bid: int) -> void:
+func _cmd_attack_building(unit_ids: PackedInt32Array, target_bid: int, queued: bool = false) -> void:
 	if _is_net_client():
-		_send_net_cmd("attack_building", [unit_ids, target_bid])
+		var args := [unit_ids, target_bid]
+		if queued:
+			args.append(true)
+		_send_net_cmd("attack_building", args)
 	elif world.sim_bridge != null:
-		world.sim_bridge.CmdAttackBuilding(unit_ids, target_bid)
+		_sim_call_cmd("CmdAttackBuilding", [unit_ids, target_bid], queued)
 
 
-func _cmd_hunt_animal(unit_ids: PackedInt32Array, animal_id: int) -> void:
+func _cmd_hunt_animal(unit_ids: PackedInt32Array, animal_id: int, queued: bool = false) -> void:
 	if _is_net_client():
-		_send_net_cmd("hunt_animal", [unit_ids, animal_id])
+		var args := [unit_ids, animal_id]
+		if queued:
+			args.append(true)
+		_send_net_cmd("hunt_animal", args)
 	elif world.sim_bridge != null:
-		world.sim_bridge.CmdHuntAnimal(unit_ids, animal_id)
+		_sim_call_cmd("CmdHuntAnimal", [unit_ids, animal_id], queued)
 
 
-func _cmd_gather(unit_ids: PackedInt32Array, res_id: int) -> void:
+func _cmd_gather(unit_ids: PackedInt32Array, res_id: int, queued: bool = false) -> void:
 	if _is_net_client():
-		_send_net_cmd("gather", [unit_ids, res_id])
+		var args := [unit_ids, res_id]
+		if queued:
+			args.append(true)
+		_send_net_cmd("gather", args)
 	elif world.sim_bridge != null:
-		world.sim_bridge.CmdGather(unit_ids, res_id)
+		_sim_call_cmd("CmdGather", [unit_ids, res_id], queued)
 
 
-func _cmd_gather_farm(unit_ids: PackedInt32Array, farm_bid: int) -> void:
+func _cmd_gather_farm(unit_ids: PackedInt32Array, farm_bid: int, queued: bool = false) -> void:
 	if _is_net_client():
-		_send_net_cmd("gather_farm", [unit_ids, farm_bid])
+		var args := [unit_ids, farm_bid]
+		if queued:
+			args.append(true)
+		_send_net_cmd("gather_farm", args)
 	elif world.sim_bridge != null:
-		world.sim_bridge.CmdGatherFarm(unit_ids, farm_bid)
+		_sim_call_cmd("CmdGatherFarm", [unit_ids, farm_bid], queued)
 
 
-func _cmd_build(unit_ids: PackedInt32Array, bldg_key: String, x: float, z: float, rot: float) -> void:
+func _cmd_build(unit_ids: PackedInt32Array, bldg_key: String, x: float, z: float, rot: float, queued: bool = false) -> void:
 	if _is_net_client():
-		_send_net_cmd("build", [unit_ids, bldg_key, x, z, rot])
+		var args := [unit_ids, bldg_key, x, z, rot]
+		if queued:
+			args.append(true)
+		_send_net_cmd("build", args)
 	elif world.sim_bridge != null:
-		world.sim_bridge.CmdBuild(unit_ids, bldg_key, x, z, rot)
+		_sim_call_cmd("CmdBuild", [unit_ids, bldg_key, x, z, rot], queued)
 
 
-func _cmd_repair(unit_ids: PackedInt32Array, bid: int) -> void:
+func _cmd_repair(unit_ids: PackedInt32Array, bid: int, queued: bool = false) -> void:
 	if _is_net_client():
-		_send_net_cmd("repair", [unit_ids, bid])
+		var args := [unit_ids, bid]
+		if queued:
+			args.append(true)
+		_send_net_cmd("repair", args)
 	elif world.sim_bridge != null:
-		world.sim_bridge.CmdRepair(unit_ids, bid)
+		_sim_call_cmd("CmdRepair", [unit_ids, bid], queued)
 
 
 func _cmd_garrison(unit_ids: PackedInt32Array, bid: int) -> void:

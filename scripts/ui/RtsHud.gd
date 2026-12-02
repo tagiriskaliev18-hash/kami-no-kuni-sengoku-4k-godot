@@ -58,7 +58,7 @@ const SANDBOX_UNIT_CATEGORIES := [
 	},
 	{
 		"name": "Герои",
-		"keys": ["hero_onijutsu", "hero_dzumamoto", "hero_shiro", "kansai_dragon", "terracotta_warrior"],
+		"keys": ["hero_dzumamoto", "hero_shiro", "hero_onijutsu", "kansai_dragon", "terracotta_warrior"],
 	},
 	{
 		"name": "Демоны",
@@ -869,7 +869,7 @@ func _make_cmd_tile(
 	title: String,
 	subtitle: String,
 	icon_path: String,
-	min_sz: Vector2 = Vector2(154, 66),
+	min_sz: Vector2 = Vector2(150, 70),
 	accent: Color = COL_LACQUER_CARD,
 	disabled: bool = false,
 	active: bool = false,
@@ -879,7 +879,7 @@ func _make_cmd_tile(
 	hotkey_tag: String = ""
 ) -> Button:
 	var b := Button.new()
-	b.custom_minimum_size = Vector2(min_sz.x, maxf(min_sz.y, 62.0))
+	b.custom_minimum_size = Vector2(min_sz.x, maxf(min_sz.y, 68.0))
 	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	b.disabled = disabled
 	_apply_button_styles(b, accent, COL_GOLD_LINE if active else COL_GOLD_SOFT, 7, 1, 7, 5, active)
@@ -890,12 +890,12 @@ func _make_cmd_tile(
 	hb.offset_right = -7
 	hb.offset_top = 5
 	hb.offset_bottom = -5
-	hb.add_theme_constant_override("separation", 8)
+	hb.add_theme_constant_override("separation", 9)
 	hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	b.add_child(hb)
 
 	if not icon_path.is_empty():
-		var bsz: float = 48.0 if b.custom_minimum_size.y >= 62.0 else 40.0
+		var bsz: float = 56.0 if b.custom_minimum_size.y >= 68.0 else 52.0
 		var isz: float = bsz - 6.0
 		var badge := _make_ink_icon_badge(icon_path, bsz, isz, COL_GOLD_LINE if active else COL_GOLD_SOFT, false, disabled)
 		hb.add_child(badge["frame"])
@@ -903,7 +903,7 @@ func _make_cmd_tile(
 	var vb := VBoxContainer.new()
 	vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	vb.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	vb.add_theme_constant_override("separation", 2)
+	vb.add_theme_constant_override("separation", 3)
 	vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hb.add_child(vb)
 
@@ -914,7 +914,7 @@ func _make_cmd_tile(
 	t_lbl.clip_text = false
 	t_lbl.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
 	JapaneseUiTheme.style_ui_bold_label(
-		t_lbl, 13,
+		t_lbl, 14,
 		Color(0.60, 0.56, 0.50, 0.78) if disabled else (COL_GOLD_BRIGHT if active else COL_HEADING)
 	)
 	t_lbl.add_theme_constant_override("line_spacing", -1)
@@ -937,8 +937,8 @@ func _make_cmd_tile(
 		s_lbl.add_theme_color_override("font_color", Color(0.88, 0.48, 0.42, 0.94) if disabled else sub_color)
 		s_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		vb.add_child(s_lbl)
+		b.set_meta("_sub_lbl", s_lbl)
 
-	# Quiet corner shortcut tag (never jammed into the title!)
 	if not hotkey_tag.is_empty():
 		var clean_hk := hotkey_tag.replace("[", "").replace("]", "").strip_edges()
 		var hk_lbl := Label.new()
@@ -948,13 +948,88 @@ func _make_cmd_tile(
 		hk_lbl.anchor_top = 0.0
 		hk_lbl.anchor_bottom = 0.0
 		hk_lbl.offset_left = -24.0
-		hk_lbl.offset_right = -5.0
+		hk_lbl.offset_right = -6.0
 		hk_lbl.offset_top = 3.0
-		hk_lbl.offset_bottom = 17.0
+		hk_lbl.offset_bottom = 18.0
 		hk_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-		JapaneseUiTheme.style_ui_bold_label(hk_lbl, 10, Color(0.95, 0.84, 0.50, 0.78))
+		JapaneseUiTheme.style_ui_bold_label(hk_lbl, 11, Color(0.96, 0.85, 0.50, 0.85))
 		hk_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		b.add_child(hk_lbl)
+
+	return b
+
+
+func _make_portrait_action_card(
+	title: String,
+	subtitle: String,
+	icon_path: String,
+	accent: Color = COL_LACQUER_CARD,
+	sub_color: Color = COL_MUTED,
+	hotkey_tag: String = "",
+	ring_col: Color = COL_GOLD_LINE
+) -> Button:
+	# Richly filled vertical woodblock portrait card (68x68 icon + bold centered title + short status!)
+	var b := Button.new()
+	b.custom_minimum_size = Vector2(142.0, 128.0)
+	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	b.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_apply_button_styles(b, accent, COL_GOLD_LINE, 8, 1, 8, 8, false)
+
+	var vb := VBoxContainer.new()
+	vb.set_anchors_preset(Control.PRESET_FULL_RECT)
+	vb.offset_left = 8
+	vb.offset_right = -8
+	vb.offset_top = 8
+	vb.offset_bottom = -8
+	vb.alignment = BoxContainer.ALIGNMENT_CENTER
+	vb.add_theme_constant_override("separation", 5)
+	vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	b.add_child(vb)
+
+	var badge := _make_ink_icon_badge(icon_path, 68.0, 62.0, ring_col, false, false)
+	vb.add_child(badge["frame"])
+
+	var t_lbl := Label.new()
+	t_lbl.text = title
+	t_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	t_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	t_lbl.clip_text = false
+	t_lbl.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
+	JapaneseUiTheme.style_ui_bold_label(t_lbl, 14, COL_HEADING)
+	t_lbl.add_theme_constant_override("line_spacing", -1)
+	t_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vb.add_child(t_lbl)
+
+	var s_lbl := Label.new()
+	s_lbl.text = subtitle
+	s_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	s_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	JapaneseUiTheme.style_ui_bold_label(s_lbl, 12, sub_color)
+	s_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vb.add_child(s_lbl)
+	b.set_meta("_sub_lbl", s_lbl)
+
+	if not hotkey_tag.is_empty():
+		var hk_pill := PanelContainer.new()
+		hk_pill.anchor_left = 1.0
+		hk_pill.anchor_right = 1.0
+		hk_pill.anchor_top = 0.0
+		hk_pill.anchor_bottom = 0.0
+		hk_pill.offset_left = -26.0
+		hk_pill.offset_right = -6.0
+		hk_pill.offset_top = 6.0
+		hk_pill.offset_bottom = 24.0
+		hk_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		hk_pill.add_theme_stylebox_override("panel", _make_lacquer_style(Color(0.06, 0.05, 0.08, 0.92), COL_GOLD_LINE, 5, 1, 3, 0))
+		b.add_child(hk_pill)
+
+		var hk_lbl := Label.new()
+		hk_lbl.text = hotkey_tag
+		hk_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		hk_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		JapaneseUiTheme.style_ui_bold_label(hk_lbl, 11, COL_GOLD_BRIGHT)
+		hk_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		hk_pill.add_child(hk_lbl)
 
 	return b
 
@@ -3938,10 +4013,10 @@ func _build_cmd_building_deck(lp: Dictionary, rec: Dictionary) -> void:
 		stack.add_child(t_hdr)
 
 		var u_grid := GridContainer.new()
-		u_grid.columns = 3
+		u_grid.columns = 4 if visible_units.size() >= 4 else maxi(2, visible_units.size())
 		u_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		u_grid.add_theme_constant_override("h_separation", 6)
-		u_grid.add_theme_constant_override("v_separation", 5)
+		u_grid.add_theme_constant_override("h_separation", 8)
+		u_grid.add_theme_constant_override("v_separation", 6)
 		stack.add_child(u_grid)
 
 		_active_train_bid = bid
@@ -3980,10 +4055,10 @@ func _build_cmd_building_deck(lp: Dictionary, rec: Dictionary) -> void:
 		stack.add_child(a_hdr)
 
 		var a_grid := GridContainer.new()
-		a_grid.columns = 3
+		a_grid.columns = 4 if (tech_list.size() + (1 if has_age_up else 0) + (6 if is_market else 0)) >= 4 else 3
 		a_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		a_grid.add_theme_constant_override("h_separation", 6)
-		a_grid.add_theme_constant_override("v_separation", 5)
+		a_grid.add_theme_constant_override("h_separation", 8)
+		a_grid.add_theme_constant_override("v_separation", 6)
 		stack.add_child(a_grid)
 
 		if has_age_up:
@@ -4060,39 +4135,52 @@ func _build_cmd_idle_macro_deck() -> void:
 	khint.add_theme_color_override("font_color", COL_MUTED)
 	hdr_row.add_child(khint)
 
-	var wrap := VBoxContainer.new()
-	wrap.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	wrap.alignment = BoxContainer.ALIGNMENT_CENTER
-	_cmd_host.add_child(wrap)
-
+	# 4 Richly Illustrated Vertical Woodblock Portrait Cards side-by-side (ZERO dead empty dark void!)
 	var grid := GridContainer.new()
-	grid.columns = 2
+	grid.columns = 4
 	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	grid.add_theme_constant_override("h_separation", 8)
+	grid.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	grid.add_theme_constant_override("h_separation", 10)
 	grid.add_theme_constant_override("v_separation", 8)
-	wrap.add_child(grid)
+	_cmd_host.add_child(grid)
 
-	var idle_v_btn := _make_cmd_tile("Свободный крестьянин", "Найти свободного рабочего", "icons/unit_villager.png", Vector2(220, 66), COL_LACQUER_CARD, false, false, COL_MUTED, {}, false, ".")
+	var idle_v_btn := _make_portrait_action_card(
+		"Крестьяне", "Все заняты", "icons/unit_villager.png",
+		Color(0.125, 0.112, 0.135, 0.96), COL_MUTED, ".", COL_GOLD_LINE
+	)
+	idle_v_btn.tooltip_text = "Найти и выбрать свободного крестьянина [.]"
 	idle_v_btn.pressed.connect(func() -> void:
 		_macro_select_idle_villager()
 	)
 	grid.add_child(idle_v_btn)
 	_idle_vill_sub_lbl = _find_tile_subtitle_label(idle_v_btn)
 
-	var army_btn := _make_cmd_tile("Вся армия", "Выбрать боевые отряды", "icons/unit_samurai.png", Vector2(220, 66), Color(0.16, 0.11, 0.12, 0.94), false, false, COL_MUTED, {}, false, ",")
+	var army_btn := _make_portrait_action_card(
+		"Вся армия", "В строю: 0", "icons/unit_samurai.png",
+		Color(0.175, 0.105, 0.118, 0.96), COL_IVORY, ",", COL_VERMILION
+	)
+	army_btn.tooltip_text = "Выбрать все боевые отряды клана [,]"
 	army_btn.pressed.connect(func() -> void:
 		_macro_select_all_military()
 	)
 	grid.add_child(army_btn)
 	_army_sub_lbl = _find_tile_subtitle_label(army_btn)
 
-	var home_b := _make_cmd_tile("Главная усадьба", "Перейти к центру клана", "icons/bldg_jp_tc.png", Vector2(220, 66), COL_LACQUER_CARD, false, false, COL_MUTED, {}, false, "H")
+	var home_b := _make_portrait_action_card(
+		"Усадьба", "Центр клана", "icons/bldg_jp_tc.png",
+		Color(0.115, 0.125, 0.145, 0.96), COL_IVORY, "H", COL_GOLD_LINE
+	)
+	home_b.tooltip_text = "Перейти к Главной усадьбе [H]"
 	home_b.pressed.connect(func() -> void:
 		_macro_jump_to_town_center()
 	)
 	grid.add_child(home_b)
 
-	var karma_b := _make_cmd_tile("Свиток Кармы", "Кицунэ и Демон Они", "icons/yokai_kitsune.png", Vector2(220, 66), Color(0.15, 0.12, 0.07, 0.94), false, false, COL_KITSUNE, {}, false, "K")
+	var karma_b := _make_portrait_action_card(
+		"Свиток Кармы", "Кицунэ и Они", "icons/yokai_kitsune.png",
+		Color(0.175, 0.135, 0.075, 0.96), COL_KITSUNE, "K", COL_KITSUNE
+	)
+	karma_b.tooltip_text = "Открыть Свиток Кармы [K]"
 	karma_b.pressed.connect(func() -> void:
 		toggle_karma_modal()
 		_play_click()
@@ -4103,6 +4191,10 @@ func _build_cmd_idle_macro_deck() -> void:
 
 
 func _find_tile_subtitle_label(tile_btn: Button) -> Label:
+	if tile_btn.has_meta("_sub_lbl"):
+		var meta_lbl: Variant = tile_btn.get_meta("_sub_lbl")
+		if meta_lbl is Label:
+			return meta_lbl as Label
 	for ch in tile_btn.get_children():
 		if ch is HBoxContainer:
 			for sub in ch.get_children():
@@ -4120,13 +4212,18 @@ func _update_idle_macro_counts() -> void:
 	var mil_ids := _get_local_military_ids()
 	if _idle_vill_sub_lbl != null:
 		if idle_vills.is_empty():
-			_idle_vill_sub_lbl.text = "Все крестьяне заняты · выбрать рабочего"
+			_idle_vill_sub_lbl.text = "Все заняты"
 			_idle_vill_sub_lbl.add_theme_color_override("font_color", COL_MUTED)
 		else:
-			_idle_vill_sub_lbl.text = "Свободно: %d · перейти к крестьянину" % idle_vills.size()
+			_idle_vill_sub_lbl.text = "Свободно: %d" % idle_vills.size()
 			_idle_vill_sub_lbl.add_theme_color_override("font_color", COL_GOLD_BRIGHT)
 	if _army_sub_lbl != null:
-		_army_sub_lbl.text = "Бойцов в строю: %d · выделить всех" % mil_ids.size() if not mil_ids.is_empty() else "Нет боевых отрядов · обучите в Додзё"
+		if mil_ids.is_empty():
+			_army_sub_lbl.text = "Нет отрядов"
+			_army_sub_lbl.add_theme_color_override("font_color", COL_MUTED)
+		else:
+			_army_sub_lbl.text = "В строю: %d" % mil_ids.size()
+			_army_sub_lbl.add_theme_color_override("font_color", COL_IVORY)
 
 
 func _build_cmd_enemy_notice(title: String, hint: String) -> void:

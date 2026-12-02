@@ -344,7 +344,7 @@ namespace KamisOfSengoku.Sim
                 new HeroSkillMeta
                 {
                     Slot = 0, Hotkey = "1", Name = "Огненный Разлом", NameEn = "Lava Fissure", Kanji = "裂焔",
-                    ShortLabel = "Разлом", IconPath = "icons/skill_lava_fissure.png", ManaCost = 50f, Cooldown = 14f,
+                    ShortLabel = "Разлом", IconPath = "icons/skill_lava_fissure.png", ManaCost = 55f, Cooldown = 15f,
                     Desc = "Ударяет булавой по земле и раскалывает почву пылающей трещиной с лавой (12.5м, 5.5с). Лава стремительно сжигает вражеские отряды и поджигает их."
                 },
                 new HeroSkillMeta
@@ -356,13 +356,13 @@ namespace KamisOfSengoku.Sim
                 new HeroSkillMeta
                 {
                     Slot = 2, Hotkey = "3", Name = "Пожирание", NameEn = "Devour", Kanji = "喰魂",
-                    ShortLabel = "Пожирание", IconPath = "icons/skill_devour.png", ManaCost = 0f, Cooldown = 20f,
-                    Desc = "Без затрат маны (КД 20с): хватает любого вражеского воина (кроме командиров Даймё и Героев) и отправляет его прямо в пасть, восстанавливая здоровье."
+                    ShortLabel = "Пожирание", IconPath = "icons/skill_devour.png", ManaCost = 0f, Cooldown = 22f,
+                    Desc = "Без затрат маны (КД 22с): хватает любого вражеского воина (кроме командиров Даймё и Героев) и отправляет его прямо в пасть, восстанавливая здоровье."
                 },
                 new HeroSkillMeta
                 {
                     Slot = 3, Hotkey = "4", Name = "УЛЬТ: Демонический Легион", NameEn = "Demonic Legion", Kanji = "魔軍",
-                    ShortLabel = "Легион", IconPath = "icons/skill_demon_legion.png", ManaCost = 105f, Cooldown = 42f, IsUltimate = true,
+                    ShortLabel = "Легион", IconPath = "icons/skill_demon_legion.png", ManaCost = 110f, Cooldown = 48f, IsUltimate = true,
                     Desc = "Воскрешает 10 случайных павших юнитов (как вражеских, так и союзных) в виде красных рогатых демонических копий с аурой огня и полным иммунитетом к огню (32с)."
                 },
             };
@@ -806,14 +806,15 @@ namespace KamisOfSengoku.Sim
             }.WithBonus(BonusTarget.Cavalry, 5f).WithBonus(BonusTarget.Infantry, 4f).WithBonus(BonusTarget.Demon, 18f));
 
             // ==================== 3 ALTAR HEROES (MAX 1 PER CLAN) ====================
+            // Balanced Progression Order at HeroAltar: #1 Dzumamoto -> #2 Shiro -> #3 Onijutsu (Most Expensive Titan)
             SetU(new UnitStats
             {
                 Kind = UnitKind.HeroOnijutsu, IsAltarHero = true, HeroPrimaryAttr = HeroPrimaryAttr.Fire,
-                Name = "Демон Онидзюцу", NameEn = "Demon Onijutsu (Fire Hero)",
-                Description = "Повелитель Пламени (макс. 1 Герой). Все атаки поджигают врагов. Скиллы: Огненный Разлом, Орда Терракоты, Пожирание, Демонический Легион.",
-                Hp = 620f, Attack = 30f, DamageType = DamageType.Spirit, ArmorClasses = ArmorClass.Hero | ArmorClass.Infantry | ArmorClass.Demon,
-                MeleeArmor = 5f, PierceArmor = 4f, Range = 2.1f, AttackRate = 1.45f, HitTiming = 0.38f, MoveSpeed = 4.5f, Los = 20f,
-                Cost = new Resources(0, 180, 220, 60), TrainTime = 28f, AgeReq = 2, TrainedAt = BuildingKind.HeroAltar, PopCost = 3,
+                Name = "Демон Онидзюцу", NameEn = "Demon Onijutsu (Fire Titan)",
+                Description = "Дорогой Повелитель Пламени (макс. 1 Герой). Мощное огненное рассечение в ближнем бою. Скиллы: Огненный Разлом, Орда Терракоты (КД 120с), Пожирание, Демонический Легион.",
+                Hp = 660f, Attack = 38f, DamageType = DamageType.Spirit, ArmorClasses = ArmorClass.Hero | ArmorClass.Infantry | ArmorClass.Demon,
+                MeleeArmor = 5f, PierceArmor = 4f, Range = 2.1f, AttackRate = 1.45f, HitTiming = 0.38f, MoveSpeed = 4.05f, Los = 20f,
+                Cost = new Resources(0, 420, 580, 120), TrainTime = 26f, AgeReq = 2, TrainedAt = BuildingKind.HeroAltar, PopCost = 3,
                 ModelName = "unit_hero_onijutsu", IconPath = "icons/unit_hero_onijutsu.png", Scale = 1.55f, Radius = 0.92f,
                 RegenPerSec = 2.5f, AuraRadius = 6.5f
             }.WithBonus(BonusTarget.Building, 12f).WithBonus(BonusTarget.Infantry, 6f));
@@ -821,11 +822,11 @@ namespace KamisOfSengoku.Sim
             SetU(new UnitStats
             {
                 Kind = UnitKind.HeroDzumamoto, IsAltarHero = true, HeroPrimaryAttr = HeroPrimaryAttr.Spirit,
-                Name = "Дзумамото · Посланник Солнца", NameEn = "Dzumamoto (Sun Messenger Hero)",
-                Description = "Небесный Посланник Солнца Аматэрасу (макс. 1 Герой). Скиллы: Сферы Гармонии, Солнечная Неуязвимость, Проклятие Затмения, Призыв Солнца.",
-                Hp = 520f, Attack = 24f, DamageType = DamageType.Spirit, ArmorClasses = ArmorClass.Hero | ArmorClass.Monk,
-                MeleeArmor = 3f, PierceArmor = 4f, Range = 9.5f, AttackRate = 1.25f, HitTiming = 0.32f, MoveSpeed = 4.75f, Los = 22f,
-                Cost = new Resources(0, 160, 240, 60), TrainTime = 28f, AgeReq = 2, TrainedAt = BuildingKind.HeroAltar, PopCost = 3,
+                Name = "Дзумамото · Посланник Солнца", NameEn = "Dzumamoto (Solar Sage)",
+                Description = "Небесный Посланник Солнца Аматэрасу (макс. 1 Герой). Опора армии и целитель. Скиллы: Сферы Гармонии, Солнечная Неуязвимость, Проклятие Затмения, Призыв Солнца.",
+                Hp = 490f, Attack = 24f, DamageType = DamageType.Spirit, ArmorClasses = ArmorClass.Hero | ArmorClass.Monk,
+                MeleeArmor = 3f, PierceArmor = 4f, Range = 9.5f, AttackRate = 1.25f, HitTiming = 0.32f, MoveSpeed = 4.3f, Los = 22f,
+                Cost = new Resources(0, 220, 300, 0), TrainTime = 20f, AgeReq = 2, TrainedAt = BuildingKind.HeroAltar, PopCost = 3,
                 ModelName = "unit_hero_dzumamoto", IconPath = "icons/unit_hero_dzumamoto.png", Scale = 1.38f, Radius = 0.78f,
                 ProjectileKind = ProjectileKind.SolarOrb, ProjectileSpeed = 21.0f, RegenPerSec = 3.0f, AuraRadius = 9.0f
             }.WithBonus(BonusTarget.Infantry, 4f).WithBonus(BonusTarget.Cavalry, 4f).WithBonus(BonusTarget.Demon, 22f));
@@ -834,10 +835,10 @@ namespace KamisOfSengoku.Sim
             {
                 Kind = UnitKind.HeroShiro, IsAltarHero = true, HeroPrimaryAttr = HeroPrimaryAttr.Steel,
                 Name = "Широ · Всадник Дракона", NameEn = "Shiro & Dragon Kansai",
-                Description = "Воин-лучник Широ верхом на драконе Кансае (макс. 1 Герой, III эпоха). Скиллы: Небесный Взлёт, Пламя Кансая, Град Стрел, Разъединение с Драконом.",
-                Hp = 560f, Attack = 36f, DamageType = DamageType.Pierce, ArmorClasses = ArmorClass.Hero | ArmorClass.Archer | ArmorClass.Cavalry,
-                MeleeArmor = 3f, PierceArmor = 3f, Range = 7.4f, AttackRate = 1.35f, HitTiming = 0.36f, MoveSpeed = 4.85f, Los = 22f,
-                Cost = new Resources(80, 160, 220, 40), TrainTime = 28f, AgeReq = 3, TrainedAt = BuildingKind.HeroAltar, PopCost = 3,
+                Description = "Мобильный воин-лучник верхом на драконе Кансае (макс. 1 Герой, III эпоха). Высокий взрывной урон. Скиллы: Небесный Взлёт, Пламя Кансая, Град Стрел, Разъединение с Драконом.",
+                Hp = 540f, Attack = 36f, DamageType = DamageType.Pierce, ArmorClasses = ArmorClass.Hero | ArmorClass.Archer | ArmorClass.Cavalry,
+                MeleeArmor = 4f, PierceArmor = 4f, Range = 7.4f, AttackRate = 1.35f, HitTiming = 0.36f, MoveSpeed = 4.8f, Los = 22f,
+                Cost = new Resources(0, 280, 380, 0), TrainTime = 22f, AgeReq = 3, TrainedAt = BuildingKind.HeroAltar, PopCost = 3,
                 ModelName = "unit_hero_shiro", IconPath = "icons/unit_hero_shiro.png", Scale = 1.02f, Radius = 1.15f,
                 ProjectileKind = ProjectileKind.ShiroArrow, ProjectileSpeed = 28.0f, RegenPerSec = 2.2f, AuraRadius = 8.5f
             }.WithBonus(BonusTarget.Infantry, 6f).WithBonus(BonusTarget.Archer, 6f));
@@ -1154,7 +1155,7 @@ namespace KamisOfSengoku.Sim
                 Description = "Священное капище призыва и воскрешения легендарного Героя клана (макс. 1 Герой).",
                 Hp = 1850f, MeleeArmor = 4f, PierceArmor = 9f, FootprintRadius = 3.4f, GridW = 3, GridH = 3,
                 Cost = new Resources(180, 0, 80, 120), BuildTime = 48f, AgeReq = 2,
-                TrainableUnits = new[] { UnitKind.HeroOnijutsu, UnitKind.HeroDzumamoto, UnitKind.HeroShiro },
+                TrainableUnits = new[] { UnitKind.HeroDzumamoto, UnitKind.HeroShiro, UnitKind.HeroOnijutsu },
                 ResearchableTechs = new[] { TechId.HeroVitality1, TechId.HeroMastery1, TechId.HeroAscension2 },
                 ModelKey = "hero_altar", ModelName = "bldg_jp_hero_altar", IconPath = "icons/bldg_jp_hero_altar.png", DecalRadius = 4.8f, Los = 18f,
                 SpiritRate = 0.9f, HealRadius = 9.0f, HealRate = 2.5f

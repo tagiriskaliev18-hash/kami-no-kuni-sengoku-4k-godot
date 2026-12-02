@@ -12,8 +12,8 @@ uniform vec3 tip_color : source_color = vec3(0.54, 0.66, 0.24);
 uniform vec3 shadow_tint : source_color = vec3(0.46, 0.52, 0.66);
 uniform float wind_strength : hint_range(0.0, 0.5) = 0.19;
 uniform float wind_speed : hint_range(0.2, 5.0) = 1.95;
-uniform float fade_start : hint_range(20.0, 120.0) = 46.0;
-uniform float fade_end : hint_range(35.0, 160.0) = 82.0;
+uniform float fade_start : hint_range(20.0, 150.0) = 92.0;
+uniform float fade_end : hint_range(35.0, 200.0) = 152.0;
 
 varying vec3 v_col;
 varying float v_tip;
@@ -65,10 +65,20 @@ void fragment() {
 }
 
 void light() {
-	float ndotl = dot(NORMAL, LIGHT);
-	float lit = smoothstep(-0.12, 0.42, ndotl * ATTENUATION);
-	vec3 band = mix(shadow_tint * 0.85, vec3(1.06, 1.04, 0.98), lit);
-	// Warm backlit grass translucency when looking toward sunlight
-	float backlit = pow(clamp(dot(VIEW, -LIGHT), 0.0, 1.0), 3.0) * v_tip * 0.28 * ATTENUATION;
-	DIFFUSE_LIGHT += ALBEDO * (band + vec3(0.85, 0.95, 0.55) * backlit) * LIGHT_COLOR / PI;
+	// CRITICAL Forward+ guard: OmniLight3D lanterns must contribute EXACT 0.0 outside omni_range (ZERO cluster squares!)
+	if (!LIGHT_IS_DIRECTIONAL) {
+		float att = ATTENUATION * smoothstep(0.0, 0.06, ATTENUATION);
+		if (att > 0.0001) {
+			float ndotl_o = max(dot(NORMAL, LIGHT), 0.0);
+			float cel_o = mix(0.35, 1.05, smoothstep(0.05, 0.50, ndotl_o));
+			DIFFUSE_LIGHT += ALBEDO * cel_o * att * LIGHT_COLOR / PI;
+		}
+	} else {
+		float ndotl = dot(NORMAL, LIGHT);
+		float lit = smoothstep(-0.12, 0.42, ndotl * ATTENUATION);
+		vec3 band = mix(shadow_tint * 0.85, vec3(1.06, 1.04, 0.98), lit);
+		// Warm backlit grass translucency when looking toward sunlight
+		float backlit = pow(clamp(dot(VIEW, -LIGHT), 0.0, 1.0), 3.0) * v_tip * 0.28 * ATTENUATION;
+		DIFFUSE_LIGHT += ALBEDO * (band + vec3(0.85, 0.95, 0.55) * backlit) * LIGHT_COLOR / PI;
+	}
 }

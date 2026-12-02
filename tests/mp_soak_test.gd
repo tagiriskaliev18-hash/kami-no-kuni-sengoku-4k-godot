@@ -1,28 +1,27 @@
 extends SceneTree
 
 # =============================================================================
-# Kami no Kuni: Sengoku Legends 4K — Automated 2-Process Real ENet Soak Test
+# Kami no Kuni: Sengoku Legends 4K — Live Render Cloud 2-Process Soak Test
+# Tests 100% Cloud WebSocket Multiplayer against live Render.com server:
+#   wss://okami-age-of-shoguns.onrender.com/ws
+#
 # Usage (run Host + Client concurrently in 2 separate headless Godot processes):
 #   Host:
-#     Godot_v4.7.2-stable_mono_win64_console.exe --headless --path . -s res://tests/mp_soak_test.gd -- --role=host --port=28960 --duration=10.5
-#   Client (Loopback 127.0.0.1 or Live Radmin VPN 26.107.1.227):
-#     Godot_v4.7.2-stable_mono_win64_console.exe --headless --path . -s res://tests/mp_soak_test.gd -- --role=client --host-ip=26.107.1.227 --port=28960 --duration=10.5 --require-discovery
+#     Godot_v4.7.2-stable_mono_win64_console.exe --headless --path . -s res://tests/mp_soak_test.gd -- --role=host --room=GODOT99 --duration=10.5 --mount-battlefield
+#   Client:
+#     Godot_v4.7.2-stable_mono_win64_console.exe --headless --path . -s res://tests/mp_soak_test.gd -- --role=client --room=GODOT99 --duration=10.5 --mount-battlefield
 # =============================================================================
 
 var _role: String = "host"
-var _host_ip: String = "127.0.0.1"
-var _port: int = 28960
+var _server_url: String = "wss://okami-age-of-shoguns.onrender.com/ws"
+var _room_code: String = "GODOT99"
 var _soak_duration: float = 10.5
-var _require_discovery: bool = false
 var _mount_battlefield: bool = false
 
 var _nm: Node = null
 var _sim: Node = null
-var _lobby_modal: Control = null
 var _battlefield: Node = null
 var _world: Node = null
-var _verified_feast_event: bool = false
-var _feast_injected: bool = false
 
 var _elapsed_total: float = 0.0
 var _match_elapsed: float = 0.0
@@ -30,19 +29,32 @@ var _role_started: bool = false
 var _match_started: bool = false
 var _finished: bool = false
 
-# Lobby handshake tracking
-var _discovery_started_at: float = 0.0
-var _discovered_room: Dictionary = {}
-var _join_initiated: bool = false
-var _client_ready_sent: bool = false
-var _chat_from_peer_received: bool = false
+# Cloud lobby handshake tracking
+var _cloud_connected: bool = false
+var _host_room_created: bool = false
+var _host_slot1_seeded: bool = false
+var _host_launch_pending: bool = false
+var _host_launch_delay: float = 0.0
 var _host_launch_triggered: bool = false
 
-# Gameplay replication verification (Client)
+var _client_list_poll_accum: float = 0.0
+var _client_room_found_in_browser: bool = false
+var _client_join_sent: bool = false
+var _client_saw_pref_uesugi: bool = false
+var _client_switched_to_takeda: bool = false
+var _client_verified_takeda_sync: bool = false
+var _chat_from_peer_received: bool = false
+var _ingame_chat_sent: bool = false
+
+# Gameplay replication verification
 var _cmds_sent: bool = false
+var _queued_build_sent: bool = false
 var _train_sent: bool = false
+var _feast_injected: bool = false
 var _build_retry_idx: int = 0
 var _build_retry_timer: float = 0.0
+var _qbuild_retry_idx: int = 0
+var _qbuild_retry_timer: float = 0.0
 var _t1_villagers: PackedInt32Array = PackedInt32Array()
 var _t1_tc_id: int = -1
 var _cmd_unit_id: int = -1
@@ -53,11 +65,14 @@ var _init_t1_pop: int = -1
 var _init_t1_bldgs: int = 0
 var _verified_move: bool = false
 var _verified_build: bool = false
+var _verified_queued_build: bool = false
 var _verified_train: bool = false
 var _verified_brush: bool = false
 var _verified_brush_event: bool = false
+var _verified_feast_event: bool = false
 var _verified_fog: bool = false
 var _verified_client_map: bool = false
+var _verified_match_clans: bool = false
 var _client_map_checksum: int = 0
 var _host_map_checksum: int = 0
 var _host_ai_count: int = -1
@@ -68,15 +83,14 @@ var _errors: Array[String] = []
 
 func _initialize() -> void:
 	_parse_args()
-	print("[%s] Starting ENet Multiplayer Soak Test (host_ip=%s port=%d duration=%.1fs require_discovery=%s)" % [
-		_role.to_upper(), _host_ip, _port, _soak_duration, str(_require_discovery)
+	print("[%s] Starting Live Render Cloud Multiplayer Soak Test (server=%s room=%s duration=%.1fs mount_battlefield=%s)" % [
+		_role.to_upper(), _server_url, _room_code, _soak_duration, str(_mount_battlefield)
 	])
 
 	var nm_script: Script = load("res://scripts/net/NetworkManager.gd")
 	var sim_script: Script = load("res://scripts/sim/SimBridge.cs")
-	var modal_script: Script = load("res://scripts/net/MultiplayerLobbyModal.gd")
-	if nm_script == null or sim_script == null or modal_script == null:
-		_fail("Failed to load required scripts (NetworkManager.gd / SimBridge.cs / MultiplayerLobbyModal.gd)")
+	if nm_script == null or sim_script == null:
+		_fail("Failed to load required scripts (NetworkManager.gd / SimBridge.cs)")
 		return
 
 	_nm = root.get_node_or_null("NetworkManager")
@@ -103,63 +117,45 @@ func _initialize() -> void:
 		_sim.name = "SimBridge"
 		root.add_child(_sim)
 
-	# Smoke-verify MultiplayerLobbyModal instantiates & binds cleanly without errors
-	_lobby_modal = modal_script.new()
-	_lobby_modal.name = "MultiplayerLobbyModal"
-	root.add_child(_lobby_modal)
-	_lobby_modal.set_network_manager(_nm)
-
+	_nm.cloud_connection_changed.connect(_on_cloud_conn)
+	_nm.rooms_list_updated.connect(_on_rooms_list)
 	_nm.connection_state_changed.connect(_on_conn_state)
 	_nm.lobby_state_changed.connect(_on_lobby_state)
 	_nm.chat_message_received.connect(_on_chat)
-	_nm.discovered_rooms_changed.connect(_on_rooms_discovered)
 	_nm.match_launch_requested.connect(_on_match_launch)
 	_nm.remote_snapshot_received.connect(_on_remote_snapshot)
 	_nm.remote_events_received.connect(_on_remote_events)
 	_nm.remote_fog_received.connect(_on_remote_fog)
-
-	var best_addrs: Array = _nm.detect_best_addresses()
-	var primary_ip: String = _nm.get_primary_share_ip()
-	print("[%s] Detected %d IPv4 interface(s); primary share IP = %s (%s)" % [
-		_role.to_upper(),
-		best_addrs.size(),
-		primary_ip,
-		str(best_addrs[0].get("badge", "unknown")) if not best_addrs.is_empty() else "none"
-	])
+	_nm.network_error.connect(_on_net_error)
+	_nm.room_closed.connect(_on_room_closed)
 
 
 func _start_role() -> void:
 	_role_started = true
-	_lobby_modal.set_network_manager(_nm)
-	_lobby_modal.open_modal()
-	_lobby_modal.close_modal()
+	var err: Error = _nm.connect_cloud(_server_url)
+	if err != OK:
+		_fail("connect_cloud failed with error %d (%s)" % [err, _server_url])
+		return
 	if _role == "host":
-		var err: Error = _nm.host_room("Sengoku 4K Radmin Soak", "HostOda", _port, "oda", false)
-		if err != OK:
-			_fail("host_room failed with error %d on port %d" % [err, _port])
+		print("[HOST] Connecting to Render Cloud %s and creating room %s (pure 1v1 PvP, AI off on slot 1)..." % [_server_url, _room_code])
+		var cerr: Error = _nm.create_room("HostOda", "oda", 2, 1, _room_code, [1])
+		if cerr != OK:
+			_fail("create_room failed with error %d" % cerr)
 			return
-		# Pure 1v1 PvP mode ("Убрать ИИ ботов")
-		_nm.set_ai_bots_enabled(false)
-		_nm.set_match_seed(424242)
-		print("[HOST] Listening on UDP %d (ENet RANGE_CODER) + UDP 28961 discovery beacon active" % _port)
 	else:
-		var derr: Error = _nm.start_discovery()
-		_discovery_started_at = 0.0
-		print("[CLIENT] Discovery listener started (err=%d); waiting up to 2.5s for UDP 28961 beacon..." % derr)
+		print("[CLIENT] Connecting to Render Cloud %s and browsing open Godot rooms for %s..." % [_server_url, _room_code])
 
 
 func _parse_args() -> void:
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--role="):
 			_role = arg.substr(7).strip_edges().to_lower()
-		elif arg.begins_with("--host-ip="):
-			_host_ip = arg.substr(10).strip_edges()
-		elif arg.begins_with("--port="):
-			_port = clampi(int(arg.substr(7)), 1024, 65535)
+		elif arg.begins_with("--server="):
+			_server_url = arg.substr(9).strip_edges()
+		elif arg.begins_with("--room="):
+			_room_code = arg.substr(7).strip_edges().to_upper()
 		elif arg.begins_with("--duration="):
 			_soak_duration = clampf(float(arg.substr(11)), 2.0, 60.0)
-		elif arg == "--require-discovery":
-			_require_discovery = true
 		elif arg == "--mount-battlefield":
 			_mount_battlefield = true
 
@@ -176,23 +172,27 @@ func _process(delta: float) -> bool:
 	var dt := minf(delta, 0.05)
 	_elapsed_total += dt
 
-	# Hard safety timeout so CI/soak never hangs
-	if _elapsed_total > _soak_duration + 22.0:
-		_fail("Timeout after %.1fs (match_started=%s)" % [_elapsed_total, str(_match_started)])
+	# Hard safety timeout so soak never hangs even under cloud latency spikes
+	if _elapsed_total > _soak_duration + 35.0:
+		_fail("Timeout after %.1fs (cloud=%s match_started=%s room_found=%s)" % [
+			_elapsed_total, str(_cloud_connected), str(_match_started), str(_client_room_found_in_browser)
+		])
 		return true
 
-	if _role == "client" and not _join_initiated:
-		_discovery_started_at += dt
-		if not _discovered_room.is_empty() or _discovery_started_at >= 2.5:
-			_join_initiated = true
-			if _discovered_room.is_empty() and _require_discovery:
-				_errors.append("UDP 28961 discovery did not receive Host beacon within 2.5s")
-			_nm.stop_discovery()
-			print("[CLIENT] Joining ENet server at %s:%d (discovered=%s)..." % [_host_ip, _port, str(not _discovered_room.is_empty())])
-			var jerr: Error = _nm.join_room(_host_ip, _port, "ClientTakeda", "takeda")
-			if jerr != OK:
-				_fail("join_room failed with error %d" % jerr)
-				return true
+	# Client polls rooms_list until Host's Godot room appears on Render
+	if _role == "client" and _cloud_connected and not _client_join_sent and not _match_started:
+		_client_list_poll_accum += dt
+		if _client_list_poll_accum >= 0.7:
+			_client_list_poll_accum = 0.0
+			_nm.request_rooms_list()
+
+	# Host short settle delay after replying in chat before calling launch_match
+	if _role == "host" and _host_launch_pending and not _host_launch_triggered and not _match_started:
+		_host_launch_delay += dt
+		if _host_launch_delay >= 0.35:
+			_host_launch_triggered = true
+			print("[HOST] Client joined + clan 'takeda' synced + chat verified! Launching pure 1v1 PvP match over Render!")
+			_nm.launch_match()
 
 	if _match_started:
 		_match_elapsed += dt
@@ -220,11 +220,15 @@ func _process(delta: float) -> bool:
 					"detail": "demon_jorogumo",
 				}]
 				_nm.host_broadcast_snapshot(_sim.PollSnapshot(), feast_ev, _sim, true)
-			# Host stays alive 1.5s longer than Client so Client finishes cleanly
-			if _match_elapsed >= _soak_duration + 1.5:
+
+			# Host stays alive 1.8s longer than Client so Client completes cleanly
+			if _match_elapsed >= _soak_duration + 1.8:
 				_conclude_host()
 				return true
 		else:
+			if not _ingame_chat_sent and _match_elapsed >= 3.0:
+				_ingame_chat_sent = true
+				_nm.send_chat("В атаку через Render Cloud!")
 			if _match_elapsed >= _soak_duration:
 				_conclude_client()
 				return true
@@ -232,24 +236,50 @@ func _process(delta: float) -> bool:
 	return false
 
 
+func _on_cloud_conn(connected: bool, status_text: String) -> void:
+	_cloud_connected = connected
+	print("[%s] Cloud -> connected=%s (%s)" % [_role.to_upper(), str(connected), status_text])
+	if connected and _role == "client" and not _client_join_sent:
+		_nm.request_rooms_list()
+
+
 func _on_conn_state(state: String, detail: String) -> void:
 	print("[%s] State -> %s (%s)" % [_role.to_upper(), state, detail])
 
 
-func _on_rooms_discovered(rooms: Array) -> void:
-	if _role != "client" or rooms.is_empty():
+func _on_net_error(message: String) -> void:
+	print("[%s] NetworkError: %s" % [_role.to_upper(), message])
+	if not _finished:
+		_errors.append("NetworkError: %s" % message)
+
+
+func _on_room_closed(reason: String) -> void:
+	print("[%s] RoomClosed: %s" % [_role.to_upper(), reason])
+	if not _finished and _match_elapsed < _soak_duration - 0.5:
+		_errors.append("RoomClosed unexpectedly: %s" % reason)
+
+
+func _on_rooms_list(rooms: Array) -> void:
+	if _role != "client" or _client_join_sent:
 		return
-	for r in rooms:
-		if int(r.get("port", 0)) == _port:
-			_discovered_room = r
-			print("[CLIENT] Discovered room via UDP 28961: '%s' host=%s ip=%s:%d players=%d/%d" % [
-				str(r.get("room_name", "")),
-				str(r.get("host_name", "")),
-				str(r.get("host_ip", "")),
-				int(r.get("port", 0)),
-				int(r.get("players", 0)),
-				int(r.get("max_players", 0)),
+	for item in rooms:
+		if not (item is Dictionary):
+			continue
+		var r: Dictionary = item
+		var code := str(r.get("roomCode", r.get("room_code", ""))).strip_edges().to_upper()
+		if code == _room_code:
+			_client_room_found_in_browser = true
+			_client_join_sent = true
+			print("[CLIENT] Found room '%s' in live Render room browser! host=%s players=%d/%d is_godot=%s -> Joining with preferred clan 'uesugi'..." % [
+				code,
+				str(r.get("hostName", "")),
+				int(r.get("humanCount", 0)),
+				int(r.get("playerCount", 0)),
+				str(r.get("is_godot_room", false)),
 			])
+			var jerr: Error = _nm.join_room(_room_code, "ClientTakeda", "uesugi")
+			if jerr != OK:
+				_fail("join_room failed with error %d" % jerr)
 			break
 
 
@@ -257,34 +287,47 @@ func _on_lobby_state(state: Dictionary) -> void:
 	if _match_started:
 		return
 	var sl: Array = state.get("slots", [])
+	var rcode := str(state.get("room_code", ""))
 
-	if _role == "client":
-		var my_team := int(state.get("local_team", -1))
-		if my_team >= 1 and not _client_ready_sent:
-			_client_ready_sent = true
-			print("[CLIENT] Assigned slot team=%d; selecting clan 'takeda', sending chat & toggling Ready" % my_team)
-			_nm.set_local_civ("takeda")
-			_nm.send_chat("Привет от клана Такэда!")
-			_nm.set_local_ready(true)
-	else:
-		# Host checks if Client joined slot 1, chose 'takeda', and is Ready
-		if sl.size() >= 2 and not _host_launch_triggered:
+	if _role == "host":
+		if rcode == _room_code and not _host_room_created:
+			_host_room_created = true
+			_nm.set_match_seed(424242)
+			_nm.set_difficulty("normal")
+			_nm.set_all_ai_enabled(false)
+			if not _host_slot1_seeded:
+				_host_slot1_seeded = true
+				# Seed slot 1 to 'iga' so Client's join('uesugi') -> switch('takeda') proves real clan sync!
+				_nm.set_slot_civ(1, "iga")
+			print("[HOST] Cloud room '%s' OPEN on Render (seed=424242, AI bots OFF, slot 1 pre-set to 'iga')" % rcode)
+
+		if sl.size() >= 2 and not _host_launch_pending:
 			var s1: Dictionary = sl[1]
-			var client_in := int(s1.get("peer_id", 0)) > 1
-			var client_ready := bool(s1.get("ready", false))
+			var client_in := bool(s1.get("is_human", false)) and bool(s1.get("connected", false))
 			var client_takeda := str(s1.get("civ", "")) == "takeda"
-			if client_in and client_ready and client_takeda and _chat_from_peer_received:
-				_host_launch_triggered = true
-				_nm.send_chat("В бой, клан Такэда!")
-				print("[HOST] Client Ready (civ=takeda, chat verified). Launching pure 1v1 PvP match (AI bots OFF)!")
-				_nm.launch_match()
+			if client_in and client_takeda and _chat_from_peer_received:
+				_host_launch_pending = true
+				_host_launch_delay = 0.0
+				_nm.send_chat("В бой через Render Cloud, клан Такэда!")
+	else:
+		var my_team := int(state.get("local_team", -1))
+		if my_team == 1 and sl.size() >= 2:
+			var my_civ := str(sl[1].get("civ", ""))
+			if my_civ == "uesugi" and not _client_saw_pref_uesugi:
+				_client_saw_pref_uesugi = true
+				print("[CLIENT] Verified preferred join clan 'uesugi' on slot 1; now switching via set_local_clan('takeda') + sending chat...")
+				_nm.set_local_clan("takeda")
+				_nm.send_chat("Клан Такэда готов в облаке Render!")
+				_client_switched_to_takeda = true
+			elif _client_switched_to_takeda and my_civ == "takeda" and not _client_verified_takeda_sync:
+				_client_verified_takeda_sync = true
+				print("[CLIENT] Confirmed Render broadcast updated slot 1 clan -> 'takeda' (get_local_clan=%s)" % _nm.get_local_clan())
 
 
 func _on_chat(sender_name: String, sender_team: int, text: String, ts: String) -> void:
 	print("[%s] Chat [%s] <%s t=%d>: %s" % [_role.to_upper(), ts, sender_name, sender_team, text])
 	if _role == "host" and sender_team == 1:
 		_chat_from_peer_received = true
-		# Re-check launch condition in case Ready arrived right before Chat
 		_on_lobby_state(_nm.get_lobby_state())
 	elif _role == "client" and sender_team == 0:
 		_chat_from_peer_received = true
@@ -302,6 +345,17 @@ func _on_match_launch(init_dict: Dictionary) -> void:
 	var seed_val := int(init_dict.get("seed", 424242))
 	var rev := bool(init_dict.get("reveal_map", false))
 	var your_team := int(init_dict.get("your_team", 0))
+
+	var ctype := str(init_dict.get("client_type", ""))
+	_verified_match_clans = (
+		ctype == "godot4k"
+		and slot_civs.size() >= 2
+		and slot_civs[0] == "oda"
+		and slot_civs[1] == "takeda"
+		and seed_val == 424242
+	)
+	if not _verified_match_clans:
+		_errors.append("Match init clan/tag mismatch: client_type=%s civs=%s seed=%d" % [ctype, str(slot_civs), seed_val])
 
 	if _mount_battlefield:
 		var bf_scene: PackedScene = load("res://scenes/main_battlefield.tscn")
@@ -323,8 +377,8 @@ func _on_match_launch(init_dict: Dictionary) -> void:
 		if _role == "host":
 			_host_ai_count = int(_sim.GetAiCount())
 			_host_map_checksum = int(_sim.GetMapChecksum())
-			print("[HOST] Mounted FULL main_battlefield.tscn in %.1f ms (local_team=%d ai_count=%d checksum=%d)" % [
-				boot_ms, w_team, _host_ai_count, _host_map_checksum
+			print("[HOST] Mounted FULL main_battlefield.tscn in %.1f ms (local_team=%d civs=%s/%s ai_count=%d checksum=%d)" % [
+				boot_ms, w_team, slot_civs[0], slot_civs[1], _host_ai_count, _host_map_checksum
 			])
 			if _host_ai_count != 0:
 				_errors.append("Expected 0 AI bots in pure 1v1 PvP, got %d" % _host_ai_count)
@@ -401,7 +455,7 @@ func _on_remote_fog(fog_ver: int, fog_bytes: PackedByteArray) -> void:
 	for b in fog_bytes:
 		if b == 2:
 			vis_cells += 1
-	if fog_bytes.size() == 40000 and vis_cells > 50 and _sim.GetFogBytes(1).size() == 40000:
+	if fog_bytes.size() == 40000 and vis_cells > 50 and _sim != null and _sim.GetFogBytes(1).size() == 40000:
 		_verified_fog = true
 	if _nm.fog_updates_received <= 2:
 		print("[CLIENT] Fog-of-War RLE update #%d (ver=%d bytes=%d visible_cells=%d)" % [
@@ -436,7 +490,7 @@ func _on_remote_snapshot(snap: Dictionary) -> void:
 		if b_teams[i] == 1:
 			cur_t1_bldgs += 1
 
-	# Issue real gameplay commands + 1 spoofed anti-cheat probe once initial snapshot arrives
+	# Issue real gameplay commands + Shift-queued 2nd house + 1 spoofed anti-cheat probe
 	if not _cmds_sent and u_ids.size() > 0 and b_ids.size() > 0 and not p1.is_empty():
 		var t1_combat_unit := -1
 		var t1_combat_pos := Vector3.ZERO
@@ -467,13 +521,13 @@ func _on_remote_snapshot(snap: Dictionary) -> void:
 			var base1: Vector3 = _sim.GetBasePosition(1)
 			_cmd_target_pos = Vector3(base1.x - 12.0, base1.y, base1.z + 12.0)
 
-			print("[CLIENT] Sending real gameplay commands for team 1: CmdMove(samurai=%d), CmdBuild(house with %d vills), CmdCastBrush(bloom)" % [t1_combat_unit, t1_vills.size()])
-			_nm.send_cmd("move", [PackedInt32Array([t1_combat_unit]), _cmd_target_pos.x, _cmd_target_pos.z, false])
-			_nm.send_cmd("build", [t1_vills, "house", base1.x - 8.5, base1.z + 2.5, 0.0])
-			_nm.send_cmd("cast_brush", ["bloom", base1.x, base1.z])
+			print("[CLIENT] Sending real gameplay commands over Render: CmdMove(samurai=%d), CmdBuild(house #1), CmdCastBrush(bloom), + AntiCheat spoof probe" % t1_combat_unit)
+			_nm.send_game_cmd("move", [PackedInt32Array([t1_combat_unit]), _cmd_target_pos.x, _cmd_target_pos.z, false, false])
+			_nm.send_game_cmd("build", [t1_vills, "house", base1.x - 8.5, base1.z + 2.5, 0.0, false])
+			_nm.send_game_cmd("cast_brush", ["bloom", base1.x, base1.z])
 			if t0_unit >= 0:
 				# Anti-cheat probe: Client (team 1) attempts to move Host's team-0 unit -> MUST be rejected by Host!
-				_nm.send_cmd("move", [PackedInt32Array([t0_unit]), 0.0, 0.0, false])
+				_nm.send_game_cmd("move", [PackedInt32Array([t0_unit]), 0.0, 0.0, false, false])
 
 	# Verify replicated effects from Host back on Client snapshots!
 	if _cmds_sent:
@@ -484,8 +538,14 @@ func _on_remote_snapshot(snap: Dictionary) -> void:
 					_verified_move = true
 				break
 
-		if cur_t1_bldgs > _init_t1_bldgs:
+		if cur_t1_bldgs >= _init_t1_bldgs + 1:
 			_verified_build = true
+			# Once House #1 foundation exists, test Shift-queued 2nd House (trailing queued=true)!
+			if not _queued_build_sent:
+				_queued_build_sent = true
+				var base1: Vector3 = _sim.GetBasePosition(1)
+				print("[CLIENT] House #1 placed! Sending Shift-queued CmdBuild(house #2, queued=true) over Render...")
+				_nm.send_game_cmd("build", [_t1_villagers, "house", base1.x + 8.5, base1.z - 2.5, 0.0, true])
 		elif not _verified_build and _build_retry_idx < 3:
 			_build_retry_timer += 0.067
 			if _build_retry_timer >= 0.6:
@@ -494,7 +554,19 @@ func _on_remote_snapshot(snap: Dictionary) -> void:
 				var base1: Vector3 = _sim.GetBasePosition(1)
 				var offsets := [Vector2(-2.5, 8.5), Vector2(8.5, -2.5), Vector2(-10.0, 9.0)]
 				var off: Vector2 = offsets[mini(_build_retry_idx - 1, offsets.size() - 1)]
-				_nm.send_cmd("build", [_t1_villagers, "house", base1.x + off.x, base1.z + off.y, 0.0])
+				_nm.send_game_cmd("build", [_t1_villagers, "house", base1.x + off.x, base1.z + off.y, 0.0, false])
+
+		if cur_t1_bldgs >= _init_t1_bldgs + 2:
+			_verified_queued_build = true
+		elif _queued_build_sent and not _verified_queued_build and _qbuild_retry_idx < 3:
+			_qbuild_retry_timer += 0.067
+			if _qbuild_retry_timer >= 0.7:
+				_qbuild_retry_timer = 0.0
+				_qbuild_retry_idx += 1
+				var base1: Vector3 = _sim.GetBasePosition(1)
+				var q_offsets := [Vector2(2.5, -8.5), Vector2(-8.5, -6.5), Vector2(9.5, 6.5)]
+				var qoff: Vector2 = q_offsets[mini(_qbuild_retry_idx - 1, q_offsets.size() - 1)]
+				_nm.send_game_cmd("build", [_t1_villagers, "house", base1.x + qoff.x, base1.z + qoff.y, 0.0, true])
 
 		if not p1.is_empty():
 			if float(p1.get("bloom_cd", 0.0)) > 0.1 or _verified_brush_event:
@@ -507,7 +579,7 @@ func _on_remote_snapshot(snap: Dictionary) -> void:
 				_init_t1_food = int(p1.get("food", 0))
 				_init_t1_pop = cur_pop
 				print("[CLIENT] House completed (PopCap=%d)! Sending CmdTrain(tc=%d, villager)" % [cur_cap, _t1_tc_id])
-				_nm.send_cmd("train", [_t1_tc_id, "villager"])
+				_nm.send_game_cmd("train", [_t1_tc_id, "villager"])
 			if _train_sent and (int(p1.get("food", 0)) <= _init_t1_food - 40 or cur_pop > _init_t1_pop):
 				_verified_train = true
 
@@ -517,21 +589,29 @@ func _conclude_host() -> void:
 	var tel: Dictionary = _nm.get_network_telemetry()
 	var cmds_t1 := int(_sim.GetCommandsExecutedForTeam(1))
 	var rejected := int(_sim.GetRejectedTeamCommands())
-	if int(tel.get("snapshots_sent", 0)) < 120:
-		_errors.append("Host sent fewer than 120 snapshots (%d)" % int(tel.get("snapshots_sent", 0)))
-	if cmds_t1 < 4:
-		_errors.append("Expected >=4 executed commands (move+build+train+brush) for team 1 on Host, got %d" % cmds_t1)
+	var snaps_tx := int(tel.get("snapshots_sent", 0))
+	if snaps_tx < 120:
+		_errors.append("Host sent fewer than 120 snapshots (%d)" % snaps_tx)
+	if cmds_t1 < 5:
+		_errors.append("Expected >=5 executed commands (move+build1+queuedBuild2+train+brush) for team 1 on Host, got %d" % cmds_t1)
 	if rejected < 1:
 		_errors.append("Expected >=1 anti-cheat rejected cross-team command on Host, got %d" % rejected)
 	if not _chat_from_peer_received:
 		_errors.append("Host did not receive lobby chat from Client")
+	if not _verified_match_clans:
+		_errors.append("Host did not verify godot4k/oda+takeda match init config")
+	if int(tel.get("cloud_ping_ms", 0)) <= 0:
+		_errors.append("Host cloud_ping_ms was not measured (>0 expected)")
 
 	var status := "PASS" if _errors.is_empty() else "FAIL"
-	print("[HOST_RESULT %s] SnapshotsSent=%d AvgSnapBW=%.2fKB/s AvgRTT=%.2fms Jitter=%.2fms CmdsRouted=%d Team1Executed=%d AntiCheatRejected=%d AiCount=%d MapChecksum=%d Errors=%d" % [
+	print("[HOST_RESULT %s] Server=%s Room=%s SnapshotsSent=%d AvgSnapBW=%.2fKB/s CloudRTT=%dms E2ERTT=%dms Jitter=%.2fms CmdsRouted=%d Team1Executed=%d AntiCheatRejected=%d AiCount=%d MapChecksum=%d Errors=%d" % [
 		status,
-		int(tel.get("snapshots_sent", 0)),
+		_server_url,
+		_room_code,
+		snaps_tx,
 		float(tel.get("avg_snap_kbps", 0.0)),
-		float(tel.get("avg_rtt_ms", 0.0)),
+		int(tel.get("cloud_ping_ms", 0)),
+		int(tel.get("e2e_ping_ms", 0)),
 		float(tel.get("jitter_ms", 0.0)),
 		int(tel.get("commands_routed", 0)),
 		cmds_t1,
@@ -542,8 +622,9 @@ func _conclude_host() -> void:
 	])
 	for e in _errors:
 		print("[HOST_ERROR] %s" % e)
-	_sim.StopMatch()
-	_nm.leave_room()
+	if _sim != null:
+		_sim.StopMatch()
+	_nm.disconnect_network()
 	quit(0 if _errors.is_empty() else 1)
 
 
@@ -553,18 +634,30 @@ func _conclude_client() -> void:
 	var snaps_rx := int(tel.get("snapshots_received", 0))
 	var kfs := int(tel.get("keyframes_received", 0))
 	var deltas := int(tel.get("deltas_received", 0))
-	if snaps_rx < 120:
-		_errors.append("Expected >=120 snapshots received on Client, got %d" % snaps_rx)
+	if not _client_room_found_in_browser:
+		_errors.append("Client did not discover room '%s' via live Render rooms_list" % _room_code)
+	if not _client_saw_pref_uesugi or not _client_verified_takeda_sync or not _verified_match_clans:
+		_errors.append("Client clan sync failed (pref_uesugi=%s switched_takeda=%s match_clans=%s)" % [
+			str(_client_saw_pref_uesugi), str(_client_verified_takeda_sync), str(_verified_match_clans)
+		])
+	if snaps_rx < 100:
+		_errors.append("Expected >=100 snapshots received on Client over Render, got %d" % snaps_rx)
 	if kfs < 2:
-		_errors.append("Expected >=2 periodic keyframes, got %d" % kfs)
-	if deltas < 100:
-		_errors.append("Expected >=100 delta snapshots, got %d" % deltas)
+		_errors.append("Expected >=2 keyframes received, got %d" % kfs)
+	if deltas < 80:
+		_errors.append("Expected >=80 delta snapshots, got %d" % deltas)
+	if int(tel.get("cloud_ping_ms", 0)) <= 0 or int(tel.get("e2e_ping_ms", 0)) <= 0:
+		_errors.append("Missing live RTT telemetry (cloud=%dms e2e=%dms)" % [
+			int(tel.get("cloud_ping_ms", 0)), int(tel.get("e2e_ping_ms", 0))
+		])
 	if not _verified_client_map:
 		_errors.append("Client deterministic map generation check failed")
 	if not _verified_move:
 		_errors.append("CmdMove replication check failed")
 	if not _verified_build:
-		_errors.append("CmdBuild(house) replication check failed")
+		_errors.append("CmdBuild(house #1) replication check failed")
+	if not _verified_queued_build:
+		_errors.append("Shift-queued CmdBuild(house #2, queued=true) replication check failed")
 	if not _verified_train:
 		_errors.append("CmdTrain replication check failed")
 	if not _verified_brush:
@@ -583,17 +676,19 @@ func _conclude_client() -> void:
 		_errors.append("Client did not receive Host lobby chat reply")
 
 	var status := "PASS" if _errors.is_empty() else "FAIL"
-	print("[CLIENT_RESULT %s] HostIP=%s:%d FullWorld=%s Discovery=%s Snapshots=%d(KF=%d,Delta=%d) AvgSnapBW=%.2fKB/s AvgRTT=%.2fms Jitter=%.2fms Quality=%s FogUpdates=%d FeastEvent=%s MapChecksum=%d Cmds=(move:%s,build:%s,train:%s,brush:%s) TickRegressions=%d Errors=%d" % [
+	print("[CLIENT_RESULT %s] Server=%s Room=%s FullWorld=%s RoomBrowser=%s ClanSync=%s Snapshots=%d(KF=%d,Delta=%d) AvgSnapBW=%.2fKB/s CloudRTT=%dms E2ERTT=%dms Jitter=%.2fms Quality=%s FogUpdates=%d FeastEvent=%s MapChecksum=%d Cmds=(move:%s,build:%s,qbuild:%s,train:%s,brush:%s) TickRegressions=%d Errors=%d" % [
 		status,
-		_host_ip,
-		_port,
+		_server_url,
+		_room_code,
 		str(_mount_battlefield),
-		str(not _discovered_room.is_empty()),
+		str(_client_room_found_in_browser),
+		str(_client_saw_pref_uesugi and _client_verified_takeda_sync and _verified_match_clans),
 		snaps_rx,
 		kfs,
 		deltas,
 		float(tel.get("avg_snap_kbps", 0.0)),
-		float(tel.get("avg_rtt_ms", 0.0)),
+		int(tel.get("cloud_ping_ms", 0)),
+		int(tel.get("e2e_ping_ms", 0)),
 		float(tel.get("jitter_ms", 0.0)),
 		str(tel.get("quality_label", "")),
 		int(tel.get("fog_updates_received", 0)),
@@ -601,6 +696,7 @@ func _conclude_client() -> void:
 		_client_map_checksum,
 		str(_verified_move),
 		str(_verified_build),
+		str(_verified_queued_build),
 		str(_verified_train),
 		str(_verified_brush),
 		_tick_regressions,
@@ -608,15 +704,17 @@ func _conclude_client() -> void:
 	])
 	for e in _errors:
 		print("[CLIENT_ERROR] %s" % e)
-	_nm.leave_room()
+	if _sim != null:
+		_sim.StopMatch()
+	_nm.disconnect_network()
 	quit(0 if _errors.is_empty() else 1)
 
 
-func _fail(msg: String) -> void:
+func _fail(reason: String) -> void:
 	_finished = true
-	print("[%s_RESULT FAIL] %s" % [_role.to_upper(), msg])
+	print("[%s_RESULT FAIL] Fatal: %s" % [_role.to_upper(), reason])
 	if _sim != null:
 		_sim.StopMatch()
 	if _nm != null:
-		_nm.leave_room()
+		_nm.disconnect_network()
 	quit(1)

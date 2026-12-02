@@ -884,45 +884,45 @@ namespace KamisOfSengoku.Sim
         // All Cmd*ForTeam methods enforce strict host-side team ownership validation!
         // =========================================================================
 
-        public void CmdMoveForTeam(int team, int[] ids, float x, float z, bool attackMove = false)
+        public void CmdMoveForTeam(int team, int[] ids, float x, float z, bool attackMove = false, bool queued = false)
         {
-            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.Move, Team = team, EnforceTeamOwnership = true, Ids = ids, X = x, Z = z, Flag = attackMove });
+            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.Move, Team = team, EnforceTeamOwnership = true, Ids = ids, X = x, Z = z, Flag = attackMove, Queued = queued });
         }
 
-        public void CmdAttackUnitForTeam(int team, int[] ids, int targetId)
+        public void CmdAttackUnitForTeam(int team, int[] ids, int targetId, bool queued = false)
         {
-            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.AttackUnit, Team = team, EnforceTeamOwnership = true, Ids = ids, EntityId = targetId });
+            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.AttackUnit, Team = team, EnforceTeamOwnership = true, Ids = ids, EntityId = targetId, Queued = queued });
         }
 
-        public void CmdAttackBuildingForTeam(int team, int[] ids, int targetId)
+        public void CmdAttackBuildingForTeam(int team, int[] ids, int targetId, bool queued = false)
         {
-            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.AttackBuilding, Team = team, EnforceTeamOwnership = true, Ids = ids, EntityId = targetId });
+            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.AttackBuilding, Team = team, EnforceTeamOwnership = true, Ids = ids, EntityId = targetId, Queued = queued });
         }
 
-        public void CmdHuntAnimalForTeam(int team, int[] ids, int animalId)
+        public void CmdHuntAnimalForTeam(int team, int[] ids, int animalId, bool queued = false)
         {
-            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.HuntAnimal, Team = team, EnforceTeamOwnership = true, Ids = ids, EntityId = animalId });
+            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.HuntAnimal, Team = team, EnforceTeamOwnership = true, Ids = ids, EntityId = animalId, Queued = queued });
         }
 
-        public void CmdGatherForTeam(int team, int[] ids, int resourceId)
+        public void CmdGatherForTeam(int team, int[] ids, int resourceId, bool queued = false)
         {
-            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.Gather, Team = team, EnforceTeamOwnership = true, Ids = ids, EntityId = resourceId });
+            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.Gather, Team = team, EnforceTeamOwnership = true, Ids = ids, EntityId = resourceId, Queued = queued });
         }
 
-        public void CmdGatherFarmForTeam(int team, int[] ids, int farmId)
+        public void CmdGatherFarmForTeam(int team, int[] ids, int farmId, bool queued = false)
         {
-            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.GatherFarm, Team = team, EnforceTeamOwnership = true, Ids = ids, EntityId = farmId });
+            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.GatherFarm, Team = team, EnforceTeamOwnership = true, Ids = ids, EntityId = farmId, Queued = queued });
         }
 
-        public void CmdBuildForTeam(int team, int[] builderIds, string bldgKind, float x, float z, float rot = 0f)
+        public void CmdBuildForTeam(int team, int[] builderIds, string bldgKind, float x, float z, float rot = 0f, bool queued = false)
         {
             if (EnumCodec.TryParseBuilding(bldgKind, out var bk))
-                _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.Build, Team = team, EnforceTeamOwnership = true, Ids = builderIds, BuildingKind = bk, X = x, Z = z, Rotation = rot });
+                _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.Build, Team = team, EnforceTeamOwnership = true, Ids = builderIds, BuildingKind = bk, X = x, Z = z, Rotation = rot, Queued = queued });
         }
 
-        public void CmdRepairForTeam(int team, int[] builderIds, int buildingId)
+        public void CmdRepairForTeam(int team, int[] builderIds, int buildingId, bool queued = false)
         {
-            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.Repair, Team = team, EnforceTeamOwnership = true, Ids = builderIds, EntityId = buildingId });
+            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.Repair, Team = team, EnforceTeamOwnership = true, Ids = builderIds, EntityId = buildingId, Queued = queued });
         }
 
         public void CmdTrainForTeam(int team, int bldgId, string unitKind)
@@ -1027,29 +1027,29 @@ namespace KamisOfSengoku.Sim
 
         // Singleplayer backwards-compatible wrappers forwarding to _localTeam
 
-        public void CmdMove(int[] ids, float x, float z, bool attackMove = false) =>
-            CmdMoveForTeam(_localTeam, ids, x, z, attackMove);
+        public void CmdMove(int[] ids, float x, float z, bool attackMove = false, bool queued = false) =>
+            CmdMoveForTeam(_localTeam, ids, x, z, attackMove, queued);
 
-        public void CmdAttackUnit(int[] ids, int targetId) =>
-            CmdAttackUnitForTeam(_localTeam, ids, targetId);
+        public void CmdAttackUnit(int[] ids, int targetId, bool queued = false) =>
+            CmdAttackUnitForTeam(_localTeam, ids, targetId, queued);
 
-        public void CmdAttackBuilding(int[] ids, int targetId) =>
-            CmdAttackBuildingForTeam(_localTeam, ids, targetId);
+        public void CmdAttackBuilding(int[] ids, int targetId, bool queued = false) =>
+            CmdAttackBuildingForTeam(_localTeam, ids, targetId, queued);
 
-        public void CmdHuntAnimal(int[] ids, int animalId) =>
-            CmdHuntAnimalForTeam(_localTeam, ids, animalId);
+        public void CmdHuntAnimal(int[] ids, int animalId, bool queued = false) =>
+            CmdHuntAnimalForTeam(_localTeam, ids, animalId, queued);
 
-        public void CmdGather(int[] ids, int resourceId) =>
-            CmdGatherForTeam(_localTeam, ids, resourceId);
+        public void CmdGather(int[] ids, int resourceId, bool queued = false) =>
+            CmdGatherForTeam(_localTeam, ids, resourceId, queued);
 
-        public void CmdGatherFarm(int[] ids, int farmId) =>
-            CmdGatherFarmForTeam(_localTeam, ids, farmId);
+        public void CmdGatherFarm(int[] ids, int farmId, bool queued = false) =>
+            CmdGatherFarmForTeam(_localTeam, ids, farmId, queued);
 
-        public void CmdBuild(int[] builderIds, string bldgKind, float x, float z, float rot = 0f) =>
-            CmdBuildForTeam(_localTeam, builderIds, bldgKind, x, z, rot);
+        public void CmdBuild(int[] builderIds, string bldgKind, float x, float z, float rot = 0f, bool queued = false) =>
+            CmdBuildForTeam(_localTeam, builderIds, bldgKind, x, z, rot, queued);
 
-        public void CmdRepair(int[] builderIds, int buildingId) =>
-            CmdRepairForTeam(_localTeam, builderIds, buildingId);
+        public void CmdRepair(int[] builderIds, int buildingId, bool queued = false) =>
+            CmdRepairForTeam(_localTeam, builderIds, buildingId, queued);
 
         public void CmdTrain(int bldgId, string unitKind) =>
             CmdTrainForTeam(_localTeam, bldgId, unitKind);

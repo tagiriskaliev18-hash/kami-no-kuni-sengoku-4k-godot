@@ -252,7 +252,7 @@ namespace KamisOfSengoku.Sim
                     MarkCircle(b.X - dirX * 1.35f, b.Z - dirZ * 1.35f, 1.35f, true);
                     continue;
                 }
-                float blockRadius = MathF.Max(0.8f, stats.FootprintRadius - 0.35f);
+                float blockRadius = stats.FootprintRadius + 0.35f;
                 MarkCircle(b.X, b.Z, blockRadius, true);
             }
 
@@ -264,6 +264,74 @@ namespace KamisOfSengoku.Sim
                 float blockRadius = MathF.Max(0.65f, r.Radius * 0.78f);
                 MarkCircle(r.X, r.Z, blockRadius, true);
             }
+        }
+
+        public bool HasWalkableLine(float x0, float z0, float x1, float z1)
+        {
+            float dx = x1 - x0;
+            float dz = z1 - z0;
+            float dist = MathF.Sqrt(dx * dx + dz * dz);
+            if (!IsWorldWalkable(x0, z0) || !IsWorldWalkable(x1, z1)) return false;
+            if (dist <= 0.65f) return true;
+            int steps = (int)MathF.Ceiling(dist / 0.65f);
+            float inv = 1f / steps;
+            for (int i = 1; i < steps; i++)
+            {
+                float t = i * inv;
+                if (!IsWorldWalkable(x0 + dx * t, z0 + dz * t))
+                    return false;
+            }
+            return true;
+        }
+
+        public bool TryFindNearestWalkableCellToward(int goalCx, int goalCz, int fromCx, int fromCz, out int outCx, out int outCz, int maxRadius = 14)
+        {
+            int startCx = Math.Clamp(goalCx, 0, GridSize - 1);
+            int startCz = Math.Clamp(goalCz, 0, GridSize - 1);
+            if (IsCellWalkable(startCx, startCz))
+            {
+                outCx = startCx;
+                outCz = startCz;
+                return true;
+            }
+
+            float bestScore = float.PositiveInfinity;
+            int bestCx = -1;
+            int bestCz = -1;
+            int foundRing = -1;
+            for (int r = 1; r <= maxRadius; r++)
+            {
+                if (foundRing >= 0 && r > foundRing) break;
+                for (int dz = -r; dz <= r; dz++)
+                {
+                    for (int dx = -r; dx <= r; dx++)
+                    {
+                        if (Math.Abs(dx) != r && Math.Abs(dz) != r) continue;
+                        int nx = startCx + dx;
+                        int nz = startCz + dz;
+                        if (!IsCellWalkable(nx, nz)) continue;
+                        if (foundRing < 0) foundRing = r;
+                        float dGoal = MathF.Sqrt(dx * dx + dz * dz);
+                        float dFrom = MathF.Sqrt((nx - fromCx) * (nx - fromCx) + (nz - fromCz) * (nz - fromCz));
+                        float score = dGoal * 4.0f + dFrom * 0.35f;
+                        if (score < bestScore)
+                        {
+                            bestScore = score;
+                            bestCx = nx;
+                            bestCz = nz;
+                        }
+                    }
+                }
+            }
+            if (bestCx != -1)
+            {
+                outCx = bestCx;
+                outCz = bestCz;
+                return true;
+            }
+            outCx = startCx;
+            outCz = startCz;
+            return false;
         }
 
         public bool TryFindNearestWalkableCell(int cx, int cz, out int outCx, out int outCz, int maxRadius = 14)
@@ -440,22 +508,29 @@ namespace KamisOfSengoku.Sim
             var rawGoal = _map.WorldToCell(goalX, goalZ);
 
             if (!TryFindNearestWalkableCell(rawStart.cx, rawStart.cz, out int sCx, out int sCz, 10) ||
-                !TryFindNearestWalkableCell(rawGoal.cx, rawGoal.cz, out int gCx, out int gCz, 14))
+                !TryFindNearestWalkableCellToward(rawGoal.cx, rawGoal.cz, sCx, sCz, out int gCx, out int gCz, 14))
             {
                 outWaypoints.Add(new Vec2(goalX, goalZ));
                 return;
             }
 
+            bool rawGoalWalkable = IsWorldWalkable(goalX, goalZ);
             if (sCx == gCx && sCz == gCz)
             {
-                outWaypoints.Add(IsWorldWalkable(goalX, goalZ) ? new Vec2(goalX, goalZ) : _map.CellToWorld(gCx, gCz));
+                outWaypoints.Add(rawGoalWalkable && HasWalkableLine(startX, startZ, goalX, goalZ)
+                    ? new Vec2(goalX, goalZ)
+                    : _map.CellToWorld(gCx, gCz));
                 return;
             }
 
             if (HasGridLineOfSight(sCx, sCz, gCx, gCz))
             {
-                outWaypoints.Add(IsWorldWalkable(goalX, goalZ) ? new Vec2(goalX, goalZ) : _map.CellToWorld(gCx, gCz));
-                return;
+                var goalPt = rawGoalWalkable ? new Vec2(goalX, goalZ) : _map.CellToWorld(gCx, gCz);
+                if (HasWalkableLine(startX, startZ, goalPt.X, goalPt.Z))
+                {
+                    outWaypoints.Add(goalPt);
+                    return;
+                }
             }
 
             _stampId++;

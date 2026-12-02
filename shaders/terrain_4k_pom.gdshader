@@ -52,11 +52,11 @@ uniform float pom_fade_end : hint_range(16.0, 90.0) = 32.0;
 
 group_uniforms ukiyo_stylization;
 uniform float normal_strength : hint_range(0.0, 1.5) = 0.44;
-uniform float topo_ink_strength : hint_range(0.0, 1.0) = 0.24;
+uniform float topo_ink_strength : hint_range(0.0, 1.0) = 0.34;
 uniform float road_ink_strength : hint_range(0.0, 1.0) = 0.0; // Natural soft earthen shoulder instead of jagged black border
-uniform float hatch_strength : hint_range(0.0, 1.0) = 0.14;
+uniform float hatch_strength : hint_range(0.0, 1.0) = 0.46;
 uniform vec3 shadow_indigo : source_color = vec3(0.36, 0.45, 0.68); // Luminous Miyazaki cobalt-indigo cast shadow
-uniform vec3 ink_color : source_color = vec3(0.11, 0.10, 0.19);
+uniform vec3 ink_color : source_color = vec3(0.065, 0.055, 0.115);
 
 group_uniforms miyazaki_clouds;
 uniform vec2 cloud_wind_dir = vec2(0.84, 0.54);
@@ -110,14 +110,23 @@ vec3 sample_zoom_normal(sampler2D tex, vec2 uv_c, vec2 uv_m, float close_w, floa
 	return normalize(mix(n, vec3(0.0, 0.0, 1.0), far_w * 0.82));
 }
 
-float sumi_stroke(vec2 p) {
-	vec2 d = vec2(p.x * 0.7880 + p.y * 0.6157, -p.x * 0.6157 + p.y * 0.7880);
-	float press = vnoise(vec2(d.x * 0.85, d.y * 2.25));
-	float phase = d.y * 2.15 + (vnoise(vec2(d.x * 1.15, d.y * 0.95)) - 0.5) * 0.50;
+// Crisp Nyquist-safe Takehiko Inoue / Vagabond tapered sumi-e pen stroke (ZERO far-zoom moire!)
+float sumi_stroke_aa(vec2 p, float freq, float ang, vec2 seed) {
+	vec2 d = rot2d(p, ang) + seed;
+	float len_wobble = (vnoise(vec2(d.x * 0.55, d.y * 0.90)) - 0.5) * 0.42;
+	float phase = d.y * freq + len_wobble;
+	float fw = clamp(fwidth(phase), 0.012, 0.55);
+	float nyquist = 1.0 - smoothstep(0.24, 0.46, fw);
+	if (nyquist <= 0.005) {
+		return 0.0;
+	}
 	float ribbon = abs(fract(phase) - 0.5) * 2.0;
-	float bristle = vnoise(vec2(d.x * 1.65, d.y * 6.80));
-	float width = mix(0.10, 0.34, smoothstep(0.28, 0.84, press));
-	return (1.0 - smoothstep(width * 0.42, width + 0.16, ribbon)) * smoothstep(0.28, 0.76, bristle + press * 0.30);
+	float stroke_id = floor(phase);
+	float press = vnoise(vec2(d.x * 0.46, stroke_id * 1.73 + 3.1));
+	float dry_break = smoothstep(0.18, 0.54, vnoise(vec2(d.x * 1.25, stroke_id * 2.31)) + press * 0.48);
+	float width = mix(0.12, 0.31, smoothstep(0.22, 0.80, press));
+	float line = 1.0 - smoothstep(max(0.02, width - fw * 0.60), width + 0.09 + fw * 0.85, ribbon);
+	return line * dry_break * nyquist;
 }
 
 float sample_procedural_height(vec2 uv, float w_road, float w_rock, float w_sand) {
@@ -258,7 +267,16 @@ void fragment() {
 	));
 	float meadow_gold = smoothstep(0.56, 0.84, macro_a * 0.65 + macro_b * 0.35);
 	float meadow_cool = smoothstep(0.54, 0.82, (1.0 - macro_a) * 0.6 + brush_sweep * 0.4);
-	float stroke_mod = mix(0.95 + brush_sweep * 0.10, 0.92 + brush_sweep * 0.14, far_w);
+	// Hand-painted Miyazaki gouache brushstroke sweep across meadows & hillsides (no flat plastic CG!)
+	float gouache_dab = vnoise(vec2(
+		v_world_pos.x * 0.28 + v_world_pos.z * 0.19 + (macro_b - 0.5) * 0.85,
+		v_world_pos.z * 0.72 - v_world_pos.x * 0.52
+	));
+	float stroke_mod = mix(
+		0.86 + brush_sweep * 0.17 + gouache_dab * 0.11,
+		0.89 + brush_sweep * 0.19,
+		far_w
+	);
 
 	// 3. Five-layer Natural Harmonious Japanese Valley Albedo + Distance-Adaptive Normals
 	vec3 blended_albedo = vec3(0.0);
@@ -435,41 +453,71 @@ void fragment() {
 }
 
 void light() {
-	float ndotl = dot(NORMAL, LIGHT);
-	float cam_dist = v_cam_dist;
-	float brush = (vnoise(v_world_pos.xz * 0.075) - 0.5) * 0.08;
+	// CRITICAL Forward+ guard: OmniLight3D / SpotLight3D stone lanterns must contribute EXACT 0.0 outside omni_range!
+	// Without LIGHT_IS_DIRECTIONAL branching, non-zero shadow_col lights up giant square Forward+ cluster tiles!
+	if (!LIGHT_IS_DIRECTIONAL) {
+		float att = ATTENUATION * smoothstep(0.0, 0.06, ATTENUATION);
+		if (att > 0.0001) {
+			float ndotl_o = max(dot(NORMAL, LIGHT), 0.0);
+			float cel_o = mix(0.26, 1.04, smoothstep(0.05, 0.48, ndotl_o));
+			DIFFUSE_LIGHT += ALBEDO * cel_o * att * LIGHT_COLOR / PI;
+			vec3 hv_o = normalize(LIGHT + VIEW);
+			float spec_o = pow(max(dot(NORMAL, hv_o), 0.0), mix(12.0, 40.0, 1.0 - ROUGHNESS));
+			SPECULAR_LIGHT += LIGHT_COLOR * spec_o * (1.0 - ROUGHNESS) * 0.22 * att;
+		}
+	} else {
+		float ndotl = dot(NORMAL, LIGHT);
+		float cam_dist = v_cam_dist;
+		float brush = (vnoise(v_world_pos.xz * 0.075) - 0.5) * 0.08;
 
-	// Moving dappled Miyazaki Cumulus Cloud Shadows gliding across the sunlit valley hills!
-	vec2 c_uv = v_world_pos.xz * 0.0145 - normalize(cloud_wind_dir + vec2(0.0001, 0.0)) * (TIME * cloud_speed * 0.018);
-	float c1 = vnoise(c_uv);
-	float c2 = vnoise(c_uv * 2.15 + vec2(c1 * 1.45 + 7.3, -c1 * 1.25 + 4.1));
-	float c3 = vnoise(c_uv * 4.20 + vec2(12.8, 3.6));
-	float cloud_fbm = c1 * 0.55 + c2 * 0.32 + c3 * 0.13;
-	float cloud_mask = smoothstep(0.48, 0.78, cloud_fbm) * cloud_shadow_strength;
-	float cloud_atten = mix(1.04, 0.56, cloud_mask);
+		// Moving dappled Miyazaki Cumulus Cloud Shadows gliding across the sunlit valley hills!
+		vec2 c_uv = v_world_pos.xz * 0.0145 - normalize(cloud_wind_dir + vec2(0.0001, 0.0)) * (TIME * cloud_speed * 0.018);
+		float c1 = vnoise(c_uv);
+		float c2 = vnoise(c_uv * 2.15 + vec2(c1 * 1.45 + 7.3, -c1 * 1.25 + 4.1));
+		float c3 = vnoise(c_uv * 4.20 + vec2(12.8, 3.6));
+		float cloud_fbm = c1 * 0.55 + c2 * 0.32 + c3 * 0.13;
+		float cloud_mask = smoothstep(0.48, 0.78, cloud_fbm) * cloud_shadow_strength;
+		float cloud_atten = mix(1.04, 0.56, cloud_mask);
 
-	float eff_atten = ATTENUATION * cloud_atten;
-	float lvl = ndotl * eff_atten + brush;
+		float eff_atten = ATTENUATION * cloud_atten;
+		float lvl = ndotl * eff_atten + brush;
 
-	// Painterly 3-band Miyazaki / Ukiyo-e terrain cel ramp with crisp cool cobalt-indigo cast & cloud shadows
-	float band_mid = smoothstep(0.06, 0.30, lvl);
-	float band_hi = smoothstep(0.54, 0.76, lvl);
-	vec3 shadow_col = mix(shadow_indigo * 0.92, vec3(1.03, 1.02, 0.96), band_mid);
-	vec3 lit_band = mix(shadow_col, vec3(1.14, 1.11, 1.00), band_hi);
-	// Subtle cobalt-indigo tint inside drifting cloud shadow patches
-	lit_band = mix(lit_band, lit_band * mix(vec3(1.0), shadow_indigo * 1.38, 0.52), cloud_mask * 0.85);
+		// Painterly 3-band Miyazaki / Ukiyo-e terrain cel ramp with crisp cool cobalt-indigo cast & cloud shadows
+		float band_mid = smoothstep(0.06, 0.30, lvl);
+		float band_hi = smoothstep(0.54, 0.76, lvl);
+		vec3 shadow_col = mix(shadow_indigo * 0.92, vec3(1.03, 1.02, 0.96), band_mid);
+		vec3 lit_band = mix(shadow_col, vec3(1.14, 1.11, 1.00), band_hi);
+		// Subtle cobalt-indigo tint inside drifting cloud shadow patches
+		lit_band = mix(lit_band, lit_band * mix(vec3(1.0), shadow_indigo * 1.38, 0.52), cloud_mask * 0.85);
 
-	// Very subtle Sumi-e hatching on steep cliffs & deep cast shadows only
-	float hatch_far = smoothstep(32.0, 96.0, cam_dist);
-	float slope = 1.0 - clamp(v_world_norm.y, 0.0, 1.0);
-	float shadow_zone = 1.0 - band_mid;
-	float hatch_mask = max(smoothstep(0.28, 0.48, slope), shadow_zone * 0.45);
-	float stroke = mix(sumi_stroke(v_world_pos.xz * 0.55), sumi_stroke(v_world_pos.xz * 0.24), hatch_far);
-	lit_band *= (1.0 - stroke * hatch_mask * hatch_strength * mix(1.0, 0.35, hatch_far));
+		// Crisp Takehiko Inoue / Vagabond diagonal sumi-e pen hatching across EVERY cast shadow & hillside slope!
+		// Clearly visible at normal RTS zoom (10..58m), smoothly fading out > 75m for ZERO moire!
+		float hatch_vis = 1.0 - smoothstep(58.0, 86.0, cam_dist);
+		float hatch_mid_blend = smoothstep(24.0, 52.0, cam_dist);
+		float slope = 1.0 - clamp(v_world_norm.y, 0.0, 1.0);
+		float shadow_zone = 1.0 - band_mid;
+		float deep_shadow = 1.0 - smoothstep(-0.18, 0.12, lvl);
+		float slope_hatch = smoothstep(0.16, 0.38, slope);
+		float hatch_mask = max(slope_hatch * 0.88, max(shadow_zone * 0.95, cloud_mask * 0.24));
+		if (hatch_vis > 0.01 && hatch_mask > 0.01 && hatch_strength > 0.005) {
+			float s_fine = sumi_stroke_aa(v_world_pos.xz * 0.72, 2.35, 0.64, vec2(0.0, 0.0));
+			float s_bold = sumi_stroke_aa(v_world_pos.xz * 0.40, 1.85, 0.64, vec2(3.7, 1.9));
+			float stroke1 = mix(s_fine, s_bold, hatch_mid_blend);
+			float stroke2 = 0.0;
+			if (deep_shadow > 0.15 || slope_hatch > 0.42) {
+				float c_fine = sumi_stroke_aa(v_world_pos.xz * 0.68, 2.10, -0.82, vec2(7.3, 4.1));
+				float c_bold = sumi_stroke_aa(v_world_pos.xz * 0.38, 1.65, -0.82, vec2(2.1, 8.6));
+				stroke2 = mix(c_fine, c_bold, hatch_mid_blend) * max(deep_shadow * 0.84, slope_hatch * 0.58);
+			}
+			float stroke_total = clamp(max(stroke1, stroke2 * 0.86), 0.0, 1.0);
+			float ink_amt = stroke_total * hatch_mask * hatch_strength * hatch_vis;
+			lit_band = mix(lit_band, ink_color * 1.18, clamp(ink_amt, 0.0, 0.68));
+		}
 
-	DIFFUSE_LIGHT += ALBEDO * lit_band * LIGHT_COLOR / PI;
+		DIFFUSE_LIGHT += ALBEDO * lit_band * LIGHT_COLOR / PI;
 
-	vec3 half_vec = normalize(LIGHT + VIEW);
-	float spec = pow(max(dot(NORMAL, half_vec), 0.0), mix(12.0, 48.0, 1.0 - ROUGHNESS));
-	SPECULAR_LIGHT += LIGHT_COLOR * spec * (1.0 - ROUGHNESS) * 0.28 * eff_atten;
+		vec3 half_vec = normalize(LIGHT + VIEW);
+		float spec = pow(max(dot(NORMAL, half_vec), 0.0), mix(12.0, 48.0, 1.0 - ROUGHNESS));
+		SPECULAR_LIGHT += LIGHT_COLOR * spec * (1.0 - ROUGHNESS) * 0.28 * eff_atten;
+	}
 }

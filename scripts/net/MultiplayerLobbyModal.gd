@@ -2,27 +2,133 @@ extends Control
 class_name MultiplayerLobbyModal
 
 # =============================================================================
-# Kami no Kuni: Sengoku Legends 4K — Sengoku Sumi-Lacquer Multiplayer Lobby Modal
-# Features:
-#   - Auto-detected Radmin VPN (26.x.x.x) / Tailscale / LAN IP strip + 1-click Copy
-#   - 2 Pre-Lobby Modes: Create Room (Host + UPnP) & Find / Join (Auto-Discovery + Direct IP)
-#   - Active 5-Slot Sengoku Clan Lobby: Human/AI/Disabled cards, Clan dropdowns,
-#     Ready badges, Live Ping (ms), "Убрать ИИ ботов", Difficulty, Reveal Map,
-#     Live Lobby Chat, and "Начать бой!" launch button.
+# Kami no Kuni: Sengoku Legends 4K — Render Cloud Rooms & Sengoku Clan Lobby
+# Pure Cloud WebSocket Multiplayer (wss://okami-age-of-shoguns.onrender.com/ws):
+#   - ZERO LAN, ZERO IP, ZERO Port, ZERO Radmin VPN / UPnP clutter!
+#   - Header bar: Title "Онлайн-комнаты • Сервер Render" + live Render ping pill
+#   - View A (Room Browser):
+#       * Left: Create Room (Name, Starting Clan Cards + Washi Preview, Players 2-5,
+#         Starting Age I-IV, Optional Samurai Code, "Создать комнату")
+#       * Right: Join by Code + Live Scrollable Open Rooms List from Render
+#   - View B (Inside Room Lobby — Host & Client):
+#       * Gold Room Code Banner ("КОМНАТА: XXXXX") + 1-click "Скопировать код"
+#       * 5-Slot Player/AI Roster with Clan Mon Crest PNG icons, Russian Clan
+#         badges, Host/AI/Ready indicators & Host AI toggles
+#       * Interactive 5-Clan Selector Bar (click to sync over Render, hover to preview)
+#       * Always-visible Warm Washi Clan Dossier Panel (Crest, Name + Kanji,
+#         Motto, Lore, Unique Unit Woodblock Portrait & Role, exact GameData.cs Bonuses)
+#       * Live Room Chat + Host Match Settings + Footer ("Покинуть комнату" / "Начать битву")
 # =============================================================================
 
 signal closed()
 signal match_started(init_dict: Dictionary)
 
-const DEFAULT_GAME_PORT := 28960
 const MAX_LOBBY_SLOTS := 5
+const AGE_NAMES := ["I · Яёй", "II · Камакура", "III · Муромати", "IV · Сэнгоку"]
+const AGE_ROMAN := ["I", "II", "III", "IV"]
 
+# Authoritative 5 Sengoku Clans — synced 1:1 with scripts/sim/GameData.cs
 const CLAN_OPTIONS := [
-	{"key": "oda",      "label": "織田 · Клан Ода",      "color": Color(0.84, 0.25, 0.20)},
-	{"key": "takeda",   "label": "武田 · Клан Такэда",   "color": Color(0.88, 0.49, 0.18)},
-	{"key": "tokugawa", "label": "徳川 · Клан Токугава", "color": Color(0.22, 0.45, 0.78)},
-	{"key": "iga",      "label": "伊賀 · Клан Ига",      "color": Color(0.50, 0.28, 0.76)},
-	{"key": "uesugi",   "label": "上杉 · Клан Уэсуги",   "color": Color(0.16, 0.58, 0.54)},
+	{
+		"key": "oda",
+		"name": "Клан Ода",
+		"short": "Ода",
+		"kanji": "織田",
+		"label": "織田 · Клан Ода",
+		"color": Color(0.788, 0.192, 0.149, 1.0),
+		"ink_color": Color(0.565, 0.110, 0.075, 1.0),
+		"icon": "icons/civ_oda.png",
+		"unit_icon": "icons/unit_oda_tanegashima.png",
+		"tagline": "Пять лепестков · сталь, строй асигару и залпы тэппо",
+		"description": "Смелые новаторы провинции Овари. Полагаются на дешёвые фаланги асигару и залповых аркебузиров Ода с тактикой стрельбы в три шеренги.",
+		"unique_name": "Залповый стрелок Ода",
+		"unique_role": "Двойной бронебойный залп тэппо с III эпохи",
+		"bonuses": [
+			"Асигару дешевле на 20% и обучаются на 15% быстрее",
+			"Пороховые отряды наносят +15% урона",
+			"Кузницы и додзё быстрее на 15%; лучники юми +1 к дальности",
+		],
+	},
+	{
+		"key": "takeda",
+		"name": "Клан Такэда",
+		"short": "Такэда",
+		"kanji": "武田",
+		"label": "武田 · Клан Такэда",
+		"color": Color(0.851, 0.467, 0.141, 1.0),
+		"ink_color": Color(0.580, 0.275, 0.040, 1.0),
+		"icon": "icons/civ_takeda.png",
+		"unit_icon": "icons/unit_takeda_akazonae.png",
+		"tagline": "Фуринкадзан · красная конница горного ветра",
+		"description": "Повелители горной провинции Каи. Сметают вражеские армии сокрушительной огненной конницей Акадзонаэ и процветают на рисовых террасах.",
+		"unique_name": "Алый Всадник Акадзонаэ",
+		"unique_role": "Огненный разгон со взрывом и оглушением",
+		"bonuses": [
+			"Вся конница получает +20% к здоровью и +10% к скорости",
+			"Рисовые поля дешевле на 25%; охота и ягоды +20% быстрее",
+			"Клан накапливает Дух Ками на 15% быстрее",
+		],
+	},
+	{
+		"key": "tokugawa",
+		"name": "Клан Токугава",
+		"short": "Токугава",
+		"kanji": "徳川",
+		"label": "徳川 · Клан Токугава",
+		"color": Color(0.141, 0.345, 0.659, 1.0),
+		"ink_color": Color(0.105, 0.255, 0.495, 1.0),
+		"icon": "icons/civ_tokugawa.png",
+		"unit_icon": "icons/unit_tokugawa_hatamoto.png",
+		"tagline": "Три листа мальвы · несокрушимые замки и стражи сёгуна",
+		"description": "Терпеливые стратеги и хранители сёгуната. Их каменные цитадели исигаки неприступны, а золотые стражи Хатамото прикрывают союзников броневой аурой.",
+		"unique_name": "Страж Хатамото",
+		"unique_role": "Элитная тяжёлая броня и аура защиты союзников −20% урона",
+		"bonuses": [
+			"Прочность всех зданий растёт с эпохами: +10% / +20% / +30% / +40%",
+			"Усадьбы дешевле на 30% по дереву; добыча камня +20%, дерева +10%",
+			"Святилища и усадьбы дают +25% Духа Ками",
+		],
+	},
+	{
+		"key": "iga",
+		"name": "Клан Ига",
+		"short": "Ига",
+		"kanji": "伊賀",
+		"label": "伊賀 · Клан Ига",
+		"color": Color(0.420, 0.220, 0.671, 1.0),
+		"ink_color": Color(0.325, 0.145, 0.525, 1.0),
+		"icon": "icons/civ_iga.png",
+		"unit_icon": "icons/unit_iga_jonin.png",
+		"tagline": "Тени туманных гор · ниндзюцу, яды и молниеносные засады",
+		"description": "Тайная конфедерация синоби из гор Ига. Их воины стремительно обходят фланги, осыпают врагов отравленными кунаями и богатеют с каждого трофея.",
+		"unique_name": "Дзёнин Ига",
+		"unique_role": "Тройной веер ядовитых кунаев с замедлением и ядом",
+		"bonuses": [
+			"Пехота и синоби быстрее на 12%; синоби дешевле на 15% по золоту",
+			"Добыча золота быстрее на 15%; +8 Золота за каждого поверженного",
+			"Дымовой рывок синоби и дзёнинов перезаряжается на 35% быстрее",
+		],
+	},
+	{
+		"key": "uesugi",
+		"name": "Клан Уэсуги",
+		"short": "Уэсуги",
+		"kanji": "上杉",
+		"label": "上杉 · Клан Уэсуги",
+		"color": Color(0.122, 0.478, 0.451, 1.0),
+		"ink_color": Color(0.085, 0.365, 0.345, 1.0),
+		"icon": "icons/civ_uesugi.png",
+		"unit_icon": "icons/unit_uesugi_yamabushi.png",
+		"tagline": "Дракон Этиго · воины Бисямонтэна и мистики ямабуси",
+		"description": "Благородные защитники веры из снежного Этиго. Их самураи и монахи регенерируют в бою, а оммёдзи Ямабуси сокрушают врагов духовными взрывами и лечат войско.",
+		"unique_name": "Оммёдзи Ямабуси",
+		"unique_role": "Духовные взрывы по площади и мощное исцеление войска",
+		"bonuses": [
+			"Самураи, монахи и ямабуси: +15% здоровья и регенерация +1.5 HP/с",
+			"Святилища и додзё дешевле на 20%; Небесная Кисть −15% к цене",
+			"Поверженный враг восстанавливает +4 Духа Ками",
+		],
+	},
 ]
 
 const TEAM_BAR_COLORS := [
@@ -33,66 +139,82 @@ const TEAM_BAR_COLORS := [
 	Color(0.62, 0.34, 0.84),
 ]
 
-const COL_BG_LACQUER := Color(0.08, 0.065, 0.12, 0.97)
-const COL_BG_SUBPANEL := Color(0.12, 0.095, 0.165, 0.95)
-const COL_BG_SLOT := Color(0.14, 0.115, 0.19, 0.96)
+const COL_BG_SUBPANEL := Color(0.115, 0.092, 0.155, 0.95)
+const COL_BG_SLOT := Color(0.135, 0.110, 0.180, 0.96)
 const COL_GOLD := Color(0.90, 0.72, 0.32, 0.95)
-const COL_GOLD_SOFT := Color(0.76, 0.60, 0.28, 0.72)
+const COL_GOLD_SOFT := Color(0.76, 0.60, 0.28, 0.70)
 const COL_TEXT_WARM := Color(0.97, 0.93, 0.84)
 const COL_TEXT_GOLD := Color(1.0, 0.88, 0.52)
-const COL_TEXT_MUTED := Color(0.74, 0.76, 0.84)
+const COL_TEXT_MUTED := Color(0.75, 0.74, 0.78)
 
 var _nm: Node = null
 var _nm_signals_connected: bool = false
+var _icon_cache: Dictionary = {}
 
-# Top network strip widgets
-var _net_badge_lbl: Label
-var _net_ip_lbl: Label
-var _copy_ip_btn: Button
-var _upnp_lbl: Label
+# Header cloud status widgets
+var _modal_card: PanelContainer
+var _cloud_pill: PanelContainer
+var _cloud_status_lbl: Label
+var _reconnect_btn: Button
 var _status_lbl: Label
 
-# Mode switchers (Pre-lobby vs Active Room)
-var _pre_lobby_root: VBoxContainer
+# Mode roots (View A = Room Browser, View B = Active Room Lobby)
+var _browser_root: VBoxContainer
 var _active_lobby_root: VBoxContainer
-var _tab_host_btn: Button
-var _tab_join_btn: Button
-var _host_pane: VBoxContainer
-var _join_pane: VBoxContainer
 
-# Host form widgets
-var _host_room_edit: LineEdit
-var _host_name_edit: LineEdit
-var _host_port_spin: SpinBox
-var _host_civ_opt: OptionButton
-var _host_upnp_check: CheckBox
+# View A: Create Room widgets
+var _create_name_edit: LineEdit
+var _create_players_opt: OptionButton
+var _create_age_opt: OptionButton
+var _create_code_edit: LineEdit
+var _create_btn: Button
+var _create_selected_civ: String = "oda"
+var _create_clan_btns: Dictionary = {}
+var _create_clan_preview: Dictionary = {}
 
-# Join form widgets
-var _join_name_edit: LineEdit
-var _join_civ_opt: OptionButton
-var _join_ip_edit: LineEdit
+# View A: Open Rooms & Join by Code widgets
+var _join_code_edit: LineEdit
+var _join_code_btn: Button
+var _refresh_rooms_btn: Button
 var _rooms_list_box: VBoxContainer
 var _rooms_empty_lbl: Label
 
-# Active lobby room widgets
-var _room_title_lbl: Label
+# View B: Active Room widgets
+var _room_code_lbl: Label
+var _copy_code_btn: Button
 var _room_role_lbl: Label
 var _room_ping_lbl: Label
 var _slot_cards: Array[Dictionary] = []
-var _host_controls_box: HBoxContainer
+var _room_clan_btns: Dictionary = {}
+var _room_clan_card: Dictionary = {}
+var _room_local_civ: String = "oda"
+var _room_inspected_civ: String = ""
+var _room_inspected_context: String = ""
+var _current_room_code: String = ""
+var _all_ai_enabled_cached: bool = true
+
 var _players_opt: OptionButton
+var _age_opt: OptionButton
 var _diff_opt: OptionButton
 var _reveal_check: CheckBox
 var _toggle_ai_btn: Button
-var _ready_btn: Button
 var _launch_btn: Button
+var _client_wait_lbl: Label
 var _chat_log: RichTextLabel
 var _chat_input: LineEdit
 
+# Runtime flags & timers
 var _copy_reset_timer: float = 0.0
-var _primary_ip_cached: String = "127.0.0.1"
+var _rooms_poll_accum: float = 0.0
+var _cloud_connected: bool = false
+var _cloud_ping_ms: int = 0
 var _syncing_ui: bool = false
-var _modal_card: PanelContainer
+
+# Automated QA helper state (--open-mp-room)
+var _qa_pending_create: bool = false
+var _qa_pending_clan: String = "takeda"
+var _qa_want_welcome_chat: bool = false
+var _qa_sent_chat: bool = false
 
 
 func _init() -> void:
@@ -103,10 +225,20 @@ func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	theme = JapaneseUiTheme.create_master_theme()
 	visible = false
+
+	var gs := get_node_or_null("/root/GameSettings")
+	if gs != null:
+		var pref := str(gs.get("player_civ"))
+		if _has_clan_key(pref):
+			_create_selected_civ = pref
+			_room_local_civ = pref
+
 	_build_ui()
 	_resolve_network_manager()
-	_refresh_network_strip()
-	_select_pre_tab(0)
+	_refresh_create_clan_selector()
+	_refresh_room_clan_selector()
+	_update_clan_details_card(_room_clan_card, _room_local_civ, "Ваш клан")
+
 	var vp := get_viewport()
 	if vp != null and not vp.size_changed.is_connected(_sync_full_viewport_rect):
 		vp.size_changed.connect(_sync_full_viewport_rect)
@@ -124,6 +256,10 @@ func _sync_full_viewport_rect() -> void:
 			anchor_bottom = 0.0
 			position = Vector2.ZERO
 			size = sz
+			if _modal_card != null:
+				var target_w := clampf(sz.x - 44.0, 980.0, 1260.0)
+				var target_h := clampf(sz.y - 34.0, 656.0, 810.0)
+				_modal_card.custom_minimum_size = Vector2(target_w, target_h)
 			return
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
@@ -131,8 +267,16 @@ func _sync_full_viewport_rect() -> void:
 func _process(delta: float) -> void:
 	if _copy_reset_timer > 0.0:
 		_copy_reset_timer -= delta
-		if _copy_reset_timer <= 0.0 and _copy_ip_btn != null:
-			_copy_ip_btn.text = "Копировать IP"
+		if _copy_reset_timer <= 0.0 and _copy_code_btn != null:
+			_copy_code_btn.text = "Скопировать код"
+
+	# Auto-refresh open rooms list every 5s while browsing connected on Render
+	if visible and _browser_root != null and _browser_root.visible and _cloud_connected and _nm != null:
+		_rooms_poll_accum += delta
+		if _rooms_poll_accum >= 5.0:
+			_rooms_poll_accum = 0.0
+			if _nm.has_method("request_rooms_list"):
+				_nm.request_rooms_list()
 
 
 func set_network_manager(nm: Node) -> void:
@@ -141,29 +285,41 @@ func set_network_manager(nm: Node) -> void:
 	_disconnect_nm_signals()
 	_nm = nm
 	_connect_nm_signals()
-	_refresh_network_strip()
-	if _nm != null and _nm.has_method("get_lobby_state"):
-		_apply_lobby_state(_nm.get_lobby_state())
+	_sync_initial_cloud_state()
 
 
 func open_modal() -> void:
 	_sync_full_viewport_rect()
 	_resolve_network_manager()
-	_refresh_network_strip()
 	visible = true
+	_rooms_poll_accum = 0.0
 	if _modal_card != null:
 		JapaneseUiTheme.reveal_modal_centered(_modal_card, 0.16)
 	if _nm != null:
-		if not _nm.is_multiplayer_active():
-			_nm.start_discovery()
-		_apply_lobby_state(_nm.get_lobby_state())
-		_rebuild_discovered_rooms(_nm.get_discovered_rooms())
+		_sync_initial_cloud_state()
+		if not _cloud_connected and _nm.has_method("connect_cloud"):
+			_set_cloud_badge(false, "Подключение к Render...")
+			_nm.connect_cloud()
+		elif _cloud_connected and _nm.has_method("request_rooms_list"):
+			_nm.request_rooms_list()
+
+
+func open_qa_cloud_room(clan_key: String = "takeda") -> void:
+	_qa_pending_clan = str(_get_clan_def(clan_key).get("key", "takeda"))
+	_qa_pending_create = true
+	_qa_want_welcome_chat = true
+	_qa_sent_chat = false
+	_create_selected_civ = _qa_pending_clan
+	_room_local_civ = _qa_pending_clan
+	_refresh_create_clan_selector()
+	open_modal()
+	if _cloud_connected:
+		_trigger_qa_cloud_room_create()
 
 
 func close_modal() -> void:
+	_qa_pending_create = false
 	visible = false
-	if _nm != null and not _nm.is_multiplayer_active():
-		_nm.stop_discovery()
 	closed.emit()
 
 
@@ -174,20 +330,36 @@ func _resolve_network_manager() -> void:
 		_connect_nm_signals()
 
 
+func _sync_initial_cloud_state() -> void:
+	if _nm == null:
+		return
+	if _nm.has_method("get_lobby_state"):
+		var st: Dictionary = _nm.get_lobby_state()
+		var connected := bool(st.get("connected_to_cloud", false))
+		_cloud_ping_ms = int(st.get("cloud_ping_ms", 0))
+		if connected:
+			_set_cloud_badge(true, "")
+		else:
+			_set_cloud_badge(false, "Подключение к Render...")
+		_apply_lobby_state(st)
+
+
 func _connect_nm_signals() -> void:
 	if _nm == null or _nm_signals_connected:
 		return
 	_nm_signals_connected = true
-	if _nm.has_signal("connection_state_changed"):
-		_nm.connection_state_changed.connect(_on_nm_connection_state_changed)
+	if _nm.has_signal("cloud_connection_changed"):
+		_nm.cloud_connection_changed.connect(_on_nm_cloud_connection_changed)
+	if _nm.has_signal("rooms_list_updated"):
+		_nm.rooms_list_updated.connect(_on_nm_rooms_list_updated)
 	if _nm.has_signal("lobby_state_changed"):
 		_nm.lobby_state_changed.connect(_on_nm_lobby_state_changed)
 	if _nm.has_signal("chat_message_received"):
 		_nm.chat_message_received.connect(_on_nm_chat_received)
-	if _nm.has_signal("discovered_rooms_changed"):
-		_nm.discovered_rooms_changed.connect(_on_nm_rooms_changed)
-	if _nm.has_signal("upnp_status_changed"):
-		_nm.upnp_status_changed.connect(_on_nm_upnp_changed)
+	if _nm.has_signal("network_error"):
+		_nm.network_error.connect(_on_nm_network_error)
+	if _nm.has_signal("room_closed"):
+		_nm.room_closed.connect(_on_nm_room_closed)
 	if _nm.has_signal("match_launch_requested"):
 		_nm.match_launch_requested.connect(_on_nm_match_launch)
 	if _nm.has_signal("telemetry_updated"):
@@ -199,11 +371,12 @@ func _disconnect_nm_signals() -> void:
 		return
 	_nm_signals_connected = false
 	for pair in [
-		["connection_state_changed", _on_nm_connection_state_changed],
+		["cloud_connection_changed", _on_nm_cloud_connection_changed],
+		["rooms_list_updated", _on_nm_rooms_list_updated],
 		["lobby_state_changed", _on_nm_lobby_state_changed],
 		["chat_message_received", _on_nm_chat_received],
-		["discovered_rooms_changed", _on_nm_rooms_changed],
-		["upnp_status_changed", _on_nm_upnp_changed],
+		["network_error", _on_nm_network_error],
+		["room_closed", _on_nm_room_closed],
 		["match_launch_requested", _on_nm_match_launch],
 		["telemetry_updated", _on_nm_telemetry_updated],
 	]:
@@ -212,12 +385,12 @@ func _disconnect_nm_signals() -> void:
 
 
 # =============================================================================
-# 1. UI CONSTRUCTION (SUMI-LACQUER & ANTIQUE GOLD MODAL)
+# 1. UI CONSTRUCTION (PURE RENDER CLOUD ROOMS + WASHI CLAN DOSSIER)
 # =============================================================================
 
 func _build_ui() -> void:
 	var dim := ColorRect.new()
-	dim.color = Color(0.028, 0.024, 0.045, 0.78)
+	dim.color = Color(0.024, 0.020, 0.040, 0.78)
 	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
 	add_child(dim)
 
@@ -227,241 +400,263 @@ func _build_ui() -> void:
 	add_child(center)
 
 	var card := PanelContainer.new()
-	card.custom_minimum_size = Vector2(960.0, 640.0)
-	card.add_theme_stylebox_override("panel", JapaneseUiTheme.make_urushi_panel(26, 22, Color(1.0, 1.0, 1.0, 0.98)))
+	card.custom_minimum_size = Vector2(1200.0, 760.0)
+	card.add_theme_stylebox_override("panel", JapaneseUiTheme.make_urushi_panel(22, 16, Color(1.0, 1.0, 1.0, 0.98)))
 	center.add_child(card)
 	_modal_card = card
 
 	var root_v := VBoxContainer.new()
-	root_v.add_theme_constant_override("separation", 12)
+	root_v.add_theme_constant_override("separation", 8)
 	card.add_child(root_v)
 
-	# --- HEADER BAR ---
+	# --- HEADER BAR (Title + Live Render Cloud Pill + Hanko Seal) ---
 	var hdr_row := HBoxContainer.new()
 	hdr_row.add_theme_constant_override("separation", 12)
 	root_v.add_child(hdr_row)
 
-	var close_btn := _make_btn("← Назад", Color(0.24, 0.16, 0.22), 116.0, 38.0)
+	var close_btn := _make_btn("← Назад", Color(0.24, 0.16, 0.22), 112.0, 34.0)
 	close_btn.pressed.connect(_on_close_pressed)
 	hdr_row.add_child(close_btn)
 
-	var title_h := HBoxContainer.new()
-	title_h.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	title_h.alignment = BoxContainer.ALIGNMENT_CENTER
-	title_h.add_theme_constant_override("separation", 10)
-	hdr_row.add_child(title_h)
-
 	var title := Label.new()
-	title.text = "戦  ·  Сетевая игра"
-	JapaneseUiTheme.style_display_label(title, 25, COL_TEXT_GOLD, true)
-	title_h.add_child(title)
+	title.text = "戦  ·  Онлайн-комнаты • Сервер Render"
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	JapaneseUiTheme.style_display_label(title, 22, COL_TEXT_GOLD, true)
+	hdr_row.add_child(title)
 
-	hdr_row.add_child(JapaneseUiTheme.make_hanko_stamp(Vector2(38.0, 38.0), 5.0))
+	# Live Render Cloud Status Pill
+	_cloud_pill = PanelContainer.new()
+	_cloud_pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_cloud_pill.add_theme_stylebox_override("panel", _panel_style(Color(0.14, 0.12, 0.19, 0.95), COL_GOLD_SOFT, 1, 14, 6))
+	hdr_row.add_child(_cloud_pill)
 
-	root_v.add_child(JapaneseUiTheme.make_brush_divider(8.0, Color(1.0, 0.90, 0.56, 0.85)))
+	var pill_row := HBoxContainer.new()
+	pill_row.add_theme_constant_override("separation", 6)
+	_cloud_pill.add_child(pill_row)
 
-	# --- TOP NETWORK STATUS STRIP ---
-	var strip := PanelContainer.new()
-	strip.add_theme_stylebox_override("panel", _panel_style(COL_BG_SUBPANEL, COL_GOLD_SOFT, 1, 6, 10))
-	root_v.add_child(strip)
+	_cloud_status_lbl = Label.new()
+	_cloud_status_lbl.text = "○ Подключение к Render..."
+	JapaneseUiTheme.style_ui_bold_label(_cloud_status_lbl, 12, Color(0.96, 0.78, 0.34))
+	pill_row.add_child(_cloud_status_lbl)
 
-	var strip_v := VBoxContainer.new()
-	strip_v.add_theme_constant_override("separation", 4)
-	strip.add_child(strip_v)
+	_reconnect_btn = _make_btn("↻", Color(0.26, 0.34, 0.46), 28.0, 24.0)
+	_reconnect_btn.visible = false
+	_reconnect_btn.tooltip_text = "Переподключиться к серверу Render"
+	_reconnect_btn.pressed.connect(func() -> void:
+		if _nm != null and _nm.has_method("connect_cloud"):
+			_set_cloud_badge(false, "Подключение к Render...")
+			_nm.connect_cloud()
+	)
+	pill_row.add_child(_reconnect_btn)
 
-	var strip_top := HBoxContainer.new()
-	strip_top.add_theme_constant_override("separation", 10)
-	strip_v.add_child(strip_top)
+	hdr_row.add_child(JapaneseUiTheme.make_hanko_stamp(Vector2(34.0, 34.0), 5.0))
 
-	_net_badge_lbl = Label.new()
-	_net_badge_lbl.text = "● Radmin VPN"
-	JapaneseUiTheme.style_ui_bold_label(_net_badge_lbl, 14, Color(0.32, 0.90, 0.56))
-	strip_top.add_child(_net_badge_lbl)
+	root_v.add_child(JapaneseUiTheme.make_brush_divider(6.0, Color(1.0, 0.90, 0.56, 0.85)))
 
-	_net_ip_lbl = Label.new()
-	_net_ip_lbl.text = "Ваш IP: 26.x.x.x:28960"
-	_net_ip_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	JapaneseUiTheme.style_ui_bold_label(_net_ip_lbl, 15, COL_TEXT_WARM)
-	strip_top.add_child(_net_ip_lbl)
+	# --- VIEW A: RENDER CLOUD ROOM BROWSER ---
+	_browser_root = VBoxContainer.new()
+	_browser_root.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_browser_root.add_theme_constant_override("separation", 10)
+	root_v.add_child(_browser_root)
+	_build_room_browser_pane()
 
-	_upnp_lbl = Label.new()
-	_upnp_lbl.text = ""
-	_upnp_lbl.add_theme_font_size_override("font_size", 13)
-	_upnp_lbl.add_theme_color_override("font_color", Color(0.68, 0.84, 1.0))
-	strip_top.add_child(_upnp_lbl)
-
-	_copy_ip_btn = _make_btn("Копировать IP", Color(0.20, 0.38, 0.56), 146.0, 34.0)
-	_copy_ip_btn.pressed.connect(_on_copy_ip_pressed)
-	strip_top.add_child(_copy_ip_btn)
-
-	var tip_lbl := Label.new()
-	tip_lbl.text = "Подключение через Radmin VPN, Tailscale или локальную сеть"
-	tip_lbl.add_theme_font_size_override("font_size", 13)
-	tip_lbl.add_theme_color_override("font_color", COL_TEXT_MUTED)
-	strip_v.add_child(tip_lbl)
-
-	# --- PRE-LOBBY CONTAINER (HOST / JOIN TABS) ---
-	_pre_lobby_root = VBoxContainer.new()
-	_pre_lobby_root.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_pre_lobby_root.add_theme_constant_override("separation", 12)
-	root_v.add_child(_pre_lobby_root)
-
-	var tab_row := HBoxContainer.new()
-	tab_row.add_theme_constant_override("separation", 10)
-	_pre_lobby_root.add_child(tab_row)
-
-	_tab_host_btn = _make_btn("Создать комнату", Color(0.56, 0.18, 0.16), 240.0, 42.0)
-	_tab_host_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_tab_host_btn.pressed.connect(func() -> void: _select_pre_tab(0))
-	tab_row.add_child(_tab_host_btn)
-
-	_tab_join_btn = _make_btn("Найти и войти", Color(0.18, 0.36, 0.52), 240.0, 42.0)
-	_tab_join_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_tab_join_btn.pressed.connect(func() -> void: _select_pre_tab(1))
-	tab_row.add_child(_tab_join_btn)
-
-	_build_host_pane()
-	_build_join_pane()
-
-	# --- ACTIVE LOBBY ROOM CONTAINER ---
+	# --- VIEW B: INSIDE ROOM LOBBY (HOST & CLIENT) ---
 	_active_lobby_root = VBoxContainer.new()
 	_active_lobby_root.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_active_lobby_root.add_theme_constant_override("separation", 10)
+	_active_lobby_root.add_theme_constant_override("separation", 8)
 	_active_lobby_root.visible = false
 	root_v.add_child(_active_lobby_root)
 	_build_active_lobby_pane()
 
 	# --- FOOTER STATUS LINE ---
 	_status_lbl = Label.new()
-	_status_lbl.text = "Создайте комнату или выберите бой из списка ниже."
-	_status_lbl.add_theme_font_size_override("font_size", 14)
+	_status_lbl.text = "Создайте онлайн-комнату или введите код комнаты друга."
+	_status_lbl.add_theme_font_size_override("font_size", 13)
 	_status_lbl.add_theme_color_override("font_color", Color(0.86, 0.90, 0.80))
 	root_v.add_child(_status_lbl)
 
 
-func _build_host_pane() -> void:
-	_host_pane = VBoxContainer.new()
-	_host_pane.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_host_pane.add_theme_constant_override("separation", 12)
-	_pre_lobby_root.add_child(_host_pane)
+# =============================================================================
+# VIEW A — PURE RENDER CLOUD ROOM BROWSER (CREATE ROOM + OPEN ROOMS)
+# =============================================================================
 
-	var panel := PanelContainer.new()
-	panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	panel.add_theme_stylebox_override("panel", _panel_style(COL_BG_SUBPANEL, COL_GOLD_SOFT, 1, 8, 18))
-	_host_pane.add_child(panel)
+func _build_room_browser_pane() -> void:
+	var split := HBoxContainer.new()
+	split.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	split.add_theme_constant_override("separation", 14)
+	_browser_root.add_child(split)
 
-	var pv := VBoxContainer.new()
-	pv.add_theme_constant_override("separation", 14)
-	panel.add_child(pv)
+	# === LEFT COLUMN: CREATE ROOM ===
+	var left_p := PanelContainer.new()
+	left_p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	left_p.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	left_p.size_flags_stretch_ratio = 1.12
+	left_p.add_theme_stylebox_override("panel", _panel_style(COL_BG_SUBPANEL, COL_GOLD_SOFT, 1, 8, 14))
+	split.add_child(left_p)
 
-	var grid := GridContainer.new()
-	grid.columns = 2
-	grid.add_theme_constant_override("h_separation", 16)
-	grid.add_theme_constant_override("v_separation", 12)
-	pv.add_child(grid)
+	var lv := VBoxContainer.new()
+	lv.add_theme_constant_override("separation", 10)
+	left_p.add_child(lv)
 
-	grid.add_child(_mk_lbl("Название комнаты:"))
-	_host_room_edit = LineEdit.new()
-	_host_room_edit.text = "Долина Синсю · Бой"
-	_host_room_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	grid.add_child(_host_room_edit)
+	var create_hdr := Label.new()
+	create_hdr.text = "Создать комнату"
+	JapaneseUiTheme.style_display_label(create_hdr, 19, COL_TEXT_GOLD, false)
+	lv.add_child(create_hdr)
 
-	grid.add_child(_mk_lbl("Имя командира:"))
-	_host_name_edit = LineEdit.new()
-	_host_name_edit.text = "Сёгун"
-	_host_name_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	grid.add_child(_host_name_edit)
+	var form_grid := GridContainer.new()
+	form_grid.columns = 2
+	form_grid.add_theme_constant_override("h_separation", 12)
+	form_grid.add_theme_constant_override("v_separation", 8)
+	lv.add_child(form_grid)
 
-	grid.add_child(_mk_lbl("Ваш клан:"))
-	_host_civ_opt = _make_clan_option()
-	_host_civ_opt.select(0)
-	grid.add_child(_host_civ_opt)
+	form_grid.add_child(_mk_lbl("Имя командира:"))
+	_create_name_edit = LineEdit.new()
+	_create_name_edit.text = "Сёгун"
+	_create_name_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	form_grid.add_child(_create_name_edit)
 
-	grid.add_child(_mk_lbl("Сетевой порт:"))
-	_host_port_spin = SpinBox.new()
-	_host_port_spin.min_value = 1024
-	_host_port_spin.max_value = 65535
-	_host_port_spin.value = DEFAULT_GAME_PORT
-	_host_port_spin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	grid.add_child(_host_port_spin)
+	form_grid.add_child(_mk_lbl("Число кланов:"))
+	_create_players_opt = OptionButton.new()
+	for pc in [2, 3, 4, 5]:
+		_create_players_opt.add_item(JapaneseUiTheme.format_clan_count(pc), pc)
+	_create_players_opt.select(0)
+	_create_players_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	form_grid.add_child(_create_players_opt)
 
-	_host_upnp_check = CheckBox.new()
-	_host_upnp_check.text = "Автоматический проброс порта UPnP"
-	_host_upnp_check.button_pressed = false
-	pv.add_child(_host_upnp_check)
+	form_grid.add_child(_mk_lbl("Эпоха старта:"))
+	_create_age_opt = OptionButton.new()
+	for a_idx in range(AGE_NAMES.size()):
+		_create_age_opt.add_item(AGE_NAMES[a_idx], a_idx + 1)
+	_create_age_opt.select(0)
+	_create_age_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	form_grid.add_child(_create_age_opt)
 
-	var note := Label.new()
-	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	note.text = "После создания комнаты друзья увидят её автоматически во вкладке «Найти и войти» или смогут подключиться по вашему IP."
-	note.add_theme_font_size_override("font_size", 14)
-	note.add_theme_color_override("font_color", COL_TEXT_MUTED)
-	pv.add_child(note)
+	form_grid.add_child(_mk_lbl("Код комнаты:"))
+	_create_code_edit = LineEdit.new()
+	_create_code_edit.placeholder_text = "Авто, напр. GD-ODA42"
+	_create_code_edit.max_length = 14
+	_create_code_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	form_grid.add_child(_create_code_edit)
 
-	var spacer := Control.new()
-	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	pv.add_child(spacer)
+	# Starting Clan Tactile Picker
+	var clan_hdr_row := HBoxContainer.new()
+	lv.add_child(clan_hdr_row)
 
-	var create_btn := _make_btn("Создать комнату", Color(0.64, 0.18, 0.14), 260.0, 48.0)
-	create_btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	create_btn.add_theme_font_size_override("font_size", 18)
-	JapaneseUiTheme.apply_hanko_button(create_btn, 22, 8, Color.WHITE, true)
-	create_btn.pressed.connect(_on_create_lobby_pressed)
-	pv.add_child(create_btn)
+	var clan_hdr := Label.new()
+	clan_hdr.text = "Стартовый клан"
+	clan_hdr.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	JapaneseUiTheme.style_ui_bold_label(clan_hdr, 14, COL_TEXT_GOLD)
+	clan_hdr_row.add_child(clan_hdr)
 
+	var clan_hint := Label.new()
+	clan_hint.text = "Клан можно сменить и внутри комнаты"
+	clan_hint.add_theme_font_size_override("font_size", 11)
+	clan_hint.add_theme_color_override("font_color", COL_TEXT_MUTED)
+	clan_hdr_row.add_child(clan_hint)
 
-func _build_join_pane() -> void:
-	_join_pane = VBoxContainer.new()
-	_join_pane.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_join_pane.add_theme_constant_override("separation", 10)
-	_join_pane.visible = false
-	_pre_lobby_root.add_child(_join_pane)
+	var create_clan_row := HBoxContainer.new()
+	create_clan_row.add_theme_constant_override("separation", 6)
+	lv.add_child(create_clan_row)
 
-	# Player identity row
-	var id_row := HBoxContainer.new()
-	id_row.add_theme_constant_override("separation", 10)
-	_join_pane.add_child(id_row)
+	_create_clan_btns.clear()
+	for cd in CLAN_OPTIONS:
+		var ckey: String = str(cd["key"])
+		var cbtn := _make_clan_crest_button(cd, 36.0)
+		cbtn.pressed.connect(func() -> void:
+			_play_click()
+			_create_selected_civ = ckey
+			_refresh_create_clan_selector()
+		)
+		cbtn.mouse_entered.connect(func() -> void:
+			_refresh_compact_clan_banner(_create_clan_preview, ckey)
+		)
+		cbtn.mouse_exited.connect(func() -> void:
+			_refresh_compact_clan_banner(_create_clan_preview, _create_selected_civ)
+		)
+		create_clan_row.add_child(cbtn)
+		_create_clan_btns[ckey] = cbtn
 
-	id_row.add_child(_mk_lbl("Ваше имя:"))
-	_join_name_edit = LineEdit.new()
-	_join_name_edit.text = "Даймё"
-	_join_name_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	id_row.add_child(_join_name_edit)
+	# Compact Warm Washi Clan Preview Strip
+	_create_clan_preview = _build_compact_clan_banner()
+	lv.add_child(_create_clan_preview["root"])
 
-	id_row.add_child(_mk_lbl("Клан:"))
-	_join_civ_opt = _make_clan_option()
-	_join_civ_opt.select(1)
-	id_row.add_child(_join_civ_opt)
+	var sp_l := Control.new()
+	sp_l.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	lv.add_child(sp_l)
 
-	# Auto-discovered LAN / Radmin VPN Rooms List
-	var disc_panel := PanelContainer.new()
-	disc_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	disc_panel.add_theme_stylebox_override("panel", _panel_style(COL_BG_SUBPANEL, COL_GOLD_SOFT, 1, 8, 12))
-	_join_pane.add_child(disc_panel)
+	_create_btn = _make_btn("Создать комнату", Color(0.68, 0.18, 0.14), 248.0, 44.0)
+	_create_btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_create_btn.add_theme_font_size_override("font_size", 17)
+	JapaneseUiTheme.apply_hanko_button(_create_btn, 24, 8, Color.WHITE, true)
+	_create_btn.pressed.connect(_on_create_room_pressed)
+	lv.add_child(_create_btn)
 
-	var disc_v := VBoxContainer.new()
-	disc_v.add_theme_constant_override("separation", 8)
-	disc_panel.add_child(disc_v)
+	# === RIGHT COLUMN: OPEN ROOMS & JOIN BY CODE ===
+	var right_v := VBoxContainer.new()
+	right_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	right_v.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	right_v.size_flags_stretch_ratio = 1.0
+	right_v.add_theme_constant_override("separation", 10)
+	split.add_child(right_v)
 
-	var disc_hdr := HBoxContainer.new()
-	disc_v.add_child(disc_hdr)
+	# Join by Code Box
+	var code_p := PanelContainer.new()
+	code_p.add_theme_stylebox_override("panel", _panel_style(COL_BG_SUBPANEL, COL_GOLD_SOFT, 1, 8, 12))
+	right_v.add_child(code_p)
 
-	var dlbl := Label.new()
-	dlbl.text = "Найденные комнаты"
-	dlbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	JapaneseUiTheme.style_display_label(dlbl, 16, COL_TEXT_GOLD, false)
-	disc_hdr.add_child(dlbl)
+	var code_v := VBoxContainer.new()
+	code_v.add_theme_constant_override("separation", 8)
+	code_p.add_child(code_v)
 
-	var refresh_btn := _make_btn("Обновить", Color(0.22, 0.34, 0.44), 104.0, 28.0)
-	refresh_btn.pressed.connect(func() -> void:
-		if _nm != null:
-			_nm.start_discovery()
-			_rebuild_discovered_rooms(_nm.get_discovered_rooms())
-	)
-	disc_hdr.add_child(refresh_btn)
+	var code_hdr := Label.new()
+	code_hdr.text = "Войти по коду комнаты"
+	JapaneseUiTheme.style_display_label(code_hdr, 17, COL_TEXT_GOLD, false)
+	code_v.add_child(code_hdr)
+
+	var code_row := HBoxContainer.new()
+	code_row.add_theme_constant_override("separation", 8)
+	code_v.add_child(code_row)
+
+	_join_code_edit = LineEdit.new()
+	_join_code_edit.placeholder_text = "Код комнаты, напр. GD-ODA42"
+	_join_code_edit.max_length = 14
+	_join_code_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_join_code_edit.text_submitted.connect(func(_t: String) -> void: _on_join_by_code_pressed())
+	code_row.add_child(_join_code_edit)
+
+	_join_code_btn = _make_btn("Войти по коду", Color(0.18, 0.50, 0.34), 154.0, 36.0)
+	_join_code_btn.pressed.connect(_on_join_by_code_pressed)
+	code_row.add_child(_join_code_btn)
+
+	# Open Rooms List Box
+	var list_p := PanelContainer.new()
+	list_p.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	list_p.add_theme_stylebox_override("panel", _panel_style(COL_BG_SUBPANEL, COL_GOLD_SOFT, 1, 8, 12))
+	right_v.add_child(list_p)
+
+	var list_v := VBoxContainer.new()
+	list_v.add_theme_constant_override("separation", 8)
+	list_p.add_child(list_v)
+
+	var list_hdr := HBoxContainer.new()
+	list_hdr.add_theme_constant_override("separation", 8)
+	list_v.add_child(list_hdr)
+
+	var open_lbl := Label.new()
+	open_lbl.text = "Открытые комнаты"
+	open_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	JapaneseUiTheme.style_display_label(open_lbl, 17, COL_TEXT_GOLD, false)
+	list_hdr.add_child(open_lbl)
+
+	_refresh_rooms_btn = _make_btn("Обновить список", Color(0.22, 0.34, 0.46), 148.0, 30.0)
+	_refresh_rooms_btn.add_theme_font_size_override("font_size", 13)
+	_refresh_rooms_btn.pressed.connect(_on_refresh_rooms_pressed)
+	list_hdr.add_child(_refresh_rooms_btn)
 
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	disc_v.add_child(scroll)
+	list_v.add_child(scroll)
 
 	_rooms_list_box = VBoxContainer.new()
 	_rooms_list_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -469,152 +664,250 @@ func _build_join_pane() -> void:
 	scroll.add_child(_rooms_list_box)
 
 	_rooms_empty_lbl = Label.new()
-	_rooms_empty_lbl.text = "Поиск комнат в Radmin VPN и локальной сети... Создайте комнату у друга или подключитесь по прямому IP ниже."
+	_rooms_empty_lbl.text = "Пока нет открытых комнат на сервере Render. Создайте свою комнату слева или введите код комнаты друга выше."
 	_rooms_empty_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_rooms_empty_lbl.add_theme_font_size_override("font_size", 13)
 	_rooms_empty_lbl.add_theme_color_override("font_color", COL_TEXT_MUTED)
 	_rooms_list_box.add_child(_rooms_empty_lbl)
 
-	# Direct IP:Port row
-	var direct_panel := PanelContainer.new()
-	direct_panel.add_theme_stylebox_override("panel", _panel_style(COL_BG_SUBPANEL, COL_GOLD_SOFT, 1, 8, 12))
-	_join_pane.add_child(direct_panel)
 
-	var direct_row := HBoxContainer.new()
-	direct_row.add_theme_constant_override("separation", 10)
-	direct_panel.add_child(direct_row)
-
-	direct_row.add_child(_mk_lbl("Прямой IP:Порт:"))
-	_join_ip_edit = LineEdit.new()
-	_join_ip_edit.placeholder_text = "26.x.x.x:28960"
-	_join_ip_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_join_ip_edit.text_submitted.connect(func(_t: String) -> void: _on_direct_join_pressed())
-	direct_row.add_child(_join_ip_edit)
-
-	var join_btn := _make_btn("Подключиться", Color(0.18, 0.50, 0.34), 168.0, 38.0)
-	join_btn.pressed.connect(_on_direct_join_pressed)
-	direct_row.add_child(join_btn)
-
+# =============================================================================
+# VIEW B — INSIDE ROOM LOBBY (ROOM CODE BANNER + ROSTER + CLAN DOSSIER)
+# =============================================================================
 
 func _build_active_lobby_pane() -> void:
-	# Room Header Row
-	var rh := HBoxContainer.new()
-	rh.add_theme_constant_override("separation", 12)
-	_active_lobby_root.add_child(rh)
+	# --- TOP ROOM CODE BANNER ---
+	var banner := PanelContainer.new()
+	banner.add_theme_stylebox_override("panel", _panel_style(Color(0.155, 0.118, 0.195, 0.96), COL_GOLD, 1, 7, 8))
+	_active_lobby_root.add_child(banner)
 
-	_room_title_lbl = Label.new()
-	_room_title_lbl.text = "Комната: Долина Синсю"
-	_room_title_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_room_title_lbl.add_theme_font_size_override("font_size", 18)
-	_room_title_lbl.add_theme_color_override("font_color", COL_TEXT_GOLD)
-	rh.add_child(_room_title_lbl)
+	var bh := HBoxContainer.new()
+	bh.add_theme_constant_override("separation", 12)
+	banner.add_child(bh)
+
+	var code_badge := PanelContainer.new()
+	code_badge.add_theme_stylebox_override("panel", _panel_style(Color(0.26, 0.16, 0.08, 0.96), COL_GOLD, 2, 6, 6))
+	bh.add_child(code_badge)
+
+	_room_code_lbl = Label.new()
+	_room_code_lbl.text = "КОМНАТА: ——"
+	JapaneseUiTheme.style_display_label(_room_code_lbl, 19, COL_TEXT_GOLD, true)
+	code_badge.add_child(_room_code_lbl)
+
+	_copy_code_btn = _make_btn("Скопировать код", Color(0.20, 0.40, 0.56), 156.0, 32.0)
+	_copy_code_btn.pressed.connect(_on_copy_code_pressed)
+	bh.add_child(_copy_code_btn)
+
+	var bh_sp := Control.new()
+	bh_sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bh.add_child(bh_sp)
 
 	_room_role_lbl = Label.new()
-	_room_role_lbl.text = "[ХОСТ]"
-	_room_role_lbl.add_theme_font_size_override("font_size", 14)
-	_room_role_lbl.add_theme_color_override("font_color", Color(0.95, 0.78, 0.36))
-	rh.add_child(_room_role_lbl)
+	_room_role_lbl.text = "ХОСТ"
+	JapaneseUiTheme.style_ui_bold_label(_room_role_lbl, 13, Color(0.95, 0.78, 0.36))
+	bh.add_child(_room_role_lbl)
 
 	_room_ping_lbl = Label.new()
-	_room_ping_lbl.text = "Пинг: 0 ms · Отлично"
-	_room_ping_lbl.add_theme_font_size_override("font_size", 13)
-	_room_ping_lbl.add_theme_color_override("font_color", Color(0.32, 0.88, 0.54))
-	rh.add_child(_room_ping_lbl)
+	_room_ping_lbl.text = "Пинг Render: —"
+	JapaneseUiTheme.style_ui_bold_label(_room_ping_lbl, 13, Color(0.32, 0.88, 0.54))
+	bh.add_child(_room_ping_lbl)
 
-	# Main split: Left = 5 Clan Slot Cards, Right = Live Lobby Chat
+	# --- MAIN 2-COLUMN SPLIT ---
+	# Left  (56%): 5 Player/AI Roster Rows with Clan Mon Badges + Interactive 5-Clan Selector Bar
+	# Right (44%): Always-Visible Warm Washi Clan Dossier Panel + Compact Room Chat
 	var split := HBoxContainer.new()
 	split.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	split.add_theme_constant_override("separation", 12)
 	_active_lobby_root.add_child(split)
 
+	# === LEFT COLUMN ===
+	var left_col := VBoxContainer.new()
+	left_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	left_col.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	left_col.size_flags_stretch_ratio = 1.24
+	left_col.add_theme_constant_override("separation", 8)
+	split.add_child(left_col)
+
 	var slots_v := VBoxContainer.new()
-	slots_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	slots_v.size_flags_stretch_ratio = 1.45
-	slots_v.add_theme_constant_override("separation", 7)
-	split.add_child(slots_v)
+	slots_v.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	slots_v.add_theme_constant_override("separation", 5)
+	left_col.add_child(slots_v)
 
 	_slot_cards.clear()
 	for i in range(MAX_LOBBY_SLOTS):
 		var slot_p := PanelContainer.new()
-		slot_p.add_theme_stylebox_override("panel", _panel_style(COL_BG_SLOT, COL_GOLD_SOFT, 1, 6, 8))
+		slot_p.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		slot_p.add_theme_stylebox_override("panel", _panel_style(COL_BG_SLOT, COL_GOLD_SOFT, 1, 6, 5))
 		slots_v.add_child(slot_p)
 
 		var sh := HBoxContainer.new()
-		sh.add_theme_constant_override("separation", 10)
+		sh.add_theme_constant_override("separation", 7)
 		slot_p.add_child(sh)
 
 		var bar := ColorRect.new()
 		bar.color = TEAM_BAR_COLORS[i]
-		bar.custom_minimum_size = Vector2(6.0, 38.0)
+		bar.custom_minimum_size = Vector2(5.0, 34.0)
 		sh.add_child(bar)
 
+		# Clickable Clan Mon Crest PNG badge on every active player slot
+		var clan_btn := Button.new()
+		clan_btn.custom_minimum_size = Vector2(36.0, 36.0)
+		clan_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		clan_btn.focus_mode = Control.FOCUS_NONE
+		clan_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		clan_btn.tooltip_text = "Показать описание клана"
+		var slot_idx := i
+		clan_btn.pressed.connect(func() -> void: _on_slot_inspect_pressed(slot_idx))
+		clan_btn.mouse_entered.connect(func() -> void: _on_slot_hover_entered(slot_idx))
+		clan_btn.mouse_exited.connect(_on_room_clan_hover_exited)
+		sh.add_child(clan_btn)
+
+		var kamon_tr := TextureRect.new()
+		kamon_tr.set_anchors_preset(Control.PRESET_FULL_RECT)
+		kamon_tr.offset_left = 3.0
+		kamon_tr.offset_top = 3.0
+		kamon_tr.offset_right = -3.0
+		kamon_tr.offset_bottom = -3.0
+		kamon_tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		kamon_tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		kamon_tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		clan_btn.add_child(kamon_tr)
+
 		var badge := Label.new()
-		badge.custom_minimum_size = Vector2(76.0, 0.0)
+		badge.custom_minimum_size = Vector2(54.0, 0.0)
 		badge.text = "СЛОТ %d" % (i + 1)
-		badge.add_theme_font_size_override("font_size", 12)
-		badge.add_theme_color_override("font_color", COL_TEXT_GOLD)
+		JapaneseUiTheme.style_ui_bold_label(badge, 11, COL_TEXT_GOLD)
 		sh.add_child(badge)
 
 		var name_lbl := Label.new()
 		name_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		name_lbl.text = "Свободно"
-		name_lbl.add_theme_font_size_override("font_size", 14)
-		name_lbl.add_theme_color_override("font_color", COL_TEXT_WARM)
+		name_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		JapaneseUiTheme.style_ui_bold_label(name_lbl, 13, COL_TEXT_WARM)
 		sh.add_child(name_lbl)
 
 		var civ_opt := _make_clan_option()
-		civ_opt.custom_minimum_size = Vector2(180.0, 30.0)
+		civ_opt.custom_minimum_size = Vector2(164.0, 30.0)
+		civ_opt.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		civ_opt.add_theme_font_size_override("font_size", 12)
 		civ_opt.select(i)
-		var slot_idx := i
 		civ_opt.item_selected.connect(func(sel_idx: int) -> void: _on_slot_civ_changed(slot_idx, sel_idx))
+		civ_opt.get_popup().id_focused.connect(func(id: int) -> void:
+			if id >= 0 and id < CLAN_OPTIONS.size():
+				_update_clan_details_card(_room_clan_card, str(CLAN_OPTIONS[id]["key"]), "Предпросмотр")
+		)
+		civ_opt.get_popup().popup_hide.connect(_on_room_clan_hover_exited)
 		sh.add_child(civ_opt)
 
-		var ping_lbl := Label.new()
-		ping_lbl.custom_minimum_size = Vector2(58.0, 0.0)
-		ping_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-		ping_lbl.text = ""
-		ping_lbl.add_theme_font_size_override("font_size", 12)
-		ping_lbl.add_theme_color_override("font_color", COL_TEXT_MUTED)
-		sh.add_child(ping_lbl)
+		# Host per-slot AI toggle button (shown on non-human active slots for Host)
+		var ai_toggle := _make_btn("ИИ", Color(0.24, 0.34, 0.48), 58.0, 28.0)
+		ai_toggle.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		ai_toggle.add_theme_font_size_override("font_size", 11)
+		ai_toggle.visible = false
+		ai_toggle.pressed.connect(func() -> void: _on_slot_ai_toggle_pressed(slot_idx))
+		sh.add_child(ai_toggle)
 
-		var ready_lbl := Label.new()
-		ready_lbl.custom_minimum_size = Vector2(78.0, 0.0)
-		ready_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-		ready_lbl.text = "○"
-		ready_lbl.add_theme_font_size_override("font_size", 13)
-		sh.add_child(ready_lbl)
+		var status_lbl := Label.new()
+		status_lbl.custom_minimum_size = Vector2(68.0, 0.0)
+		status_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		status_lbl.text = "○"
+		JapaneseUiTheme.style_ui_bold_label(status_lbl, 12, COL_TEXT_MUTED)
+		sh.add_child(status_lbl)
 
 		_slot_cards.append({
 			"panel": slot_p,
+			"bar": bar,
+			"clan_btn": clan_btn,
+			"kamon": kamon_tr,
 			"badge": badge,
 			"name": name_lbl,
 			"civ_opt": civ_opt,
-			"ping": ping_lbl,
-			"ready": ready_lbl,
+			"ai_toggle": ai_toggle,
+			"status": status_lbl,
+			"civ_key": str(CLAN_OPTIONS[i]["key"]),
+			"active": false,
+			"ai_enabled": false,
 		})
 
-	# Right pane: Live Lobby Chat
+	# Interactive 5-Clan Selector Bar (Host AND Client!)
+	var pick_p := PanelContainer.new()
+	pick_p.add_theme_stylebox_override("panel", _panel_style(COL_BG_SUBPANEL, COL_GOLD_SOFT, 1, 7, 8))
+	left_col.add_child(pick_p)
+
+	var pick_v := VBoxContainer.new()
+	pick_v.add_theme_constant_override("separation", 6)
+	pick_p.add_child(pick_v)
+
+	var pick_hdr_row := HBoxContainer.new()
+	pick_v.add_child(pick_hdr_row)
+
+	var pick_hdr := Label.new()
+	pick_hdr.text = "Выбор вашего клана"
+	pick_hdr.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	JapaneseUiTheme.style_display_label(pick_hdr, 14, COL_TEXT_GOLD, false)
+	pick_hdr_row.add_child(pick_hdr)
+
+	var pick_hint := Label.new()
+	pick_hint.text = "Наведите для обзора · клик для выбора"
+	pick_hint.add_theme_font_size_override("font_size", 11)
+	pick_hint.add_theme_color_override("font_color", COL_TEXT_MUTED)
+	pick_hdr_row.add_child(pick_hint)
+
+	var clan_bar := HBoxContainer.new()
+	clan_bar.add_theme_constant_override("separation", 6)
+	pick_v.add_child(clan_bar)
+
+	_room_clan_btns.clear()
+	for cd in CLAN_OPTIONS:
+		var ckey: String = str(cd["key"])
+		var cbtn := _make_clan_crest_button(cd, 36.0)
+		cbtn.pressed.connect(func() -> void: _on_room_clan_card_pressed(ckey))
+		cbtn.mouse_entered.connect(func() -> void:
+			var tag := "Ваш клан" if ckey == _room_local_civ else "Предпросмотр"
+			_update_clan_details_card(_room_clan_card, ckey, tag)
+		)
+		cbtn.mouse_exited.connect(_on_room_clan_hover_exited)
+		clan_bar.add_child(cbtn)
+		_room_clan_btns[ckey] = cbtn
+
+	# === RIGHT COLUMN: WARM WASHI CLAN DOSSIER + COMPACT ROOM CHAT ===
+	var right_col := VBoxContainer.new()
+	right_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	right_col.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	right_col.size_flags_stretch_ratio = 1.0
+	right_col.add_theme_constant_override("separation", 8)
+	split.add_child(right_col)
+
+	_room_clan_card = _build_washi_clan_details_card(true)
+	var room_card_root: Control = _room_clan_card["root"]
+	room_card_root.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	room_card_root.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	room_card_root.size_flags_stretch_ratio = 1.50
+	right_col.add_child(room_card_root)
+
+	# Compact Room Chat
 	var chat_p := PanelContainer.new()
 	chat_p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	chat_p.size_flags_stretch_ratio = 1.0
-	chat_p.add_theme_stylebox_override("panel", _panel_style(COL_BG_SUBPANEL, COL_GOLD_SOFT, 1, 6, 10))
-	split.add_child(chat_p)
+	chat_p.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	chat_p.size_flags_stretch_ratio = 0.84
+	chat_p.custom_minimum_size = Vector2(0.0, 122.0)
+	chat_p.add_theme_stylebox_override("panel", _panel_style(COL_BG_SUBPANEL, COL_GOLD_SOFT, 1, 7, 8))
+	right_col.add_child(chat_p)
 
 	var chat_v := VBoxContainer.new()
-	chat_v.add_theme_constant_override("separation", 6)
+	chat_v.add_theme_constant_override("separation", 5)
 	chat_p.add_child(chat_v)
 
 	var ch_hdr := Label.new()
 	ch_hdr.text = "ЧАТ КОМНАТЫ"
-	ch_hdr.add_theme_font_size_override("font_size", 13)
-	ch_hdr.add_theme_color_override("font_color", COL_TEXT_GOLD)
+	JapaneseUiTheme.style_ui_bold_label(ch_hdr, 12, COL_TEXT_GOLD)
 	chat_v.add_child(ch_hdr)
 
 	_chat_log = RichTextLabel.new()
 	_chat_log.bbcode_enabled = true
 	_chat_log.scroll_following = true
 	_chat_log.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_chat_log.add_theme_font_size_override("normal_font_size", 13)
+	_chat_log.add_theme_font_size_override("normal_font_size", 12)
 	chat_v.add_child(_chat_log)
 
 	var chat_in_row := HBoxContainer.new()
@@ -622,68 +915,77 @@ func _build_active_lobby_pane() -> void:
 	chat_v.add_child(chat_in_row)
 
 	_chat_input = LineEdit.new()
-	_chat_input.placeholder_text = "Сообщение союзникам / сопернику..."
+	_chat_input.placeholder_text = "Сообщение игрокам в комнате..."
 	_chat_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_chat_input.add_theme_font_size_override("font_size", 13)
 	_chat_input.text_submitted.connect(func(_t: String) -> void: _on_send_chat_pressed())
 	chat_in_row.add_child(_chat_input)
 
-	var send_btn := _make_btn("Отправить", Color(0.24, 0.36, 0.50), 96.0, 32.0)
+	var send_btn := _make_btn("Отправить", Color(0.24, 0.36, 0.50), 92.0, 28.0)
+	send_btn.add_theme_font_size_override("font_size", 12)
 	send_btn.pressed.connect(_on_send_chat_pressed)
 	chat_in_row.add_child(send_btn)
 
-	# Host Controls Strip
+	# --- HOST MATCH CONTROLS BAR ---
 	var ctrl_p := PanelContainer.new()
-	ctrl_p.add_theme_stylebox_override("panel", _panel_style(COL_BG_SUBPANEL, COL_GOLD_SOFT, 1, 6, 10))
+	ctrl_p.add_theme_stylebox_override("panel", _panel_style(COL_BG_SUBPANEL, COL_GOLD_SOFT, 1, 6, 8))
 	_active_lobby_root.add_child(ctrl_p)
 
-	_host_controls_box = HBoxContainer.new()
-	_host_controls_box.add_theme_constant_override("separation", 12)
-	ctrl_p.add_child(_host_controls_box)
+	var ctrl_row := HBoxContainer.new()
+	ctrl_row.add_theme_constant_override("separation", 10)
+	ctrl_p.add_child(ctrl_row)
 
-	_host_controls_box.add_child(_mk_lbl("Кланы:"))
+	ctrl_row.add_child(_mk_lbl("Кланы:"))
 	_players_opt = OptionButton.new()
 	for pc in [2, 3, 4, 5]:
 		_players_opt.add_item(JapaneseUiTheme.format_clan_count(pc), pc)
-	_players_opt.item_selected.connect(func(idx: int) -> void:
-		if not _syncing_ui and _nm != null:
-			_nm.set_map_player_count(_players_opt.get_item_id(idx))
-	)
-	_host_controls_box.add_child(_players_opt)
+	_players_opt.item_selected.connect(func(_idx: int) -> void: _push_room_config())
+	ctrl_row.add_child(_players_opt)
 
-	_host_controls_box.add_child(_mk_lbl("ИИ:"))
+	ctrl_row.add_child(_mk_lbl("Эпоха:"))
+	_age_opt = OptionButton.new()
+	for a_idx in range(AGE_NAMES.size()):
+		_age_opt.add_item(AGE_NAMES[a_idx], a_idx + 1)
+	_age_opt.item_selected.connect(func(_idx: int) -> void: _push_room_config())
+	ctrl_row.add_child(_age_opt)
+
+	ctrl_row.add_child(_mk_lbl("ИИ:"))
 	_diff_opt = OptionButton.new()
 	_diff_opt.add_item("Лёгкая", 0)
 	_diff_opt.add_item("Обычная", 1)
 	_diff_opt.add_item("Сложная", 2)
 	_diff_opt.select(1)
 	_diff_opt.item_selected.connect(func(idx: int) -> void:
-		if not _syncing_ui and _nm != null:
-			var diffs := ["easy", "normal", "hard"]
-			_nm.set_difficulty(diffs[clampi(idx, 0, 2)])
+		if not _syncing_ui and _nm != null and _nm.has_method("set_difficulty"):
+			_nm.set_difficulty(clampi(idx, 0, 2))
 	)
-	_host_controls_box.add_child(_diff_opt)
+	ctrl_row.add_child(_diff_opt)
 
 	_reveal_check = CheckBox.new()
 	_reveal_check.text = "Открыть карту"
 	_reveal_check.toggled.connect(func(on: bool) -> void:
-		if not _syncing_ui and _nm != null:
+		if not _syncing_ui and _nm != null and _nm.has_method("set_reveal_map"):
 			_nm.set_reveal_map(on)
 	)
-	_host_controls_box.add_child(_reveal_check)
+	ctrl_row.add_child(_reveal_check)
 
-	_toggle_ai_btn = _make_btn("Убрать ИИ ботов", Color(0.46, 0.32, 0.14), 196.0, 34.0)
+	var ctrl_sp := Control.new()
+	ctrl_sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ctrl_row.add_child(ctrl_sp)
+
+	_toggle_ai_btn = _make_btn("Убрать ИИ ботов", Color(0.46, 0.32, 0.14), 176.0, 30.0)
 	_toggle_ai_btn.pressed.connect(func() -> void:
-		if _nm != null:
-			_nm.set_ai_bots_enabled(not bool(_nm.ai_bots_enabled))
+		if _nm != null and _nm.has_method("set_all_ai_enabled"):
+			_nm.set_all_ai_enabled(not _all_ai_enabled_cached)
 	)
-	_host_controls_box.add_child(_toggle_ai_btn)
+	ctrl_row.add_child(_toggle_ai_btn)
 
-	# Bottom Action Row
+	# --- BOTTOM ACTION ROW ---
 	var act_row := HBoxContainer.new()
 	act_row.add_theme_constant_override("separation", 12)
 	_active_lobby_root.add_child(act_row)
 
-	var leave_btn := _make_btn("Покинуть комнату", Color(0.54, 0.18, 0.18), 180.0, 42.0)
+	var leave_btn := _make_btn("Покинуть комнату", Color(0.54, 0.18, 0.18), 178.0, 38.0)
 	leave_btn.pressed.connect(_on_leave_room_pressed)
 	act_row.add_child(leave_btn)
 
@@ -691,153 +993,608 @@ func _build_active_lobby_pane() -> void:
 	sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	act_row.add_child(sp)
 
-	_ready_btn = _make_btn("Готов к бою", Color(0.20, 0.48, 0.34), 180.0, 42.0)
-	_ready_btn.pressed.connect(_on_toggle_ready_pressed)
-	act_row.add_child(_ready_btn)
+	_client_wait_lbl = Label.new()
+	_client_wait_lbl.text = "Ожидание старта от хоста…"
+	_client_wait_lbl.visible = false
+	JapaneseUiTheme.style_ui_bold_label(_client_wait_lbl, 15, COL_TEXT_GOLD)
+	act_row.add_child(_client_wait_lbl)
 
-	_launch_btn = _make_btn("Начать бой", Color(0.72, 0.20, 0.14), 220.0, 44.0)
-	_launch_btn.add_theme_font_size_override("font_size", 18)
-	JapaneseUiTheme.apply_hanko_button(_launch_btn, 20, 7, Color.WHITE, true)
+	_launch_btn = _make_btn("Начать битву", Color(0.72, 0.20, 0.14), 220.0, 40.0)
+	_launch_btn.add_theme_font_size_override("font_size", 17)
+	JapaneseUiTheme.apply_hanko_button(_launch_btn, 22, 6, Color.WHITE, true)
 	_launch_btn.pressed.connect(_on_launch_pressed)
 	act_row.add_child(_launch_btn)
 
 
 # =============================================================================
-# 2. STATE SYNC & EVENT HANDLERS
+# 2. WARM WASHI CLAN DOSSIER & TACTILE CLAN CREST BUILDERS
 # =============================================================================
 
-func _refresh_network_strip() -> void:
-	var info := {
-		"ip": "127.0.0.1",
-		"badge": "Локальный ПК",
-		"kind": "loopback",
+func _make_clan_crest_button(cd: Dictionary, icon_sz: float = 36.0) -> Button:
+	var btn := Button.new()
+	btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	# Generous vertical room so Kanji never touches bottom border
+	btn.custom_minimum_size = Vector2(90.0, icon_sz + 50.0)
+	btn.focus_mode = Control.FOCUS_NONE
+	btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+
+	var vb := VBoxContainer.new()
+	vb.set_anchors_preset(Control.PRESET_FULL_RECT)
+	vb.offset_left = 4.0
+	vb.offset_top = 5.0
+	vb.offset_right = -4.0
+	vb.offset_bottom = -5.0
+	vb.alignment = BoxContainer.ALIGNMENT_CENTER
+	vb.add_theme_constant_override("separation", 2)
+	vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	btn.add_child(vb)
+
+	var col: Color = cd["color"] as Color
+	var tex := _load_icon(str(cd["icon"]))
+	var frame_res := JapaneseUiTheme.make_woodblock_portrait(tex, icon_sz + 6.0, icon_sz, col, false, false)
+	vb.add_child(frame_res["frame"])
+
+	var name_l := Label.new()
+	name_l.text = str(cd["short"])
+	name_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	name_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	JapaneseUiTheme.style_ui_bold_label(name_l, 12, COL_TEXT_WARM)
+	vb.add_child(name_l)
+
+	var kanji_l := Label.new()
+	kanji_l.text = str(cd["kanji"])
+	kanji_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	kanji_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	kanji_l.add_theme_font_size_override("font_size", 10)
+	kanji_l.add_theme_color_override("font_color", COL_TEXT_MUTED)
+	vb.add_child(kanji_l)
+
+	btn.set_meta("_name_lbl", name_l)
+	btn.set_meta("_kanji_lbl", kanji_l)
+	btn.set_meta("_clan_color", col)
+	JapaneseUiTheme.attach_button_juice(btn, 1.03, 0.97)
+	return btn
+
+
+func _style_clan_crest_button(btn: Button, selected: bool) -> void:
+	var col: Color = btn.get_meta("_clan_color", COL_GOLD) as Color
+	var name_l: Label = btn.get_meta("_name_lbl", null) as Label
+	var kanji_l: Label = btn.get_meta("_kanji_lbl", null) as Label
+
+	var st := StyleBoxFlat.new()
+	st.set_corner_radius_all(7)
+	st.set_content_margin_all(4)
+	if selected:
+		st.bg_color = Color(0.968, 0.930, 0.842, 0.99)
+		st.border_color = col
+		st.set_border_width_all(3)
+		st.shadow_color = Color(col.r, col.g, col.b, 0.36)
+		st.shadow_size = 5
+	else:
+		st.bg_color = Color(0.145, 0.120, 0.188, 0.92)
+		st.border_color = Color(0.68, 0.56, 0.32, 0.55)
+		st.set_border_width_all(1)
+
+	var hov := st.duplicate() as StyleBoxFlat
+	hov.border_color = col.lightened(0.18) if not selected else col
+	hov.set_border_width_all(2 if not selected else 3)
+	hov.bg_color = Color(0.992, 0.960, 0.885, 1.0) if selected else Color(0.205, 0.168, 0.255, 0.96)
+
+	var prs := hov.duplicate() as StyleBoxFlat
+	prs.bg_color = st.bg_color.darkened(0.08)
+
+	btn.add_theme_stylebox_override("normal", st)
+	btn.add_theme_stylebox_override("hover", hov)
+	btn.add_theme_stylebox_override("pressed", prs)
+	btn.add_theme_stylebox_override("focus", hov)
+
+	if name_l != null:
+		name_l.add_theme_color_override("font_color", JapaneseUiTheme.COL_SUMI_INK if selected else COL_TEXT_WARM)
+	if kanji_l != null:
+		kanji_l.add_theme_color_override("font_color", col.darkened(0.22) if selected else COL_TEXT_MUTED)
+
+
+func _build_washi_clan_details_card(compact: bool) -> Dictionary:
+	var outer := PanelContainer.new()
+	outer.clip_contents = true
+	outer.add_theme_stylebox_override("panel", _make_washi_card_style(JapaneseUiTheme.COL_VERMILION, 14 if compact else 18, 10 if compact else 14))
+
+	var root_v := VBoxContainer.new()
+	root_v.add_theme_constant_override("separation", 7 if compact else 10)
+	outer.add_child(root_v)
+
+	# --- TOP HEADER: Mon Crest 56x56 + Name/Kanji + Motto + Context Pill ---
+	var hdr := HBoxContainer.new()
+	hdr.add_theme_constant_override("separation", 10)
+	root_v.add_child(hdr)
+
+	var kamon_sz := 56.0 if compact else 60.0
+	var kamon_res := JapaneseUiTheme.make_woodblock_portrait(null, kamon_sz, kamon_sz - 6.0, COL_GOLD, false, false)
+	hdr.add_child(kamon_res["frame"])
+
+	var title_v := VBoxContainer.new()
+	title_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title_v.alignment = BoxContainer.ALIGNMENT_CENTER
+	title_v.add_theme_constant_override("separation", 2)
+	hdr.add_child(title_v)
+
+	var title_top := HBoxContainer.new()
+	title_top.add_theme_constant_override("separation", 8)
+	title_v.add_child(title_top)
+
+	var name_lbl := Label.new()
+	name_lbl.text = "Клан Ода · 織田"
+	name_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var df := JapaneseUiTheme.get_display_font()
+	if df != null:
+		name_lbl.add_theme_font_override("font", df)
+	name_lbl.add_theme_font_size_override("font_size", 18 if compact else 21)
+	name_lbl.add_theme_color_override("font_color", JapaneseUiTheme.COL_CRIMSON_INK)
+	title_top.add_child(name_lbl)
+
+	var ctx_pill := PanelContainer.new()
+	ctx_pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	ctx_pill.add_theme_stylebox_override("panel", _panel_style(Color(0.86, 0.78, 0.62, 0.92), Color(0.56, 0.42, 0.24, 0.75), 1, 5, 4))
+	title_top.add_child(ctx_pill)
+
+	var ctx_lbl := Label.new()
+	ctx_lbl.text = "Ваш клан"
+	JapaneseUiTheme.style_sumi_label(ctx_lbl, 11, JapaneseUiTheme.COL_SUMI_INK, true)
+	ctx_pill.add_child(ctx_lbl)
+
+	var tagline_lbl := Label.new()
+	tagline_lbl.text = ""
+	tagline_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	JapaneseUiTheme.style_sumi_label(tagline_lbl, 12 if compact else 13, JapaneseUiTheme.COL_SUMI_SUB, true)
+	title_v.add_child(tagline_lbl)
+
+	var accent_bar := ColorRect.new()
+	accent_bar.custom_minimum_size = Vector2(0.0, 2.0)
+	accent_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	accent_bar.color = JapaneseUiTheme.COL_VERMILION
+	root_v.add_child(accent_bar)
+
+	# --- FLAVOR DESCRIPTION ---
+	var desc_lbl := Label.new()
+	desc_lbl.text = ""
+	desc_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	JapaneseUiTheme.style_sumi_label(desc_lbl, 12 if compact else 13, JapaneseUiTheme.COL_SUMI_SUB, false)
+	root_v.add_child(desc_lbl)
+
+	# --- UNIQUE WARRIOR WOODBLOCK INSET ---
+	var u_panel := PanelContainer.new()
+	u_panel.add_theme_stylebox_override("panel", _panel_style(Color(0.922, 0.868, 0.760, 0.95), Color(0.68, 0.54, 0.34, 0.78), 1, 7, 7 if compact else 9))
+	root_v.add_child(u_panel)
+
+	var u_row := HBoxContainer.new()
+	u_row.add_theme_constant_override("separation", 10)
+	u_panel.add_child(u_row)
+
+	var unit_sz := 48.0 if compact else 56.0
+	var unit_res := JapaneseUiTheme.make_woodblock_portrait(null, unit_sz, unit_sz - 6.0, COL_GOLD, false, false)
+	u_row.add_child(unit_res["frame"])
+
+	var u_text_v := VBoxContainer.new()
+	u_text_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	u_text_v.alignment = BoxContainer.ALIGNMENT_CENTER
+	u_text_v.add_theme_constant_override("separation", 2)
+	u_row.add_child(u_text_v)
+
+	var u_tag := Label.new()
+	u_tag.text = "Уникальный воин"
+	JapaneseUiTheme.style_sumi_label(u_tag, 11, JapaneseUiTheme.COL_AMBER_INK, true)
+	u_text_v.add_child(u_tag)
+
+	var u_name := Label.new()
+	u_name.text = ""
+	JapaneseUiTheme.style_sumi_label(u_name, 14 if compact else 15, JapaneseUiTheme.COL_SUMI_INK, true)
+	u_text_v.add_child(u_name)
+
+	var u_role := Label.new()
+	u_role.text = ""
+	u_role.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	JapaneseUiTheme.style_sumi_label(u_role, 12 if compact else 13, JapaneseUiTheme.COL_SUMI_SUB, false)
+	u_text_v.add_child(u_role)
+
+	# --- PASSIVE BONUSES LIST (exact from GameData.cs) ---
+	var bon_hdr := Label.new()
+	bon_hdr.text = "Особенности клана"
+	JapaneseUiTheme.style_sumi_label(bon_hdr, 12 if compact else 13, JapaneseUiTheme.COL_AMBER_INK, true)
+	root_v.add_child(bon_hdr)
+
+	var bon_v := VBoxContainer.new()
+	bon_v.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	bon_v.add_theme_constant_override("separation", 4 if compact else 6)
+	root_v.add_child(bon_v)
+
+	var bonus_labels: Array[Label] = []
+	var bonus_dots: Array[Label] = []
+	for _i in range(3):
+		var brow := HBoxContainer.new()
+		brow.add_theme_constant_override("separation", 6)
+		bon_v.add_child(brow)
+
+		var dot := Label.new()
+		dot.text = "◆"
+		dot.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+		JapaneseUiTheme.style_sumi_label(dot, 11, JapaneseUiTheme.COL_CRIMSON_INK, true)
+		brow.add_child(dot)
+		bonus_dots.append(dot)
+
+		var bl := Label.new()
+		bl.text = ""
+		bl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		bl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		JapaneseUiTheme.style_sumi_label(bl, 12 if compact else 13, JapaneseUiTheme.COL_SUMI_INK, false)
+		brow.add_child(bl)
+		bonus_labels.append(bl)
+
+	return {
+		"root": outer,
+		"compact": compact,
+		"kamon_frame": kamon_res["frame"],
+		"kamon_icon": kamon_res["icon"],
+		"name_lbl": name_lbl,
+		"ctx_pill": ctx_pill,
+		"ctx_lbl": ctx_lbl,
+		"tagline_lbl": tagline_lbl,
+		"accent_bar": accent_bar,
+		"desc_lbl": desc_lbl,
+		"unit_frame": unit_res["frame"],
+		"unit_icon": unit_res["icon"],
+		"unit_name": u_name,
+		"unit_role": u_role,
+		"bonus_labels": bonus_labels,
+		"bonus_dots": bonus_dots,
 	}
-	if _nm != null and _nm.has_method("get_primary_address_info"):
-		info = _nm.get_primary_address_info()
-	_primary_ip_cached = str(info.get("ip", "127.0.0.1"))
-	var badge := str(info.get("badge", "LAN"))
-	var kind := str(info.get("kind", "lan"))
-
-	if _net_badge_lbl != null:
-		_net_badge_lbl.text = "● %s" % badge
-		var col := Color(0.32, 0.90, 0.56) if (kind == "radmin" or kind == "tailscale") else Color(0.95, 0.78, 0.34)
-		_net_badge_lbl.add_theme_color_override("font_color", col)
-	if _net_ip_lbl != null:
-		_net_ip_lbl.text = "Ваш IP для друзей: %s:%d" % [_primary_ip_cached, DEFAULT_GAME_PORT]
-	if _join_ip_edit != null and _join_ip_edit.text.is_empty():
-		_join_ip_edit.placeholder_text = "%s:%d" % [_primary_ip_cached, DEFAULT_GAME_PORT]
 
 
-func _select_pre_tab(tab_idx: int) -> void:
-	if _host_pane != null:
-		_host_pane.visible = (tab_idx == 0)
-	if _join_pane != null:
-		_join_pane.visible = (tab_idx == 1)
-	if _tab_host_btn != null:
-		_style_btn(_tab_host_btn, Color(0.64, 0.20, 0.16) if tab_idx == 0 else Color(0.22, 0.18, 0.28))
-	if _tab_join_btn != null:
-		_style_btn(_tab_join_btn, Color(0.18, 0.44, 0.62) if tab_idx == 1 else Color(0.22, 0.18, 0.28))
-	if tab_idx == 1 and _nm != null and not _nm.is_multiplayer_active():
-		_nm.start_discovery()
-		_rebuild_discovered_rooms(_nm.get_discovered_rooms())
+func _update_clan_details_card(card: Dictionary, civ_key: String, context_tag: String) -> void:
+	if card.is_empty():
+		return
+	var cd := _get_clan_def(civ_key)
+	var col: Color = cd["color"] as Color
+	var ink_col: Color = cd["ink_color"] as Color
+	var compact := bool(card.get("compact", true))
+
+	var root: PanelContainer = card["root"]
+	root.add_theme_stylebox_override("panel", _make_washi_card_style(col, 14 if compact else 18, 10 if compact else 14))
+
+	(card["kamon_icon"] as TextureRect).texture = _load_icon(str(cd["icon"]))
+	_recolor_portrait_border(card["kamon_frame"] as PanelContainer, col)
+
+	(card["unit_icon"] as TextureRect).texture = _load_icon(str(cd["unit_icon"]))
+	_recolor_portrait_border(card["unit_frame"] as PanelContainer, col)
+
+	var name_lbl: Label = card["name_lbl"]
+	name_lbl.text = "%s  ·  %s" % [str(cd["name"]), str(cd["kanji"])]
+	name_lbl.add_theme_color_override("font_color", ink_col)
+
+	var ctx_lbl: Label = card["ctx_lbl"]
+	var ctx_pill: PanelContainer = card["ctx_pill"]
+	ctx_lbl.text = context_tag
+	var is_mine := (context_tag == "Ваш клан" or context_tag == "Выбранный клан")
+	ctx_pill.add_theme_stylebox_override(
+		"panel",
+		_panel_style(
+			Color(col.r, col.g, col.b, 0.16) if is_mine else Color(0.84, 0.77, 0.62, 0.92),
+			col if is_mine else Color(0.56, 0.44, 0.26, 0.72),
+			1, 5, 4
+		)
+	)
+	ctx_lbl.add_theme_color_override("font_color", ink_col if is_mine else JapaneseUiTheme.COL_SUMI_SUB)
+
+	(card["tagline_lbl"] as Label).text = str(cd["tagline"])
+	(card["accent_bar"] as ColorRect).color = Color(col.r, col.g, col.b, 0.78)
+	(card["desc_lbl"] as Label).text = str(cd["description"])
+	(card["unit_name"] as Label).text = str(cd["unique_name"])
+	(card["unit_role"] as Label).text = str(cd["unique_role"])
+
+	var bonuses: Array = cd["bonuses"]
+	var b_lbls: Array = card["bonus_labels"]
+	var b_dots: Array = card["bonus_dots"]
+	for i in range(b_lbls.size()):
+		var bl: Label = b_lbls[i]
+		var bd: Label = b_dots[i]
+		if i < bonuses.size():
+			bl.text = str(bonuses[i])
+			bl.visible = true
+			bd.visible = true
+			bd.add_theme_color_override("font_color", ink_col)
+		else:
+			bl.visible = false
+			bd.visible = false
+
+
+func _build_compact_clan_banner() -> Dictionary:
+	var p := PanelContainer.new()
+	p.add_theme_stylebox_override("panel", _make_washi_card_style(JapaneseUiTheme.COL_VERMILION, 12, 8))
+
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	p.add_child(row)
+
+	var unit_res := JapaneseUiTheme.make_woodblock_portrait(null, 50.0, 44.0, COL_GOLD, false, false)
+	row.add_child(unit_res["frame"])
+
+	var mid_v := VBoxContainer.new()
+	mid_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	mid_v.alignment = BoxContainer.ALIGNMENT_CENTER
+	mid_v.add_theme_constant_override("separation", 2)
+	row.add_child(mid_v)
+
+	var title_l := Label.new()
+	JapaneseUiTheme.style_sumi_label(title_l, 14, JapaneseUiTheme.COL_CRIMSON_INK, true)
+	mid_v.add_child(title_l)
+
+	var unique_l := Label.new()
+	unique_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	JapaneseUiTheme.style_sumi_label(unique_l, 12, JapaneseUiTheme.COL_SUMI_INK, true)
+	mid_v.add_child(unique_l)
+
+	var bonus_l := Label.new()
+	bonus_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	JapaneseUiTheme.style_sumi_label(bonus_l, 12, JapaneseUiTheme.COL_SUMI_SUB, false)
+	mid_v.add_child(bonus_l)
+
+	return {
+		"root": p,
+		"unit_frame": unit_res["frame"],
+		"unit_icon": unit_res["icon"],
+		"title": title_l,
+		"unique": unique_l,
+		"bonus": bonus_l,
+	}
+
+
+func _refresh_compact_clan_banner(banner: Dictionary, civ_key: String) -> void:
+	if banner.is_empty():
+		return
+	var cd := _get_clan_def(civ_key)
+	var col: Color = cd["color"] as Color
+	var ink: Color = cd["ink_color"] as Color
+	(banner["root"] as PanelContainer).add_theme_stylebox_override("panel", _make_washi_card_style(col, 12, 8))
+	(banner["unit_icon"] as TextureRect).texture = _load_icon(str(cd["unit_icon"]))
+	_recolor_portrait_border(banner["unit_frame"] as PanelContainer, col)
+
+	var tl: Label = banner["title"]
+	tl.text = "%s · %s" % [str(cd["name"]), str(cd["kanji"])]
+	tl.add_theme_color_override("font_color", ink)
+
+	(banner["unique"] as Label).text = "%s — %s" % [str(cd["unique_name"]), str(cd["unique_role"])]
+	var bonuses: Array = cd["bonuses"]
+	(banner["bonus"] as Label).text = "%s  ·  %s" % [str(bonuses[0]), str(bonuses[1])]
+
+
+func _refresh_create_clan_selector() -> void:
+	for ckey in _create_clan_btns.keys():
+		var btn: Button = _create_clan_btns[ckey]
+		_style_clan_crest_button(btn, str(ckey) == _create_selected_civ)
+	_refresh_compact_clan_banner(_create_clan_preview, _create_selected_civ)
+
+
+func _refresh_room_clan_selector() -> void:
+	for ckey in _room_clan_btns.keys():
+		var btn: Button = _room_clan_btns[ckey]
+		_style_clan_crest_button(btn, str(ckey) == _room_local_civ)
+
+
+func _refresh_room_clan_card_default() -> void:
+	if not _room_inspected_civ.is_empty():
+		_update_clan_details_card(_room_clan_card, _room_inspected_civ, _room_inspected_context)
+	else:
+		_update_clan_details_card(_room_clan_card, _room_local_civ, "Ваш клан")
+
+
+# =============================================================================
+# 3. RENDER CLOUD STATE SYNC & EVENT HANDLERS
+# =============================================================================
+
+func _set_cloud_badge(connected: bool, status_text: String = "") -> void:
+	_cloud_connected = connected
+	if _cloud_status_lbl == null:
+		return
+	if connected:
+		var ping_part := (" (%d мс)" % _cloud_ping_ms) if _cloud_ping_ms > 0 else ""
+		_cloud_status_lbl.text = "● Подключено к Render%s" % ping_part
+		_cloud_status_lbl.add_theme_color_override("font_color", Color(0.34, 0.92, 0.56))
+		_cloud_pill.add_theme_stylebox_override("panel", _panel_style(Color(0.09, 0.18, 0.13, 0.96), Color(0.32, 0.82, 0.50, 0.82), 1, 14, 6))
+		if _reconnect_btn != null:
+			_reconnect_btn.visible = false
+	else:
+		var msg := status_text if not status_text.is_empty() else "Подключение к Render..."
+		var is_err := msg.contains("Ошибк") or msg.contains("Нет связи") or msg.contains("Отключ")
+		_cloud_status_lbl.text = ("● %s" if is_err else "○ %s") % msg
+		_cloud_status_lbl.add_theme_color_override("font_color", Color(0.96, 0.44, 0.40) if is_err else Color(0.96, 0.78, 0.34))
+		_cloud_pill.add_theme_stylebox_override("panel", _panel_style(Color(0.18, 0.12, 0.16, 0.96), COL_GOLD_SOFT, 1, 14, 6))
+		if _reconnect_btn != null:
+			_reconnect_btn.visible = is_err
 
 
 func _apply_lobby_state(state: Dictionary) -> void:
-	if _pre_lobby_root == null or _active_lobby_root == null:
+	if _browser_root == null or _active_lobby_root == null:
 		return
 	var role := str(state.get("role", "offline"))
-	var in_room := (role == "host" or role == "client")
-	_pre_lobby_root.visible = not in_room
+	var rcode := str(state.get("room_code", ""))
+	var in_room := (role == "host" or role == "client") and not rcode.is_empty()
+	_browser_root.visible = not in_room
 	_active_lobby_root.visible = in_room
+
+	if state.has("cloud_ping_ms"):
+		_cloud_ping_ms = int(state.get("cloud_ping_ms", _cloud_ping_ms))
+	if state.has("connected_to_cloud"):
+		var cc := bool(state.get("connected_to_cloud", _cloud_connected))
+		if cc:
+			_set_cloud_badge(true, "")
+
 	if not in_room:
+		_current_room_code = ""
+		_room_inspected_civ = ""
+		_room_inspected_context = ""
 		return
 
 	_syncing_ui = true
-	var is_host := (role == "host")
+	_current_room_code = rcode
+	var is_host := bool(state.get("is_host", role == "host"))
 	var lteam := int(state.get("local_team", 0))
-	var host_ip := str(state.get("host_ip", _primary_ip_cached))
-	var port := int(state.get("port", DEFAULT_GAME_PORT))
-	_room_title_lbl.text = "Комната: %s (%s:%d)" % [str(state.get("room_name", "")), host_ip, port]
-	_room_role_lbl.text = "[ХОСТ]" if is_host else "[КЛИЕНТ · Клан %d]" % (lteam + 1)
 
-	var pc := int(state.get("map_player_count", 2))
+	_room_code_lbl.text = "КОМНАТА: %s" % rcode
+	_room_role_lbl.text = "ХОСТ" if is_host else "ИГРОК · Слот %d" % (lteam + 1)
+
+	var p_show := int(state.get("e2e_ping_ms", 0))
+	if p_show <= 0:
+		p_show = int(state.get("cloud_ping_ms", _cloud_ping_ms))
+	_update_room_ping_label(p_show)
+
+	var pc := clampi(int(state.get("player_count", state.get("map_player_count", 2))), 2, 5)
 	for i in range(_players_opt.item_count):
 		if _players_opt.get_item_id(i) == pc:
 			_players_opt.select(i)
 			break
 	_players_opt.disabled = not is_host
 
-	var diff := str(state.get("difficulty", "normal"))
-	_diff_opt.select(0 if diff == "easy" else (2 if diff == "hard" else 1))
+	var start_age := clampi(int(state.get("starting_age", 1)), 1, 4)
+	for i in range(_age_opt.item_count):
+		if _age_opt.get_item_id(i) == start_age:
+			_age_opt.select(i)
+			break
+	_age_opt.disabled = not is_host
+
+	var raw_diff: Variant = state.get("difficulty", 1)
+	var diff_idx := 1
+	if raw_diff is String:
+		var ds := str(raw_diff).to_lower()
+		diff_idx = 0 if ds == "easy" else (2 if ds == "hard" else 1)
+	else:
+		diff_idx = clampi(int(raw_diff), 0, 2)
+	_diff_opt.select(diff_idx)
 	_diff_opt.disabled = not is_host
 
 	_reveal_check.set_pressed_no_signal(bool(state.get("reveal_map", false)))
 	_reveal_check.disabled = not is_host
 
-	var bots_on := bool(state.get("ai_bots_enabled", true))
-	_toggle_ai_btn.visible = is_host
-	_toggle_ai_btn.text = "Убрать ИИ ботов" if bots_on else "Только игроки"
-	_style_btn(_toggle_ai_btn, Color(0.46, 0.32, 0.14) if bots_on else Color(0.20, 0.46, 0.34))
-
 	var s_arr: Array = state.get("slots", [])
-	var local_ready := false
-	for i in range(mini(s_arr.size(), _slot_cards.size())):
-		var s: Dictionary = s_arr[i]
+	var any_ai_on := false
+	for i in range(_slot_cards.size()):
+		var s: Dictionary = s_arr[i] if i < s_arr.size() else {}
 		var ui: Dictionary = _slot_cards[i]
-		var pid := int(s.get("peer_id", 0))
+		var is_human := bool(s.get("is_human", int(s.get("peer_id", 0)) > 0))
+		var is_slot_host := bool(s.get("is_host", i == 0 and is_human))
 		var is_ai := bool(s.get("is_ai", false))
-		var enabled := bool(s.get("enabled", false))
-		var civ_key := str(s.get("civ", "oda"))
+		var ai_enabled := bool(s.get("ai_enabled", is_ai))
+		var civ_key := str(s.get("civ", CLAN_OPTIONS[i]["key"]))
 		var rdy := bool(s.get("ready", false))
 		var pms := int(s.get("ping_ms", 0))
+		var in_match_slot := (i < pc and i < s_arr.size()) or is_human
 
+		if not is_human and in_match_slot and (is_ai or ai_enabled):
+			any_ai_on = true
+
+		var slot_panel: PanelContainer = ui["panel"]
+		var clan_btn: Button = ui["clan_btn"]
+		var kamon_tr: TextureRect = ui["kamon"]
 		var badge_lbl: Label = ui["badge"]
 		var name_lbl: Label = ui["name"]
 		var civ_opt: OptionButton = ui["civ_opt"]
-		var ping_lbl: Label = ui["ping"]
-		var ready_lbl: Label = ui["ready"]
+		var ai_toggle: Button = ui["ai_toggle"]
+		var status_lbl: Label = ui["status"]
 
-		if pid > 0:
-			badge_lbl.text = "ХОСТ" if pid == 1 else "ИГРОК"
+		ui["civ_key"] = civ_key
+		ui["active"] = in_match_slot and (is_human or ai_enabled or is_ai)
+		ui["ai_enabled"] = ai_enabled or is_ai
+
+		var cd := _get_clan_def(civ_key)
+		var clan_col: Color = cd["color"] as Color
+
+		if bool(ui["active"]):
+			clan_btn.visible = true
+			kamon_tr.texture = _load_icon(str(cd["icon"]))
+			_style_slot_kamon_btn(clan_btn, clan_col, i == lteam)
+			clan_btn.tooltip_text = "%s · %s\nНажмите, чтобы увидеть описание клана" % [str(cd["name"]), str(cd["kanji"])]
+		else:
+			clan_btn.visible = false
+
+		if is_human:
+			badge_lbl.text = "ХОСТ" if is_slot_host else "ИГРОК"
 			badge_lbl.add_theme_color_override("font_color", Color(0.36, 0.92, 0.60) if i == lteam else COL_TEXT_GOLD)
-			name_lbl.text = str(s.get("name", "Игрок")) + (" (Вы)" if i == lteam else "")
+			name_lbl.text = str(s.get("name", "Игрок")) + (" · Вы" if i == lteam else "")
 			name_lbl.add_theme_color_override("font_color", COL_TEXT_WARM)
-			ping_lbl.text = "ХОСТ" if pid == 1 else ("%d ms" % pms)
-			ready_lbl.text = "✓ Готов" if rdy else "○ Ждёт"
-			ready_lbl.add_theme_color_override("font_color", Color(0.34, 0.90, 0.54) if rdy else Color(0.92, 0.72, 0.30))
+			ai_toggle.visible = false
+			if is_slot_host:
+				status_lbl.text = "✓ Готов"
+				status_lbl.add_theme_color_override("font_color", Color(0.34, 0.90, 0.54))
+			else:
+				status_lbl.text = ("%d мс" % pms) if pms > 0 else ("✓ В сети" if rdy else "● В сети")
+				status_lbl.add_theme_color_override("font_color", Color(0.34, 0.90, 0.54))
 			if i == lteam:
-				local_ready = rdy
-		elif is_ai and enabled:
+				_room_local_civ = civ_key
+				slot_panel.add_theme_stylebox_override("panel", _panel_style(Color(0.165, 0.132, 0.215, 0.98), clan_col, 2, 6, 5))
+			else:
+				slot_panel.add_theme_stylebox_override("panel", _panel_style(COL_BG_SLOT, COL_GOLD_SOFT, 1, 6, 5))
+		elif in_match_slot and (is_ai or ai_enabled):
 			badge_lbl.text = "ИИ БОТ"
 			badge_lbl.add_theme_color_override("font_color", Color(0.66, 0.78, 0.96))
-			name_lbl.text = str(s.get("name", "Сёгунат ИИ"))
+			var ai_name := str(s.get("name", ""))
+			name_lbl.text = ai_name if not ai_name.is_empty() else ("Сёгунат ИИ %d" % (i + 1))
 			name_lbl.add_theme_color_override("font_color", COL_TEXT_MUTED)
-			ping_lbl.text = "ИИ"
-			ready_lbl.text = "✓ Бот"
-			ready_lbl.add_theme_color_override("font_color", Color(0.62, 0.74, 0.90))
+			ai_toggle.visible = is_host
+			ai_toggle.text = "ИИ вкл"
+			_style_btn(ai_toggle, Color(0.22, 0.42, 0.32))
+			status_lbl.text = "✓ Бот"
+			status_lbl.add_theme_color_override("font_color", Color(0.62, 0.74, 0.90))
+			slot_panel.add_theme_stylebox_override("panel", _panel_style(COL_BG_SLOT, COL_GOLD_SOFT, 1, 6, 5))
+		elif in_match_slot:
+			badge_lbl.text = "ОТКРЫТ"
+			badge_lbl.add_theme_color_override("font_color", Color(0.84, 0.72, 0.42))
+			name_lbl.text = "Ожидание игрока…"
+			name_lbl.add_theme_color_override("font_color", Color(0.68, 0.66, 0.72))
+			ai_toggle.visible = is_host
+			ai_toggle.text = "+ ИИ"
+			_style_btn(ai_toggle, Color(0.32, 0.26, 0.40))
+			status_lbl.text = "○ Ждёт"
+			status_lbl.add_theme_color_override("font_color", Color(0.76, 0.66, 0.42))
+			slot_panel.add_theme_stylebox_override("panel", _panel_style(Color(0.115, 0.095, 0.155, 0.88), COL_GOLD_SOFT, 1, 6, 5))
 		else:
-			badge_lbl.text = "ВЫКЛ"
+			badge_lbl.text = "ЗАКРЫТ"
 			badge_lbl.add_theme_color_override("font_color", Color(0.46, 0.44, 0.52))
-			name_lbl.text = "— Слот отключён (без ИИ) —"
+			name_lbl.text = "— Слот не участвует —"
 			name_lbl.add_theme_color_override("font_color", Color(0.48, 0.46, 0.54))
-			ping_lbl.text = ""
-			ready_lbl.text = "—"
-			ready_lbl.add_theme_color_override("font_color", Color(0.48, 0.46, 0.54))
+			ai_toggle.visible = false
+			status_lbl.text = "—"
+			status_lbl.add_theme_color_override("font_color", Color(0.48, 0.46, 0.54))
+			slot_panel.add_theme_stylebox_override("panel", _panel_style(Color(0.10, 0.085, 0.135, 0.72), Color(0.38, 0.32, 0.24, 0.36), 1, 6, 5))
 
 		_select_clan_by_key(civ_opt, civ_key)
-		civ_opt.visible = enabled or pid > 0
-		civ_opt.disabled = not (i == lteam or (is_host and is_ai))
+		civ_opt.visible = bool(ui["active"])
+		civ_opt.disabled = not (i == lteam or (is_host and (is_ai or ai_enabled)))
+
+	_all_ai_enabled_cached = any_ai_on
+	_toggle_ai_btn.visible = is_host
+	_toggle_ai_btn.text = "Убрать ИИ ботов" if any_ai_on else "Включить ИИ ботов"
+	_style_btn(_toggle_ai_btn, Color(0.46, 0.32, 0.14) if any_ai_on else Color(0.20, 0.46, 0.34))
+
+	_refresh_room_clan_selector()
+	_refresh_room_clan_card_default()
 
 	_launch_btn.visible = is_host
-	_launch_btn.disabled = not (_nm != null and _nm.can_launch_match())
-	_ready_btn.visible = not is_host
-	_ready_btn.text = "✓ Готов" if local_ready else "Готов к бою"
-	_style_btn(_ready_btn, Color(0.20, 0.54, 0.34) if local_ready else Color(0.34, 0.42, 0.20))
+	var can_start := true
+	if _nm != null and _nm.has_method("can_launch_match"):
+		can_start = bool(_nm.can_launch_match())
+	_launch_btn.disabled = not can_start
+	_client_wait_lbl.visible = not is_host
 
 	_syncing_ui = false
+	_set_status("Комната %s активна · выберите клан или отправьте код друзьям." % rcode, Color(0.82, 0.92, 0.84))
+
+	# One-time QA welcome chat message once live Render room is created
+	if _qa_want_welcome_chat and not _qa_sent_chat and is_host:
+		_qa_want_welcome_chat = false
+		_qa_sent_chat = true
+		if _nm != null and _nm.has_method("send_chat"):
+			_nm.send_chat("Выбираем кланы перед битвой в долине Синсю!")
 
 
-func _rebuild_discovered_rooms(rooms: Array) -> void:
+func _rebuild_open_rooms(rooms: Array) -> void:
 	if _rooms_list_box == null:
 		return
 	for child in _rooms_list_box.get_children():
@@ -846,13 +1603,12 @@ func _rebuild_discovered_rooms(rooms: Array) -> void:
 
 	_rooms_empty_lbl.visible = rooms.is_empty()
 	for room in rooms:
-		var r_ip := str(room.get("host_ip", "127.0.0.1"))
-		var r_port := int(room.get("port", DEFAULT_GAME_PORT))
-		var r_name := str(room.get("room_name", "Сэнгоку Бой"))
-		var r_host := str(room.get("host_name", "Хост"))
-		var r_pl := int(room.get("players", 1))
-		var r_max := int(room.get("max_players", 2))
-		var r_ingame := bool(room.get("in_game", false))
+		var r_code := str(room.get("roomCode", room.get("room_code", "ROOM")))
+		var r_host := str(room.get("hostName", room.get("host_name", "Сёгун")))
+		var r_hum := int(room.get("humanCount", room.get("players", 1)))
+		var r_max := int(room.get("playerCount", room.get("max_players", 2)))
+		var r_age := clampi(int(room.get("startingAge", room.get("starting_age", 1))), 1, 4)
+		var r_started := bool(room.get("started", room.get("in_game", false)))
 
 		var card := PanelContainer.new()
 		card.add_theme_stylebox_override("panel", _panel_style(COL_BG_SLOT, COL_GOLD_SOFT, 1, 6, 8))
@@ -862,99 +1618,214 @@ func _rebuild_discovered_rooms(rooms: Array) -> void:
 		row.add_theme_constant_override("separation", 10)
 		card.add_child(row)
 
+		var code_p := PanelContainer.new()
+		code_p.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		code_p.add_theme_stylebox_override("panel", _panel_style(Color(0.26, 0.16, 0.08, 0.94), COL_GOLD, 1, 5, 5))
+		row.add_child(code_p)
+
+		var code_l := Label.new()
+		code_l.text = r_code
+		JapaneseUiTheme.style_ui_bold_label(code_l, 14, COL_TEXT_GOLD)
+		code_p.add_child(code_l)
+
 		var info_v := VBoxContainer.new()
 		info_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		info_v.alignment = BoxContainer.ALIGNMENT_CENTER
 		row.add_child(info_v)
 
 		var rl := Label.new()
-		rl.text = "%s  ·  Хост: %s" % [r_name, r_host]
-		rl.add_theme_font_size_override("font_size", 14)
-		rl.add_theme_color_override("font_color", COL_TEXT_GOLD)
+		rl.text = "Хост: %s" % r_host
+		JapaneseUiTheme.style_ui_bold_label(rl, 14, COL_TEXT_WARM)
 		info_v.add_child(rl)
 
 		var sub := Label.new()
-		sub.text = "%s:%d  |  Игроки: %d/%d  |  %s" % [r_ip, r_port, r_pl, r_max, "В бою" if r_ingame else "Открыта"]
+		sub.text = "%d/%d игроков  ·  Эпоха %s  ·  %s" % [r_hum, r_max, AGE_ROMAN[r_age - 1], "В бою" if r_started else "Открыта"]
 		sub.add_theme_font_size_override("font_size", 12)
 		sub.add_theme_color_override("font_color", COL_TEXT_MUTED)
 		info_v.add_child(sub)
 
-		var enter_btn := _make_btn("Войти" if not r_ingame else "В бою", Color(0.20, 0.52, 0.34), 106.0, 34.0)
-		enter_btn.disabled = r_ingame
-		enter_btn.pressed.connect(func() -> void: _join_target(r_ip, r_port))
+		var enter_btn := _make_btn("Войти" if not r_started else "В бою", Color(0.20, 0.52, 0.34), 96.0, 32.0)
+		enter_btn.disabled = r_started
+		enter_btn.pressed.connect(func() -> void: _join_cloud_room(r_code))
 		row.add_child(enter_btn)
 
 
-func _on_copy_ip_pressed() -> void:
-	DisplayServer.clipboard_set(_primary_ip_cached)
-	_copy_ip_btn.text = "✓ Скопировано!"
-	_copy_reset_timer = 1.6
+func _trigger_qa_cloud_room_create() -> void:
+	if _nm == null or not _qa_pending_create:
+		return
+	_qa_pending_create = false
+	if _nm.has_method("create_room"):
+		_nm.create_room("Сёгун Тагир", _qa_pending_clan, 4, 1, "")
 
 
-func _on_create_lobby_pressed() -> void:
+func _push_room_config() -> void:
+	if _syncing_ui or _nm == null:
+		return
+	var pc := _players_opt.get_selected_id()
+	var age := _age_opt.get_selected_id()
+	if _nm.has_method("set_room_config"):
+		_nm.set_room_config(pc, age)
+
+
+func _on_create_room_pressed() -> void:
 	if _nm == null:
 		return
-	var rname := _host_room_edit.text.strip_edges()
-	var hname := _host_name_edit.text.strip_edges()
-	var port := int(_host_port_spin.value)
-	var civ := _get_selected_clan_key(_host_civ_opt)
-	var use_upnp := _host_upnp_check.button_pressed
+	_play_click()
+	var pname := _create_name_edit.text.strip_edges()
+	if pname.is_empty():
+		pname = "Сёгун"
+	var pc := _create_players_opt.get_selected_id()
+	var age := _create_age_opt.get_selected_id()
+	var custom_code := _create_code_edit.text.strip_edges().to_upper()
 	if _chat_log != null:
 		_chat_log.clear()
-	_nm.stop_discovery()
-	_nm.host_room(rname, hname, port, civ, use_upnp)
+	_room_inspected_civ = ""
+	_room_inspected_context = ""
+	if _nm.has_method("create_room"):
+		_nm.create_room(pname, _create_selected_civ, pc, age, custom_code)
+		_set_status("Создание онлайн-комнаты на Render…", Color(0.95, 0.85, 0.56))
 
 
-func _on_direct_join_pressed() -> void:
-	var target := _join_ip_edit.text.strip_edges()
-	if target.is_empty():
-		target = _primary_ip_cached
-	_join_target(target, DEFAULT_GAME_PORT)
+func _on_join_by_code_pressed() -> void:
+	var code := _join_code_edit.text.strip_edges().to_upper()
+	if code.is_empty():
+		_set_status("Введите код комнаты для подключения.", Color(0.96, 0.68, 0.36))
+		return
+	_join_cloud_room(code)
 
 
-func _join_target(ip: String, port: int) -> void:
+func _join_cloud_room(room_code: String) -> void:
 	if _nm == null:
 		return
-	var pname := _join_name_edit.text.strip_edges()
-	var civ := _get_selected_clan_key(_join_civ_opt)
+	_play_click()
+	var pname := _create_name_edit.text.strip_edges()
+	if pname.is_empty():
+		pname = "Даймё"
 	if _chat_log != null:
 		_chat_log.clear()
-	_nm.stop_discovery()
-	_nm.join_room(ip, port, pname, civ)
+	_room_inspected_civ = ""
+	_room_inspected_context = ""
+	if _nm.has_method("join_room"):
+		_nm.join_room(room_code.strip_edges().to_upper(), pname, _create_selected_civ)
+		_set_status("Вход в комнату %s…" % room_code.to_upper(), Color(0.95, 0.85, 0.56))
+
+
+func _on_refresh_rooms_pressed() -> void:
+	_play_click()
+	if _nm != null and _nm.has_method("request_rooms_list"):
+		_nm.request_rooms_list()
+		_set_status("Обновление списка комнат на сервере Render…", Color(0.82, 0.90, 0.96))
+
+
+func _on_copy_code_pressed() -> void:
+	if _current_room_code.is_empty():
+		return
+	_play_click()
+	DisplayServer.clipboard_set(_current_room_code)
+	_copy_code_btn.text = "✓ Код скопирован!"
+	_copy_reset_timer = 1.8
+	_set_status("Код комнаты %s скопирован — отправьте его друзьям!" % _current_room_code, Color(0.36, 0.92, 0.58))
+
+
+func _on_room_clan_card_pressed(civ_key: String) -> void:
+	_play_click()
+	_room_local_civ = civ_key
+	_room_inspected_civ = ""
+	_room_inspected_context = ""
+	_refresh_room_clan_selector()
+	_update_clan_details_card(_room_clan_card, civ_key, "Ваш клан")
+	if _nm != null:
+		if _nm.has_method("set_local_civ"):
+			_nm.set_local_civ(civ_key)
+		elif _nm.has_method("set_local_clan"):
+			_nm.set_local_clan(civ_key)
 
 
 func _on_slot_civ_changed(slot_idx: int, item_idx: int) -> void:
 	if _syncing_ui or _nm == null:
 		return
 	var key := str(CLAN_OPTIONS[clampi(item_idx, 0, CLAN_OPTIONS.size() - 1)]["key"])
-	if slot_idx == _nm.get_local_team():
-		_nm.set_local_civ(key)
-	elif _nm.is_net_host():
-		_nm.set_slot_civ(slot_idx, key)
+	var lteam := int(_nm.get_local_team()) if _nm.has_method("get_local_team") else 0
+	if slot_idx == lteam:
+		_room_local_civ = key
+		_room_inspected_civ = ""
+		_room_inspected_context = ""
+		if _nm.has_method("set_local_civ"):
+			_nm.set_local_civ(key)
+		elif _nm.has_method("set_local_clan"):
+			_nm.set_local_clan(key)
+		_refresh_room_clan_selector()
+		_update_clan_details_card(_room_clan_card, key, "Ваш клан")
+	elif _nm.has_method("is_net_host") and _nm.is_net_host():
+		_room_inspected_civ = key
+		_room_inspected_context = "Слот %d" % (slot_idx + 1)
+		if _nm.has_method("set_slot_civ"):
+			_nm.set_slot_civ(slot_idx, key)
+		elif _nm.has_method("set_slot_clan"):
+			_nm.set_slot_clan(slot_idx, key)
+		_update_clan_details_card(_room_clan_card, key, _room_inspected_context)
 
 
-func _on_toggle_ready_pressed() -> void:
-	if _nm == null:
+func _on_slot_ai_toggle_pressed(slot_idx: int) -> void:
+	if _nm == null or slot_idx < 0 or slot_idx >= _slot_cards.size():
 		return
-	var lteam: int = int(_nm.get_local_team())
-	var cur := false
-	if lteam >= 0 and lteam < _nm.slots.size():
-		cur = bool(_nm.slots[lteam].get("ready", false))
-	_nm.set_local_ready(not cur)
+	_play_click()
+	var cur_ai := bool(_slot_cards[slot_idx].get("ai_enabled", false))
+	if _nm.has_method("set_slot_ai"):
+		_nm.set_slot_ai(slot_idx, not cur_ai)
+
+
+func _on_slot_inspect_pressed(slot_idx: int) -> void:
+	if slot_idx < 0 or slot_idx >= _slot_cards.size():
+		return
+	var ui: Dictionary = _slot_cards[slot_idx]
+	if not bool(ui.get("active", false)):
+		return
+	_play_click()
+	var civ_key := str(ui.get("civ_key", "oda"))
+	var lteam := int(_nm.get_local_team()) if (_nm != null and _nm.has_method("get_local_team")) else 0
+	if slot_idx == lteam:
+		_room_inspected_civ = ""
+		_room_inspected_context = ""
+		_update_clan_details_card(_room_clan_card, civ_key, "Ваш клан")
+	else:
+		_room_inspected_civ = civ_key
+		_room_inspected_context = "Слот %d" % (slot_idx + 1)
+		_update_clan_details_card(_room_clan_card, civ_key, _room_inspected_context)
+
+
+func _on_slot_hover_entered(slot_idx: int) -> void:
+	if slot_idx < 0 or slot_idx >= _slot_cards.size():
+		return
+	var ui: Dictionary = _slot_cards[slot_idx]
+	if not bool(ui.get("active", false)):
+		return
+	var civ_key := str(ui.get("civ_key", "oda"))
+	var lteam := int(_nm.get_local_team()) if (_nm != null and _nm.has_method("get_local_team")) else 0
+	var tag := "Ваш клан" if slot_idx == lteam else ("Слот %d" % (slot_idx + 1))
+	_update_clan_details_card(_room_clan_card, civ_key, tag)
+
+
+func _on_room_clan_hover_exited() -> void:
+	_refresh_room_clan_card_default()
 
 
 func _on_launch_pressed() -> void:
-	if _nm != null:
+	_play_click()
+	if _nm != null and _nm.has_method("launch_match"):
 		_nm.launch_match()
 
 
 func _on_leave_room_pressed() -> void:
-	if _nm != null:
-		_nm.leave_room()
-		_nm.start_discovery()
-		_rebuild_discovered_rooms(_nm.get_discovered_rooms())
+	_play_click()
+	if _nm != null and _nm.has_method("leave_room"):
+		_nm.leave_room(true)
+		if _nm.has_method("request_rooms_list"):
+			_nm.request_rooms_list()
 
 
 func _on_close_pressed() -> void:
+	_play_click()
 	close_modal()
 
 
@@ -965,19 +1836,31 @@ func _on_send_chat_pressed() -> void:
 	if msg.is_empty():
 		return
 	_chat_input.clear()
-	_nm.send_chat(msg)
+	if _nm.has_method("send_chat"):
+		_nm.send_chat(msg)
 
 
-func _on_nm_connection_state_changed(_state: String, detail: String) -> void:
-	if _status_lbl != null:
-		_status_lbl.text = detail
+func _on_nm_cloud_connection_changed(connected: bool, status_text: String) -> void:
+	_set_cloud_badge(connected, status_text)
+	if connected:
+		_set_status("Подключено к серверу Render — можно создать комнату или войти по коду.", Color(0.76, 0.94, 0.80))
+		if _nm != null and _nm.has_method("request_rooms_list"):
+			_nm.request_rooms_list()
+		if _qa_pending_create:
+			_trigger_qa_cloud_room_create()
+	else:
+		_set_status(status_text if not status_text.is_empty() else "Нет соединения с сервером Render.", Color(0.96, 0.72, 0.42))
+
+
+func _on_nm_rooms_list_updated(rooms: Array) -> void:
+	_rebuild_open_rooms(rooms)
 
 
 func _on_nm_lobby_state_changed(state: Dictionary) -> void:
 	_apply_lobby_state(state)
 
 
-func _on_nm_chat_received(sender_name: String, sender_team: int, text: String, ts: String) -> void:
+func _on_nm_chat_received(sender_name: String, sender_team: int, text: String, timestamp: String = "") -> void:
 	if _chat_log == null:
 		return
 	var hex := "#e8c468"
@@ -987,16 +1870,19 @@ func _on_nm_chat_received(sender_name: String, sender_team: int, text: String, t
 		hex = "#9eb8d8"
 	var safe_sender := sender_name.replace("[", "(").replace("]", ")")
 	var safe_text := text.replace("[", "(").replace("]", ")")
+	var ts := timestamp
+	if ts.is_empty():
+		var dt := Time.get_time_dict_from_system()
+		ts = "%02d:%02d" % [int(dt.get("hour", 0)), int(dt.get("minute", 0))]
 	_chat_log.append_text("[color=#8b8fa3][%s][/color] [color=%s][b]%s:[/b][/color] %s\n" % [ts, hex, safe_sender, safe_text])
 
 
-func _on_nm_rooms_changed(rooms: Array) -> void:
-	_rebuild_discovered_rooms(rooms)
+func _on_nm_network_error(message: String) -> void:
+	_set_status(message, Color(0.98, 0.46, 0.42))
 
 
-func _on_nm_upnp_changed(status: String, _ext_ip: String) -> void:
-	if _upnp_lbl != null:
-		_upnp_lbl.text = status
+func _on_nm_room_closed(reason: String) -> void:
+	_set_status(reason if not reason.is_empty() else "Комната закрыта.", Color(0.96, 0.74, 0.38))
 
 
 func _on_nm_match_launch(init_dict: Dictionary) -> void:
@@ -1005,18 +1891,70 @@ func _on_nm_match_launch(init_dict: Dictionary) -> void:
 
 
 func _on_nm_telemetry_updated(stats: Dictionary) -> void:
+	var ping := int(round(float(stats.get("rtt_ms", stats.get("cloud_ping_ms", 0.0)))))
+	if ping > 0:
+		_cloud_ping_ms = ping
+		if _cloud_connected:
+			_set_cloud_badge(true, "")
+		_update_room_ping_label(ping)
+
+
+func _update_room_ping_label(ping_ms: int) -> void:
 	if _room_ping_lbl == null:
 		return
-	var ping := float(stats.get("rtt_ms", 0.0))
-	var qual := str(stats.get("quality_label", "Отлично"))
-	var qcol: Color = stats.get("quality_color", Color(0.32, 0.88, 0.54))
-	_room_ping_lbl.text = "Пинг: %d ms · %s" % [int(round(ping)), qual]
-	_room_ping_lbl.add_theme_color_override("font_color", qcol)
+	if ping_ms <= 0:
+		_room_ping_lbl.text = "Render: В сети"
+		_room_ping_lbl.add_theme_color_override("font_color", Color(0.34, 0.90, 0.56))
+		return
+	var qual := "Отлично" if ping_ms < 80 else ("Хорошо" if ping_ms < 160 else "Средне")
+	var col := Color(0.34, 0.90, 0.56) if ping_ms < 80 else (Color(0.95, 0.80, 0.34) if ping_ms < 160 else Color(0.96, 0.46, 0.36))
+	_room_ping_lbl.text = "Пинг: %d мс · %s" % [ping_ms, qual]
+	_room_ping_lbl.add_theme_color_override("font_color", col)
+
+
+func _set_status(msg: String, col: Color = Color(0.86, 0.90, 0.80)) -> void:
+	if _status_lbl != null:
+		_status_lbl.text = msg
+		_status_lbl.add_theme_color_override("font_color", col)
 
 
 # =============================================================================
-# 3. THEME HELPERS
+# 4. CLAN LOOKUP, STANDALONE ICON LOADER & THEME HELPERS
 # =============================================================================
+
+func _has_clan_key(key: String) -> bool:
+	var low := key.to_lower()
+	for cd in CLAN_OPTIONS:
+		if str(cd["key"]) == low:
+			return true
+	return false
+
+
+func _get_clan_def(key: String) -> Dictionary:
+	var low := key.to_lower()
+	for cd in CLAN_OPTIONS:
+		if str(cd["key"]) == low:
+			return cd
+	return CLAN_OPTIONS[0]
+
+
+func _load_icon(rel_path: String) -> Texture2D:
+	if rel_path.is_empty():
+		return null
+	if _icon_cache.has(rel_path):
+		return _icon_cache[rel_path] as Texture2D
+
+	var tex: Texture2D = null
+	var gs := get_node_or_null("/root/GameSettings")
+	if gs != null and gs.has_method("load_icon"):
+		tex = gs.load_icon(rel_path) as Texture2D
+	if tex == null:
+		var res_path := rel_path if rel_path.begins_with("res://") else ("res://assets/" + rel_path)
+		if ResourceLoader.exists(res_path):
+			tex = ResourceLoader.load(res_path) as Texture2D
+	_icon_cache[rel_path] = tex
+	return tex
+
 
 func _make_clan_option() -> OptionButton:
 	var opt := OptionButton.new()
@@ -1025,17 +1963,56 @@ func _make_clan_option() -> OptionButton:
 	return opt
 
 
-func _get_selected_clan_key(opt: OptionButton) -> String:
-	var idx := clampi(opt.selected, 0, CLAN_OPTIONS.size() - 1)
-	return str(CLAN_OPTIONS[idx]["key"])
-
-
 func _select_clan_by_key(opt: OptionButton, key: String) -> void:
 	for i in range(CLAN_OPTIONS.size()):
 		if str(CLAN_OPTIONS[i]["key"]) == key:
 			opt.select(i)
 			return
 	opt.select(0)
+
+
+func _make_washi_card_style(accent_border: Color, pad_x: int = 14, pad_y: int = 10) -> StyleBoxFlat:
+	var st := StyleBoxFlat.new()
+	st.bg_color = JapaneseUiTheme.COL_WASHI_CREAM
+	st.border_color = accent_border
+	st.set_border_width_all(2)
+	st.border_width_top = 4
+	st.set_corner_radius_all(8)
+	st.content_margin_left = pad_x
+	st.content_margin_right = pad_x
+	st.content_margin_top = pad_y
+	st.content_margin_bottom = pad_y
+	return st
+
+
+func _recolor_portrait_border(frame: PanelContainer, border_col: Color) -> void:
+	if frame == null:
+		return
+	var sb := frame.get_theme_stylebox("panel")
+	if sb is StyleBoxFlat:
+		var dup := sb.duplicate() as StyleBoxFlat
+		dup.border_color = border_col
+		frame.add_theme_stylebox_override("panel", dup)
+
+
+func _style_slot_kamon_btn(btn: Button, clan_col: Color, is_local: bool) -> void:
+	var st := StyleBoxFlat.new()
+	st.bg_color = Color(0.955, 0.912, 0.818, 0.99)
+	st.border_color = clan_col
+	st.set_border_width_all(2 if is_local else 1)
+	st.set_corner_radius_all(6)
+	var hov := st.duplicate() as StyleBoxFlat
+	hov.border_color = clan_col.lightened(0.22)
+	hov.set_border_width_all(2)
+	btn.add_theme_stylebox_override("normal", st)
+	btn.add_theme_stylebox_override("hover", hov)
+	btn.add_theme_stylebox_override("pressed", hov)
+
+
+func _play_click() -> void:
+	var sm := get_node_or_null("/root/SoundManager")
+	if sm != null and sm.has_method("play"):
+		sm.play("ui_click", -5.0, 0.04, 50)
 
 
 func _mk_lbl(txt: String) -> Label:

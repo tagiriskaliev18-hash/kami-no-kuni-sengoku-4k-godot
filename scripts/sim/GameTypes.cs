@@ -581,6 +581,7 @@ namespace KamisOfSengoku.Sim
         public UnitAnimState AnimState = UnitAnimState.Idle;
         public float AnimTime;
         public UnitOrder Order;
+        public readonly List<UnitOrder> QueuedOrders = new List<UnitOrder>(8);
         public readonly List<Vec2> Waypoints = new List<Vec2>(16);
         public float AttackCooldown;
         public int AttackSeq;

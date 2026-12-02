@@ -14,11 +14,11 @@ render_mode cull_front, unshaded, fog_disabled;
 
 uniform int highlight_mode : hint_range(0, 5) = 0;
 uniform float outline_scale : hint_range(0.2, 3.0) = 1.25;
-uniform float min_extrude : hint_range(0.002, 0.05) = 0.016;
-uniform float max_extrude : hint_range(0.02, 0.30) = 0.145;
+uniform float min_extrude : hint_range(0.002, 0.05) = 0.019;
+uniform float max_extrude : hint_range(0.02, 0.30) = 0.155;
 
 uniform bool use_custom_color = false;
-uniform vec3 custom_outline_color : source_color = vec3(0.028, 0.020, 0.042); // Rich Vagabond / Okami Indian sumi-e ink
+uniform vec3 custom_outline_color : source_color = vec3(0.024, 0.018, 0.036); // Deep warm Vagabond / Okami Indian sumi-e ink
 uniform vec3 custom_pulse_color : source_color = vec3(1.0, 0.96, 0.76);
 uniform float custom_pulse_amount : hint_range(0.0, 1.0) = 0.0;
 uniform float custom_glow_boost : hint_range(0.5, 2.5) = 1.0;
@@ -77,8 +77,8 @@ void get_mode_spec(
 		breath_amp = 0.025;
 		glow_boost = 1.08;
 	} else {
-		// Rich Vagabond / Okami HD Indian sumi-e calligraphy ink silhouette
-		base_col = vec3(0.028, 0.020, 0.042);
+		// Deep warm Vagabond / Okami HD Indian sumi-e calligraphy ink silhouette
+		base_col = vec3(0.024, 0.018, 0.036);
 		pulse_col = base_col;
 		mode_scale = 1.0;
 		pulse_amt = 0.0;
@@ -111,8 +111,8 @@ void vertex() {
 	vec4 mv_pos = MODELVIEW_MATRIX * vec4(VERTEX, 1.0);
 	float cam_dist = max(5.0, -mv_pos.z);
 	float dist_thick = cam_dist <= 55.0
-		? cam_dist * 0.00192
-		: 55.0 * 0.00192 + (cam_dist - 55.0) * 0.00138;
+		? cam_dist * 0.00215
+		: 55.0 * 0.00215 + (cam_dist - 55.0) * 0.00150;
 	float breath = 1.0 + breath_amp * sin(TIME * 4.2);
 	float px_scale = clamp(dist_thick, min_extrude, max_extrude) * outline_scale * mode_scale * breath;
 

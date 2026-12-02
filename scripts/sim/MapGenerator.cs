@@ -1026,35 +1026,82 @@ namespace KamisOfSengoku.Sim
                 float fX = MathF.Sin(rot), fZ = MathF.Cos(rot), rX = MathF.Cos(rot), rZ = -MathF.Sin(rot);
                 var ps = new PeasantSettlement { Id = si + 1, IsHomestead = tpl.isHomestead, Name = tpl.name, Center = center };
                 ps.Buildings.Add(new PeasantSettlementBuilding { Kind = BuildingKind.House, X = center.X, Z = center.Z, Rotation = rot });
+
+                bool IsHamletBuildingClear(float bx, float bz, BuildingKind bKind, float minNy)
+                {
+                    if (!IsTerrainValidForSpawn(bx, bz, 0.28f, minNy)) return false;
+                    if (topo.RiverDist(bx, bz) < 8.5f || IsOnRoadOrFord(bx, bz, 4.0f)) return false;
+                    float bRad = GameData.GetBuilding(bKind).FootprintRadius;
+                    for (int eb = 0; eb < ps.Buildings.Count; eb++)
+                    {
+                        var existing = ps.Buildings[eb];
+                        float eRad = GameData.GetBuilding(existing.Kind).FootprintRadius;
+                        if (Dist2D(bx, bz, existing.X, existing.Z) < eRad + bRad + 1.2f)
+                            return false;
+                    }
+                    return true;
+                }
+
                 if (tpl.farms >= 2)
                 {
-                    float fx1 = center.X + fX * 5.4f - rX * 2.4f, fz1 = center.Z + fZ * 5.4f - rZ * 2.4f;
-                    if (IsTerrainValidForSpawn(fx1, fz1, 0.28f, 0.80f))
+                    float fx1 = center.X + fX * 7.4f - rX * 3.1f, fz1 = center.Z + fZ * 7.4f - rZ * 3.1f;
+                    if (IsHamletBuildingClear(fx1, fz1, BuildingKind.Farm, 0.80f))
                         ps.Buildings.Add(new PeasantSettlementBuilding { Kind = BuildingKind.Farm, X = fx1, Z = fz1, Rotation = rot });
-                    float fx2 = center.X + fX * 5.4f + rX * 3.4f, fz2 = center.Z + fZ * 5.4f + rZ * 3.4f;
-                    if (IsTerrainValidForSpawn(fx2, fz2, 0.28f, 0.80f))
+                    float fx2 = center.X + fX * 7.4f + rX * 3.1f, fz2 = center.Z + fZ * 7.4f + rZ * 3.1f;
+                    if (IsHamletBuildingClear(fx2, fz2, BuildingKind.Farm, 0.80f))
                         ps.Buildings.Add(new PeasantSettlementBuilding { Kind = BuildingKind.Farm, X = fx2, Z = fz2, Rotation = rot });
                 }
                 else if (tpl.farms == 1)
                 {
-                    float fx1 = center.X + fX * 5.2f + rX * 0.6f, fz1 = center.Z + fZ * 5.2f + rZ * 0.6f;
-                    if (IsTerrainValidForSpawn(fx1, fz1, 0.28f, 0.80f))
+                    float fx1 = center.X + fX * 7.4f + rX * 0.6f, fz1 = center.Z + fZ * 7.4f + rZ * 0.6f;
+                    if (IsHamletBuildingClear(fx1, fz1, BuildingKind.Farm, 0.80f))
                         ps.Buildings.Add(new PeasantSettlementBuilding { Kind = BuildingKind.Farm, X = fx1, Z = fz1, Rotation = rot });
                 }
                 if (tpl.hasMill)
                 {
-                    float mx = center.X - rX * 5.6f - fX * 0.8f, mz = center.Z - rZ * 5.6f - fZ * 0.8f;
-                    if (IsTerrainValidForSpawn(mx, mz, 0.28f, 0.82f))
+                    float mx = center.X - rX * 7.8f - fX * 0.8f, mz = center.Z - rZ * 7.8f - fZ * 0.8f;
+                    if (IsHamletBuildingClear(mx, mz, BuildingKind.Mill, 0.82f))
                         ps.Buildings.Add(new PeasantSettlementBuilding { Kind = BuildingKind.Mill, X = mx, Z = mz, Rotation = rot + MathF.PI * 0.5f });
+                }
+
+                bool IsPeasantSpawnClear(float px, float pz)
+                {
+                    if (!IsTerrainValidForSpawn(px, pz, 0.30f, 0.82f)) return false;
+                    for (int eb = 0; eb < ps.Buildings.Count; eb++)
+                    {
+                        var existing = ps.Buildings[eb];
+                        if (existing.Kind == BuildingKind.Farm) continue;
+                        float eRad = GameData.GetBuilding(existing.Kind).FootprintRadius;
+                        if (Dist2D(px, pz, existing.X, existing.Z) < eRad + 1.35f)
+                            return false;
+                    }
+                    return true;
                 }
 
                 for (int p = 0; p < tpl.peasants; p++)
                 {
                     float pAng = rot + 0.65f + (p / (float)Math.Max(1, tpl.peasants)) * MathF.PI * 1.65f;
-                    float pRad = tpl.isHomestead ? 3.2f + (p % 2) * 1.25f : 2.9f + (p % 2) * 0.9f;
-                    float px = center.X + MathF.Cos(pAng) * pRad;
-                    float pz = center.Z + MathF.Sin(pAng) * pRad;
-                    var validP = TryFindValidSpotNear(px, pz, out var vp, 0.30f, 3.8f) ? vp : new Vec2(center.X + 2.4f, center.Z + 2.4f);
+                    float pRad = tpl.isHomestead ? 4.4f + (p % 2) * 1.15f : 3.9f + (p % 2) * 0.9f;
+                    Vec2 validP = new Vec2(center.X + MathF.Cos(pAng) * pRad, center.Z + MathF.Sin(pAng) * pRad);
+                    if (!IsPeasantSpawnClear(validP.X, validP.Z))
+                    {
+                        bool foundP = false;
+                        for (float sr = 3.8f; sr <= 7.5f && !foundP; sr += 0.9f)
+                        {
+                            for (int a = 0; a < 12; a++)
+                            {
+                                float ang = pAng + (a / 12f) * MathF.PI * 2f;
+                                float cx = center.X + MathF.Cos(ang) * sr;
+                                float cz = center.Z + MathF.Sin(ang) * sr;
+                                if (IsPeasantSpawnClear(cx, cz))
+                                {
+                                    validP = new Vec2(cx, cz);
+                                    foundP = true;
+                                    break;
+                                }
+                            }
+                        }
+                    }
                     ps.PeasantSpawns.Add(new PeasantSpawnPoint { X = validP.X, Z = validP.Z, Rotation = pAng + MathF.PI });
                 }
                 map.PeasantSettlements.Add(ps);

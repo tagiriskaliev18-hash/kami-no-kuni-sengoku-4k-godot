@@ -2,35 +2,40 @@ extends Node
 class_name SengokuNetworkManager
 
 # =============================================================================
-# Kami no Kuni: Sengoku Legends 4K — Production ENet UDP Multiplayer Engine
+# Kami no Kuni: Sengoku Legends 4K — Cloud WebSocket Multiplayer Engine (Render)
 # Architecture:
-#   - Host-Authoritative C# RtsSimulation on Peer 1; Clients run deterministic
-#     MapGenerator terrain locally (~20ms from 200-byte match_init packet).
-#   - ENetMultiplayerPeer (UDP 28960) with COMPRESS_RANGE_CODER enabled on both ends.
-#   - UDP LAN / Radmin VPN / Tailscale Auto-Discovery beacon on UDP 28961.
-#   - Async background-Thread UPNP port forwarding (never stalls UI).
-#   - 15 Hz FastLZ + int16-centimeter Delta Snapshots (unreliable_ordered, ch 1)
-#     with periodic 30-tick Full Keyframes + on-demand Keyframe Recovery.
-#   - Reliable Events, Chat, Per-Team RLE+FastLZ Fog-of-War & Anti-Cheat Validated
-#     Client Commands (reliable, ch 0).
-#   - Live 1 Hz UDP RTT Ping, Jitter, TX/RX KB/s & Connection Quality Telemetry.
+#   - 100% Cloud Relay via WebSocketPeer (TLS) to Render.com (zero LAN/VPN/UPnP):
+#       wss://okami-age-of-shoguns.onrender.com/ws
+#   - Wire-compatible with live game/server/mp-server.mjs with zero server edits.
+#   - Godot-prefixed room codes ("GD-...") isolate Godot 4K rooms in the browser.
+#   - Host-Authoritative C# RtsSimulation on Team 0; Clients build deterministic
+#     300x300m MapGenerator terrain locally (~55 ms) from start_match config.
+#   - 15 Hz FastLZ + int16-centimeter Binary Delta Snapshots relayed over Render's
+#     zero-parse handleRawStateSync fast path (keyframes, removals, events &
+#     per-team RLE Fog-of-War flagged full=true/isDelta=false so never dropped).
+#   - Authoritative Client -> Host commands (net_cmd) with Shift-queue parity,
+#     per-team rate limiting, and host-side team ownership validation.
+#   - 25-second mid-match auto-rejoin via reconnectToken + live cloud & E2E RTT.
 # =============================================================================
 
-const GAME_PORT := 28960
-const DISCOVERY_PORT := 28961
-const DISCOVERY_MAGIC := "KNK4K_LAN_V1"
-const PROTOCOL_VERSION := "4K-S3"
+const DEFAULT_CLOUD_WS_URL := "wss://okami-age-of-shoguns.onrender.com/ws"
+const CLIENT_TYPE_TAG := "godot4k"
 const MAX_SLOTS := 5
-const MAX_REMOTE_CLIENTS := 4
 const SNAPSHOT_HZ := 15.0
 const SNAPSHOT_INTERVAL := 1.0 / SNAPSHOT_HZ
-const KEYFRAME_INTERVAL := 30
-const BEACON_INTERVAL := 1.0
-const ROOM_EXPIRE_SEC := 4.5
-const PING_INTERVAL := 1.0
+const KEYFRAME_INTERVAL := 90 # Reliable TCP WebSocket: keyframe on tick 0, rejoin, request, & every ~6s
+const PING_INTERVAL := 2.0
+const RECONNECT_RETRY_INTERVAL := 1.5
+const RECONNECT_MAX_ATTEMPTS := 15
+const WS_BUFFER_BYTES := 4 * 1024 * 1024
+const MAX_CMDS_PER_SEC := 45
 
 const DEFAULT_CIVS := ["oda", "takeda", "tokugawa", "iga", "uesugi"]
 const VALID_DIFFICULTIES := ["easy", "normal", "hard"]
+const SAMURAI_CODE_WORDS := [
+	"ODA", "RYU", "KAZE", "SORA", "TORA", "KUMO",
+	"MIZU", "KAGE", "SHIN", "RONIN", "KAMI", "TSUKI",
+]
 
 const UNIT_STRIDE := 44
 const BLDG_STRIDE := 22
@@ -38,12 +43,12 @@ const RES_STRIDE := 18
 const ANIMAL_STRIDE := 18
 const PROJ_STRIDE := 20
 
-# Signals for Lobby UI, WorldController, RtsHud, and automated soak tests
+# Signals (Cloud Lobby Contract + In-Game WorldController / RtsHud Compatibility)
+signal cloud_connection_changed(connected: bool, status_text: String)
+signal rooms_list_updated(rooms: Array)
 signal connection_state_changed(state: String, detail: String)
 signal lobby_state_changed(lobby: Dictionary)
 signal chat_message_received(sender_name: String, sender_team: int, text: String, timestamp: String)
-signal discovered_rooms_changed(rooms: Array)
-signal upnp_status_changed(status: String, external_ip: String)
 signal match_launch_requested(init_dict: Dictionary)
 signal remote_snapshot_received(snap: Dictionary)
 signal remote_events_received(events: Array)
@@ -51,46 +56,50 @@ signal remote_fog_received(fog_version: int, fog_bytes: PackedByteArray)
 signal telemetry_updated(stats: Dictionary)
 signal command_routed(team: int, cmd_name: String)
 signal returned_to_lobby(reason: String)
+signal network_error(message: String)
+signal room_closed(reason: String)
+signal peer_reconnecting(team: int, player_name: String, grace_seconds: int)
+signal peer_rejoined(team: int, player_name: String)
 
-# Network peer & role state
-var _peer: ENetMultiplayerPeer = null
-var _signals_bound: bool = false
-var _role: String = "offline" # "offline" | "host" | "client"
-var _conn_state: String = "offline" # "offline" | "hosting" | "connecting" | "connected" | "in_game"
-var _bound_port: int = GAME_PORT
-var _connected_host_ip: String = ""
+# Cloud WebSocket transport
+var server_url: String = DEFAULT_CLOUD_WS_URL
+var _ws: WebSocketPeer = null
+var _ws_was_open: bool = false
+var _connected_to_cloud: bool = false
+var _cloud_status_text: String = "Не подключено к облаку"
+var _pending_tx: Array[String] = []
+var _intentional_close: bool = false
+var _reconnect_after_close: bool = false
 
-# Local identity
+# Mid-match 25s auto-reconnect state
+var _reconnect_token: String = ""
+var _reconnecting_in_match: bool = false
+var _reconnect_timer: float = 0.0
+var _reconnect_attempts: int = 0
+
+# Session role & room state
+var _role: String = "none" # "none" | "host" | "client"
+var _conn_state: String = "offline" # "offline" | "connecting" | "connected" | "in_room" | "in_game"
+var room_code: String = ""
 var local_player_name: String = "Сёгун"
 var local_preferred_civ: String = "oda"
-var local_team: int = 0
+var _pending_join_civ: String = ""
+var local_team: int = -1
 
-# Lobby state (authoritative on Host, mirrored on Clients)
-var room_name: String = "Долина Синсю · Бой"
+# Lobby configuration (authoritative from server + Host match options)
+var player_count: int = 2
+var starting_age: int = 1
+var difficulty_index: int = 1 # 0=easy, 1=normal, 2=hard
 var difficulty: String = "normal"
 var reveal_map: bool = false
 var ai_bots_enabled: bool = true
-var map_player_count: int = 2
 var match_seed: int = 1337
 var in_game: bool = false
-var slots: Array = [] # Array of 5 slot Dictionaries
-var chat_history: Array = [] # Array of chat Dictionaries
+var slots: Array = [] # Normalized Array of slot Dictionaries (0..player_count-1)
+var open_rooms: Array = [] # Filtered Godot 4K open rooms from Render
+var all_open_rooms: Array = [] # Full raw list from Render
+var chat_history: Array = [] # Array of {sender, team, text, time}
 var _pending_match_init: Dictionary = {}
-
-# UDP LAN / Radmin VPN Auto-Discovery
-var _beacon_tx: PacketPeerUDP = null # Ephemeral unbound UDP sender (zero port conflict!)
-var _beacon_accum: float = 0.0
-var _discovery_rx: PacketPeerUDP = null
-var _discovery_active: bool = false
-var _discovered_rooms: Dictionary = {} # key "ip:port" -> Dictionary
-var _discovery_prune_accum: float = 0.0
-
-# Async UPnP Thread
-var _upnp_thread: Thread = null
-var _upnp_mapped_port: int = -1
-var _upnp_external_ip: String = ""
-var _upnp_status: String = ""
-var _upnp_busy: bool = false
 
 # Host simulation binding & delta snapshot state
 var _sim_bridge: Node = null
@@ -103,6 +112,9 @@ var _prev_units: Dictionary = {}
 var _prev_bldgs: Dictionary = {}
 var _prev_res: Dictionary = {}
 var _prev_animals: Dictionary = {}
+var _cmd_rate_window_start: int = 0
+var _cmd_rate_by_team: Dictionary = {}
+var _cmd_seq: int = 0
 var host_commands_received: int = 0
 var snapshots_sent: int = 0
 
@@ -123,7 +135,7 @@ var keyframes_received: int = 0
 var deltas_received: int = 0
 var fog_updates_received: int = 0
 
-# Live RTT Ping, Jitter & Bandwidth Telemetry
+# Live Cloud & E2E RTT Ping, Jitter & Bandwidth Telemetry
 var _ping_accum: float = 0.0
 var _bw_accum: float = 0.0
 var _bytes_tx_window: int = 0
@@ -135,49 +147,94 @@ var total_snapshot_bytes_rx: int = 0
 var _match_start_usec: int = 0
 var tx_kbps: float = 0.0
 var rx_kbps: float = 0.0
+var cloud_ping_ms: int = 0
+var e2e_ping_ms: int = 0
+var local_ping_ms: int = 0
 var rtt_ms: float = 0.0
 var jitter_ms: float = 0.0
 var _rtt_samples: Array[float] = []
 var _prev_rtt_ms: float = -1.0
-var peer_pings: Dictionary = {} # peer_id -> float ms
+var peer_pings: Dictionary = {} # team -> int ms
 
 
 func _ready() -> void:
+	_parse_cmdline_server_override()
 	_reset_slots()
-	_bind_multiplayer_signals()
 
 
 func _exit_tree() -> void:
-	leave_room()
-	stop_discovery()
-	_cleanup_upnp_thread()
+	disconnect_network()
+
+
+func _parse_cmdline_server_override() -> void:
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--server="):
+			var custom := arg.substr(9).strip_edges()
+			if not custom.is_empty():
+				server_url = custom
 
 
 func _process(delta: float) -> void:
 	var dt := minf(delta, 0.1)
 
-	# 1. Host UDP LAN / Radmin VPN Discovery Beacon (1.0s)
-	if _role == "host" and _peer != null:
-		_beacon_accum += dt
-		if _beacon_accum >= BEACON_INTERVAL:
-			_beacon_accum = 0.0
-			_send_discovery_beacon()
+	# Handle scheduled mid-match auto-reconnect to Render (25s grace window)
+	if _reconnecting_in_match and _ws == null:
+		_reconnect_timer -= dt
+		if _reconnect_timer <= 0.0:
+			_reconnect_attempts += 1
+			if _reconnect_attempts > RECONNECT_MAX_ATTEMPTS:
+				_reconnecting_in_match = false
+				_emit_error("Не удалось переподключиться к облачной комнате (истекло 25 сек).")
+				_reset_session_state(false)
+			else:
+				_reconnect_timer = RECONNECT_RETRY_INTERVAL
+				_open_websocket(server_url)
+		return
 
-	# 2. Client UDP Discovery Listener
-	if _discovery_active and _discovery_rx != null:
-		_poll_discovery_packets()
-		_discovery_prune_accum += dt
-		if _discovery_prune_accum >= 0.5:
-			_discovery_prune_accum = 0.0
-			_prune_stale_rooms()
+	if _ws == null:
+		return
 
-	# 3. Live RTT Ping & Bandwidth Telemetry
-	if _peer != null and (_conn_state == "connected" or _conn_state == "hosting" or _conn_state == "in_game"):
+	_ws.poll()
+	var state := _ws.get_ready_state()
+
+	if state == WebSocketPeer.STATE_OPEN:
+		if not _ws_was_open:
+			_ws_was_open = true
+			_connected_to_cloud = true
+			_cloud_status_text = "Подключено к Render Cloud"
+			if _role == "none":
+				_set_conn_state("connected", _cloud_status_text)
+			cloud_connection_changed.emit(true, _cloud_status_text)
+
+			if _reconnecting_in_match and not room_code.is_empty() and not _reconnect_token.is_empty():
+				_send_json({
+					"type": "rejoin",
+					"roomCode": room_code,
+					"reconnectToken": _reconnect_token,
+					"name": local_player_name,
+				})
+			else:
+				_flush_pending_tx()
+				if _role == "none":
+					request_rooms_list()
+				_send_ping_probes()
+
+		# Drain all incoming WebSocket JSON frames
+		while _ws != null and _ws.get_ready_state() == WebSocketPeer.STATE_OPEN and _ws.get_available_packet_count() > 0:
+			var pkt: PackedByteArray = _ws.get_packet()
+			if pkt.is_empty():
+				continue
+			_record_rx(pkt.size(), false)
+			if _ws.was_string_packet():
+				_handle_ws_text(pkt.get_string_from_utf8())
+
+		# Periodic cloud + E2E RTT ping (every 2.0s)
 		_ping_accum += dt
 		if _ping_accum >= PING_INTERVAL:
 			_ping_accum = 0.0
 			_send_ping_probes()
 
+		# Periodic bandwidth telemetry window (1.0s)
 		_bw_accum += dt
 		if _bw_accum >= 1.0:
 			tx_kbps = (float(_bytes_tx_window) / 1024.0) / _bw_accum
@@ -187,767 +244,419 @@ func _process(delta: float) -> void:
 			_bw_accum = 0.0
 			telemetry_updated.emit(get_network_telemetry())
 
-		# Client keyframe recovery request if first keyframe was dropped over noisy UDP
+		# Client keyframe recovery safety check
 		if _role == "client" and in_game and not _client_has_keyframe:
 			_client_keyframe_wait_sec += dt
-			if _client_keyframe_wait_sec >= 0.5:
+			if _client_keyframe_wait_sec >= 0.75:
 				_client_keyframe_wait_sec = 0.0
-				_rpc_request_keyframe.rpc_id(1)
+				_send_json({"type": "request_keyframe"})
+
+	elif state == WebSocketPeer.STATE_CLOSED:
+		var close_code := _ws.get_close_code()
+		var close_reason := _ws.get_close_reason()
+		_ws = null
+		_ws_was_open = false
+		_connected_to_cloud = false
+
+		if _intentional_close:
+			_intentional_close = false
+			var should_reopen := _reconnect_after_close
+			_reconnect_after_close = false
+			_cloud_status_text = "Отключено от облака"
+			cloud_connection_changed.emit(false, _cloud_status_text)
+			if should_reopen:
+				connect_cloud(server_url)
+			return
+
+		# Unexpected disconnect: if mid-match with valid reconnect token, auto-rejoin within 25s grace!
+		if in_game and _role != "none" and not room_code.is_empty() and not _reconnect_token.is_empty():
+			_reconnecting_in_match = true
+			_reconnect_attempts = 0
+			_reconnect_timer = 0.8
+			_cloud_status_text = "Переподключение к комнате %s..." % room_code
+			cloud_connection_changed.emit(false, _cloud_status_text)
+			_set_conn_state("connecting", _cloud_status_text)
+			return
+
+		var msg := "Потеряно соединение с сервером Render"
+		if close_code > 0 and not close_reason.is_empty():
+			msg = "%s (%d: %s)" % [msg, close_code, close_reason]
+		_cloud_status_text = msg
+		cloud_connection_changed.emit(false, _cloud_status_text)
+		var was_in_room := _role != "none"
+		_reset_session_state(false)
+		if was_in_room:
+			room_closed.emit(msg)
+			returned_to_lobby.emit(msg)
+		else:
+			_emit_error(msg)
 
 
 # =============================================================================
-# 1. NETWORK INTERFACE DETECTION (RADMIN VPN > TAILSCALE > LAN)
+# 1. CLOUD WEBSOCKET CONNECTION & ROOM BROWSER
 # =============================================================================
 
-func detect_best_addresses() -> Array[Dictionary]:
-	var found: Array[Dictionary] = []
-	var seen: Dictionary = {}
-	var raw_addrs: PackedStringArray = IP.get_local_addresses()
+func connect_cloud(url: String = "") -> Error:
+	var target := url.strip_edges()
+	if not target.is_empty():
+		server_url = target
+	elif server_url.is_empty():
+		server_url = DEFAULT_CLOUD_WS_URL
 
-	for addr_raw in raw_addrs:
-		var addr: String = addr_raw.strip_edges()
-		if addr.is_empty() or addr.contains(":") or seen.has(addr):
-			continue
-		if addr.begins_with("127.") or addr.begins_with("169.254.") or addr == "0.0.0.0":
-			continue
-		var parts := addr.split(".")
-		if parts.size() != 4:
-			continue
-		var a := int(parts[0])
-		var b := int(parts[1])
-		var c := int(parts[2])
-		var d := int(parts[3])
-		if a < 0 or a > 255 or b < 0 or b > 255 or c < 0 or c > 255 or d < 0 or d > 255:
-			continue
-		seen[addr] = true
+	if _ws != null:
+		var st := _ws.get_ready_state()
+		if st == WebSocketPeer.STATE_OPEN or st == WebSocketPeer.STATE_CONNECTING:
+			if st == WebSocketPeer.STATE_OPEN:
+				cloud_connection_changed.emit(true, _cloud_status_text)
+				if _role == "none":
+					request_rooms_list()
+			return OK
 
-		var priority := 7
-		var kind := "wan"
-		var badge := "Внешний IP"
-		var bcast := ""
-		var tip := "Прямое подключение по IP"
-
-		if a == 26:
-			priority = 1
-			kind = "radmin"
-			badge = "Radmin VPN"
-			bcast = "26.255.255.255"
-			tip = "Radmin VPN активен · комнаты видны автоматически"
-		elif a == 100 and b >= 64 and b <= 127:
-			priority = 2
-			kind = "tailscale"
-			badge = "Tailscale (WireGuard)"
-			bcast = "100.127.255.255"
-			tip = "Tailscale P2P · минимальный пинг"
-		elif a == 192 and b == 168:
-			# Deprioritize VirtualBox Host-Only (192.168.56.x) below real Wi-Fi/Ethernet LAN
-			priority = 6 if c == 56 else 3
-			kind = "lan"
-			badge = "Локальная сеть (LAN)"
-			bcast = "%d.%d.%d.255" % [a, b, c]
-			tip = "Домашняя сеть Wi-Fi / Ethernet"
-		elif a == 10:
-			priority = 4
-			kind = "lan"
-			badge = "Локальная сеть (LAN)"
-			bcast = "%d.%d.%d.255" % [a, b, c]
-			tip = "Корпоративная / локальная сеть"
-		elif a == 172 and b >= 16 and b <= 31:
-			priority = 5
-			kind = "lan"
-			badge = "Локальная сеть (LAN)"
-			bcast = "%d.%d.%d.255" % [a, b, c]
-			tip = "Виртуальная / локальная подсеть"
-
-		found.append({
-			"ip": addr,
-			"priority": priority,
-			"kind": kind,
-			"badge": badge,
-			"broadcast": bcast,
-			"tip": tip,
-		})
-
-	found.sort_custom(func(x: Dictionary, y: Dictionary) -> bool:
-		var px := int(x["priority"])
-		var py := int(y["priority"])
-		if px != py:
-			return px < py
-		return str(x["ip"]) < str(y["ip"])
-	)
-	return found
+	_intentional_close = false
+	_reconnect_after_close = false
+	return _open_websocket(server_url)
 
 
-func get_primary_share_ip() -> String:
-	var addrs := detect_best_addresses()
-	if not addrs.is_empty():
-		return str(addrs[0]["ip"])
-	return "127.0.0.1"
+func _open_websocket(url: String) -> Error:
+	var ws := WebSocketPeer.new()
+	ws.inbound_buffer_size = WS_BUFFER_BYTES
+	ws.outbound_buffer_size = WS_BUFFER_BYTES
 
+	var err: Error
+	if url.begins_with("wss://"):
+		err = ws.connect_to_url(url, TLSOptions.client())
+	else:
+		err = ws.connect_to_url(url)
 
-func get_primary_address_info() -> Dictionary:
-	var addrs := detect_best_addresses()
-	if not addrs.is_empty():
-		return addrs[0]
-	return {
-		"ip": "127.0.0.1",
-		"priority": 99,
-		"kind": "loopback",
-		"badge": "Локальный ПК",
-		"broadcast": "127.0.0.1",
-		"tip": "Установите Radmin VPN или Tailscale для игры с друзьями",
-	}
-
-
-func get_broadcast_targets() -> PackedStringArray:
-	var targets := PackedStringArray(["255.255.255.255"])
-	var seen: Dictionary = {"255.255.255.255": true}
-	for entry in detect_best_addresses():
-		var bc := str(entry.get("broadcast", ""))
-		if not bc.is_empty() and not seen.has(bc):
-			seen[bc] = true
-			targets.append(bc)
-	# Include loopback so same-PC 2-process discovery & QA soak tests work cleanly
-	if not seen.has("127.0.0.1"):
-		targets.append("127.0.0.1")
-	return targets
-
-
-# =============================================================================
-# 2. HOST / JOIN / DISCONNECT & ASYNC UPNP
-# =============================================================================
-
-func host_room(
-	p_room_name: String = "Долина Синсю · Бой",
-	p_host_name: String = "Сёгун",
-	port: int = GAME_PORT,
-	p_civ: String = "oda",
-	enable_upnp: bool = false
-) -> Error:
-	leave_room()
-	_bind_multiplayer_signals()
-
-	_peer = ENetMultiplayerPeer.new()
-	_peer.set_bind_ip("*")
-	var err := _peer.create_server(port, MAX_REMOTE_CLIENTS, 2)
 	if err != OK:
-		_peer = null
-		_set_conn_state("offline", "Не удалось открыть UDP порт %d (код %d)" % [port, err])
+		_ws = null
+		_connected_to_cloud = false
+		_cloud_status_text = "Ошибка подключения к облаку (код %d)" % err
+		cloud_connection_changed.emit(false, _cloud_status_text)
+		_set_conn_state("offline", _cloud_status_text)
+		_emit_error(_cloud_status_text)
 		return err
 
-	if _peer.host != null:
-		_peer.host.compress(ENetConnection.COMPRESS_RANGE_CODER)
-
-	multiplayer.multiplayer_peer = _peer
-	_role = "host"
-	_bound_port = port
-	_connected_host_ip = get_primary_share_ip()
-	room_name = p_room_name.strip_edges() if not p_room_name.strip_edges().is_empty() else "Долина Синсю · Бой"
-	local_player_name = p_host_name.strip_edges() if not p_host_name.strip_edges().is_empty() else "Сёгун"
-	local_preferred_civ = _sanitize_civ(p_civ)
-	local_team = 0
-	in_game = false
-	match_seed = int(Time.get_unix_time_from_system()) % 899999 + 100000
-	chat_history.clear()
-	_reset_net_counters()
-	_reset_slots()
-
-	# Place Host in Slot 0
-	slots[0]["peer_id"] = 1
-	slots[0]["name"] = local_player_name
-	slots[0]["civ"] = local_preferred_civ
-	slots[0]["ready"] = true
-	slots[0]["is_ai"] = false
-	slots[0]["enabled"] = true
-	slots[0]["ping_ms"] = 0
-	_recompute_slot_ai_flags()
-
-	# Prepare unbound ephemeral UDP socket for LAN / Radmin VPN beacons
-	_beacon_tx = PacketPeerUDP.new()
-	_beacon_tx.set_broadcast_enabled(true)
-	_beacon_accum = 0.0
-
-	_set_conn_state("hosting", "Комната открыта на %s:%d" % [_connected_host_ip, port])
-	_send_discovery_beacon()
-	_emit_lobby_state()
-
-	if enable_upnp:
-		try_upnp_forward(port)
-
+	_ws = ws
+	_ws_was_open = false
+	_cloud_status_text = "Подключение к Render Cloud..."
+	if _role == "none":
+		_set_conn_state("connecting", _cloud_status_text)
+	cloud_connection_changed.emit(false, _cloud_status_text)
 	return OK
 
 
-func join_room(
-	ip: String,
-	port: int = GAME_PORT,
-	p_player_name: String = "Даймё",
-	p_civ: String = "takeda"
+func request_rooms_list() -> void:
+	_send_or_queue({"type": "list_rooms"})
+
+
+func get_open_rooms() -> Array:
+	return open_rooms.duplicate(true)
+
+
+func is_cloud_connected() -> bool:
+	return _connected_to_cloud and _ws != null and _ws.get_ready_state() == WebSocketPeer.STATE_OPEN
+
+
+func get_server_url() -> String:
+	return server_url
+
+
+# =============================================================================
+# 2. CLOUD ROOM CREATION, JOINING, LEAVING & LOBBY CONTROLS
+# =============================================================================
+
+func create_room(
+	player_name: String = "Сёгун",
+	civ: String = "oda",
+	p_player_count: int = 2,
+	p_starting_age: int = 1,
+	custom_code: String = "",
+	disabled_ai_teams: Array = []
 ) -> Error:
-	leave_room()
-	_bind_multiplayer_signals()
-
-	var clean_ip := ip.strip_edges()
-	var clean_port := port
-	if clean_ip.contains(":"):
-		var parts := clean_ip.split(":")
-		clean_ip = parts[0].strip_edges()
-		if parts.size() >= 2 and int(parts[1]) > 0:
-			clean_port = clampi(int(parts[1]), 1, 65535)
-	if clean_ip.is_empty():
-		clean_ip = "127.0.0.1"
-
-	_peer = ENetMultiplayerPeer.new()
-	var err := _peer.create_client(clean_ip, clean_port, 2)
-	if err != OK:
-		_peer = null
-		_set_conn_state("offline", "Ошибка подключения к %s:%d (код %d)" % [clean_ip, clean_port, err])
-		return err
-
-	if _peer.host != null:
-		_peer.host.compress(ENetConnection.COMPRESS_RANGE_CODER)
-
-	multiplayer.multiplayer_peer = _peer
-	_role = "client"
-	_bound_port = clean_port
-	_connected_host_ip = clean_ip
-	local_player_name = p_player_name.strip_edges() if not p_player_name.strip_edges().is_empty() else "Даймё"
-	local_preferred_civ = _sanitize_civ(p_civ)
-	local_team = -1
-	in_game = false
+	local_player_name = _sanitize_name(player_name, "Сёгун")
+	local_preferred_civ = _sanitize_civ(civ)
+	player_count = clampi(p_player_count, 2, MAX_SLOTS)
+	starting_age = clampi(p_starting_age, 1, 4)
+	_pending_join_civ = ""
 	chat_history.clear()
 	_reset_net_counters()
-	_reset_slots()
+	in_game = false
+	_reconnecting_in_match = false
+	_reconnect_token = ""
 
-	_set_conn_state("connecting", "Подключение к %s:%d..." % [clean_ip, clean_port])
+	var code := _sanitize_room_code(custom_code)
+	if code.is_empty():
+		code = _generate_godot_room_code()
+
+	var clean_disabled: Array = []
+	for t in disabled_ai_teams:
+		var ti := int(t)
+		if ti >= 1 and ti < MAX_SLOTS and not clean_disabled.has(ti):
+			clean_disabled.append(ti)
+
+	var err := connect_cloud(server_url)
+	if err != OK:
+		return err
+
+	_send_or_queue({
+		"type": "host_open",
+		"name": local_player_name,
+		"civ": local_preferred_civ,
+		"playerCount": player_count,
+		"startingAge": starting_age,
+		"roomCode": code,
+		"disabledAiTeams": clean_disabled,
+	})
+	_set_conn_state("connecting", "Создание комнаты %s в облаке..." % code)
 	return OK
 
 
-func leave_room() -> void:
-	if _beacon_tx != null:
-		_beacon_tx.close()
-		_beacon_tx = null
+func join_room(p_room_code: String, player_name: String = "Самурай", preferred_civ: String = "") -> Error:
+	var code := _sanitize_room_code(p_room_code)
+	if code.is_empty():
+		_emit_error("Введите код комнаты (например, GD-ODA42).")
+		return ERR_INVALID_PARAMETER
 
-	if _upnp_mapped_port > 0 and not _upnp_busy:
-		_remove_upnp_mapping_async(_upnp_mapped_port)
-
-	if _peer != null:
-		_peer.close()
-		_peer = null
-
-	if multiplayer != null and multiplayer.multiplayer_peer != null:
-		multiplayer.multiplayer_peer = null
-
-	var was_active := _role != "offline"
-	_role = "offline"
-	in_game = false
-	local_team = 0
-	_connected_host_ip = ""
-	_sim_bridge = null
-	_pending_match_init = {}
+	local_player_name = _sanitize_name(player_name, "Самурай")
+	_pending_join_civ = _sanitize_civ(preferred_civ) if not preferred_civ.strip_edges().is_empty() else ""
+	if not _pending_join_civ.is_empty():
+		local_preferred_civ = _pending_join_civ
+	chat_history.clear()
 	_reset_net_counters()
-	_reset_slots()
+	in_game = false
+	_reconnecting_in_match = false
+	_reconnect_token = ""
 
-	if was_active:
-		_set_conn_state("offline", "Отключено от сетевой комнаты")
+	var err := connect_cloud(server_url)
+	if err != OK:
+		return err
+
+	_send_or_queue({
+		"type": "join",
+		"roomCode": code,
+		"name": local_player_name,
+	})
+	_set_conn_state("connecting", "Подключение к комнате %s..." % code)
+	return OK
+
+
+func leave_room(stay_connected: bool = true) -> void:
+	var was_in_room := _role != "none" or not room_code.is_empty()
+	_reconnecting_in_match = false
+	_reconnect_token = ""
+	_pending_tx.clear()
+	_reset_session_state(false)
+
+	if _ws != null:
+		_intentional_close = true
+		_reconnect_after_close = stay_connected
+		_ws.close(1000, "leave_room")
+		if _ws.get_ready_state() == WebSocketPeer.STATE_CLOSED:
+			_ws = null
+			_ws_was_open = false
+			_connected_to_cloud = false
+			_intentional_close = false
+			if stay_connected:
+				connect_cloud(server_url)
+	elif stay_connected:
+		connect_cloud(server_url)
+
+	if was_in_room:
 		_emit_lobby_state()
 
 
-func try_upnp_forward(port: int = GAME_PORT) -> void:
-	if _upnp_busy:
-		return
-	_cleanup_upnp_thread()
-	_upnp_busy = true
-	_upnp_status = "Поиск UPnP-роутера..."
-	upnp_status_changed.emit(_upnp_status, _upnp_external_ip)
-	_upnp_thread = Thread.new()
-	var err := _upnp_thread.start(_upnp_worker_add.bind(port))
-	if err != OK:
-		_upnp_busy = false
-		_upnp_status = "UPnP поток недоступен"
-		upnp_status_changed.emit(_upnp_status, "")
-
-
-func _upnp_worker_add(port: int) -> void:
-	var upnp := UPNP.new()
-	var disc_err := upnp.discover(2000, 2, "InternetGatewayDevice")
-	if disc_err != UPNP.UPNP_RESULT_SUCCESS:
-		call_deferred("_on_upnp_done", false, "UPnP роутер не найден (используйте Radmin VPN / Tailscale)", "", -1)
-		return
-	var gw := upnp.get_gateway()
-	if gw == null or not gw.is_valid_gateway():
-		call_deferred("_on_upnp_done", false, "Шлюз UPnP недоступен", "", -1)
-		return
-	var map_err := upnp.add_port_mapping(port, port, "KamiNoKuni4K", "UDP", 3600)
-	if map_err != UPNP.UPNP_RESULT_SUCCESS:
-		call_deferred("_on_upnp_done", false, "UPnP отклонён роутером (код %d)" % map_err, "", -1)
-		return
-	var ext_ip := upnp.query_external_address()
-	call_deferred("_on_upnp_done", true, "UPnP порт UDP %d открыт (%s)" % [port, ext_ip], ext_ip, port)
-
-
-func _on_upnp_done(ok: bool, msg: String, ext_ip: String, mapped_port: int) -> void:
-	_upnp_busy = false
-	_upnp_status = msg
-	if ok:
-		_upnp_external_ip = ext_ip
-		_upnp_mapped_port = mapped_port
-	if _upnp_thread != null and _upnp_thread.is_started():
-		_upnp_thread.wait_to_finish()
-		_upnp_thread = null
-	upnp_status_changed.emit(_upnp_status, _upnp_external_ip)
-
-
-func _remove_upnp_mapping_async(port: int) -> void:
-	_upnp_mapped_port = -1
-	_upnp_external_ip = ""
-	if _upnp_busy:
-		return
-	_cleanup_upnp_thread()
-	_upnp_thread = Thread.new()
-	_upnp_thread.start(func() -> void:
-		var upnp := UPNP.new()
-		if upnp.discover(1200, 2, "InternetGatewayDevice") == UPNP.UPNP_RESULT_SUCCESS:
-			upnp.delete_port_mapping(port, "UDP")
-	)
-
-
-func _cleanup_upnp_thread() -> void:
-	if _upnp_thread != null:
-		if _upnp_thread.is_started():
-			_upnp_thread.wait_to_finish()
-		_upnp_thread = null
-
-
-# =============================================================================
-# 3. UDP LAN / RADMIN VPN AUTO-DISCOVERY (PORT 28961)
-# =============================================================================
-
-func start_discovery() -> Error:
-	if _discovery_active and _discovery_rx != null:
-		return OK
-	_discovery_rx = PacketPeerUDP.new()
-	_discovery_rx.set_broadcast_enabled(true)
-	var err := _discovery_rx.bind(DISCOVERY_PORT, "*")
-	if err != OK:
-		# Graceful degradation if another client on the exact same PC already holds UDP 28961
-		_discovery_rx.close()
-		_discovery_rx = null
-		_discovery_active = false
-		return err
-	_discovery_active = true
-	_discovered_rooms.clear()
-	discovered_rooms_changed.emit([])
-	return OK
-
-
-func stop_discovery() -> void:
-	_discovery_active = false
-	if _discovery_rx != null:
-		_discovery_rx.close()
-		_discovery_rx = null
-	_discovered_rooms.clear()
-
-
-func get_discovered_rooms() -> Array:
-	var list: Array = []
-	for key in _discovered_rooms.keys():
-		list.append(_discovered_rooms[key])
-	list.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
-		return str(a.get("room_name", "")) < str(b.get("room_name", ""))
-	)
-	return list
-
-
-func _send_discovery_beacon() -> void:
-	if _beacon_tx == null or _role != "host":
-		return
-	var human_count := 0
-	var max_p := 0
-	for s in slots:
-		if int(s["peer_id"]) > 0:
-			human_count += 1
-		if bool(s["enabled"]) or int(s["peer_id"]) > 0:
-			max_p += 1
-	max_p = maxi(2, max_p)
-
-	var payload := {
-		"magic": DISCOVERY_MAGIC,
-		"room_name": room_name,
-		"host_name": local_player_name,
-		"host_ip": get_primary_share_ip(),
-		"port": _bound_port,
-		"players": human_count,
-		"max_players": max_p if ai_bots_enabled else MAX_SLOTS,
-		"map_players": map_player_count,
-		"in_game": in_game,
-		"version": PROTOCOL_VERSION,
-	}
-	var raw: PackedByteArray = JSON.stringify(payload).to_utf8_buffer()
-	for target in get_broadcast_targets():
-		if _beacon_tx.set_dest_address(target, DISCOVERY_PORT) == OK:
-			_beacon_tx.put_packet(raw)
-
-
-func _poll_discovery_packets() -> void:
-	var changed := false
-	var now_sec := Time.get_ticks_msec() * 0.001
-	var local_addrs := IP.get_local_addresses()
-	while _discovery_rx != null and _discovery_rx.get_available_packet_count() > 0:
-		var pkt: PackedByteArray = _discovery_rx.get_packet()
-		var sender_ip: String = _discovery_rx.get_packet_ip()
-		if pkt.is_empty():
-			continue
-		var txt := pkt.get_string_from_utf8()
-		var parsed: Variant = JSON.parse_string(txt)
-		if not (parsed is Dictionary):
-			continue
-		var d: Dictionary = parsed
-		if str(d.get("magic", "")) != DISCOVERY_MAGIC:
-			continue
-		var advertised_ip := str(d.get("host_ip", ""))
-		var connect_ip := sender_ip
-		if connect_ip.is_empty() or connect_ip == "0.0.0.0":
-			connect_ip = advertised_ip
-		# Prefer the Host's advertised primary IP (Radmin VPN) when beacon arrives from the same PC
-		if (connect_ip == "127.0.0.1" or local_addrs.has(connect_ip)) and not advertised_ip.is_empty():
-			connect_ip = advertised_ip
-		var port := int(d.get("port", GAME_PORT))
-		var key := "%s:%d" % [connect_ip, port]
-		var entry := {
-			"key": key,
-			"room_name": str(d.get("room_name", "Сэнгоку Бой")),
-			"host_name": str(d.get("host_name", "Хост")),
-			"host_ip": connect_ip,
-			"sender_ip": sender_ip,
-			"port": port,
-			"players": int(d.get("players", 1)),
-			"max_players": int(d.get("max_players", 2)),
-			"map_players": int(d.get("map_players", 2)),
-			"in_game": bool(d.get("in_game", false)),
-			"version": str(d.get("version", PROTOCOL_VERSION)),
-			"last_seen": now_sec,
-		}
-		var prev: Dictionary = _discovered_rooms.get(key, {})
-		if prev.is_empty() or prev.get("players") != entry["players"] or prev.get("in_game") != entry["in_game"] or prev.get("room_name") != entry["room_name"]:
-			changed = true
-		_discovered_rooms[key] = entry
-
-	if changed:
-		discovered_rooms_changed.emit(get_discovered_rooms())
-
-
-func _prune_stale_rooms() -> void:
-	if _discovered_rooms.is_empty():
-		return
-	var now_sec := Time.get_ticks_msec() * 0.001
-	var removed := false
-	for key in _discovered_rooms.keys():
-		var last_seen := float(_discovered_rooms[key].get("last_seen", 0.0))
-		if now_sec - last_seen > ROOM_EXPIRE_SEC:
-			_discovered_rooms.erase(key)
-			removed = true
-	if removed:
-		discovered_rooms_changed.emit(get_discovered_rooms())
-
-
-# =============================================================================
-# 4. MULTIPLAYER SIGNAL HANDLERS & LOBBY SYNC (RELIABLE CHANNEL 0)
-# =============================================================================
-
-func _bind_multiplayer_signals() -> void:
-	if _signals_bound or multiplayer == null:
-		return
-	_signals_bound = true
-	if not multiplayer.peer_connected.is_connected(_on_peer_connected):
-		multiplayer.peer_connected.connect(_on_peer_connected)
-	if not multiplayer.peer_disconnected.is_connected(_on_peer_disconnected):
-		multiplayer.peer_disconnected.connect(_on_peer_disconnected)
-	if not multiplayer.connected_to_server.is_connected(_on_connected_to_server):
-		multiplayer.connected_to_server.connect(_on_connected_to_server)
-	if not multiplayer.connection_failed.is_connected(_on_connection_failed):
-		multiplayer.connection_failed.connect(_on_connection_failed)
-	if not multiplayer.server_disconnected.is_connected(_on_server_disconnected):
-		multiplayer.server_disconnected.connect(_on_server_disconnected)
-
-
-func _on_peer_connected(peer_id: int) -> void:
-	if _role != "host":
-		return
-	if in_game:
-		# Match already running — reject late joiners cleanly
-		if _peer != null:
-			_peer.disconnect_peer(peer_id)
-		return
-	var slot_idx := _find_open_slot_for_human()
-	if slot_idx < 0:
-		if _peer != null:
-			_peer.disconnect_peer(peer_id)
-		return
-	slots[slot_idx]["peer_id"] = peer_id
-	slots[slot_idx]["name"] = "Игрок %d" % (slot_idx + 1)
-	slots[slot_idx]["ready"] = false
-	slots[slot_idx]["is_ai"] = false
-	slots[slot_idx]["enabled"] = true
-	slots[slot_idx]["ping_ms"] = 0
-	peer_pings[peer_id] = 0.0
-	_recompute_slot_ai_flags()
-	_broadcast_lobby_state()
-	_send_discovery_beacon()
-
-
-func _on_peer_disconnected(peer_id: int) -> void:
-	if _role != "host":
-		return
-	peer_pings.erase(peer_id)
-	var disconnected_name := ""
-	for i in range(slots.size()):
-		if int(slots[i]["peer_id"]) == peer_id:
-			disconnected_name = str(slots[i]["name"])
-			slots[i]["peer_id"] = 0
-			slots[i]["name"] = ""
-			slots[i]["ready"] = false
-			slots[i]["ping_ms"] = 0
-			break
-	_recompute_slot_ai_flags()
-	if not disconnected_name.is_empty():
-		_broadcast_system_chat("%s покинул комнату." % disconnected_name)
-	_broadcast_lobby_state()
-	_send_discovery_beacon()
-
-
-func _on_connected_to_server() -> void:
-	_set_conn_state("connected", "Подключено к комнате %s:%d" % [_connected_host_ip, _bound_port])
-	_rpc_client_hello.rpc_id(1, local_player_name, local_preferred_civ)
-
-
-func _on_connection_failed() -> void:
-	var target := "%s:%d" % [_connected_host_ip, _bound_port]
-	leave_room()
-	_set_conn_state("offline", "Не удалось подключиться к %s (проверьте IP и порт)" % target)
-
-
-func _on_server_disconnected() -> void:
-	leave_room()
-	_set_conn_state("offline", "Хост закрыл комнату или соединение потеряно")
-	returned_to_lobby.emit("Соединение с хостом разорвано")
-
-
-func _reset_slots() -> void:
-	slots.clear()
-	for i in range(MAX_SLOTS):
-		slots.append({
-			"team": i,
-			"peer_id": 0,
-			"name": "Сёгунат ИИ %d" % (i + 1) if i < map_player_count else "",
-			"civ": DEFAULT_CIVS[i],
-			"ready": false,
-			"is_ai": i < map_player_count and ai_bots_enabled,
-			"enabled": i < map_player_count,
-			"ping_ms": 0,
-		})
-
-
-func _find_open_slot_for_human() -> int:
-	# First try within active map_player_count, then expand up to MAX_SLOTS
-	for i in range(MAX_SLOTS):
-		if int(slots[i]["peer_id"]) == 0:
-			return i
-	return -1
-
-
-func _recompute_slot_ai_flags() -> void:
-	var highest_human := 0
-	for i in range(MAX_SLOTS):
-		if int(slots[i]["peer_id"]) > 0:
-			highest_human = maxi(highest_human, i)
-	if highest_human + 1 > map_player_count:
-		map_player_count = clampi(highest_human + 1, 2, MAX_SLOTS)
-
-	for i in range(MAX_SLOTS):
-		var pid := int(slots[i]["peer_id"])
-		if pid > 0:
-			slots[i]["is_ai"] = false
-			slots[i]["enabled"] = true
-		else:
-			if ai_bots_enabled and i < map_player_count:
-				slots[i]["is_ai"] = true
-				slots[i]["enabled"] = true
-				slots[i]["name"] = "Сёгунат ИИ %d" % (i + 1)
-				slots[i]["ready"] = true
-			else:
-				slots[i]["is_ai"] = false
-				slots[i]["enabled"] = false
-				slots[i]["name"] = ""
-				slots[i]["ready"] = false
-
-
-func get_lobby_state() -> Dictionary:
-	return {
-		"role": _role,
-		"conn_state": _conn_state,
-		"room_name": room_name,
-		"host_ip": _connected_host_ip,
-		"port": _bound_port,
-		"difficulty": difficulty,
-		"reveal_map": reveal_map,
-		"ai_bots_enabled": ai_bots_enabled,
-		"map_player_count": map_player_count,
-		"match_seed": match_seed,
-		"in_game": in_game,
-		"local_team": local_team,
-		"slots": slots.duplicate(true),
-	}
-
-
-func _emit_lobby_state() -> void:
-	lobby_state_changed.emit(get_lobby_state())
-
-
-func _broadcast_lobby_state() -> void:
-	if _role != "host":
-		return
-	var state := get_lobby_state()
-	if _peer != null and multiplayer != null and multiplayer.get_peers().size() > 0:
-		var wire_state := state.duplicate(true)
-		wire_state.erase("role")
-		wire_state.erase("local_team")
-		_rpc_sync_lobby.rpc(wire_state)
-	_emit_lobby_state()
+func disconnect_network() -> void:
+	var was_active := _ws != null or _connected_to_cloud or _role != "none" or not room_code.is_empty()
+	_reconnecting_in_match = false
+	_reconnect_token = ""
+	_pending_tx.clear()
+	_intentional_close = true
+	_reconnect_after_close = false
+	if _ws != null:
+		_ws.close(1000, "disconnect")
+		_ws = null
+	_ws_was_open = false
+	_connected_to_cloud = false
+	_cloud_status_text = "Отключено от облака"
+	_reset_session_state(false)
+	if was_active:
+		cloud_connection_changed.emit(false, _cloud_status_text)
+		_emit_lobby_state()
 
 
 func set_local_civ(civ: String) -> void:
 	var clean := _sanitize_civ(civ)
 	local_preferred_civ = clean
-	if _role == "host":
-		slots[0]["civ"] = clean
-		_broadcast_lobby_state()
-	elif _role == "client" and _peer != null:
-		_rpc_client_set_civ.rpc_id(1, clean)
+	if _role == "none" or local_team < 0:
+		return
+	_send_or_queue({
+		"type": "set_civ",
+		"team": local_team,
+		"civ": clean,
+	})
+
+
+func set_local_clan(clan_id: String) -> void:
+	set_local_civ(clan_id)
 
 
 func set_slot_civ(slot_idx: int, civ: String) -> void:
 	if _role != "host" or slot_idx < 0 or slot_idx >= MAX_SLOTS:
 		return
-	slots[slot_idx]["civ"] = _sanitize_civ(civ)
-	_broadcast_lobby_state()
+	var clean := _sanitize_civ(civ)
+	if slot_idx == local_team:
+		local_preferred_civ = clean
+	_send_or_queue({
+		"type": "set_civ",
+		"team": slot_idx,
+		"civ": clean,
+	})
 
 
-func set_local_ready(ready: bool) -> void:
-	if _role == "host":
-		slots[0]["ready"] = ready
-		_broadcast_lobby_state()
-	elif _role == "client" and _peer != null:
-		_rpc_client_set_ready.rpc_id(1, ready)
+func set_slot_clan(slot_idx: int, clan_id: String) -> void:
+	set_slot_civ(slot_idx, clan_id)
 
 
-func set_ai_bots_enabled(enabled: bool) -> void:
-	if _role != "host":
+func get_local_civ() -> String:
+	if local_team >= 0 and local_team < slots.size() and is_multiplayer_active():
+		return _sanitize_civ(str(slots[local_team].get("civ", local_preferred_civ)))
+	return _sanitize_civ(local_preferred_civ)
+
+
+func get_local_clan() -> String:
+	return get_local_civ()
+
+
+func set_room_config(p_player_count: int, p_starting_age: int) -> void:
+	if _role != "host" or in_game:
 		return
-	ai_bots_enabled = enabled
-	_recompute_slot_ai_flags()
-	_broadcast_system_chat("ИИ боты включены." if enabled else "ИИ боты убраны — только живые игроки!")
-	_broadcast_lobby_state()
-	_send_discovery_beacon()
+	player_count = clampi(p_player_count, 2, MAX_SLOTS)
+	starting_age = clampi(p_starting_age, 1, 4)
+	_send_or_queue({
+		"type": "set_config",
+		"playerCount": player_count,
+		"startingAge": starting_age,
+	})
 
 
 func set_map_player_count(count: int) -> void:
-	if _role != "host":
-		return
-	map_player_count = clampi(count, 2, MAX_SLOTS)
-	_recompute_slot_ai_flags()
-	_broadcast_lobby_state()
-	_send_discovery_beacon()
+	set_room_config(count, starting_age)
 
 
-func set_difficulty(diff: String) -> void:
+func set_starting_age(age: int) -> void:
+	set_room_config(player_count, age)
+
+
+func set_slot_ai(slot_idx: int, enabled: bool) -> void:
+	if _role != "host" or in_game or slot_idx < 1 or slot_idx >= MAX_SLOTS:
+		return
+	_send_or_queue({
+		"type": "set_slot_ai",
+		"team": slot_idx,
+		"enabled": enabled,
+	})
+
+
+func set_all_ai_enabled(enabled: bool) -> void:
+	if _role != "host" or in_game:
+		return
+	ai_bots_enabled = enabled
+	_send_or_queue({
+		"type": "remove_all_ai",
+		"enabled": enabled,
+	})
+
+
+func set_ai_bots_enabled(enabled: bool) -> void:
+	set_all_ai_enabled(enabled)
+
+
+func set_difficulty(diff: Variant) -> void:
 	if _role != "host":
 		return
-	var d := diff.to_lower()
-	difficulty = d if VALID_DIFFICULTIES.has(d) else "normal"
-	_broadcast_lobby_state()
+	if diff is int:
+		difficulty_index = clampi(int(diff), 0, 2)
+		difficulty = VALID_DIFFICULTIES[difficulty_index]
+	else:
+		var key := str(diff).strip_edges().to_lower()
+		if key == "easy":
+			difficulty_index = 0
+			difficulty = "easy"
+		elif key == "hard":
+			difficulty_index = 2
+			difficulty = "hard"
+		else:
+			difficulty_index = 1
+			difficulty = "normal"
+	_emit_lobby_state()
 
 
 func set_reveal_map(reveal: bool) -> void:
 	if _role != "host":
 		return
 	reveal_map = reveal
-	_broadcast_lobby_state()
+	_emit_lobby_state()
 
 
 func set_match_seed(seed_val: int) -> void:
 	if _role != "host":
 		return
 	match_seed = seed_val
-	_broadcast_lobby_state()
+	_emit_lobby_state()
 
 
 func send_chat(text: String) -> void:
 	var msg := text.strip_edges()
-	if msg.is_empty():
+	if msg.is_empty() or _role == "none":
 		return
-	if msg.length() > 240:
-		msg = msg.substr(0, 240)
-	if _role == "host":
-		var ts := _format_clock()
-		_append_and_emit_chat(local_player_name, 0, msg, ts)
-		if _peer != null and multiplayer.get_peers().size() > 0:
-			_rpc_receive_chat.rpc(local_player_name, 0, msg, ts)
-	elif _role == "client" and _peer != null:
-		_rpc_send_chat.rpc_id(1, msg)
-
-
-func _broadcast_system_chat(text: String) -> void:
-	var ts := _format_clock()
-	_append_and_emit_chat("Система", -1, text, ts)
-	if _role == "host" and _peer != null and multiplayer.get_peers().size() > 0:
-		_rpc_receive_chat.rpc("Система", -1, text, ts)
-
-
-func _append_and_emit_chat(sender_name: String, sender_team: int, text: String, ts: String) -> void:
-	chat_history.append({
-		"sender": sender_name,
-		"team": sender_team,
-		"text": text,
-		"time": ts,
+	if msg.length() > 140:
+		msg = msg.substr(0, 140)
+	_send_or_queue({
+		"type": "chat",
+		"text": msg,
 	})
-	if chat_history.size() > 100:
-		chat_history.remove_at(0)
-	chat_message_received.emit(sender_name, sender_team, text, ts)
 
 
 func can_launch_match() -> bool:
-	if _role != "host" or _peer == null or in_game:
+	if _role != "host" or in_game or not is_cloud_connected():
 		return false
 	var active_count := 0
 	for s in slots:
-		if bool(s["enabled"]):
+		if bool(s.get("enabled", false)) or bool(s.get("is_human", false)):
 			active_count += 1
-			if int(s["peer_id"]) > 1 and not bool(s["ready"]):
-				return false
 	return active_count >= 1
 
 
 func launch_match() -> bool:
-	if _role != "host" or _peer == null:
+	if _role != "host" or in_game or not is_cloud_connected():
 		return false
 
-	var slot_civs := PackedStringArray()
-	var player_names := PackedStringArray()
-	var human_teams := PackedInt32Array()
-	var active_teams := PackedInt32Array()
+	if match_seed <= 0 or match_seed == 1337:
+		match_seed = int(Time.get_unix_time_from_system()) % 899999 + 100000
+
+	var slot_civs: Array = []
+	var player_names: Array = []
+	var human_teams: Array = []
+	var active_teams: Array = []
 	var max_active := 1
 
 	for i in range(MAX_SLOTS):
-		var s: Dictionary = slots[i]
-		slot_civs.append(_sanitize_civ(str(s["civ"])))
-		player_names.append(str(s["name"]))
-		var pid := int(s["peer_id"])
-		if pid > 0:
-			human_teams.append(i)
-		if bool(s["enabled"]) or pid > 0:
-			active_teams.append(i)
-			if i > max_active:
-				max_active = i
+		if i < slots.size():
+			var s: Dictionary = slots[i]
+			slot_civs.append(_sanitize_civ(str(s.get("civ", DEFAULT_CIVS[i]))))
+			player_names.append(str(s.get("name", "")))
+			var is_hum := bool(s.get("is_human", false))
+			var is_en := bool(s.get("enabled", false)) or is_hum
+			if is_hum:
+				human_teams.append(i)
+			if is_en:
+				active_teams.append(i)
+				if i > max_active:
+					max_active = i
+		else:
+			slot_civs.append(DEFAULT_CIVS[i])
+			player_names.append("")
 
 	if active_teams.is_empty():
 		active_teams.append(0)
@@ -956,166 +665,395 @@ func launch_match() -> bool:
 
 	var effective_map_players := clampi(maxi(active_teams.size(), max_active + 1), 2, MAX_SLOTS)
 
-	in_game = true
-	_reset_match_replication_state()
-	_set_conn_state("in_game", "Сетевой бой запущен (%d активных кланов)" % active_teams.size())
-	_send_discovery_beacon()
-
-	var base_init := {
+	var config := {
+		"client_type": CLIENT_TYPE_TAG,
+		"engine": "godot",
+		"seed": match_seed,
+		"match_seed": match_seed,
 		"slot_civs": slot_civs,
 		"human_teams": human_teams,
 		"active_teams": active_teams,
 		"player_names": player_names,
-		"map_player_count": effective_map_players,
 		"difficulty": difficulty,
-		"seed": match_seed,
+		"difficulty_index": difficulty_index,
 		"reveal_map": reveal_map,
+		"starting_age": starting_age,
+		"map_player_count": effective_map_players,
 		"ai_bots_enabled": ai_bots_enabled,
-		"room_name": room_name,
-		"your_team": 0,
-		"is_host": true,
+		"room_code": room_code,
 	}
-	_pending_match_init = base_init
 
-	# Send personalized reliable match_init to every connected client
-	for i in range(MAX_SLOTS):
-		var pid := int(slots[i]["peer_id"])
-		if pid > 1:
-			var client_init := base_init.duplicate(true)
-			client_init["your_team"] = i
-			client_init["is_host"] = false
-			_rpc_match_init.rpc_id(pid, client_init)
-
-	match_launch_requested.emit(base_init)
+	_send_json({
+		"type": "start_match",
+		"config": config,
+	})
 	return true
 
 
-func return_all_to_lobby(reason: String = "") -> void:
-	in_game = false
-	_sim_bridge = null
-	_reset_match_replication_state()
-	if _role == "host":
-		_set_conn_state("hosting", "Возврат в лобби")
-		if _peer != null and multiplayer.get_peers().size() > 0:
-			_rpc_return_to_lobby.rpc(reason)
-		_broadcast_lobby_state()
-		_send_discovery_beacon()
-	returned_to_lobby.emit(reason)
-
-
-@rpc("any_peer", "call_remote", "reliable", 0)
-func _rpc_client_hello(p_name: String, preferred_civ: String) -> void:
-	if _role != "host":
-		return
-	var sender_id := multiplayer.get_remote_sender_id()
-	var idx := get_peer_team(sender_id)
-	if idx < 0:
-		return
-	var clean_name := p_name.strip_edges()
-	if clean_name.is_empty():
-		clean_name = "Игрок %d" % (idx + 1)
-	if clean_name.length() > 24:
-		clean_name = clean_name.substr(0, 24)
-	slots[idx]["name"] = clean_name
-	slots[idx]["civ"] = _sanitize_civ(preferred_civ)
-	slots[idx]["ready"] = false
-	_broadcast_system_chat("%s вошёл в комнату (слот %d)." % [clean_name, idx + 1])
-	_broadcast_lobby_state()
-
-
-@rpc("any_peer", "call_remote", "reliable", 0)
-func _rpc_client_set_civ(civ: String) -> void:
-	if _role != "host" or in_game:
-		return
-	var idx := get_peer_team(multiplayer.get_remote_sender_id())
-	if idx < 0:
-		return
-	slots[idx]["civ"] = _sanitize_civ(civ)
-	_broadcast_lobby_state()
-
-
-@rpc("any_peer", "call_remote", "reliable", 0)
-func _rpc_client_set_ready(ready: bool) -> void:
-	if _role != "host" or in_game:
-		return
-	var idx := get_peer_team(multiplayer.get_remote_sender_id())
-	if idx < 0:
-		return
-	slots[idx]["ready"] = ready
-	_broadcast_lobby_state()
-
-
-@rpc("any_peer", "call_remote", "reliable", 0)
-func _rpc_send_chat(text: String) -> void:
-	if _role != "host":
-		return
-	var sender_id := multiplayer.get_remote_sender_id()
-	var idx := get_peer_team(sender_id)
-	if idx < 0:
-		return
-	var msg := text.strip_edges()
-	if msg.is_empty():
-		return
-	if msg.length() > 240:
-		msg = msg.substr(0, 240)
-	var sender_name := str(slots[idx]["name"])
-	var ts := _format_clock()
-	_append_and_emit_chat(sender_name, idx, msg, ts)
-	_rpc_receive_chat.rpc(sender_name, idx, msg, ts)
-
-
-@rpc("authority", "call_remote", "reliable", 0)
-func _rpc_sync_lobby(state: Dictionary) -> void:
-	if _role != "client":
-		return
-	room_name = str(state.get("room_name", room_name))
-	difficulty = str(state.get("difficulty", difficulty))
-	reveal_map = bool(state.get("reveal_map", reveal_map))
-	ai_bots_enabled = bool(state.get("ai_bots_enabled", ai_bots_enabled))
-	map_player_count = int(state.get("map_player_count", map_player_count))
-	match_seed = int(state.get("match_seed", match_seed))
-	if not in_game:
-		in_game = bool(state.get("in_game", in_game))
-	var incoming_slots: Array = state.get("slots", [])
-	if incoming_slots.size() == MAX_SLOTS:
-		slots = incoming_slots.duplicate(true)
-	var my_id := multiplayer.get_unique_id()
-	local_team = get_peer_team(my_id)
-	_emit_lobby_state()
-
-
-@rpc("authority", "call_remote", "reliable", 0)
-func _rpc_receive_chat(sender_name: String, sender_team: int, text: String, ts: String) -> void:
-	_append_and_emit_chat(sender_name, sender_team, text, ts)
-
-
-@rpc("authority", "call_remote", "reliable", 0)
-func _rpc_match_init(init_dict: Dictionary) -> void:
-	if _role != "client":
-		return
-	in_game = true
-	local_team = int(init_dict.get("your_team", 1))
-	_pending_match_init = init_dict.duplicate(true)
-	_reset_match_replication_state()
-	_set_conn_state("in_game", "Загрузка карты (Клан %d)..." % (local_team + 1))
-	match_launch_requested.emit(_pending_match_init)
-
-
-@rpc("authority", "call_remote", "reliable", 0)
-func _rpc_return_to_lobby(reason: String) -> void:
-	in_game = false
-	_sim_bridge = null
-	_reset_match_replication_state()
-	_set_conn_state("connected", "Возврат в лобби")
-	returned_to_lobby.emit(reason)
+func get_lobby_state() -> Dictionary:
+	return {
+		"role": _role,
+		"conn_state": _conn_state,
+		"connected_to_cloud": _connected_to_cloud,
+		"server_url": server_url,
+		"room_code": room_code,
+		"local_team": local_team,
+		"is_host": _role == "host",
+		"player_count": player_count,
+		"starting_age": starting_age,
+		"difficulty": difficulty_index,
+		"difficulty_key": difficulty,
+		"reveal_map": reveal_map,
+		"ai_bots_enabled": ai_bots_enabled,
+		"match_seed": match_seed,
+		"in_game": in_game,
+		"cloud_ping_ms": cloud_ping_ms,
+		"e2e_ping_ms": e2e_ping_ms,
+		"slots": slots.duplicate(true),
+	}
 
 
 # =============================================================================
-# 5. HOST-AUTHORITATIVE IN-GAME DELTA SNAPSHOTS (FASTLZ + INT16 QUANTIZATION)
+# 3. INCOMING WEBSOCKET MESSAGE DISPATCH (LIVE mp-server.mjs PROTOCOL)
+# =============================================================================
+
+func _handle_ws_text(raw_text: String) -> void:
+	var parsed: Variant = JSON.parse_string(raw_text)
+	if not (parsed is Dictionary):
+		return
+	var msg: Dictionary = parsed
+	var mtype := str(msg.get("type", ""))
+
+	match mtype:
+		"welcome":
+			_handle_welcome(msg)
+		"lobby_state":
+			var lob: Variant = msg.get("lobby", {})
+			if lob is Dictionary:
+				_apply_server_lobby(lob)
+		"rooms_list":
+			_handle_rooms_list(msg)
+		"chat":
+			_handle_incoming_chat(msg)
+		"start_match":
+			_handle_start_match(msg)
+		"state_sync":
+			_handle_incoming_state_sync(msg)
+		"net_cmd":
+			_handle_incoming_net_cmd(msg)
+		"request_keyframe":
+			if _role == "host":
+				_force_next_keyframe = true
+		"net_pong":
+			var sent_t := int(msg.get("t", 0))
+			if sent_t > 0:
+				var sample := maxf(1.0, float(Time.get_ticks_msec() - sent_t))
+				if sample < 1200.0:
+					cloud_ping_ms = int(round(sample))
+					if _role != "client":
+						_record_rtt_sample(sample)
+					telemetry_updated.emit(get_network_telemetry())
+		"e2e_ping":
+			if _role == "host":
+				var from_team := int(msg.get("fromTeam", -1))
+				if from_team >= 0:
+					_send_json({
+						"type": "e2e_pong",
+						"toTeam": from_team,
+						"t": int(msg.get("t", 0)),
+					})
+		"e2e_pong":
+			if _role == "client":
+				var sent_t := int(msg.get("t", 0))
+				if sent_t > 0:
+					var sample := maxf(1.0, float(Time.get_ticks_msec() - sent_t))
+					if sample < 1200.0:
+						e2e_ping_ms = int(round(sample))
+						local_ping_ms = e2e_ping_ms
+						_record_rtt_sample(sample)
+						peer_pings[local_team] = e2e_ping_ms
+						_sync_slot_pings_from_table()
+						_send_json({
+							"type": "client_rtt",
+							"rtt": e2e_ping_ms,
+						})
+						telemetry_updated.emit(get_network_telemetry())
+		"client_rtt":
+			if _role == "host":
+				var pteam := int(msg.get("team", -1))
+				var prtt := clampi(int(round(float(msg.get("rtt", 0)))), 0, 2000)
+				if pteam >= 0:
+					peer_pings[pteam] = prtt
+					e2e_ping_ms = prtt
+					_sync_slot_pings_from_table()
+					if not in_game:
+						_emit_lobby_state()
+					telemetry_updated.emit(get_network_telemetry())
+		"peer_reconnecting":
+			var rteam := int(msg.get("team", -1))
+			var rname := str(msg.get("name", "Игрок"))
+			var gsec := int(msg.get("graceSeconds", 25))
+			peer_reconnecting.emit(rteam, rname, gsec)
+			_append_and_emit_chat("Система", -1, "%s потерял связь (ожидание %d сек)..." % [rname, gsec], _format_clock())
+		"peer_rejoined":
+			var rteam := int(msg.get("team", -1))
+			var rname := str(msg.get("name", "Игрок"))
+			if _role == "host":
+				_force_next_keyframe = true
+			peer_rejoined.emit(rteam, rname)
+			_append_and_emit_chat("Система", -1, "%s переподключился к бою!" % rname, _format_clock())
+		"host_closed":
+			var reason := str(msg.get("reason", msg.get("message", "Хост закрыл комнату.")))
+			_reconnecting_in_match = false
+			_reconnect_token = ""
+			_reset_session_state(true)
+			_set_conn_state("connected", reason)
+			room_closed.emit(reason)
+			returned_to_lobby.emit(reason)
+			_emit_lobby_state()
+		"error":
+			var err_msg := str(msg.get("message", "Ошибка облачного сервера"))
+			if _reconnecting_in_match:
+				_reconnecting_in_match = false
+				_reconnect_token = ""
+				_reset_session_state(true)
+				room_closed.emit(err_msg)
+				returned_to_lobby.emit(err_msg)
+			elif _role == "none":
+				_set_conn_state("connected" if _connected_to_cloud else "offline", err_msg)
+			_emit_error(err_msg)
+		"cmd_feedback":
+			var ok := bool(msg.get("ok", true))
+			var reason := str(msg.get("reason", ""))
+			if not ok and not reason.is_empty():
+				_emit_error(reason)
+
+
+func _handle_welcome(msg: Dictionary) -> void:
+	var was_rejoin := bool(msg.get("rejoined", false))
+	local_team = int(msg.get("team", 0))
+	var is_h := bool(msg.get("isHost", false))
+	_role = "host" if is_h else "client"
+	room_code = str(msg.get("roomCode", room_code)).strip_edges().to_upper()
+	_reconnect_token = str(msg.get("reconnectToken", _reconnect_token))
+	_reconnecting_in_match = false
+	_reconnect_attempts = 0
+
+	var lob: Variant = msg.get("lobby", {})
+	if lob is Dictionary:
+		_apply_server_lobby(lob)
+
+	if was_rejoin:
+		if _role == "host":
+			_force_next_keyframe = true
+		else:
+			_send_json({"type": "request_keyframe"})
+		_set_conn_state("in_game" if in_game else "in_room", "Переподключено к комнате %s" % room_code)
+	else:
+		_set_conn_state("in_room", "Комната %s (%s)" % [room_code, "Хост" if is_h else "Клан %d" % (local_team + 1)])
+		# If client chose a preferred clan before joining, sync it cleanly right after welcome
+		if not is_h and not _pending_join_civ.is_empty():
+			var want_civ := _pending_join_civ
+			_pending_join_civ = ""
+			if local_team >= 0 and local_team < slots.size() and str(slots[local_team].get("civ", "")) != want_civ:
+				set_local_civ(want_civ)
+
+	_send_ping_probes()
+
+
+func _apply_server_lobby(lob: Dictionary) -> void:
+	if lob.has("roomCode"):
+		room_code = str(lob.get("roomCode", room_code)).strip_edges().to_upper()
+	player_count = clampi(int(lob.get("playerCount", player_count)), 2, MAX_SLOTS)
+	starting_age = clampi(int(lob.get("startingAge", starting_age)), 1, 4)
+	if not in_game:
+		in_game = bool(lob.get("started", false))
+
+	var raw_slots: Variant = lob.get("slots", [])
+	var normalized: Array = []
+	var any_ai_on := false
+
+	if raw_slots is Array:
+		for i in range(raw_slots.size()):
+			var raw: Dictionary = raw_slots[i] if raw_slots[i] is Dictionary else {}
+			var team_i := int(raw.get("team", i))
+			var is_hum := bool(raw.get("isHuman", false))
+			var is_h := bool(raw.get("isHost", team_i == 0 and is_hum))
+			var conn := bool(raw.get("connected", false))
+			var ai_en := bool(raw.get("aiEnabled", true))
+			var is_ai := (not is_hum) and ai_en
+			var enabled := is_hum or ai_en
+			if is_ai:
+				any_ai_on = true
+			var civ_k := _sanitize_civ(str(raw.get("civ", DEFAULT_CIVS[team_i % DEFAULT_CIVS.size()])))
+			var pms := 0 if is_h else int(peer_pings.get(team_i, 0))
+			normalized.append({
+				"team": team_i,
+				"name": str(raw.get("name", "")),
+				"civ": civ_k,
+				"is_human": is_hum,
+				"is_host": is_h,
+				"connected": conn,
+				"is_ai": is_ai,
+				"ai_enabled": ai_en,
+				"enabled": enabled,
+				"ready": true if (is_h or is_ai or conn) else false,
+				"ping_ms": pms,
+			})
+
+	if not normalized.is_empty():
+		slots = normalized
+		ai_bots_enabled = any_ai_on
+		if local_team >= 0 and local_team < slots.size():
+			local_preferred_civ = _sanitize_civ(str(slots[local_team].get("civ", local_preferred_civ)))
+
+	_emit_lobby_state()
+
+
+func _handle_rooms_list(msg: Dictionary) -> void:
+	var raw_rooms: Variant = msg.get("rooms", [])
+	all_open_rooms.clear()
+	open_rooms.clear()
+
+	if raw_rooms is Array:
+		for item in raw_rooms:
+			if not (item is Dictionary):
+				continue
+			var r: Dictionary = item
+			var code := str(r.get("roomCode", "")).strip_edges().to_upper()
+			var is_gd := code.begins_with("GD") or code.begins_with("GODOT")
+			var entry := {
+				"roomCode": code,
+				"room_code": code,
+				"hostName": str(r.get("hostName", "Сёгун-Хост")),
+				"host_name": str(r.get("hostName", "Сёгун-Хост")),
+				"humanCount": int(r.get("humanCount", 1)),
+				"human_count": int(r.get("humanCount", 1)),
+				"playerCount": int(r.get("playerCount", 2)),
+				"player_count": int(r.get("playerCount", 2)),
+				"startingAge": int(r.get("startingAge", 1)),
+				"starting_age": int(r.get("startingAge", 1)),
+				"started": bool(r.get("started", false)),
+				"is_godot_room": is_gd,
+			}
+			all_open_rooms.append(entry)
+			if is_gd:
+				open_rooms.append(entry)
+
+	rooms_list_updated.emit(open_rooms.duplicate(true))
+
+
+func _handle_incoming_chat(msg: Dictionary) -> void:
+	var sender := str(msg.get("sender", "Система"))
+	var text := str(msg.get("text", "")).strip_edges()
+	if text.is_empty():
+		return
+	var sender_team := -1
+	if sender != "Система":
+		for s in slots:
+			if str(s.get("name", "")) == sender and bool(s.get("is_human", false)):
+				sender_team = int(s.get("team", -1))
+				break
+	_append_and_emit_chat(sender, sender_team, text, _format_clock())
+
+
+func _handle_start_match(msg: Dictionary) -> void:
+	var lob: Variant = msg.get("lobby", {})
+	if lob is Dictionary:
+		_apply_server_lobby(lob)
+
+	var cfg: Dictionary = msg.get("config", {}) if msg.get("config") is Dictionary else {}
+	var ctype := str(cfg.get("client_type", ""))
+	if not ctype.is_empty() and ctype != CLIENT_TYPE_TAG:
+		_emit_error("Комната запущена на несовместимом движке (%s). Требуется Godot 4K." % ctype)
+		return
+
+	var slot_civs := _to_string_arr(cfg.get("slot_civs", []))
+	while slot_civs.size() < MAX_SLOTS:
+		var idx := slot_civs.size()
+		var fallback: String = str(slots[idx].get("civ", DEFAULT_CIVS[idx])) if idx < slots.size() else str(DEFAULT_CIVS[idx])
+		slot_civs.append(_sanitize_civ(fallback))
+
+	var player_names := _to_string_arr(cfg.get("player_names", []))
+	while player_names.size() < MAX_SLOTS:
+		var idx := player_names.size()
+		player_names.append(str(slots[idx].get("name", "")) if idx < slots.size() else "")
+
+	var human_teams := _to_int32_arr(cfg.get("human_teams", []))
+	if human_teams.is_empty():
+		for s in slots:
+			if bool(s.get("is_human", false)):
+				human_teams.append(int(s.get("team", 0)))
+		if human_teams.is_empty():
+			human_teams.append(0)
+
+	var active_teams := _to_int32_arr(cfg.get("active_teams", []))
+	if active_teams.is_empty():
+		for s in slots:
+			if bool(s.get("enabled", false)) or bool(s.get("is_human", false)):
+				active_teams.append(int(s.get("team", 0)))
+		if active_teams.is_empty():
+			active_teams = PackedInt32Array([0, 1])
+
+	var mp_seed := int(cfg.get("seed", cfg.get("match_seed", match_seed)))
+	var mp_diff_key := _normalize_difficulty_key(cfg.get("difficulty", difficulty))
+	var mp_diff_idx := VALID_DIFFICULTIES.find(mp_diff_key)
+	if mp_diff_idx < 0:
+		mp_diff_idx = 1
+	var mp_rev := bool(cfg.get("reveal_map", reveal_map))
+	var mp_age := clampi(int(cfg.get("starting_age", starting_age)), 1, 4)
+	var mp_pcount := clampi(int(cfg.get("map_player_count", maxi(2, active_teams.size()))), 2, MAX_SLOTS)
+
+	match_seed = mp_seed
+	difficulty = mp_diff_key
+	difficulty_index = mp_diff_idx
+	reveal_map = mp_rev
+	starting_age = mp_age
+	in_game = true
+
+	_reset_match_replication_state()
+
+	_pending_match_init = {
+		"client_type": CLIENT_TYPE_TAG,
+		"slot_civs": slot_civs,
+		"human_teams": human_teams,
+		"active_teams": active_teams,
+		"player_names": player_names,
+		"map_player_count": mp_pcount,
+		"starting_age": mp_age,
+		"difficulty": mp_diff_key,
+		"difficulty_index": mp_diff_idx,
+		"seed": mp_seed,
+		"match_seed": mp_seed,
+		"reveal_map": mp_rev,
+		"ai_bots_enabled": bool(cfg.get("ai_bots_enabled", ai_bots_enabled)),
+		"room_code": room_code,
+		"your_team": maxi(0, local_team),
+		"is_host": _role == "host",
+	}
+
+	_set_conn_state("in_game", "Облачный бой %s запущен (Клан %d)" % [room_code, maxi(0, local_team) + 1])
+	_emit_lobby_state()
+	match_launch_requested.emit(_pending_match_init.duplicate(true))
+
+
+# =============================================================================
+# 4. HOST -> CLIENT FAST-PATH BINARY DELTA SNAPSHOTS OVER RENDER WEBSOCKET
 # =============================================================================
 
 func bind_sim_bridge(bridge: Node) -> void:
 	_sim_bridge = bridge
+
+
+func unbind_sim_bridge() -> void:
+	_sim_bridge = null
+
+
+func _has_connected_remote_clients() -> bool:
+	for s in slots:
+		if int(s.get("team", 0)) > 0 and bool(s.get("is_human", false)) and bool(s.get("connected", false)):
+			return true
+	return false
 
 
 func host_broadcast_snapshot(
@@ -1124,111 +1062,73 @@ func host_broadcast_snapshot(
 	sim_bridge: Node = null,
 	force_send: bool = false
 ) -> void:
-	if _role != "host" or _peer == null or not in_game or snap.is_empty():
+	if _role != "host" or not in_game or snap.is_empty() or not is_cloud_connected():
 		return
 	if sim_bridge != null:
 		_sim_bridge = sim_bridge
-	var remote_peers := multiplayer.get_peers()
-	if remote_peers.is_empty():
+	if not _has_connected_remote_clients():
 		return
 
-	# 1. Reliable events on Channel 0 (NEVER drop combat hits / VFX / audio / victory cues!)
-	if not events.is_empty():
-		var comp_ev := _compress_var(events)
-		_record_tx(comp_ev.size() * remote_peers.size(), false)
-		_rpc_sim_events.rpc(comp_ev)
-
-	# 2. Reliable per-client Fog-of-War on Channel 0 ONLY when fog_version changes!
+	# Collect per-client RLE Fog-of-War ONLY when fog_version changed
 	var fog_ver := int(snap.get("fog_version", -1))
+	var fog_payload: Dictionary = {}
 	if _sim_bridge != null and fog_ver != _last_sent_fog_version and _sim_bridge.has_method("GetTeamFogRle"):
 		_last_sent_fog_version = fog_ver
-		for peer_id in remote_peers:
-			var pteam := get_peer_team(peer_id)
-			if pteam >= 0:
-				var rle: PackedByteArray = _sim_bridge.GetTeamFogRle(pteam)
+		for s in slots:
+			var t := int(s.get("team", 0))
+			if t > 0 and bool(s.get("is_human", false)) and bool(s.get("connected", false)):
+				var rle: PackedByteArray = _sim_bridge.GetTeamFogRle(t)
 				if not rle.is_empty():
-					var comp_fog := _compress_bytes(rle)
-					_record_tx(comp_fog.size(), false)
-					_rpc_fog_update.rpc_id(peer_id, fog_ver, comp_fog)
+					fog_payload[t] = rle
 
-	# 3. Pace state snapshots to 15 Hz (immediately flush on keyframe / winner change / force)
 	var now_sec := Time.get_ticks_usec() * 0.000001
 	var winner := int(snap.get("winner", -1))
 	var winner_changed := winner != _last_sent_winner and winner >= 0
-	if not force_send and not _force_next_keyframe and not winner_changed:
+	var has_urgent := (not events.is_empty()) or (not fog_payload.is_empty()) or winner_changed
+
+	if not force_send and not _force_next_keyframe and not has_urgent:
 		if (now_sec - _snap_accum) < SNAPSHOT_INTERVAL:
 			return
 	_snap_accum = now_sec
 
 	var is_keyframe := _force_next_keyframe or (_snap_seq == 0) or ((_snap_seq % KEYFRAME_INTERVAL) == 0) or winner_changed
 	_force_next_keyframe = false
-	_snap_seq += 1
-
-	var comp_snap := _encode_delta_snapshot(snap, is_keyframe)
-	snapshots_sent += 1
-	_record_tx(comp_snap.size() * remote_peers.size(), true)
-
 	if winner_changed:
 		_last_sent_winner = winner
-	# Send full keyframes, game-over transitions, and >MTU payloads reliably on ch 0 (zero ENet MTU warnings);
-	# compact 15 Hz deltas (<1300B) fly on unreliable_ordered ch 1 for minimum latency.
-	if is_keyframe or winner_changed or comp_snap.size() > 1300:
-		_rpc_snapshot_reliable.rpc(comp_snap)
-	else:
-		_rpc_snapshot_delta.rpc(comp_snap)
+	_snap_seq += 1
+
+	var enc: Dictionary = _encode_delta_snapshot(snap, is_keyframe, events, fog_payload, fog_ver)
+	var raw: PackedByteArray = var_to_bytes(enc["pkt"])
+	var comp: PackedByteArray = raw.compress(FileAccess.COMPRESSION_FASTLZ)
+	var b64: String = Marshalls.raw_to_base64(comp)
+
+	# Keyframes, removals, events, fog updates, and victory frames are marked full=true/isDelta=false
+	# within the first 160 bytes so mp-server.mjs zero-parse fast path NEVER drops/coalesces them!
+	var is_critical: bool = is_keyframe or bool(enc["has_removals"]) or has_urgent
+	var cur_tick := int(snap.get("tick", 0))
+	var json_str := '{"type":"state_sync","isDelta":%s,"full":%s,"seq":%d,"tick":%d,"raw_len":%d,"b64":"%s"}' % [
+		"false" if is_critical else "true",
+		"true" if is_critical else "false",
+		_snap_seq,
+		cur_tick,
+		raw.size(),
+		b64,
+	]
+
+	var sent_bytes := json_str.length()
+	if _ws != null and _ws.get_ready_state() == WebSocketPeer.STATE_OPEN:
+		_ws.send_text(json_str)
+		snapshots_sent += 1
+		_record_tx(sent_bytes, true)
 
 
-@rpc("any_peer", "call_remote", "reliable", 0)
-func _rpc_request_keyframe() -> void:
-	if _role == "host":
-		_force_next_keyframe = true
-
-
-@rpc("authority", "call_remote", "unreliable_ordered", 1)
-func _rpc_snapshot_delta(packed: PackedByteArray) -> void:
-	_handle_incoming_snapshot(packed)
-
-
-@rpc("authority", "call_remote", "reliable", 0)
-func _rpc_snapshot_reliable(packed: PackedByteArray) -> void:
-	_handle_incoming_snapshot(packed)
-
-
-@rpc("authority", "call_remote", "reliable", 0)
-func _rpc_sim_events(packed: PackedByteArray) -> void:
-	_record_rx(packed.size(), false)
-	var dec: Variant = _decompress_var(packed)
-	if dec is Array and not dec.is_empty():
-		_pending_remote_events.append_array(dec)
-		remote_events_received.emit(dec)
-
-
-@rpc("authority", "call_remote", "reliable", 0)
-func _rpc_fog_update(fog_ver: int, packed: PackedByteArray) -> void:
-	_record_rx(packed.size(), false)
-	var rle := _decompress_bytes(packed)
-	if rle.is_empty():
-		return
-	var decoded := _decode_fog_rle_gd(rle)
-	if decoded.is_empty():
-		return
-	latest_remote_fog = decoded
-	latest_remote_fog_version = fog_ver
-	fog_updates_received += 1
-	if _sim_bridge != null and _sim_bridge.has_method("ApplyClientFogRle"):
-		_sim_bridge.ApplyClientFogRle(rle)
-	remote_fog_received.emit(fog_ver, decoded)
-
-
-func pop_remote_events() -> Array:
-	if _pending_remote_events.is_empty():
-		return []
-	var copy := _pending_remote_events.duplicate()
-	_pending_remote_events.clear()
-	return copy
-
-
-func _encode_delta_snapshot(snap: Dictionary, is_keyframe: bool) -> PackedByteArray:
+func _encode_delta_snapshot(
+	snap: Dictionary,
+	is_keyframe: bool,
+	events: Array,
+	fog_payload: Dictionary,
+	fog_ver: int
+) -> Dictionary:
 	# --- UNITS DELTA ---
 	var u_ids: PackedInt32Array = snap.get("unit_ids", PackedInt32Array())
 	var u_kinds: PackedInt32Array = snap.get("unit_kinds", PackedInt32Array())
@@ -1250,11 +1150,9 @@ func _encode_delta_snapshot(snap: Dictionary, is_keyframe: bool) -> PackedByteAr
 	var u_form: PackedInt32Array = snap.get("unit_formations", PackedInt32Array())
 	var u_ord: PackedInt32Array = snap.get("unit_orders", PackedInt32Array())
 
-	var u_len := u_ids.size()
 	var u_seen: Dictionary = {}
-	var u_changed_indices: PackedInt32Array = PackedInt32Array()
-
-	for i in range(u_len):
+	var u_changed := PackedInt32Array()
+	for i in range(u_ids.size()):
 		var id := u_ids[i]
 		var p := u_pos[i]
 		var x_cm := clampi(int(round(p.x * 100.0)), -32767, 32767)
@@ -1263,14 +1161,11 @@ func _encode_delta_snapshot(snap: Dictionary, is_keyframe: bool) -> PackedByteAr
 		var rot_i := clampi(int(round(wrapf(u_rot[i], -PI, PI) * 10000.0)), -32767, 32767)
 		var hp_i := clampi(int(round(u_hp[i] * 2.0)), 0, 65535)
 		var mhp_i := clampi(int(round(u_mhp[i] * 2.0)), 0, 65535)
-		var anim_i := u_anims[i]
-		var fl_i := u_flags[i]
-		var ord_i := u_ord[i]
 		var mana_i := clampi(int(round(u_mana[i] * 4.0)), 0, 65535)
-		var sig: Array = [x_cm, y_cm, z_cm, rot_i, hp_i, mhp_i, anim_i, fl_i, ord_i, u_stance[i], u_form[i], u_hlvl[i], mana_i, u_pid[i], u_pby[i], u_teams[i]]
+		var sig: Array = [x_cm, y_cm, z_cm, rot_i, hp_i, mhp_i, u_anims[i], u_flags[i], u_ord[i], u_stance[i], u_form[i], u_hlvl[i], mana_i, u_pid[i], u_pby[i], u_teams[i]]
 		u_seen[id] = sig
 		if is_keyframe or not _prev_units.has(id) or _prev_units[id] != sig:
-			u_changed_indices.append(i)
+			u_changed.append(i)
 
 	var u_rm := PackedInt32Array()
 	if not is_keyframe:
@@ -1280,9 +1175,9 @@ func _encode_delta_snapshot(snap: Dictionary, is_keyframe: bool) -> PackedByteAr
 	_prev_units = u_seen
 
 	var u_bin := PackedByteArray()
-	u_bin.resize(u_changed_indices.size() * UNIT_STRIDE)
-	for out_i in range(u_changed_indices.size()):
-		var i := u_changed_indices[out_i]
+	u_bin.resize(u_changed.size() * UNIT_STRIDE)
+	for out_i in range(u_changed.size()):
+		var i := u_changed[out_i]
 		var o := out_i * UNIT_STRIDE
 		var p := u_pos[i]
 		u_bin.encode_s32(o + 0, u_ids[i])
@@ -1357,7 +1252,7 @@ func _encode_delta_snapshot(snap: Dictionary, is_keyframe: bool) -> PackedByteAr
 		b_bin.encode_u16(o + 18, clampi(int(round(b_mhp[i] * 2.0)), 0, 65535))
 		b_bin.encode_u16(o + 20, clampi(int(round(clampf(b_prog[i], 0.0, 1.0) * 10000.0)), 0, 65535))
 
-	# --- RESOURCES DELTA (skips 99% of unchanged trees/mines on delta ticks!) ---
+	# --- RESOURCES DELTA ---
 	var r_ids: PackedInt32Array = snap.get("res_ids", PackedInt32Array())
 	var r_kinds: PackedInt32Array = snap.get("res_kinds", PackedInt32Array())
 	var r_pos: PackedVector3Array = snap.get("res_positions", PackedVector3Array())
@@ -1447,7 +1342,7 @@ func _encode_delta_snapshot(snap: Dictionary, is_keyframe: bool) -> PackedByteAr
 		a_bin.encode_u16(o + 14, clampi(int(round(a_hp[i] * 2.0)), 0, 65535))
 		a_bin.encode_u16(o + 16, clampi(int(round(a_mhp[i] * 2.0)), 0, 65535))
 
-	# --- PROJECTILES (transient, compact binary) ---
+	# --- PROJECTILES ---
 	var p_ids: PackedInt32Array = snap.get("proj_ids", PackedInt32Array())
 	var p_kinds: PackedInt32Array = snap.get("proj_kinds", PackedInt32Array())
 	var p_teams: PackedInt32Array = snap.get("proj_teams", PackedInt32Array())
@@ -1481,7 +1376,7 @@ func _encode_delta_snapshot(snap: Dictionary, is_keyframe: bool) -> PackedByteAr
 		"ai": bool(snap.get("ai_enabled", false)),
 		"wn": int(snap.get("winner", -1)),
 		"pc": int(snap.get("player_count", 2)),
-		"fv": int(snap.get("fog_version", 0)),
+		"fv": fog_ver,
 		"sp": snappedf(float(snap.get("sunmo_peace_timer", 0.0)), 0.05),
 		"sm": snappedf(float(snap.get("sim_ms", 0.0)), 0.01),
 		"dt": str(snap.get("dialog_title", "")),
@@ -1500,22 +1395,64 @@ func _encode_delta_snapshot(snap: Dictionary, is_keyframe: bool) -> PackedByteAr
 		"ss": snap.get("solar_suns", []),
 		"tr": snap.get("treasures", []),
 	}
-	return _compress_var(pkt)
+	if not events.is_empty():
+		pkt["ev"] = events
+	if not fog_payload.is_empty():
+		pkt["fg"] = fog_payload
+
+	var has_removals := (not u_rm.is_empty()) or (not b_rm.is_empty()) or (not r_rm.is_empty()) or (not a_rm.is_empty())
+	return {"pkt": pkt, "has_removals": has_removals}
 
 
-func _handle_incoming_snapshot(packed: PackedByteArray) -> void:
+func _handle_incoming_state_sync(msg: Dictionary) -> void:
 	if _role != "client":
 		return
-	_record_rx(packed.size(), true)
-	var dec: Variant = _decompress_var(packed)
+	var b64 := str(msg.get("b64", ""))
+	var raw_len := int(msg.get("raw_len", 0))
+	if b64.is_empty() or raw_len <= 0 or raw_len > 16 * 1024 * 1024:
+		return
+
+	total_snapshot_bytes_rx += b64.length() + 96
+	var comp := Marshalls.base64_to_raw(b64)
+	if comp.is_empty():
+		return
+	var raw := comp.decompress(raw_len, FileAccess.COMPRESSION_FASTLZ)
+	if raw.is_empty():
+		return
+	var dec: Variant = bytes_to_var(raw)
 	if not (dec is Dictionary):
 		return
 	var pkt: Dictionary = dec
+
+	# Process bundled reliable VFX/Audio events first
+	if pkt.has("ev"):
+		var evs: Variant = pkt.get("ev", [])
+		if evs is Array and not (evs as Array).is_empty():
+			_pending_remote_events.append_array(evs)
+			remote_events_received.emit(evs)
+
+	# Process bundled per-team RLE Fog-of-War for our local_team
+	if pkt.has("fg"):
+		var fg_map: Variant = pkt.get("fg", {})
+		if fg_map is Dictionary and (fg_map as Dictionary).has(local_team):
+			var rle: PackedByteArray = fg_map[local_team]
+			if not rle.is_empty():
+				var decoded := _decode_fog_rle_gd(rle)
+				if not decoded.is_empty():
+					var fver := int(pkt.get("fv", latest_remote_fog_version + 1))
+					latest_remote_fog = decoded
+					latest_remote_fog_version = fver
+					fog_updates_received += 1
+					if _sim_bridge != null and _sim_bridge.has_method("ApplyClientFogRle"):
+						_sim_bridge.ApplyClientFogRle(rle)
+					remote_fog_received.emit(fver, decoded)
+
 	var seq := int(pkt.get("seq", -1))
 	if seq <= _client_last_seq:
 		return
 	var is_kf := bool(pkt.get("kf", false))
 	if not is_kf and not _client_has_keyframe:
+		_send_json({"type": "request_keyframe"})
 		return
 
 	_client_last_seq = seq
@@ -1529,7 +1466,7 @@ func _handle_incoming_snapshot(packed: PackedByteArray) -> void:
 	else:
 		deltas_received += 1
 
-	# Apply unit removals & updates
+	# Units
 	var u_rm: PackedInt32Array = pkt.get("ur", PackedInt32Array())
 	for rid in u_rm:
 		_client_units.erase(rid)
@@ -1560,7 +1497,7 @@ func _handle_incoming_snapshot(packed: PackedByteArray) -> void:
 			int(u_bin[o + 10]),
 		]
 
-	# Apply building removals & updates
+	# Buildings
 	var b_rm: PackedInt32Array = pkt.get("br", PackedInt32Array())
 	for rid in b_rm:
 		_client_bldgs.erase(rid)
@@ -1581,7 +1518,7 @@ func _handle_incoming_snapshot(packed: PackedByteArray) -> void:
 			int(b_bin[o + 6]),
 		]
 
-	# Apply resource removals & updates
+	# Resources
 	var r_rm: PackedInt32Array = pkt.get("rr", PackedInt32Array())
 	for rid in r_rm:
 		_client_res.erase(rid)
@@ -1600,7 +1537,7 @@ func _handle_incoming_snapshot(packed: PackedByteArray) -> void:
 			r_bin.decode_u16(o + 16) * 0.0001,
 		]
 
-	# Apply animal removals & updates
+	# Animals
 	var a_rm: PackedInt32Array = pkt.get("ar", PackedInt32Array())
 	for rid in a_rm:
 		_client_animals.erase(rid)
@@ -1619,7 +1556,6 @@ func _handle_incoming_snapshot(packed: PackedByteArray) -> void:
 			int(a_bin[o + 5]),
 		]
 
-	# Materialize exact SimBridge.PollSnapshot() dictionary schema for WorldController & RtsHud
 	var snap := _materialize_client_snapshot(pkt)
 	latest_remote_snapshot = snap
 	snapshots_received += 1
@@ -1822,29 +1758,64 @@ func _materialize_client_snapshot(pkt: Dictionary) -> Dictionary:
 	}
 
 
+func pop_remote_events() -> Array:
+	if _pending_remote_events.is_empty():
+		return []
+	var copy := _pending_remote_events.duplicate()
+	_pending_remote_events.clear()
+	return copy
+
+
 # =============================================================================
-# 6. RELIABLE CLIENT -> HOST COMMAND ROUTING (STRICT TEAM VALIDATION)
+# 5. CLIENT -> HOST AUTHORITATIVE COMMAND ROUTING (SHIFT-QUEUE + ANTI-CHEAT)
 # =============================================================================
+
+func send_game_cmd(cmd_type: String, args: Array = []) -> void:
+	if _role == "host":
+		_dispatch_team_cmd(maxi(0, local_team), cmd_type, args)
+	elif _role == "client" and in_game and is_cloud_connected():
+		_cmd_seq += 1
+		_send_json({
+			"type": "net_cmd",
+			"cmd": {
+				"t": cmd_type,
+				"a": _to_json_safe(args),
+				"seq": _cmd_seq,
+			},
+		})
+
 
 func send_cmd(cmd_name: String, args: Array = []) -> void:
-	if _role == "host":
-		_dispatch_team_cmd(local_team, cmd_name, args)
-	elif _role == "client" and _peer != null and in_game:
-		var est_bytes := var_to_bytes(args).size() + cmd_name.length() + 12
-		_record_tx(est_bytes, false)
-		_rpc_client_cmd.rpc_id(1, cmd_name, args)
+	send_game_cmd(cmd_name, args)
 
 
-@rpc("any_peer", "call_remote", "reliable", 0)
-func _rpc_client_cmd(cmd_name: String, args: Array) -> void:
+func _handle_incoming_net_cmd(msg: Dictionary) -> void:
 	if _role != "host" or not in_game or _sim_bridge == null:
 		return
-	var sender_id := multiplayer.get_remote_sender_id()
-	var sender_team := get_peer_team(sender_id)
-	if sender_team < 0:
+	var sender_team := int(msg.get("team", -1))
+	if sender_team < 1 or sender_team >= MAX_SLOTS:
 		return
-	_record_rx(var_to_bytes(args).size() + cmd_name.length() + 12, false)
-	_dispatch_team_cmd(sender_team, cmd_name, args)
+
+	# Per-team 1-second rate limiter
+	var now_ms := Time.get_ticks_msec()
+	if now_ms - _cmd_rate_window_start >= 1000:
+		_cmd_rate_window_start = now_ms
+		_cmd_rate_by_team.clear()
+	var cnt := int(_cmd_rate_by_team.get(sender_team, 0)) + 1
+	_cmd_rate_by_team[sender_team] = cnt
+	if cnt > MAX_CMDS_PER_SEC:
+		return
+
+	var cmd_v: Variant = msg.get("cmd", {})
+	if not (cmd_v is Dictionary):
+		return
+	var cmd: Dictionary = cmd_v
+	var cmd_type := str(cmd.get("t", cmd.get("kind", "")))
+	var cmd_args: Array = cmd.get("a", []) if cmd.get("a") is Array else []
+	if cmd_type.is_empty():
+		return
+
+	_dispatch_team_cmd(sender_team, cmd_type, cmd_args)
 
 
 func _dispatch_team_cmd(team: int, cmd_name: String, args: Array) -> void:
@@ -1853,28 +1824,44 @@ func _dispatch_team_cmd(team: int, cmd_name: String, args: Array) -> void:
 	var key := cmd_name.to_lower()
 	match key:
 		"move":
-			if args.size() >= 3:
+			if args.size() >= 5:
+				_sim_bridge.CmdMoveForTeam(team, _to_int32_arr(args[0]), float(args[1]), float(args[2]), bool(args[3]), bool(args[4]))
+			elif args.size() >= 3:
 				_sim_bridge.CmdMoveForTeam(team, _to_int32_arr(args[0]), float(args[1]), float(args[2]), bool(args[3]) if args.size() >= 4 else false)
 		"attack_unit":
-			if args.size() >= 2:
+			if args.size() >= 3:
+				_sim_bridge.CmdAttackUnitForTeam(team, _to_int32_arr(args[0]), int(args[1]), bool(args[2]))
+			elif args.size() >= 2:
 				_sim_bridge.CmdAttackUnitForTeam(team, _to_int32_arr(args[0]), int(args[1]))
 		"attack_building":
-			if args.size() >= 2:
+			if args.size() >= 3:
+				_sim_bridge.CmdAttackBuildingForTeam(team, _to_int32_arr(args[0]), int(args[1]), bool(args[2]))
+			elif args.size() >= 2:
 				_sim_bridge.CmdAttackBuildingForTeam(team, _to_int32_arr(args[0]), int(args[1]))
 		"hunt_animal":
-			if args.size() >= 2:
+			if args.size() >= 3:
+				_sim_bridge.CmdHuntAnimalForTeam(team, _to_int32_arr(args[0]), int(args[1]), bool(args[2]))
+			elif args.size() >= 2:
 				_sim_bridge.CmdHuntAnimalForTeam(team, _to_int32_arr(args[0]), int(args[1]))
 		"gather":
-			if args.size() >= 2:
+			if args.size() >= 3:
+				_sim_bridge.CmdGatherForTeam(team, _to_int32_arr(args[0]), int(args[1]), bool(args[2]))
+			elif args.size() >= 2:
 				_sim_bridge.CmdGatherForTeam(team, _to_int32_arr(args[0]), int(args[1]))
 		"gather_farm":
-			if args.size() >= 2:
+			if args.size() >= 3:
+				_sim_bridge.CmdGatherFarmForTeam(team, _to_int32_arr(args[0]), int(args[1]), bool(args[2]))
+			elif args.size() >= 2:
 				_sim_bridge.CmdGatherFarmForTeam(team, _to_int32_arr(args[0]), int(args[1]))
 		"build":
-			if args.size() >= 4:
+			if args.size() >= 6:
+				_sim_bridge.CmdBuildForTeam(team, _to_int32_arr(args[0]), str(args[1]), float(args[2]), float(args[3]), float(args[4]), bool(args[5]))
+			elif args.size() >= 4:
 				_sim_bridge.CmdBuildForTeam(team, _to_int32_arr(args[0]), str(args[1]), float(args[2]), float(args[3]), float(args[4]) if args.size() >= 5 else 0.0)
 		"repair":
-			if args.size() >= 2:
+			if args.size() >= 3:
+				_sim_bridge.CmdRepairForTeam(team, _to_int32_arr(args[0]), int(args[1]), bool(args[2]))
+			elif args.size() >= 2:
 				_sim_bridge.CmdRepairForTeam(team, _to_int32_arr(args[0]), int(args[1]))
 		"train":
 			if args.size() >= 2:
@@ -1936,64 +1923,22 @@ func _dispatch_team_cmd(team: int, cmd_name: String, args: Array) -> void:
 
 
 # =============================================================================
-# 7. LIVE 1 HZ RTT PING, JITTER & BANDWIDTH TELEMETRY
+# 6. LIVE CLOUD PING, E2E RTT & BANDWIDTH TELEMETRY
 # =============================================================================
 
 func _send_ping_probes() -> void:
-	var now_us := Time.get_ticks_usec()
-	if _role == "client" and _peer != null:
-		_rpc_ping.rpc_id(1, now_us)
-	elif _role == "host" and _peer != null:
-		var peers := multiplayer.get_peers()
-		if not peers.is_empty():
-			_rpc_host_ping.rpc(now_us)
-
-
-@rpc("any_peer", "call_remote", "unreliable", 1)
-func _rpc_ping(client_ts_us: int) -> void:
-	if _role != "host":
+	if not is_cloud_connected():
 		return
-	var sender := multiplayer.get_remote_sender_id()
-	_rpc_pong.rpc_id(sender, client_ts_us, peer_pings.duplicate())
-
-
-@rpc("authority", "call_remote", "unreliable", 1)
-func _rpc_pong(client_ts_us: int, host_ping_table: Dictionary) -> void:
-	if _role != "client":
-		return
-	var sample_ms := maxf(0.1, float(Time.get_ticks_usec() - client_ts_us) * 0.001)
-	_record_rtt_sample(sample_ms)
-	peer_pings = host_ping_table
-	peer_pings[multiplayer.get_unique_id()] = rtt_ms
-	_sync_slot_pings_from_table()
-	telemetry_updated.emit(get_network_telemetry())
-
-
-@rpc("authority", "call_remote", "unreliable", 1)
-func _rpc_host_ping(host_ts_us: int) -> void:
-	if _role != "client":
-		return
-	_rpc_client_pong.rpc_id(1, host_ts_us)
-
-
-@rpc("any_peer", "call_remote", "unreliable", 1)
-func _rpc_client_pong(host_ts_us: int) -> void:
-	if _role != "host":
-		return
-	var sender := multiplayer.get_remote_sender_id()
-	var sample_ms := maxf(0.1, float(Time.get_ticks_usec() - host_ts_us) * 0.001)
-	peer_pings[sender] = sample_ms
-	_record_rtt_sample(sample_ms)
-	_sync_slot_pings_from_table()
-	if not in_game:
-		_emit_lobby_state()
-	telemetry_updated.emit(get_network_telemetry())
+	var now_ms := Time.get_ticks_msec()
+	_send_json({"type": "net_ping", "t": now_ms})
+	if _role == "client" and not room_code.is_empty():
+		_send_json({"type": "e2e_ping", "t": now_ms})
 
 
 func _record_rtt_sample(sample_ms: float) -> void:
 	if _prev_rtt_ms >= 0.0:
-		var delta_j := absf(sample_ms - _prev_rtt_ms)
-		jitter_ms = jitter_ms * 0.75 + delta_j * 0.25 if jitter_ms > 0.0 else delta_j
+		var dj := absf(sample_ms - _prev_rtt_ms)
+		jitter_ms = jitter_ms * 0.75 + dj * 0.25 if jitter_ms > 0.0 else dj
 	_prev_rtt_ms = sample_ms
 	rtt_ms = sample_ms if rtt_ms <= 0.0 else (rtt_ms * 0.65 + sample_ms * 0.35)
 	_rtt_samples.append(sample_ms)
@@ -2003,11 +1948,11 @@ func _record_rtt_sample(sample_ms: float) -> void:
 
 func _sync_slot_pings_from_table() -> void:
 	for s in slots:
-		var pid := int(s["peer_id"])
-		if pid == 1:
-			s["ping_ms"] = 0
-		elif pid > 1 and peer_pings.has(pid):
-			s["ping_ms"] = int(round(float(peer_pings[pid])))
+		var t := int(s.get("team", -1))
+		if bool(s.get("is_host", false)):
+			s["ping_ms"] = cloud_ping_ms
+		elif peer_pings.has(t):
+			s["ping_ms"] = int(peer_pings[t])
 
 
 func get_avg_rtt_ms() -> float:
@@ -2030,42 +1975,51 @@ func get_avg_snapshot_kbps() -> float:
 
 
 func get_quality_label(p_rtt: float) -> String:
-	if p_rtt < 40.0:
+	if p_rtt < 55.0:
 		return "Отлично"
-	if p_rtt < 90.0:
+	if p_rtt < 110.0:
 		return "Хорошо"
-	if p_rtt < 160.0:
+	if p_rtt < 180.0:
 		return "Средне"
 	return "Высокий пинг"
 
 
 func get_quality_color(p_rtt: float) -> Color:
-	if p_rtt < 40.0:
+	if p_rtt < 55.0:
 		return Color(0.28, 0.86, 0.50)
-	if p_rtt < 90.0:
+	if p_rtt < 110.0:
 		return Color(0.64, 0.86, 0.34)
-	if p_rtt < 160.0:
+	if p_rtt < 180.0:
 		return Color(0.92, 0.68, 0.24)
 	return Color(0.90, 0.30, 0.26)
 
 
 func get_network_telemetry() -> Dictionary:
+	var display_rtt := rtt_ms if rtt_ms > 0.0 else float(cloud_ping_ms)
 	var avg_r := get_avg_rtt_ms()
+	if avg_r <= 0.0:
+		avg_r = display_rtt
 	return {
-		"connected": _peer != null and _role != "offline",
+		"connected": _connected_to_cloud,
+		"connected_to_cloud": _connected_to_cloud,
+		"primary_label": "Render Cloud",
+		"server_url": server_url,
+		"room_code": room_code,
 		"role": _role,
 		"is_host": _role == "host",
 		"is_client": _role == "client",
 		"in_game": in_game,
 		"local_team": local_team,
-		"rtt_ms": snappedf(rtt_ms, 0.1),
+		"cloud_ping_ms": cloud_ping_ms,
+		"e2e_ping_ms": e2e_ping_ms,
+		"rtt_ms": snappedf(display_rtt, 0.1),
 		"avg_rtt_ms": snappedf(avg_r, 0.1),
 		"jitter_ms": snappedf(jitter_ms, 0.1),
 		"tx_kbps": snappedf(tx_kbps, 0.1),
 		"rx_kbps": snappedf(rx_kbps, 0.1),
 		"avg_snap_kbps": snappedf(get_avg_snapshot_kbps(), 0.2),
-		"quality_label": get_quality_label(rtt_ms),
-		"quality_color": get_quality_color(rtt_ms),
+		"quality_label": get_quality_label(display_rtt),
+		"quality_color": get_quality_color(display_rtt),
 		"peer_pings": peer_pings.duplicate(),
 		"snapshots_sent": snapshots_sent,
 		"snapshots_received": snapshots_received,
@@ -2079,30 +2033,23 @@ func get_network_telemetry() -> Dictionary:
 
 
 # =============================================================================
-# 8. PUBLIC QUERIES & INTERNAL BINARY HELPERS
+# 7. QUERIES & INTERNAL HELPERS
 # =============================================================================
-
-func get_peer_team(peer_id: int) -> int:
-	for i in range(slots.size()):
-		if int(slots[i]["peer_id"]) == peer_id:
-			return i
-	return -1
-
 
 func get_local_team() -> int:
 	return local_team
 
 
 func is_multiplayer_active() -> bool:
-	return _peer != null and _role != "offline"
+	return _role == "host" or _role == "client"
 
 
 func is_net_host() -> bool:
-	return _role == "host" and _peer != null
+	return _role == "host"
 
 
 func is_net_client() -> bool:
-	return _role == "client" and _peer != null
+	return _role == "client"
 
 
 func is_in_game() -> bool:
@@ -2113,9 +2060,89 @@ func get_pending_match_init() -> Dictionary:
 	return _pending_match_init
 
 
+func _send_or_queue(payload: Dictionary) -> void:
+	var txt := JSON.stringify(payload)
+	if is_cloud_connected():
+		_ws.send_text(txt)
+		_record_tx(txt.length(), false)
+	else:
+		_pending_tx.append(txt)
+		if _ws == null:
+			connect_cloud(server_url)
+
+
+func _send_json(payload: Dictionary) -> void:
+	if not is_cloud_connected():
+		return
+	var txt := JSON.stringify(payload)
+	_ws.send_text(txt)
+	_record_tx(txt.length(), false)
+
+
+func _flush_pending_tx() -> void:
+	if not is_cloud_connected() or _pending_tx.is_empty():
+		return
+	var queue := _pending_tx.duplicate()
+	_pending_tx.clear()
+	for txt in queue:
+		_ws.send_text(txt)
+		_record_tx(txt.length(), false)
+
+
+func _append_and_emit_chat(sender_name: String, sender_team: int, text: String, ts: String) -> void:
+	chat_history.append({
+		"sender": sender_name,
+		"team": sender_team,
+		"text": text,
+		"time": ts,
+	})
+	if chat_history.size() > 100:
+		chat_history.remove_at(0)
+	chat_message_received.emit(sender_name, sender_team, text, ts)
+
+
 func _set_conn_state(state: String, detail: String) -> void:
 	_conn_state = state
 	connection_state_changed.emit(state, detail)
+
+
+func _emit_lobby_state() -> void:
+	lobby_state_changed.emit(get_lobby_state())
+
+
+func _emit_error(msg: String) -> void:
+	network_error.emit(msg)
+
+
+func _reset_session_state(keep_cloud_connected: bool) -> void:
+	_role = "none"
+	room_code = ""
+	local_team = -1
+	in_game = false
+	_pending_join_civ = ""
+	_sim_bridge = null
+	_pending_match_init = {}
+	_reset_net_counters()
+	_reset_slots()
+	_conn_state = "connected" if (keep_cloud_connected and _connected_to_cloud) else "offline"
+
+
+func _reset_slots() -> void:
+	slots.clear()
+	for i in range(player_count):
+		slots.append({
+			"team": i,
+			"name": "Сёгун-Хост" if i == 0 else ("ИИ Клан %d" % (i + 1) if ai_bots_enabled else "Пустой слот (без ИИ)"),
+			"civ": DEFAULT_CIVS[i % DEFAULT_CIVS.size()],
+			"is_human": false,
+			"is_host": false,
+			"connected": false,
+			"is_ai": i > 0 and ai_bots_enabled,
+			"ai_enabled": ai_bots_enabled,
+			"enabled": i == 0 or ai_bots_enabled,
+			"ready": false,
+			"ping_ms": 0,
+		})
 
 
 func _reset_net_counters() -> void:
@@ -2128,6 +2155,8 @@ func _reset_net_counters() -> void:
 	total_bytes_rx = 0
 	tx_kbps = 0.0
 	rx_kbps = 0.0
+	e2e_ping_ms = 0
+	local_ping_ms = 0
 	rtt_ms = 0.0
 	jitter_ms = 0.0
 	_prev_rtt_ms = -1.0
@@ -2145,6 +2174,9 @@ func _reset_match_replication_state() -> void:
 	_prev_bldgs.clear()
 	_prev_res.clear()
 	_prev_animals.clear()
+	_cmd_rate_window_start = 0
+	_cmd_rate_by_team.clear()
+	_cmd_seq = 0
 	host_commands_received = 0
 	snapshots_sent = 0
 	total_snapshot_bytes_tx = 0
@@ -2181,9 +2213,47 @@ func _record_rx(byte_count: int, is_snapshot: bool) -> void:
 		total_snapshot_bytes_rx += byte_count
 
 
+static func _generate_godot_room_code() -> String:
+	var rng := RandomNumberGenerator.new()
+	rng.randomize()
+	var word: String = SAMURAI_CODE_WORDS[rng.randi_range(0, SAMURAI_CODE_WORDS.size() - 1)]
+	var num := rng.randi_range(10, 99)
+	return "GD-%s%d" % [word, num]
+
+
+static func _sanitize_room_code(raw: String) -> String:
+	var s := raw.strip_edges().to_upper()
+	var out := ""
+	for i in range(s.length()):
+		var ch := s[i]
+		var code := ch.unicode_at(0)
+		var is_alpha := code >= 65 and code <= 90
+		var is_digit := code >= 48 and code <= 57
+		if is_alpha or is_digit or ch == "-" or ch == "_":
+			out += ch
+			if out.length() >= 12:
+				break
+	return out
+
+
+static func _sanitize_name(raw: String, fallback: String) -> String:
+	var s := raw.strip_edges()
+	if s.is_empty():
+		return fallback
+	return s.substr(0, 20)
+
+
 static func _sanitize_civ(civ: String) -> String:
 	var c := civ.strip_edges().to_lower()
 	return c if DEFAULT_CIVS.has(c) else "oda"
+
+
+static func _normalize_difficulty_key(v: Variant) -> String:
+	if v is int or v is float:
+		var idx := clampi(int(v), 0, 2)
+		return VALID_DIFFICULTIES[idx]
+	var s := str(v).strip_edges().to_lower()
+	return s if VALID_DIFFICULTIES.has(s) else "normal"
 
 
 static func _to_int32_arr(v: Variant) -> PackedInt32Array:
@@ -2197,35 +2267,47 @@ static func _to_int32_arr(v: Variant) -> PackedInt32Array:
 	return out
 
 
-static func _compress_var(v: Variant) -> PackedByteArray:
-	return _compress_bytes(var_to_bytes(v))
-
-
-static func _decompress_var(packed: PackedByteArray) -> Variant:
-	var raw := _decompress_bytes(packed)
-	if raw.is_empty():
-		return null
-	return bytes_to_var(raw)
-
-
-static func _compress_bytes(raw: PackedByteArray) -> PackedByteArray:
-	if raw.is_empty():
-		return PackedByteArray()
-	var comp := raw.compress(FileAccess.COMPRESSION_FASTLZ)
-	var out := PackedByteArray()
-	out.resize(4)
-	out.encode_u32(0, raw.size())
-	out.append_array(comp)
+static func _to_string_arr(v: Variant) -> PackedStringArray:
+	if v is PackedStringArray:
+		return v
+	var out := PackedStringArray()
+	if v is Array:
+		out.resize(v.size())
+		for i in range(v.size()):
+			out[i] = str(v[i])
 	return out
 
 
-static func _decompress_bytes(packed: PackedByteArray) -> PackedByteArray:
-	if packed.size() < 5:
-		return PackedByteArray()
-	var orig_size := packed.decode_u32(0)
-	if orig_size <= 0 or orig_size > 16 * 1024 * 1024:
-		return PackedByteArray()
-	return packed.slice(4).decompress(orig_size, FileAccess.COMPRESSION_FASTLZ)
+static func _to_json_safe(v: Variant) -> Variant:
+	if v is PackedInt32Array:
+		var a := []
+		for x in (v as PackedInt32Array):
+			a.append(int(x))
+		return a
+	if v is PackedFloat32Array:
+		var a := []
+		for x in (v as PackedFloat32Array):
+			a.append(float(x))
+		return a
+	if v is PackedStringArray:
+		var a := []
+		for x in (v as PackedStringArray):
+			a.append(str(x))
+		return a
+	if v is Vector3:
+		var vec: Vector3 = v
+		return [vec.x, vec.y, vec.z]
+	if v is Array:
+		var a := []
+		for item in (v as Array):
+			a.append(_to_json_safe(item))
+		return a
+	if v is Dictionary:
+		var d := {}
+		for k in (v as Dictionary).keys():
+			d[str(k)] = _to_json_safe((v as Dictionary)[k])
+		return d
+	return v
 
 
 static func _decode_fog_rle_gd(rle: PackedByteArray) -> PackedByteArray:

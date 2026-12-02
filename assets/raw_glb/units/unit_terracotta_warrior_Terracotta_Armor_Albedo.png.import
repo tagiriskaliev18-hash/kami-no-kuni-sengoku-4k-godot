@@ -1,0 +1,44 @@
+[remap]
+
+importer="texture"
+type="CompressedTexture2D"
+uid="uid://bs84x1r5qahtt"
+path.s3tc="res://.godot/imported/unit_terracotta_warrior_Terracotta_Armor_Albedo.png-0cafb6be2b16d3372b76fe47ccb5e68f.s3tc.ctex"
+metadata={
+"imported_formats": ["s3tc_bptc"],
+"vram_texture": true
+}
+generator_parameters={
+"md5": "2321c7de21da48af6ac74ae3ac25cd63"
+}
+
+[deps]
+
+source_file="res://assets/raw_glb/units/unit_terracotta_warrior_Terracotta_Armor_Albedo.png"
+dest_files=["res://.godot/imported/unit_terracotta_warrior_Terracotta_Armor_Albedo.png-0cafb6be2b16d3372b76fe47ccb5e68f.s3tc.ctex"]
+
+[params]
+
+compress/mode=2
+compress/high_quality=false
+compress/lossy_quality=0.7
+compress/uastc_level=0
+compress/rdo_quality_loss=0.0
+compress/hdr_compression=1
+compress/normal_map=0
+compress/channel_pack=0
+mipmaps/generate=true
+mipmaps/limit=-1
+roughness/mode=0
+roughness/src_normal=""
+process/channel_remap/red=0
+process/channel_remap/green=1
+process/channel_remap/blue=2
+process/channel_remap/alpha=3
+process/fix_alpha_border=true
+process/premult_alpha=false
+process/normal_map_invert_y=false
+process/hdr_as_srgb=false
+process/hdr_clamp_exposure=false
+process/size_limit=0
+detect_3d/compress_to=1

@@ -135,13 +135,31 @@ func instantiate_building(model_name: String, bldg_kind: int, team_color: Color,
 	else:
 		raw_inst = _build_procedural_building(model_name, bldg_kind, team_color, radius)
 
-	# Measure true horizontal mesh AABB span so Minka Houses (~4.0m) & all buildings match their gameplay footprint!
+	# Measure true AABB & enforce real-world roof height floors so Minka houses & mills naturally tower over ~1.9m peasants!
 	var aabb := _measure_hierarchy_aabb(raw_inst)
 	var span := maxf(aabb.size.x, aabb.size.z)
-	var base_scale := 1.0
-	if span > 0.1:
-		base_scale = clampf((radius * 1.90) / span, 0.38, 1.55)
-	var model_height := maxf(aabb.size.y * base_scale, 2.0)
+	var low_name := model_name.to_lower()
+	var is_farm := low_name.contains("farm")
+	var target_span := radius * (2.15 if is_farm else 2.80)
+	var min_height := 4.0
+	if is_farm:
+		min_height = 0.0
+	elif low_name.contains("tc") or low_name.contains("town_center") or low_name.contains("castle"):
+		min_height = 7.8
+	elif low_name.contains("dojo") or low_name.contains("archery") or low_name.contains("stable") \
+			or low_name.contains("shrine") or low_name.contains("market") or low_name.contains("hero_altar") \
+			or low_name.contains("demon_barracks") or low_name.contains("tower") or low_name.contains("gate"):
+		min_height = 5.4
+	elif low_name.contains("wall"):
+		min_height = 3.6
+	elif low_name.contains("house") or low_name.contains("mill") or low_name.contains("lumber") \
+			or low_name.contains("mining") or low_name.contains("forge"):
+		min_height = 4.0
+
+	var span_scale := (target_span / span) if span > 0.1 else 1.0
+	var height_scale := (min_height / maxf(aabb.size.y, 0.1)) if min_height > 0.01 else 0.0
+	var base_scale := clampf(maxf(span_scale, height_scale), 0.55, 1.85)
+	var model_height := maxf(aabb.size.y * base_scale, 2.0 if not is_farm else 0.45)
 
 	var root := Node3D.new()
 	root.name = model_name

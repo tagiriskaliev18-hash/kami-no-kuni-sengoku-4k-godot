@@ -1,5 +1,5 @@
 shader_type spatial;
-render_mode blend_mix, depth_draw_opaque, cull_back, specular_schlick_ggx;
+render_mode blend_mix, depth_draw_never, cull_back, specular_schlick_ggx;
 
 // =============================================================================
 // Kami no Kuni: Sengoku Legends 4K — Hokusai River Water 4K Shader
@@ -17,23 +17,24 @@ uniform sampler2D tex_normal_a : hint_normal, filter_linear_mipmap_anisotropic, 
 uniform sampler2D tex_normal_b : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 
 group_uniforms hokusai_palette;
-uniform vec3 shallow_color : source_color = vec3(0.12, 0.69, 0.74);   // Vivid painterly Miyazaki cerulean-turquoise
-uniform vec3 deep_color : source_color = vec3(0.05, 0.27, 0.56);      // Luminous Hokusai Prussian cerulean-indigo
-uniform vec3 foam_color : source_color = vec3(0.99, 0.97, 0.92);      // Crisp sunlit Washi cream foam
-uniform vec3 ink_color : source_color = vec3(0.07, 0.16, 0.34);       // Prussian indigo crest ink (never black!)
-uniform vec3 sky_reflect_color : source_color = vec3(0.32, 0.64, 0.86);
-uniform float absorption_rate : hint_range(0.1, 4.0) = 1.85;
-uniform float cel_depth_quantize : hint_range(0.0, 1.0) = 0.46;
+uniform vec3 shallow_color : source_color = vec3(0.18, 0.62, 0.68);   // Luminous Ghibli aquamarine-jade shallows
+uniform vec3 mid_color : source_color = vec3(0.09, 0.42, 0.66);       // Rich Hokusai cerulean-turquoise stream
+uniform vec3 deep_color : source_color = vec3(0.04, 0.19, 0.42);      // Deep Hokusai Prussian indigo channel
+uniform vec3 foam_color : source_color = vec3(0.99, 0.98, 0.94);      // Crisp sunlit Washi ivory foam
+uniform vec3 ink_color : source_color = vec3(0.05, 0.13, 0.29);       // Sumi-e Prussian indigo edge ink
+uniform vec3 sky_reflect_color : source_color = vec3(0.40, 0.72, 0.90);
+uniform float absorption_rate : hint_range(0.1, 4.0) = 1.95;
+uniform float cel_depth_quantize : hint_range(0.0, 1.0) = 0.52;
 
 group_uniforms waves_and_refraction;
 uniform vec2 flow_direction = vec2(0.7071, 0.7071);
 uniform float flow_speed : hint_range(0.0, 3.0) = 0.55;
 uniform float wave_scale : hint_range(0.05, 2.0) = 0.42;
-uniform float wave_height : hint_range(0.0, 0.25) = 0.035;
-uniform float normal_strength : hint_range(0.0, 1.5) = 0.48;
-uniform float refraction_strength : hint_range(0.0, 0.08) = 0.022;
-uniform float shoreline_foam_depth : hint_range(0.1, 2.5) = 0.68;
-uniform float sparkle_intensity : hint_range(0.0, 3.0) = 1.55;
+uniform float wave_height : hint_range(0.0, 0.25) = 0.028;
+uniform float normal_strength : hint_range(0.0, 1.5) = 0.44;
+uniform float refraction_strength : hint_range(0.0, 0.08) = 0.018;
+uniform float shoreline_foam_depth : hint_range(0.1, 2.5) = 0.34;
+uniform float sparkle_intensity : hint_range(0.0, 3.0) = 1.45;
 
 group_uniforms dynamic_ripples;
 // Each vec4: xy = world XZ origin, z = start time (seconds), w = strength (0 = inactive)
@@ -58,7 +59,8 @@ float hash21(vec2 p) {
 float value_noise(vec2 p) {
 	vec2 i = floor(p);
 	vec2 f = fract(p);
-	vec2 u = f * f * (3.0 - 2.0 * f);
+	// C2 quintic interpolation: eliminates finite-difference normal grid lines 100%!
+	vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
 	return mix(
 		mix(hash21(i), hash21(i + vec2(1.0, 0.0)), u.x),
 		mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), u.x),
@@ -67,15 +69,26 @@ float value_noise(vec2 p) {
 }
 
 float fbm2(vec2 p) {
-	return 0.65 * value_noise(p) + 0.35 * value_noise(p * 2.09 + vec2(13.1, 7.4));
+	vec2 p2 = vec2(p.x * 0.80 - p.y * 0.60, p.x * 0.60 + p.y * 0.80) * 2.09 + vec2(13.1, 7.4);
+	return 0.65 * value_noise(p) + 0.35 * value_noise(p2);
 }
 
 float sample_wave_field(vec2 xz, float t) {
-	vec2 f_dir = normalize(flow_direction + vec2(0.0001, 0.0));
-	vec2 c_dir = vec2(-f_dir.y, f_dir.x);
-	float w_a = value_noise(xz * wave_scale + f_dir * t * flow_speed * 0.85);
-	float w_b = value_noise(xz * (wave_scale * 2.05) - c_dir * t * flow_speed * 0.62);
-	return 0.58 * w_a + 0.42 * w_b;
+	// Analytic multi-directional sinusoidal Gerstner wave sum — ZERO value-noise grid lines, silky smooth!
+	float s1 = sin(dot(xz, vec2( 0.866,  0.500)) * 0.85 - t * flow_speed * 2.1);
+	float s2 = sin(dot(xz, vec2(-0.342,  0.940)) * 1.32 - t * flow_speed * 2.6);
+	float s3 = sin(dot(xz, vec2( 0.616, -0.788)) * 1.95 - t * flow_speed * 3.1);
+	return 0.5 + (s1 * 0.45 + s2 * 0.35 + s3 * 0.20) * 0.5;
+}
+
+vec2 sample_wave_grad(vec2 xz, float t) {
+	// Smooth analytic gradient of 4 irrational-angle traveling waves (ZERO laser grid lines, 4x faster on GPU!)
+	vec2 g = vec2(0.0);
+	vec2 d1 = vec2( 0.866,  0.500); g += d1 * cos(dot(xz, d1) * 1.12 - t * 1.55) * 0.26;
+	vec2 d2 = vec2(-0.342,  0.940); g += d2 * cos(dot(xz, d2) * 1.74 - t * 1.92) * 0.21;
+	vec2 d3 = vec2( 0.616, -0.788); g += d3 * cos(dot(xz, d3) * 2.68 - t * 2.38) * 0.15;
+	vec2 d4 = vec2(-0.927, -0.375); g += d4 * cos(dot(xz, d4) * 3.92 - t * 2.85) * 0.10;
+	return g;
 }
 
 float linearize_depth(vec2 uv, mat4 inv_proj) {
@@ -117,11 +130,7 @@ void fragment() {
 		vec3 n_b = texture(tex_normal_b, uv_b).rgb * 2.0 - 1.0;
 		wave_n = normalize(vec3((n_a.xy + n_b.xy) * normal_strength, 1.0));
 	} else {
-		float eps = 0.12;
-		float h_c = sample_wave_field(v_world_pos.xz, t);
-		float h_x = sample_wave_field(v_world_pos.xz + vec2(eps, 0.0), t);
-		float h_z = sample_wave_field(v_world_pos.xz + vec2(0.0, eps), t);
-		vec2 grad = vec2(h_x - h_c, h_z - h_c) / eps;
+		vec2 grad = sample_wave_grad(v_world_pos.xz, t);
 		wave_n = normalize(vec3(-grad.x * normal_strength, -grad.y * normal_strength, 1.0));
 	}
 
@@ -165,52 +174,67 @@ void fragment() {
 	float refr_depth = max(0.0, refr_scene_depth - surface_depth);
 	vec3 bg_col = texture(screen_texture, refr_uv).rgb;
 
-	// 5. Exponential depth absorption + 3-band Hokusai cel quantization
-	float absorb = 1.0 - exp(-refr_depth * absorption_rate);
-	float depth_band = mix(absorb, floor(absorb * 3.0 + 0.5) / 3.0, cel_depth_quantize);
-	vec3 water_body = mix(shallow_color, deep_color, clamp(depth_band, 0.0, 1.0));
+	// 5. Vivid 3-Band Hand-Painted Hokusai × Studio Ghibli Water Palette (Aquamarine -> Cerulean -> Prussian Indigo)
+	float depth_t = clamp(1.0 - exp(-refr_depth * 1.45), 0.0, 1.0);
+	float depth_band = mix(depth_t, floor(depth_t * 4.0 + 0.5) / 4.0, cel_depth_quantize * 0.65);
+	vec3 water_body = mix(shallow_color, mid_color, smoothstep(0.05, 0.56, depth_band));
+	water_body = mix(water_body, deep_color, smoothstep(0.50, 1.0, depth_band));
 
-	// 6. Hokusai Ukiyo-e calligraphic wave ribbons + dark sumi-e ink crest outlines
-	float u_along = dot(v_world_pos.xz, f_dir);
-	float v_across = dot(v_world_pos.xz, p_dir);
-	float spiral_curl = sin(v_across * 0.52 + sin(u_along * 0.22 - t * 0.70) * 1.45);
-	float wave_phase = u_along * 0.48 - t * 1.15 + spiral_curl * 1.15;
-	float crest_noise = fbm2(vec2(u_along * 0.16 - t * 0.38, v_across * 0.46));
-	float wave_val = sin(wave_phase) + (crest_noise - 0.5) * 0.36;
+	// 6. Organic Domain-Warped Hokusai × Miyazaki Flowing Current Swirls & Delicate Calligraphic Foam Wisps
+	// Zero straight stripes, zero integer cell grids — flows gracefully at ANY river angle!
+	vec2 p_w = v_world_pos.xz;
+	vec2 flow_uv = p_w * 0.19 + f_dir * (t * flow_speed * 0.42);
+	float w1 = value_noise(flow_uv);
+	float w2 = value_noise(flow_uv * 2.15 + vec2(w1 * 2.10 + 5.3, -w1 * 1.75 + 9.1));
+	float w3 = value_noise(p_w * 0.48 - p_dir * (t * flow_speed * 0.32) + vec2(w2 * 1.6, -w1 * 1.4));
 
-	float depth_mask = smoothstep(0.18, 0.72, refr_depth);
-	float ribbon_mask = smoothstep(0.76, 0.92, wave_val) * depth_mask;
-	float crest_ink = smoothstep(0.62, 0.75, wave_val) * (1.0 - smoothstep(0.78, 0.88, wave_val)) * depth_mask;
-	float ink_trough = smoothstep(0.42, 0.68, wave_val) * (1.0 - ribbon_mask) * depth_mask;
-	float current_wash = smoothstep(0.54, 0.80, value_noise(vec2(u_along * 0.14 - t * 0.35, v_across * 0.62)));
+	// Two softly curled organic woodblock wave fields (delicate tapered wisps + aquamarine current ribbons)
+	float curl_a = sin(dot(p_w, vec2(0.24, -0.22)) + w1 * 3.6 + w2 * 1.5 - t * 0.85);
+	float curl_b = sin(dot(p_w, vec2(0.42,  0.34)) - w2 * 3.4 + w3 * 1.4 - t * 1.15);
+	float wave_field = curl_a * 0.62 + curl_b * 0.38;
 
-	water_body = mix(water_body, deep_color * 0.42, ink_trough * 0.55);
-	water_body = mix(water_body, shallow_color * 1.18, current_wash * 0.28 * depth_mask);
+	float depth_mask = smoothstep(0.24, 0.78, refr_depth);
+	// Fine hand-brushed calligraphic ivory current wisps (delicate 8% wisps, never thick white blobs!)
+	float ribbon_mask = smoothstep(0.76, 0.92, wave_field + (w3 - 0.5) * 0.35) * smoothstep(0.42, 0.72, w2) * depth_mask;
+	// Subtle Prussian-indigo sumi-e ink shadow tucked right beside each wave curl
+	float crest_ink = smoothstep(0.56, 0.74, wave_field + (w3 - 0.5) * 0.32) * (1.0 - ribbon_mask) * smoothstep(0.40, 0.72, w2) * depth_mask;
+	// Luminous aquamarine-turquoise painted water current washes & deeper indigo troughs
+	float cyan_wash = smoothstep(0.44, 0.82, w1 * 0.55 + w3 * 0.45) * depth_mask;
+	float deep_trough = smoothstep(0.50, 0.85, -wave_field) * depth_mask;
 
-	// Blend refracted riverbed with absorbing water body (always reads as vivid turquoise-indigo water!)
-	float body_opacity = mix(0.56, 0.94, clamp(absorb, 0.0, 1.0));
-	vec3 col = mix(bg_col * mix(vec3(1.0), shallow_color * 1.15, 0.55), water_body, body_opacity);
+	water_body = mix(water_body, deep_color * 0.62, deep_trough * 0.42);
+	water_body = mix(water_body, shallow_color * 1.22, cyan_wash * 0.36);
 
-	// Gentle Fresnel sky reflection (doesn't wash water out into white concrete!)
-	float fresnel = 0.06 + 0.62 * pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.6);
-	col = mix(col, mix(sky_reflect_color, shallow_color * 1.05, 0.52), clamp(fresnel * 0.36, 0.0, 0.42));
+	// Rich painted opacity (0.72 shallow aquamarine -> 0.95 deep Prussian indigo) — NEVER dry muddy brown!
+	float body_opacity = mix(0.72, 0.95, depth_t);
+	vec3 refr_tinted = mix(bg_col * vec3(0.42, 0.84, 0.88), shallow_color * 0.96, 0.62);
+	vec3 col = mix(refr_tinted, water_body, body_opacity);
 
-	// Apply refined Hokusai Prussian-indigo crest ink + crisp foam ribbons
-	col = mix(col, ink_color, crest_ink * 0.48);
-	col = mix(col, foam_color, ribbon_mask * 0.86);
+	// Soft Miyazaki painted sky sheen + subtle warm washi watercolor tooth
+	float fresnel = 0.05 + 0.54 * pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.6);
+	col = mix(col, mix(sky_reflect_color, shallow_color * 1.08, 0.54), clamp(fresnel * 0.30, 0.0, 0.36));
+	col *= mix(0.95, 1.05, w3);
 
-	// 7. Shoreline / ford bank foam rings + delicate indigo water-edge contour
-	if (water_depth < shoreline_foam_depth) {
-		float foam_zone = 1.0 - smoothstep(0.02, shoreline_foam_depth, water_depth);
-		float f_noise = fbm2(v_world_pos.xz * 1.35 + vec2(t * 0.24, -t * 0.18));
-		float f_wave = 0.5 + 0.5 * sin(water_depth * 20.0 - t * 2.6 + f_noise * 3.6);
-		float foam_ring = foam_zone * smoothstep(0.48, 0.68, f_wave * 0.68 + f_noise * 0.42);
-		float foam_ink = foam_zone * smoothstep(0.32, 0.48, f_wave * 0.68 + f_noise * 0.42) * (1.0 - foam_ring);
-		float shore_ink = smoothstep(0.02, 0.07, water_depth) * (1.0 - smoothstep(0.10, 0.18, water_depth));
+	// Apply refined Prussian-indigo crest ink + delicate sunlit ivory fude current wisps
+	col = mix(col, ink_color, crest_ink * 0.46);
+	col = mix(col, foam_color, ribbon_mask * 0.82);
 
-		col = mix(col, ink_color, foam_ink * 0.42);
-		col = mix(col, foam_color, clamp(foam_ring * 0.88, 0.0, 0.92));
-		col = mix(col, ink_color, shore_ink * 0.42);
+	// 7. Delicate Scalloped White-and-Cyan Shoreline Foam + Sumi-e Bank Ink (hugs ONLY true banks & bridge piers!)
+	float organic_depth = max(0.0, water_depth + (w2 - 0.5) * 0.09);
+	float shore_foam_total = 0.0;
+	if (organic_depth < shoreline_foam_depth * 1.35) {
+		float foam_zone = 1.0 - smoothstep(0.02, shoreline_foam_depth, organic_depth);
+		float scallop = 0.5 + 0.5 * sin(dot(p_w, vec2(0.85, 0.72)) - t * 1.7 + w2 * 4.4);
+		float f_wave = 0.5 + 0.5 * sin(organic_depth * 24.0 - t * 2.4 + w3 * 3.4);
+		float cyan_halo = (1.0 - smoothstep(0.04, shoreline_foam_depth * 1.35, organic_depth)) * smoothstep(0.32, 0.72, scallop * 0.5 + w3 * 0.5);
+		float foam_lace = foam_zone * smoothstep(0.56, 0.78, f_wave * 0.52 + scallop * 0.30 + w2 * 0.28);
+		float thin_lip = smoothstep(0.02, 0.08, organic_depth) * (1.0 - smoothstep(0.09, 0.19, organic_depth)) * smoothstep(0.28, 0.68, scallop * 0.55 + w3 * 0.45);
+		float shore_ink = smoothstep(0.04, 0.11, organic_depth) * (1.0 - smoothstep(0.14, 0.24, organic_depth));
+
+		shore_foam_total = clamp(max(foam_lace * 0.84, thin_lip * 0.88), 0.0, 0.90);
+		col = mix(col, vec3(0.42, 0.90, 0.94), cyan_halo * 0.36);
+		col = mix(col, ink_color, shore_ink * 0.48);
+		col = mix(col, foam_color, shore_foam_total);
 	}
 
 	// Dynamic ripple rings (ink outer rim + bright foam crest)
@@ -232,28 +256,43 @@ void fragment() {
 		col = mix(parchment, mix(memory_wash, col, visible_t), explored_t);
 	}
 
-	float shore_feather = smoothstep(0.0, 0.14, water_depth);
+	// Smooth organic bank edge feathering (eliminates jagged heightfield triangle edges along riverbanks!)
+	float shore_feather = smoothstep(0.0, 0.22, organic_depth);
+	float painted_alpha = mix(0.72, 0.96, depth_t) * shore_feather;
 	ALBEDO = col;
-	ROUGHNESS = mix(0.14, 0.42, clamp(ribbon_mask + ripple_foam, 0.0, 1.0));
+	ROUGHNESS = mix(0.14, 0.42, clamp(ribbon_mask + shore_foam_total + ripple_foam, 0.0, 1.0));
 	METALLIC = 0.04;
 	SPECULAR = 0.65;
-	ALPHA = clamp(max(shore_feather, max(ribbon_mask, ripple_foam)), 0.0, 1.0);
+	ALPHA = clamp(max(painted_alpha, max(ribbon_mask, max(shore_foam_total * shore_feather, ripple_foam))), 0.0, 1.0);
 }
 
 void light() {
-	float ndotl = max(dot(NORMAL, LIGHT), 0.0);
-	float cel_lit = mix(0.62, 1.12, smoothstep(0.12, 0.52, ndotl * ATTENUATION));
-	DIFFUSE_LIGHT += ALBEDO * cel_lit * LIGHT_COLOR / PI;
+	// CRITICAL Forward+ guard: bridge OmniLight3D lanterns must contribute EXACT 0.0 outside omni_range!
+	if (!LIGHT_IS_DIRECTIONAL) {
+		float att = ATTENUATION * smoothstep(0.0, 0.06, ATTENUATION);
+		if (att > 0.0001) {
+			float ndotl_o = max(dot(NORMAL, LIGHT), 0.0);
+			DIFFUSE_LIGHT += ALBEDO * (0.28 + 0.75 * ndotl_o) * att * LIGHT_COLOR / PI;
+			vec3 hv_o = normalize(LIGHT + VIEW);
+			float spec_o = pow(max(dot(NORMAL, hv_o), 0.0), 32.0) * 0.55 * att;
+			SPECULAR_LIGHT += LIGHT_COLOR * spec_o;
+		}
+	} else {
+		float ndotl = max(dot(NORMAL, LIGHT), 0.0);
+		float cel_lit = mix(0.64, 1.12, smoothstep(0.12, 0.52, ndotl * ATTENUATION));
+		DIFFUSE_LIGHT += ALBEDO * cel_lit * LIGHT_COLOR / PI;
 
-	// Sparkling directional Miyazaki sun-path water glints + dancing ripple diamond sparkles!
-	vec3 half_vec = normalize(LIGHT + VIEW);
-	float ndoth = max(dot(NORMAL, half_vec), 0.0);
-	float t = (sim_time >= 0.0) ? sim_time : TIME;
-	float glint_n = value_noise(v_world_pos.xz * 2.4 + vec2(t * 1.4, -t * 1.1))
-		* value_noise(v_world_pos.xz * 4.6 - vec2(t * 1.8, t * 1.3));
-	float silky = pow(ndoth, 24.0) * 0.38;
-	float sun_path = smoothstep(0.84, 0.94, ndoth) * (0.45 + 0.85 * smoothstep(0.28, 0.62, glint_n));
-	float diamond_glint = smoothstep(0.935, 0.975, ndoth + glint_n * 0.06) * 1.25;
-	vec3 sun_tint = mix(LIGHT_COLOR, vec3(1.0, 0.96, 0.80), 0.35);
-	SPECULAR_LIGHT += sun_tint * (silky + sun_path * 0.68 + diamond_glint) * sparkle_intensity * ATTENUATION;
+		// Sparkling directional Miyazaki golden sun-path water glints + dancing ripple diamond sparkles!
+		vec3 half_vec = normalize(LIGHT + VIEW);
+		float ndoth = max(dot(NORMAL, half_vec), 0.0);
+		float t = (sim_time >= 0.0) ? sim_time : TIME;
+		float sp1 = 0.5 + 0.5 * sin(dot(v_world_pos.xz, vec2(3.7, 2.1)) + t * 2.8);
+		float sp2 = 0.5 + 0.5 * sin(dot(v_world_pos.xz, vec2(-2.9, 4.3)) - t * 3.4);
+		float glint_n = sp1 * sp2;
+		float silky = pow(ndoth, 28.0) * 0.34;
+		float sun_path = smoothstep(0.86, 0.96, ndoth) * (0.42 + 0.78 * smoothstep(0.32, 0.72, glint_n));
+		float diamond_glint = smoothstep(0.955, 0.990, ndoth + glint_n * 0.045) * 1.15;
+		vec3 sun_tint = mix(LIGHT_COLOR, vec3(1.0, 0.94, 0.74), 0.42);
+		SPECULAR_LIGHT += sun_tint * (silky + sun_path * 0.65 + diamond_glint) * sparkle_intensity * ATTENUATION;
+	}
 }

@@ -66,11 +66,13 @@ namespace KamisOfSengoku.Sim
         public FormationKind Formation;
         public string? Text;
         public bool EnforceTeamOwnership;
+        public bool Queued;
     }
 
     public sealed partial class RtsSimulation : ISimCommandHost
     {
         public const float FixedTimestep = 0.05f; // 20 Hz
+        private const int MaxQueuedOrders = 16;
         private const float DeathDespawnSeconds = 3.5f;
         private const float TreeFallSeconds = 1.85f;
         private const float BaseSpiritRegen = 1.5f;
@@ -154,7 +156,7 @@ namespace KamisOfSengoku.Sim
         private bool _navDirty;
         private float _navRebuildCooldown;
         private int _pathsComputedThisTick;
-        private const int MaxPathsPerTick = 12;
+        private const int MaxPathsPerTick = 48;
 
         private readonly float[] _lastUnderAttackTime = new float[TeamConstants.TotalTeams];
         private readonly int[] _marketTradesCount = new int[4];
@@ -642,38 +644,38 @@ namespace KamisOfSengoku.Sim
                     case SimCommandKind.Move:
                     {
                         var ids = ResolveAuthorizedUnits(in cmd);
-                        if (ids != null) { IssueMove(ids, cmd.X, cmd.Z, cmd.Flag); RecordAuthorizedExec(in cmd); }
+                        if (ids != null) { IssueMove(ids, cmd.X, cmd.Z, cmd.Flag, cmd.Queued); RecordAuthorizedExec(in cmd); }
                         break;
                     }
                     case SimCommandKind.AttackUnit:
                     {
                         var ids = ResolveAuthorizedUnits(in cmd);
-                        if (ids != null) { IssueAttackUnit(ids, cmd.EntityId); RecordAuthorizedExec(in cmd); }
+                        if (ids != null) { IssueAttackUnit(ids, cmd.EntityId, cmd.Queued); RecordAuthorizedExec(in cmd); }
                         break;
                     }
                     case SimCommandKind.AttackBuilding:
                     {
                         var ids = ResolveAuthorizedUnits(in cmd);
-                        if (ids != null) { IssueAttackBuilding(ids, cmd.EntityId); RecordAuthorizedExec(in cmd); }
+                        if (ids != null) { IssueAttackBuilding(ids, cmd.EntityId, cmd.Queued); RecordAuthorizedExec(in cmd); }
                         break;
                     }
                     case SimCommandKind.HuntAnimal:
                     {
                         var ids = ResolveAuthorizedUnits(in cmd);
-                        if (ids != null) { IssueHuntAnimal(ids, cmd.EntityId); RecordAuthorizedExec(in cmd); }
+                        if (ids != null) { IssueHuntAnimal(ids, cmd.EntityId, cmd.Queued); RecordAuthorizedExec(in cmd); }
                         break;
                     }
                     case SimCommandKind.Gather:
                     {
                         var ids = ResolveAuthorizedUnits(in cmd);
-                        if (ids != null) { IssueGather(ids, cmd.EntityId); RecordAuthorizedExec(in cmd); }
+                        if (ids != null) { IssueGather(ids, cmd.EntityId, cmd.Queued); RecordAuthorizedExec(in cmd); }
                         break;
                     }
                     case SimCommandKind.GatherFarm:
                     {
                         if (!IsAuthorizedBuilding(in cmd, cmd.EntityId)) break;
                         var ids = ResolveAuthorizedUnits(in cmd);
-                        if (ids != null) { IssueGatherFarm(ids, cmd.EntityId); RecordAuthorizedExec(in cmd); }
+                        if (ids != null) { IssueGatherFarm(ids, cmd.EntityId, cmd.Queued); RecordAuthorizedExec(in cmd); }
                         break;
                     }
                     case SimCommandKind.Build:
@@ -681,7 +683,7 @@ namespace KamisOfSengoku.Sim
                         var ids = ResolveAuthorizedUnits(in cmd);
                         if (ids != null)
                         {
-                            if (IssueBuild(ids, cmd.BuildingKind, cmd.X, cmd.Z, cmd.Rotation) != null)
+                            if (IssueBuild(ids, cmd.BuildingKind, cmd.X, cmd.Z, cmd.Rotation, cmd.Queued) != null)
                                 RecordAuthorizedExec(in cmd);
                         }
                         break;
@@ -690,7 +692,7 @@ namespace KamisOfSengoku.Sim
                     {
                         if (!IsAuthorizedBuilding(in cmd, cmd.EntityId)) break;
                         var ids = ResolveAuthorizedUnits(in cmd);
-                        if (ids != null) { IssueRepair(ids, cmd.EntityId); RecordAuthorizedExec(in cmd); }
+                        if (ids != null) { IssueRepair(ids, cmd.EntityId, cmd.Queued); RecordAuthorizedExec(in cmd); }
                         break;
                     }
                     case SimCommandKind.Train:
@@ -1116,7 +1118,86 @@ namespace KamisOfSengoku.Sim
             return cost;
         }
 
-        public BuildingEntity? IssueBuild(IReadOnlyList<int> unitIds, BuildingKind kind, float x, float z, float rotation = 0f)
+        private void EjectUnitsFromBuildingFootprint(BuildingEntity b)
+        {
+            if (b.Kind == BuildingKind.Farm || b.Kind == BuildingKind.Gate) return;
+            for (int i = 0; i < Units.Count; i++)
+            {
+                var u = Units[i];
+                if (u.Hp <= 0f || u.GarrisonedInId >= 0 || IsUnitFlying(u)) continue;
+                float minDist = b.Radius + u.Radius + 0.45f;
+                float dx = u.X - b.X;
+                float dz = u.Z - b.Z;
+                if (dx * dx + dz * dz >= minDist * minDist) continue;
+
+                float baseAng = (dx * dx + dz * dz > 1e-4f)
+                    ? MathF.Atan2(dz, dx)
+                    : ((unchecked((uint)u.Id * 2654435761u)) % 360u) * (MathF.PI / 180f);
+
+                bool placed = false;
+                for (float rOff = 0f; rOff <= 2.4f && !placed; rOff += 0.8f)
+                {
+                    float r = minDist + rOff;
+                    for (int s = 0; s < 16; s++)
+                    {
+                        float ang = baseAng + (s == 0 ? 0f : (s % 2 == 1 ? 1f : -1f) * ((s + 1) / 2) * (MathF.PI / 8f));
+                        float cx = Math.Clamp(b.X + MathF.Cos(ang) * r, -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
+                        float cz = Math.Clamp(b.Z + MathF.Sin(ang) * r, -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
+                        if (Nav.IsWorldWalkable(cx, cz) && IsSpotClearOfSolidBuildings(cx, cz, u.Radius + 0.25f))
+                        {
+                            u.X = cx;
+                            u.Z = cz;
+                            u.Y = Map.SampleHeight(cx, cz);
+                            u.Waypoints.Clear();
+                            placed = true;
+                            break;
+                        }
+                    }
+                }
+
+                if (!placed)
+                {
+                    float rx = Math.Clamp(b.X + MathF.Cos(baseAng) * minDist, -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
+                    float rz = Math.Clamp(b.Z + MathF.Sin(baseAng) * minDist, -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
+                    var cell = Map.WorldToCell(rx, rz);
+                    if (Nav.TryFindNearestWalkableCell(cell.cx, cell.cz, out int wcx, out int wcz, 12))
+                    {
+                        var w = Map.CellToWorld(wcx, wcz);
+                        u.X = Math.Clamp(w.X, -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
+                        u.Z = Math.Clamp(w.Z, -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
+                    }
+                    else
+                    {
+                        u.X = rx;
+                        u.Z = rz;
+                    }
+                    u.Y = Map.SampleHeight(u.X, u.Z);
+                    u.Waypoints.Clear();
+                }
+            }
+        }
+
+        private bool IsUnitBusyForQueue(UnitEntity u)
+        {
+            if (u.Order.Kind == OrderKind.Idle) return false;
+            if (u.Order.Kind == OrderKind.Build)
+            {
+                if (!_buildingById.TryGetValue(u.Order.TargetId, out var curB) || curB.Hp <= 0f || curB.IsConstructed)
+                    return false;
+            }
+            return true;
+        }
+
+        private static void EnqueueUnitOrder(UnitEntity u, in UnitOrder order)
+        {
+            if (u.QueuedOrders.Count < MaxQueuedOrders)
+                u.QueuedOrders.Add(order);
+        }
+
+        public BuildingEntity? IssueBuild(IReadOnlyList<int> unitIds, BuildingKind kind, float x, float z, float rotation = 0f) =>
+            IssueBuild(unitIds, kind, x, z, rotation, false);
+
+        public BuildingEntity? IssueBuild(IReadOnlyList<int> unitIds, BuildingKind kind, float x, float z, float rotation, bool queued)
         {
             if (unitIds.Count == 0) return null;
             UnitEntity? firstBuilder = null;
@@ -1138,12 +1219,28 @@ namespace KamisOfSengoku.Sim
             player.Resources.Deduct(cost);
 
             var bldg = SpawnBuildingEntity(team, kind, x, z, rotation, false);
+            if (kind != BuildingKind.Farm && kind != BuildingKind.Gate)
+            {
+                Nav.RebuildObstacles(Buildings, Resources);
+                _navDirty = false;
+                EjectUnitsFromBuildingFootprint(bldg);
+            }
+
+            var buildOrder = new UnitOrder { Kind = OrderKind.Build, TargetId = bldg.Id, HasTargetPos = true, TargetPos = new Vec2(x, z) };
             for (int i = 0; i < unitIds.Count; i++)
             {
                 if (!_unitById.TryGetValue(unitIds[i], out var u) || u.Team != team || u.Hp <= 0f || !GameData.GetUnit(u.Kind).CanBuild)
                     continue;
-                u.Order = new UnitOrder { Kind = OrderKind.Build, TargetId = bldg.Id, HasTargetPos = true, TargetPos = new Vec2(x, z) };
-                AssignUnitPath(u, x, z, true);
+                if (queued && IsUnitBusyForQueue(u))
+                {
+                    EnqueueUnitOrder(u, in buildOrder);
+                }
+                else
+                {
+                    if (!queued) u.QueuedOrders.Clear();
+                    u.Order = buildOrder;
+                    AssignUnitPath(u, x, z, true);
+                }
             }
 
             if (kind == BuildingKind.DemonBarracks && !(Config.Mode == GameMode.Training && team == 0))
@@ -1152,25 +1249,40 @@ namespace KamisOfSengoku.Sim
             return bldg;
         }
 
-        public void IssueRepair(IReadOnlyList<int> unitIds, int buildingId)
+        public void IssueRepair(IReadOnlyList<int> unitIds, int buildingId) =>
+            IssueRepair(unitIds, buildingId, false);
+
+        public void IssueRepair(IReadOnlyList<int> unitIds, int buildingId, bool queued)
         {
             if (!_buildingById.TryGetValue(buildingId, out var b) || b.Hp <= 0f) return;
+            var repOrder = new UnitOrder
+            {
+                Kind = b.IsConstructed ? OrderKind.Repair : OrderKind.Build,
+                TargetId = buildingId,
+                HasTargetPos = true,
+                TargetPos = new Vec2(b.X, b.Z)
+            };
             for (int i = 0; i < unitIds.Count; i++)
             {
                 if (!_unitById.TryGetValue(unitIds[i], out var u) || u.Hp <= 0f || u.Team != b.Team || !GameData.GetUnit(u.Kind).CanBuild)
                     continue;
-                u.Order = new UnitOrder
+                if (queued && IsUnitBusyForQueue(u))
                 {
-                    Kind = b.IsConstructed ? OrderKind.Repair : OrderKind.Build,
-                    TargetId = buildingId,
-                    HasTargetPos = true,
-                    TargetPos = new Vec2(b.X, b.Z)
-                };
-                AssignUnitPath(u, b.X, b.Z, true);
+                    EnqueueUnitOrder(u, in repOrder);
+                }
+                else
+                {
+                    if (!queued) u.QueuedOrders.Clear();
+                    u.Order = repOrder;
+                    AssignUnitPath(u, b.X, b.Z, true);
+                }
             }
         }
 
-        public void IssueMove(IReadOnlyList<int> unitIds, float x, float z, bool attackMove = false)
+        public void IssueMove(IReadOnlyList<int> unitIds, float x, float z, bool attackMove = false) =>
+            IssueMove(unitIds, x, z, attackMove, false);
+
+        public void IssueMove(IReadOnlyList<int> unitIds, float x, float z, bool attackMove, bool queued)
         {
             int count = unitIds.Count;
             if (count == 0) return;
@@ -1195,9 +1307,9 @@ namespace KamisOfSengoku.Sim
             float rightX = MathF.Cos(moveAng), rightZ = -MathF.Sin(moveAng);
             float fwdX = MathF.Sin(moveAng), fwdZ = MathF.Cos(moveAng);
 
-            // Compute shared trunk path once for large groups!
+            // Compute shared trunk path once for large non-queued groups!
             _sharedPathBuf.Clear();
-            if (valid >= 3)
+            if (!queued && valid >= 3)
                 Nav.FindPath(cx, cz, gx, gz, _sharedPathBuf, 5000);
 
             int cols = form == FormationKind.Box ? Math.Max(2, (int)MathF.Ceiling(MathF.Sqrt(valid)))
@@ -1218,19 +1330,29 @@ namespace KamisOfSengoku.Sim
                 float tx = Math.Clamp(gx + rightX * colOff + fwdX * rowOff, -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
                 float tz = Math.Clamp(gz + rightZ * colOff + fwdZ * rowOff, -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
 
-                // SC2 Stutter-Step: issuing Move cancels any unfinished attack windup cleanly
-                // without burning the full attack cooldown!
-                CancelPendingAttack(u);
-                u.IsAutoAcquireOrder = false;
-                u.GuardPos = new Vec2(tx, tz);
-                u.HasGuardPos = true;
-                u.Order = new UnitOrder
+                var moveOrder = new UnitOrder
                 {
                     Kind = attackMove ? OrderKind.AttackMove : OrderKind.Move,
                     HasTargetPos = true,
                     TargetPos = new Vec2(tx, tz),
                     TargetId = -1
                 };
+
+                if (queued && IsUnitBusyForQueue(u))
+                {
+                    EnqueueUnitOrder(u, in moveOrder);
+                    idx++;
+                    continue;
+                }
+
+                // SC2 Stutter-Step: issuing Move cancels any unfinished attack windup cleanly
+                // without burning the full attack cooldown!
+                if (!queued) u.QueuedOrders.Clear();
+                CancelPendingAttack(u);
+                u.IsAutoAcquireOrder = false;
+                u.GuardPos = new Vec2(tx, tz);
+                u.HasGuardPos = true;
+                u.Order = moveOrder;
                 u.DevourTargetUnitId = -1;
 
                 if (IsUnitFlying(u))
@@ -1238,7 +1360,9 @@ namespace KamisOfSengoku.Sim
                     u.Waypoints.Clear();
                     u.Waypoints.Add(new Vec2(tx, tz));
                 }
-                else if (_sharedPathBuf.Count > 0 && valid >= 3)
+                else if (_sharedPathBuf.Count > 0 && valid >= 3 &&
+                         Nav.HasWalkableLine(u.X, u.Z, _sharedPathBuf[0].X, _sharedPathBuf[0].Z) &&
+                         Nav.HasWalkableLine(_sharedPathBuf[_sharedPathBuf.Count - 1].X, _sharedPathBuf[_sharedPathBuf.Count - 1].Z, tx, tz))
                 {
                     u.Waypoints.Clear();
                     for (int w = 0; w < _sharedPathBuf.Count - 1; w++)
@@ -1253,53 +1377,93 @@ namespace KamisOfSengoku.Sim
             }
         }
 
-        public void IssueAttackUnit(IReadOnlyList<int> unitIds, int targetId)
+        public void IssueAttackUnit(IReadOnlyList<int> unitIds, int targetId) =>
+            IssueAttackUnit(unitIds, targetId, false);
+
+        public void IssueAttackUnit(IReadOnlyList<int> unitIds, int targetId, bool queued)
         {
             if (!_unitById.TryGetValue(targetId, out var target) || target.Hp <= 0f) return;
+            var atkOrder = new UnitOrder { Kind = OrderKind.AttackUnit, TargetId = targetId, HasTargetPos = true, TargetPos = new Vec2(target.X, target.Z) };
             for (int i = 0; i < unitIds.Count; i++)
             {
                 if (!_unitById.TryGetValue(unitIds[i], out var u) || u.Hp <= 0f || u.Id == targetId || u.GarrisonedInId >= 0) continue;
                 if (!AreTeamsHostile(u.Team, target.Team)) continue;
+                if (queued && IsUnitBusyForQueue(u))
+                {
+                    EnqueueUnitOrder(u, in atkOrder);
+                    continue;
+                }
+                if (!queued) u.QueuedOrders.Clear();
                 u.IsAutoAcquireOrder = false;
                 u.HasGuardPos = false;
-                u.Order = new UnitOrder { Kind = OrderKind.AttackUnit, TargetId = targetId, HasTargetPos = true, TargetPos = new Vec2(target.X, target.Z) };
+                u.Order = atkOrder;
                 AssignUnitPath(u, target.X, target.Z, false);
             }
         }
 
-        public void IssueAttackBuilding(IReadOnlyList<int> unitIds, int targetId)
+        public void IssueAttackBuilding(IReadOnlyList<int> unitIds, int targetId) =>
+            IssueAttackBuilding(unitIds, targetId, false);
+
+        public void IssueAttackBuilding(IReadOnlyList<int> unitIds, int targetId, bool queued)
         {
             if (!_buildingById.TryGetValue(targetId, out var b) || b.Hp <= 0f) return;
+            var atkOrder = new UnitOrder { Kind = OrderKind.AttackBuilding, TargetId = targetId, HasTargetPos = true, TargetPos = new Vec2(b.X, b.Z) };
             for (int i = 0; i < unitIds.Count; i++)
             {
                 if (!_unitById.TryGetValue(unitIds[i], out var u) || u.Hp <= 0f || u.GarrisonedInId >= 0) continue;
                 if (!AreTeamsHostile(u.Team, b.Team)) continue;
+                if (queued && IsUnitBusyForQueue(u))
+                {
+                    EnqueueUnitOrder(u, in atkOrder);
+                    continue;
+                }
+                if (!queued) u.QueuedOrders.Clear();
                 u.IsAutoAcquireOrder = false;
                 u.HasGuardPos = false;
-                u.Order = new UnitOrder { Kind = OrderKind.AttackBuilding, TargetId = targetId, HasTargetPos = true, TargetPos = new Vec2(b.X, b.Z) };
+                u.Order = atkOrder;
                 AssignUnitPath(u, b.X, b.Z, false);
             }
         }
 
-        public void IssueHuntAnimal(IReadOnlyList<int> unitIds, int animalId)
+        public void IssueHuntAnimal(IReadOnlyList<int> unitIds, int animalId) =>
+            IssueHuntAnimal(unitIds, animalId, false);
+
+        public void IssueHuntAnimal(IReadOnlyList<int> unitIds, int animalId, bool queued)
         {
             if (!_animalById.TryGetValue(animalId, out var a) || a.Dead || a.IsSacred) return;
+            var huntOrder = new UnitOrder { Kind = OrderKind.AttackAnimal, TargetId = animalId, HasTargetPos = true, TargetPos = new Vec2(a.X, a.Z) };
             for (int i = 0; i < unitIds.Count; i++)
             {
                 if (!_unitById.TryGetValue(unitIds[i], out var u) || u.Hp <= 0f || u.GarrisonedInId >= 0) continue;
+                if (queued && IsUnitBusyForQueue(u))
+                {
+                    EnqueueUnitOrder(u, in huntOrder);
+                    continue;
+                }
+                if (!queued) u.QueuedOrders.Clear();
                 u.IsAutoAcquireOrder = false;
                 u.HasGuardPos = false;
-                u.Order = new UnitOrder { Kind = OrderKind.AttackAnimal, TargetId = animalId, HasTargetPos = true, TargetPos = new Vec2(a.X, a.Z) };
+                u.Order = huntOrder;
                 AssignUnitPath(u, a.X, a.Z, false);
             }
         }
 
-        public void IssueGather(IReadOnlyList<int> unitIds, int resourceId)
+        public void IssueGather(IReadOnlyList<int> unitIds, int resourceId) =>
+            IssueGather(unitIds, resourceId, false);
+
+        public void IssueGather(IReadOnlyList<int> unitIds, int resourceId, bool queued)
         {
             if (!_resourceById.TryGetValue(resourceId, out var node) || node.Depleted) return;
+            var gatherOrder = new UnitOrder { Kind = OrderKind.Gather, TargetId = node.Id, HasTargetPos = true, TargetPos = new Vec2(node.X, node.Z) };
             for (int i = 0; i < unitIds.Count; i++)
             {
                 if (!_unitById.TryGetValue(unitIds[i], out var u) || u.Hp <= 0f || !GameData.GetUnit(u.Kind).CanGather) continue;
+                if (queued && IsUnitBusyForQueue(u))
+                {
+                    EnqueueUnitOrder(u, in gatherOrder);
+                    continue;
+                }
+                if (!queued) u.QueuedOrders.Clear();
                 AssignGatherNode(u, node);
             }
         }
@@ -1313,13 +1477,22 @@ namespace KamisOfSengoku.Sim
             AssignUnitPath(u, node.X, node.Z, false);
         }
 
-        public void IssueGatherFarm(IReadOnlyList<int> unitIds, int farmId)
+        public void IssueGatherFarm(IReadOnlyList<int> unitIds, int farmId) =>
+            IssueGatherFarm(unitIds, farmId, false);
+
+        public void IssueGatherFarm(IReadOnlyList<int> unitIds, int farmId, bool queued)
         {
             if (!_buildingById.TryGetValue(farmId, out var farm) || farm.Hp <= 0f || farm.Kind != BuildingKind.Farm) return;
+            var farmOrder = new UnitOrder { Kind = OrderKind.Gather, TargetId = farm.Id, HasTargetPos = true, TargetPos = new Vec2(farm.X, farm.Z) };
             // Strictly 1 villager per farm!
             for (int i = 0; i < unitIds.Count; i++)
             {
                 if (!_unitById.TryGetValue(unitIds[i], out var u) || u.Hp <= 0f || !GameData.GetUnit(u.Kind).CanGather) continue;
+                if (queued && IsUnitBusyForQueue(u))
+                {
+                    EnqueueUnitOrder(u, in farmOrder);
+                    break;
+                }
                 bool occupied = false;
                 for (int j = 0; j < Units.Count; j++)
                 {
@@ -1334,10 +1507,11 @@ namespace KamisOfSengoku.Sim
                     EmitEvent(SimEventType.FarmOccupied, u.Team, farm.X, farm.Y + 1f, farm.Z, farm.Id);
                     continue;
                 }
+                if (!queued) u.QueuedOrders.Clear();
                 u.HasTargetGatherKind = true;
                 u.TargetGatherKind = ResourceKind.Food;
                 u.LastGatherNodeId = farm.Id;
-                u.Order = new UnitOrder { Kind = OrderKind.Gather, TargetId = farm.Id, HasTargetPos = true, TargetPos = new Vec2(farm.X, farm.Z) };
+                u.Order = farmOrder;
                 AssignUnitPath(u, farm.X, farm.Z, false);
                 break;
             }
@@ -1351,6 +1525,7 @@ namespace KamisOfSengoku.Sim
             for (int i = 0; i < unitIds.Count; i++)
             {
                 if (!_unitById.TryGetValue(unitIds[i], out var u) || u.Team != b.Team || u.Hp <= 0f || u.GarrisonedInId >= 0) continue;
+                u.QueuedOrders.Clear();
                 u.Order = new UnitOrder { Kind = OrderKind.Garrison, TargetId = buildingId, HasTargetPos = true, TargetPos = new Vec2(b.X, b.Z) };
                 AssignUnitPath(u, b.X, b.Z, false);
             }
@@ -1390,6 +1565,7 @@ namespace KamisOfSengoku.Sim
             {
                 if (!_unitById.TryGetValue(unitIds[i], out var u) || u.Hp <= 0f || u.GarrisonedInId >= 0) continue;
                 CancelPendingAttack(u);
+                u.QueuedOrders.Clear();
                 u.Waypoints.Clear();
                 u.Vx = 0f;
                 u.Vz = 0f;
@@ -1409,6 +1585,7 @@ namespace KamisOfSengoku.Sim
             for (int i = 0; i < unitIds.Count; i++)
             {
                 if (!_unitById.TryGetValue(unitIds[i], out var u) || u.Hp <= 0f || u.GarrisonedInId >= 0) continue;
+                u.QueuedOrders.Clear();
                 u.IsAutoAcquireOrder = false;
                 u.DevourTargetUnitId = -1;
                 var startPos = new Vec2(u.X, u.Z);
@@ -1762,10 +1939,42 @@ namespace KamisOfSengoku.Sim
             if (item.Kind == ProductionKind.Unit)
             {
                 var uk = (UnitKind)item.ItemId;
-                float ang = _rng.NextFloat() * MathF.PI * 2f;
-                float sx = Math.Clamp(b.X + MathF.Cos(ang) * (b.Radius + 1.5f), -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
-                float sz = Math.Clamp(b.Z + MathF.Sin(ang) * (b.Radius + 1.5f), -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
-                var spawned = SpawnUnitEntity(b.Team, uk, sx, sz, ang);
+                float uRad = GameData.GetUnit(uk).Radius;
+                float baseAng = b.HasRallyPoint
+                    ? MathF.Atan2(b.RallyPoint.Z - b.Z, b.RallyPoint.X - b.X)
+                    : _rng.NextFloat() * MathF.PI * 2f;
+                float baseDist = b.Radius + uRad + 0.85f;
+                float sx = Math.Clamp(b.X + MathF.Cos(baseAng) * baseDist, -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
+                float sz = Math.Clamp(b.Z + MathF.Sin(baseAng) * baseDist, -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
+                bool foundSpawn = false;
+                for (float rOff = 0f; rOff <= 2.4f && !foundSpawn; rOff += 0.8f)
+                {
+                    float r = baseDist + rOff;
+                    for (int s = 0; s < 16; s++)
+                    {
+                        float a = baseAng + (s == 0 ? 0f : (s % 2 == 1 ? 1f : -1f) * ((s + 1) / 2) * (MathF.PI / 8f));
+                        float cx = Math.Clamp(b.X + MathF.Cos(a) * r, -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
+                        float cz = Math.Clamp(b.Z + MathF.Sin(a) * r, -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
+                        if (Nav.IsWorldWalkable(cx, cz) && IsSpotClearOfSolidBuildings(cx, cz, uRad + 0.25f))
+                        {
+                            sx = cx;
+                            sz = cz;
+                            foundSpawn = true;
+                            break;
+                        }
+                    }
+                }
+                if (!foundSpawn)
+                {
+                    var cell = Map.WorldToCell(sx, sz);
+                    if (Nav.TryFindNearestWalkableCell(cell.cx, cell.cz, out int wcx, out int wcz, 12))
+                    {
+                        var w = Map.CellToWorld(wcx, wcz);
+                        sx = Math.Clamp(w.X, -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
+                        sz = Math.Clamp(w.Z, -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
+                    }
+                }
+                var spawned = SpawnUnitEntity(b.Team, uk, sx, sz, baseAng);
                 player.Stats.UnitsTrained++;
                 EmitEvent(SimEventType.UnitTrained, b.Team, sx, spawned.Y, sz, spawned.Id, EnumCodec.ToKey(uk));
                 if (b.HasRallyPoint)
@@ -2198,10 +2407,20 @@ namespace KamisOfSengoku.Sim
                 u.Waypoints.Add(new Vec2(gx, gz));
                 return;
             }
-            if (!forceNow && _pathsComputedThisTick >= MaxPathsPerTick)
+            // Fast 1-segment straight line ONLY when the entire straight ray is 100% clear of buildings & obstacles!
+            if (Nav.HasWalkableLine(u.X, u.Z, gx, gz))
             {
                 u.Waypoints.Clear();
                 u.Waypoints.Add(new Vec2(gx, gz));
+                return;
+            }
+            // Whenever ANY building or obstacle lies on the straight line (even at short distance), run real A*!
+            // Keep a generous safety cap (48/tick) for non-forced paths during 450-unit StressTest400.
+            if (!forceNow && _pathsComputedThisTick >= MaxPathsPerTick)
+            {
+                // Keep existing valid path if present; otherwise compute a short-budget A* around nearby building
+                if (u.Waypoints.Count > 0) return;
+                Nav.FindPath(u.X, u.Z, gx, gz, u.Waypoints, 1200);
                 return;
             }
             _pathsComputedThisTick++;

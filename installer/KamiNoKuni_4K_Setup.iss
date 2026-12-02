@@ -37,15 +37,14 @@ Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
 
 [Messages]
 WelcomeLabel1=Добро пожаловать в мир «Kami no Kuni: Sengoku Legends 4K»
-WelcomeLabel2=Мастер установит [name/ver] на ваш компьютер.%n%nПогрузитесь в 4K-стратегию в эстетике японской гравюры укиё-э: 5 великих кланов эпохи Сэнгоку, 3 легендарных героя, могущественные ёкаи и демоны, а также сетевые сражения по LAN и Radmin VPN.%n%nРекомендуется закрыть все остальные приложения перед началом установки.
-FinishedLabel=Установка «Kami no Kuni: Sengoku Legends 4K» завершена.%n%nКлинок наточен, знамёна клана подняты. Вы можете запустить игру прямо сейчас или воспользоваться созданными ярлыками (в том числе для сетевой игры через Radmin VPN / LAN).
+WelcomeLabel2=Мастер установит [name/ver] на ваш компьютер.%n%nПогрузитесь в 4K-стратегию в эстетике японской гравюры укиё-э: 5 великих кланов эпохи Сэнгоку, 3 легендарных героя, могущественные ёкаи и демоны, а также онлайн-сражения в облачных комнатах (без VPN и проброса портов).%n%nРекомендуется закрыть все остальные приложения перед началом установки.
+FinishedLabel=Установка «Kami no Kuni: Sengoku Legends 4K» завершена.%n%nКлинок наточен, знамёна клана подняты. Вы можете запустить игру прямо сейчас или воспользоваться созданными ярлыками и пригласить друзей в онлайн-комнату по коду.
 FinishedLabelNoIcons=Установка «Kami no Kuni: Sengoku Legends 4K» завершена.%n%nВы можете запустить игру из папки установки или сразу по завершении работы Мастера.
 
 [Tasks]
 Name: "desktopicon"; Description: "Создать ярлык на Рабочем столе (по умолчанию)"; GroupDescription: "Ярлыки запуска:"
 Name: "customshortcut"; Description: "Выбрать другую папку для ярлыка (дополнительная опция)"; GroupDescription: "Ярлыки запуска:"; Flags: unchecked
 Name: "startmenu"; Description: "Создать ярлык в меню «Пуск»"; GroupDescription: "Ярлыки запуска:"
-Name: "firewall"; Description: "Открыть порты UDP 28960–28961 в Брандмауэре Windows (Radmin VPN / LAN)"; GroupDescription: "Сетевая игра (мультиплеер):"
 
 [Files]
 Source: "..\build\KamisOfSengoku_4K.exe"; DestDir: "{app}"; Flags: ignoreversion
@@ -60,11 +59,7 @@ Name: "{group}\Kami no Kuni 4K"; Filename: "{app}\KamisOfSengoku_4K.exe"; Workin
 Name: "{group}\{cm:UninstallProgram,Kami no Kuni: Sengoku Legends 4K}"; Filename: "{uninstallexe}"; IconFilename: "{app}\okami.ico"; Tasks: startmenu
 
 [Run]
-Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""Kami no Kuni 4K (UDP 28960-28961)"" dir=in action=allow protocol=UDP localport=28960-28961 program=""{app}\KamisOfSengoku_4K.exe"" enable=yes"; StatusMsg: "Открытие портов UDP 28960–28961 в Брандмауэре Windows..."; Tasks: firewall; Check: IsAdminInstallMode; Flags: runhidden
 Filename: "{app}\KamisOfSengoku_4K.exe"; Description: "Запустить Kami no Kuni: Sengoku Legends 4K"; Flags: nowait postinstall skipifsilent
-
-[UninstallRun]
-Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""Kami no Kuni 4K (UDP 28960-28961)"""; Check: IsAdminInstallMode; Flags: runhidden; RunOnceId: "DelKamiNoKuniFirewallRule"
 
 [Code]
 var
