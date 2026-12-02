@@ -2,10 +2,23 @@ extends CanvasLayer
 class_name RtsHud
 
 # =============================================================================
-# Kami no Kuni: Sengoku Legends 4K — 4K Ukiyo-e Washi Scroll RTS HUD
-# Top Resource/Era Bar, Left Vertical Kitsune/Oni Karma Bar, Top-Center
-# Celestial Brush Bar, Bottom-Left Minimap, Bottom-Center Selection + Dota-Style
-# Hero 4-Skill Bar, Bottom-Right Context Command Card, [F3] Telemetry & Victory.
+# Kami no Kuni: Sengoku Legends 4K — AAA Sumi-Lacquer, Washi & Burnished Gold RTS HUD
+# Design bar: Age of Empires IV clarity × Okami lacquer-gold-washi × Teenage Engineering precision
+# - Floating Sumi-Lacquer Top Resource Pill Bar (framed dark ink icon badges, tabular readouts)
+# - EMA-Smoothed Telemetry Overlay ([F3]) with warmup skip (zero fake cold-start FPS spikes)
+# - Interactive Left Kitsune <-> Oni Karma Card (100/200/300/400 ticks + spaced framed emblems)
+#   + Full Centered Scroll Modal ([K]) with Unlocked / Next Tier / Locked states
+# - Symmetrical Bottom Baseline (220px):
+#     * Bottom-Left:   Minimap Frame (220x220)
+#     * Bottom-Center: Centered Lacquer Command Dock (880-920px):
+#                      Left Card (304px): Portrait, full wrapped Name/Role, HP + Hero Mana/Lvl,
+#                                         Stat Pills, ALWAYS-VISIBLE full Russian description
+#                      Right Matrix (580px): Idle Macro Tools | Villager 4-Tab Segmented Build Deck
+#                                            | Hero Skills [1-4] + Orders/Stances/Formations
+#                                            | Building Train/Tech/Age/Rally/Garrison
+#     * Bottom-Right:  Кисть Аматэрасу (220x220: [5] Цветение, [6] Гроза, [7] Вихрь + Spirit)
+# - Training Sandbox Panel ([F2] collapse/expand, x1/x5 batch toggle, Delete/Karma/CD reset)
+# - ZERO text truncation at 1920x1080 & 1440x900 · ZERO WASD / QE hotkey conflicts!
 # =============================================================================
 
 const AGE_META := {
@@ -15,6 +28,85 @@ const AGE_META := {
 	4: { "roman": "IV",  "name": "Сэнгоку",  "kanji": "戦国", "icon": "icons/age_sengoku.png" },
 }
 
+const BUILD_CATEGORIES := [
+	{
+		"name": "Экономика",
+		"keys": ["town_center", "tc", "house", "farm", "mill", "lumber_camp", "mining_camp", "market"],
+	},
+	{
+		"name": "Армия",
+		"keys": ["dojo", "archery", "stable", "forge", "castle"],
+	},
+	{
+		"name": "Оборона",
+		"keys": ["watch_tower", "tower", "wall", "gate"],
+	},
+	{
+		"name": "Духи",
+		"keys": ["shrine", "hero_altar", "demon_barracks"],
+	},
+]
+
+const SANDBOX_UNIT_CATEGORIES := [
+	{
+		"name": "Воины",
+		"keys": ["villager", "ashigaru", "samurai", "yumi", "cavalry", "shinobi", "sohei", "teppo", "daimyo", "ozutsu"],
+	},
+	{
+		"name": "Кланы",
+		"keys": ["oda_tanegashima", "takeda_akazonae", "tokugawa_hatamoto", "iga_jonin", "uesugi_yamabushi"],
+	},
+	{
+		"name": "Герои",
+		"keys": ["hero_onijutsu", "hero_dzumamoto", "hero_shiro", "kansai_dragon", "terracotta_warrior"],
+	},
+	{
+		"name": "Демоны",
+		"keys": ["demon_akuryo", "demon_jorogumo", "demon_ondeko", "demon_suuiba"],
+	},
+]
+
+const KITSUNE_MILESTONES := [
+	{ "tier": 500, "title": "+400 Золота + 2 Ямабуси",   "sub": "При падении <500: −400 золота в долг, отряды уходят врагу (павшие воины воскресают на стороне врага)" },
+	{ "tier": 400, "title": "+20% урон и реген 2 HP/с",  "sub": "Священная аура армии · при падении <400 аура отключается" },
+	{ "tier": 300, "title": "3 Монаха Сохэя в дар",      "sub": "При падении <300: отряды уходят врагу (павшие воины воскресают на стороне врага)" },
+	{ "tier": 200, "title": "+28% скорость добычи",      "sub": "Благодать урожая · при падении <200 бонус отключается" },
+	{ "tier": 100, "title": "+250 Пищи и +200 Дерева",   "sub": "При падении <100: ресурсы изымаются обратно вплоть до отрицательного долга" },
+]
+
+const ONI_MILESTONES := [
+	{ "tier": 500, "title": "+450 Золота + 2 Акадзонаэ", "sub": "При падении <500: −450 золота в долг, отряды уходят врагу (павшие воины воскресают на стороне врага)" },
+	{ "tier": 400, "title": "+35% урон демонам",         "sub": "Кровавая мощь только у демонов · при падении <400 бонус отключается" },
+	{ "tier": 300, "title": "3 Багровых Самурая",        "sub": "При падении <300: отряды уходят врагу (павшие воины воскресают на стороне врага)" },
+	{ "tier": 200, "title": "Казармы Демонов (鬼兵舎)",   "sub": "Открывает Казармы Демонов и +15% урона демонам · при падении <200 постройка блокируется" },
+	{ "tier": 100, "title": "+250 Золота и +150 Камня",  "sub": "При падении <100: ресурсы изымаются обратно вплоть до отрицательного долга" },
+]
+
+const SPEEDS := [1.0, 1.5, 2.0]
+
+# Sumi-Lacquer, Washi Cream, Vermilion & Burnished Gold Palette
+const COL_LACQUER := Color(0.068, 0.064, 0.072, 0.93)
+const COL_LACQUER_DEEP := Color(0.044, 0.041, 0.047, 0.96)
+const COL_LACQUER_CARD := Color(0.108, 0.100, 0.110, 0.94)
+const COL_GOLD_LINE := Color(0.820, 0.678, 0.380, 0.88)
+const COL_GOLD_SOFT := Color(0.820, 0.678, 0.380, 0.30)
+const COL_GOLD_BRIGHT := Color(0.972, 0.855, 0.518, 1.0)
+const COL_HEADING := Color(0.969, 0.937, 0.863, 1.0)
+const COL_IVORY := Color(0.894, 0.859, 0.784, 1.0)
+const COL_MUTED := Color(0.675, 0.631, 0.545, 1.0)
+const COL_VERMILION := Color(0.769, 0.216, 0.180, 1.0)
+const COL_VERMILION_BG := Color(0.340, 0.095, 0.090, 0.95)
+const COL_KITSUNE := Color(0.961, 0.784, 0.310, 1.0)
+const COL_ONI := Color(0.875, 0.227, 0.220, 1.0)
+const COL_SPIRIT := Color(0.365, 0.882, 0.855, 1.0)
+const COL_MANA := Color(0.245, 0.640, 0.955, 1.0)
+
+# Resource Pill Colors (Wood brown, Food amber, Gold yellow, Stone slate)
+const COL_RES_WOOD := Color(0.74, 0.52, 0.32, 1.0)
+const COL_RES_FOOD := Color(0.95, 0.69, 0.29, 1.0)
+const COL_RES_GOLD := Color(0.99, 0.84, 0.26, 1.0)
+const COL_RES_STONE := Color(0.67, 0.75, 0.83, 1.0)
+
 var world: WorldController
 var cam_input: RtsCameraInput
 
@@ -22,7 +114,12 @@ var _root: Control
 var _minimap: MinimapView
 var _settings_modal: SettingsModal
 
-# Top bar labels
+# Responsive panels
+var _center_dock: PanelContainer
+var _karma_modal: Control
+var _karma_scroll_card: PanelContainer
+
+# Top floating pill bar widgets
 var _lbl_wood: Label
 var _lbl_food: Label
 var _lbl_gold: Label
@@ -32,44 +129,108 @@ var _lbl_spirit: Label
 var _lbl_era: Label
 var _era_icon: TextureRect
 var _lbl_timer: Label
+var _btn_pause: Button
 var _btn_speed: Button
 var _btn_time: Button
 var _speed_idx: int = 0
-const SPEEDS := [1.0, 1.5, 2.0]
+var _user_paused: bool = false
 
-# Karma bar widgets
-var _karma_fill_top: ColorRect
-var _karma_fill_bot: ColorRect
-var _karma_val_lbl: Label
+# Left interactive Karma Card widgets
+var _karma_k_fill_mini: ColorRect
+var _karma_o_fill_mini: ColorRect
+var _karma_k_lbl_mini: Label
+var _karma_o_lbl_mini: Label
 var _karma_tier_lbl: Label
 
-# Brush buttons
-var _brush_btns: Array[Button] = []
-var _brush_cd_lbls: Array[Label] = []
+# Full Karma Modal widgets
+var _karma_modal_title: Label
+var _karma_modal_k_fill: ColorRect
+var _karma_modal_o_fill: ColorRect
+var _karma_k_plaques: Array[Dictionary] = []
+var _karma_o_plaques: Array[Dictionary] = []
 
-# Bottom-center Selection & Hero 4-skill bar
+# Bottom-Right Celestial Brush card widgets
+var _brush_spirit_lbl: Label
+var _brush_spirit_bar: ProgressBar
+var _brush_btns: Array[Button] = []
+var _brush_status_lbls: Array[Label] = []
+
+# Bottom-Center Selection & Rich Description Sub-Pane (304px)
+var _sel_portrait_frame: PanelContainer
 var _sel_portrait: TextureRect
 var _sel_name_lbl: Label
-var _sel_stats_lbl: Label
+var _sel_role_lbl: Label
+var _sel_hp_wrap: Control
 var _sel_hp_bar: ProgressBar
-var _sel_queue_bar: ProgressBar
+var _sel_hp_fill_sb: StyleBoxFlat
+var _sel_hp_text: Label
+var _sel_mana_wrap: Control
+var _sel_mana_bar: ProgressBar
+var _sel_mana_text: Label
+var _sel_pills_row: HBoxContainer
+var _sel_queue_box: VBoxContainer
 var _sel_queue_lbl: Label
+var _sel_queue_bar: ProgressBar
+var _sel_desc_scroll: ScrollContainer
+var _sel_desc_lbl: Label
+var _sel_multi_box: VBoxContainer
+var _sel_multi_summary: Label
 var _sel_multi_grid: GridContainer
-var _hero_skill_box: VBoxContainer
-var _hero_meta_lbl: Label
-var _hero_mana_bar: ProgressBar
-var _hero_skill_btns: Array[Button] = []
-var _hero_skill_cd_lbls: Array[Label] = []
-var _active_hero_id: int = -1
+var _sel_multi_sig: String = ""
+var _last_pills_sig: String = ""
 
-# Bottom-right Command Card
-var _cmd_title: Label
-var _cmd_grid: GridContainer
+# Bottom-Center Right Sub-Pane (~580px Categorized Command Matrix)
+var _cmd_host: VBoxContainer
 var _cmd_signature: String = ""
+var _build_cat_idx: int = 0
+var _mixed_show_orders: bool = false
+var _idle_vill_cursor: int = 0
+var _idle_vill_sub_lbl: Label
+var _army_sub_lbl: Label
+var _active_train_keys: Array[String] = []
+var _active_train_bid: int = -1
 
-# Telemetry & Banners
+# Live dynamic refs inside Military / Hero Command Deck
+var _active_hero_id: int = -1
+var _hero_skill_btns: Array[Button] = []
+var _hero_skill_title_lbls: Array[Label] = []
+var _hero_skill_cd_lbls: Array[Label] = []
+var _hero_skill_icon_rects: Array[TextureRect] = []
+var _hero_skill_sweeps: Array[ColorRect] = []
+var _stance_btns: Array[Button] = []
+var _formation_btns: Array[Button] = []
+var _local_unit_stance: Dictionary = {}
+var _local_unit_formation: Dictionary = {}
+
+# Lightweight HUD targeting sub-mode ("patrol" | "rally" | "")
+var _hud_target_mode: String = ""
+var _hud_target_bid: int = -1
+
+# Training Sandbox Spawner widgets
+var _sandbox_toggle_btn: Button
+var _sandbox_panel: PanelContainer
+var _sandbox_expanded: bool = true
+var _sandbox_team: int = 0
+var _sandbox_batch_count: int = 1
+var _sandbox_cat_idx: int = 0
+var _sandbox_ai_enabled: bool = false
+var _sandbox_team_ally_btn: Button
+var _sandbox_team_enemy_btn: Button
+var _sandbox_batch_1_btn: Button
+var _sandbox_batch_5_btn: Button
+var _sandbox_ai_btn: Button
+var _sandbox_tab_btns: Array[Button] = []
+var _sandbox_unit_grid: GridContainer
+var _sim_method_arities: Dictionary = {}
+
+# Telemetry [F3] with EMA-smoothed FPS
 var _perf_panel: PanelContainer
 var _perf_lbl: Label
+var _fps_warmup: float = 0.0
+var _ema_fps: float = 60.0
+var _ema_initialized: bool = false
+
+# Banners & Victory Overlay
 var _mode_banner: PanelContainer
 var _mode_lbl: Label
 var _quest_banner: PanelContainer
@@ -89,20 +250,26 @@ func setup(p_world: WorldController, p_cam: RtsCameraInput) -> void:
 	cam_input = p_cam
 	layer = 10
 
+	_cache_sim_method_arities()
+
 	_root = Control.new()
 	_root.name = "HudRoot"
 	_root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_root)
 
-	_build_top_washi_bar()
-	_build_brush_bar()
-	_build_left_karma_bar()
+	_build_top_resource_pill_bar()
+	_build_left_karma_card()
 	_build_bottom_minimap()
-	_build_bottom_selection_panel()
-	_build_bottom_command_card()
+	_build_bottom_center_dock()
+	_build_bottom_brush_card()
 	_build_telemetry_panel()
 	_build_mode_and_quest_banners()
+
+	if _is_training_mode():
+		_build_training_sandbox_panel()
+
+	_build_karma_scroll_modal()
 	_build_victory_overlay()
 
 	_settings_modal = SettingsModal.new(true)
@@ -116,17 +283,41 @@ func setup(p_world: WorldController, p_cam: RtsCameraInput) -> void:
 	world.time_phase_changed.connect(_on_time_phase_changed)
 	if not world.get_time_phase_name().is_empty():
 		_on_time_phase_changed(world.get_time_phase_name())
+
 	cam_input.mode_changed.connect(_on_mode_changed)
 	cam_input.pause_requested.connect(toggle_pause_modal)
 	cam_input.toggle_hud_requested.connect(_toggle_hud_visibility)
 	cam_input.toggle_perf_requested.connect(_toggle_perf_visibility)
+	if cam_input.has_signal("toggle_karma_requested"):
+		cam_input.toggle_karma_requested.connect(toggle_karma_modal)
+
+	var vp := get_viewport()
+	if vp != null and not vp.size_changed.is_connected(_update_responsive_layout):
+		vp.size_changed.connect(_update_responsive_layout)
+	_update_responsive_layout()
 
 	_refresh_selection_and_commands(true)
+	_refresh_hud_live()
+
+	var gs := get_node_or_null("/root/GameSettings")
+	if gs != null and bool(gs.get("qa_open_karma")):
+		open_karma_modal()
 
 
 func _process(delta: float) -> void:
 	if world == null:
 		return
+
+	# EMA-smoothed FPS counter after 0.5s warmup (eliminates fake FPS: 1/10/14 startup spikes)
+	_fps_warmup += delta
+	if _fps_warmup >= 0.5:
+		var inst_fps: float = clampf(1.0 / maxf(delta, 0.0001), 1.0, 500.0)
+		if not _ema_initialized:
+			_ema_fps = inst_fps
+			_ema_initialized = true
+		else:
+			_ema_fps = lerpf(_ema_fps, inst_fps, 0.08)
+
 	_ui_accum += delta
 	if _ui_accum < 0.14:
 		return
@@ -134,18 +325,233 @@ func _process(delta: float) -> void:
 	_refresh_hud_live()
 
 
+func _unhandled_input(event: InputEvent) -> void:
+	if world == null or cam_input == null:
+		return
+
+	# Handle HUD-owned world targeting sub-modes (Patrol [P] and Rally Point [R])
+	if not _hud_target_mode.is_empty():
+		if event is InputEventMouseButton:
+			var mb := event as InputEventMouseButton
+			if mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT:
+				var hit: Vector3 = _raycast_world_ground(mb.position)
+				if _hud_target_mode == "patrol" and not world.selected_unit_ids.is_empty():
+					if world.sim_bridge != null and world.sim_bridge.has_method("CmdPatrol"):
+						world.sim_bridge.CmdPatrol(world.selected_unit_ids, hit.x, hit.z)
+					else:
+						world.sim_bridge.CmdMove(world.selected_unit_ids, hit.x, hit.z, true)
+					_play_click()
+				elif _hud_target_mode == "rally" and _hud_target_bid >= 0:
+					if world.sim_bridge != null and world.sim_bridge.has_method("CmdSetRallyPoint"):
+						world.sim_bridge.CmdSetRallyPoint(_hud_target_bid, hit.x, hit.z)
+					_play_click()
+				_cancel_hud_target_mode()
+				get_viewport().set_input_as_handled()
+				return
+			elif mb.pressed and mb.button_index == MOUSE_BUTTON_RIGHT:
+				_cancel_hud_target_mode()
+				get_viewport().set_input_as_handled()
+				return
+		elif event is InputEventKey:
+			var ke_cancel := event as InputEventKey
+			if ke_cancel.pressed and not ke_cancel.echo and ke_cancel.keycode == KEY_ESCAPE:
+				_cancel_hud_target_mode()
+				get_viewport().set_input_as_handled()
+				return
+
+	if not (event is InputEventKey):
+		return
+	var ke := event as InputEventKey
+	if not ke.pressed or ke.echo or ke.ctrl_pressed or ke.alt_pressed:
+		return
+
+	var k: int = ke.keycode
+
+	# Training Sandbox collapse/expand on [F2] (consumed so it never cycles graphics preset in Training!)
+	if k == KEY_F2 and _is_training_mode():
+		_toggle_sandbox_panel()
+		get_viewport().set_input_as_handled()
+		return
+
+	# Do not trigger tactical hotkeys while a modal overlay is open
+	if (_karma_modal != null and _karma_modal.visible) or (_settings_modal != null and _settings_modal.visible):
+		return
+
+	# Global RTS macro hotkeys (ZERO conflicts with WASD pan and QE orbit!)
+	if k == KEY_PERIOD:
+		_macro_select_idle_villager()
+		get_viewport().set_input_as_handled()
+		return
+	elif k == KEY_COMMA:
+		_macro_select_all_military()
+		get_viewport().set_input_as_handled()
+		return
+	elif k == KEY_H:
+		_macro_jump_to_town_center()
+		get_viewport().set_input_as_handled()
+		return
+
+	# Selected unit tactical orders: F (Attack-Move), P (Patrol), X (Stop), V (Hold Ground)
+	if not world.selected_unit_ids.is_empty():
+		var first_rec := world.get_unit_record(world.selected_unit_ids[0])
+		if not first_rec.is_empty() and int(first_rec.get("team", -1)) == world.local_team:
+			if k == KEY_F:
+				_start_attack_move_mode()
+				get_viewport().set_input_as_handled()
+				return
+			elif k == KEY_P:
+				_start_patrol_mode()
+				get_viewport().set_input_as_handled()
+				return
+			elif k == KEY_X:
+				_issue_stop_command()
+				_play_click()
+				get_viewport().set_input_as_handled()
+				return
+			elif k == KEY_V:
+				_issue_hold_position_command()
+				_play_click()
+				get_viewport().set_input_as_handled()
+				return
+
+	# Selected building hotkeys: [R] Rally Point, [1..4] Train unit slot (only when no units selected!)
+	if world.selected_building_id >= 0 and world.selected_unit_ids.is_empty():
+		var brec := world.get_building_record(world.selected_building_id)
+		if not brec.is_empty() and int(brec.get("team", -1)) == world.local_team:
+			if k == KEY_R:
+				_start_rally_point_mode(world.selected_building_id)
+				get_viewport().set_input_as_handled()
+				return
+			var train_slot: int = -1
+			if k == KEY_1:
+				train_slot = 0
+			elif k == KEY_2:
+				train_slot = 1
+			elif k == KEY_3:
+				train_slot = 2
+			elif k == KEY_4:
+				train_slot = 3
+			if train_slot >= 0 and train_slot < _active_train_keys.size() and _active_train_bid == world.selected_building_id:
+				world.sim_bridge.CmdTrain(_active_train_bid, _active_train_keys[train_slot])
+				_play_click()
+				get_viewport().set_input_as_handled()
+				return
+
+
+func _update_responsive_layout() -> void:
+	var vp := get_viewport()
+	if vp == null:
+		return
+	var sz: Vector2 = vp.get_visible_rect().size
+	if sz.x <= 10.0 or sz.y <= 10.0:
+		return
+
+	# Center dock: 920px wide at 1440px+ (26px clean gutter to 220px wings on 1440x900!), clamps down cleanly below 1440
+	if _center_dock != null:
+		var max_dock_w: float = maxf(760.0, sz.x - 492.0)
+		var dock_w: float = clampf(max_dock_w, 760.0, 920.0)
+		var half_w: float = round(dock_w * 0.5)
+		_center_dock.offset_left = -half_w
+		_center_dock.offset_right = half_w
+
+	# Karma Scroll Modal responsive sizing
+	if _karma_scroll_card != null:
+		var mw: float = clampf(sz.x - 64.0, 820.0, 1040.0)
+		var mh: float = clampf(sz.y - 64.0, 560.0, 680.0)
+		_karma_scroll_card.custom_minimum_size = Vector2(mw, mh)
+
+	# Keep Training Sandbox Panel clear of top pill bar (54px) and Bottom-Right Brush Card (234px)
+	if _sandbox_panel != null:
+		var avail_h: float = clampf(sz.y - 352.0, 290.0, 480.0)
+		_sandbox_panel.offset_bottom = 98.0 + avail_h
+
+	# Shift Quest Banner cleanly if Training Sandbox occupies top-right
+	if _quest_banner != null and _is_training_mode():
+		var right_shift: float = -470.0 if (_sandbox_panel != null and _sandbox_panel.visible) else -206.0
+		_quest_banner.offset_left = right_shift - 320.0
+		_quest_banner.offset_right = right_shift
+
+
 # =============================================================================
-# 1. Washi Scroll Style Helpers
+# 1. Sumi-Lacquer, Washi & Gold Style Builders
 # =============================================================================
 
-func _make_washi_style(bg: Color = Color(0.10, 0.08, 0.13, 0.90), border: Color = Color(0.86, 0.68, 0.30, 0.92), radius: int = 6) -> StyleBoxFlat:
+func _make_lacquer_style(
+	bg: Color = COL_LACQUER,
+	border: Color = COL_GOLD_LINE,
+	radius: int = 7,
+	border_w: int = 1,
+	pad_x: int = 10,
+	pad_y: int = 8
+) -> StyleBoxFlat:
 	var st := StyleBoxFlat.new()
 	st.bg_color = bg
 	st.border_color = border
-	st.set_border_width_all(2)
+	st.set_border_width_all(border_w)
 	st.set_corner_radius_all(radius)
-	st.set_content_margin_all(8)
+	st.content_margin_left = pad_x
+	st.content_margin_right = pad_x
+	st.content_margin_top = pad_y
+	st.content_margin_bottom = pad_y
 	return st
+
+
+func _apply_button_styles(
+	b: Button,
+	bg: Color = COL_LACQUER_CARD,
+	border: Color = COL_GOLD_SOFT,
+	radius: int = 6,
+	border_w: int = 1,
+	pad_x: int = 8,
+	pad_y: int = 4,
+	active: bool = false
+) -> void:
+	var base_bg: Color = bg
+	var base_border: Color = border
+	if active:
+		base_bg = Color(0.275, 0.215, 0.095, 0.97)
+		base_border = COL_GOLD_BRIGHT
+		border_w = maxi(border_w, 2)
+
+	var st := _make_lacquer_style(base_bg, base_border, radius, border_w, pad_x, pad_y)
+	b.add_theme_stylebox_override("normal", st)
+
+	var hov := st.duplicate() as StyleBoxFlat
+	hov.bg_color = base_bg.lightened(0.10)
+	hov.border_color = COL_GOLD_BRIGHT
+	b.add_theme_stylebox_override("hover", hov)
+
+	var prs := st.duplicate() as StyleBoxFlat
+	prs.bg_color = base_bg.darkened(0.12)
+	prs.border_color = COL_GOLD_BRIGHT
+	b.add_theme_stylebox_override("pressed", prs)
+
+	var foc := hov.duplicate() as StyleBoxFlat
+	b.add_theme_stylebox_override("focus", foc)
+
+	var dis := _make_lacquer_style(Color(0.062, 0.058, 0.066, 0.72), Color(0.32, 0.29, 0.25, 0.36), radius, 1, pad_x, pad_y)
+	b.add_theme_stylebox_override("disabled", dis)
+
+	b.focus_mode = Control.FOCUS_NONE
+	b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	b.add_theme_color_override("font_color", COL_GOLD_BRIGHT if active else COL_IVORY)
+	b.add_theme_color_override("font_hover_color", COL_HEADING)
+	b.add_theme_color_override("font_pressed_color", COL_GOLD_BRIGHT)
+	b.add_theme_color_override("font_disabled_color", Color(0.50, 0.46, 0.41, 0.72))
+
+
+func _load_icon(icon_path: String) -> Texture2D:
+	if icon_path.is_empty():
+		return null
+	var gs := get_node_or_null("/root/GameSettings")
+	if gs != null and gs.has_method("load_icon"):
+		return gs.load_icon(icon_path) as Texture2D
+	var full: String = icon_path
+	if not full.begins_with("res://"):
+		full = ("res://assets/" + full) if full.begins_with("icons/") else ("res://assets/icons/" + full)
+	if ResourceLoader.exists(full):
+		return ResourceLoader.load(full) as Texture2D
+	return null
 
 
 func _make_icon_rect(icon_path: String, sz: Vector2) -> TextureRect:
@@ -153,414 +559,1827 @@ func _make_icon_rect(icon_path: String, sz: Vector2) -> TextureRect:
 	tr.custom_minimum_size = sz
 	tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	var tex := GameSettings.load_icon(icon_path)
-	if tex != null:
-		tr.texture = tex
+	tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if not icon_path.is_empty():
+		var tex := _load_icon(icon_path)
+		if tex != null:
+			tr.texture = tex
 	return tr
 
 
-func _make_hud_btn(label: String, icon_path: String = "", min_sz: Vector2 = Vector2(58, 52), accent: Color = Color(0.18, 0.14, 0.22)) -> Button:
+func _make_ink_icon_badge(
+	icon_path: String,
+	badge_sz: float = 28.0,
+	icon_sz: float = 20.0,
+	border_col: Color = COL_GOLD_SOFT,
+	is_circle: bool = false,
+	dimmed: bool = false
+) -> Dictionary:
+	var frame := PanelContainer.new()
+	frame.custom_minimum_size = Vector2(badge_sz, badge_sz)
+	frame.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	frame.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var rad: int = int(badge_sz * 0.5) if is_circle else 6
+	var pad: int = maxi(2, int((badge_sz - icon_sz) * 0.5))
+	var fst := _make_lacquer_style(COL_LACQUER_DEEP, border_col, rad, 1, pad, pad)
+	frame.add_theme_stylebox_override("panel", fst)
+
+	var tr := _make_icon_rect(icon_path, Vector2(icon_sz, icon_sz))
+	tr.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tr.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	if dimmed:
+		tr.modulate = Color(0.54, 0.50, 0.46, 0.65)
+	frame.add_child(tr)
+	return { "frame": frame, "icon": tr }
+
+
+func _make_compact_btn(
+	label: String,
+	icon_path: String = "",
+	min_sz: Vector2 = Vector2(72, 30),
+	accent: Color = COL_LACQUER_CARD,
+	font_sz: int = 12,
+	active: bool = false,
+	allow_clip: bool = false
+) -> Button:
 	var b := Button.new()
 	b.text = label
 	b.custom_minimum_size = min_sz
-	b.clip_text = true
-	b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	b.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
-	b.expand_icon = true
+	b.clip_text = allow_clip
 	if not icon_path.is_empty():
-		var tex := GameSettings.load_icon(icon_path)
+		var tex := _load_icon(icon_path)
 		if tex != null:
 			b.icon = tex
-	var st := _make_washi_style(accent, Color(0.82, 0.65, 0.28, 0.85), 5)
-	st.set_content_margin_all(4)
-	b.add_theme_stylebox_override("normal", st)
-	var hov := st.duplicate() as StyleBoxFlat
-	hov.bg_color = accent.lightened(0.16)
-	hov.border_color = Color(1.0, 0.88, 0.44)
-	b.add_theme_stylebox_override("hover", hov)
-	var dis := st.duplicate() as StyleBoxFlat
-	dis.bg_color = Color(0.10, 0.09, 0.12, 0.72)
-	dis.border_color = Color(0.38, 0.34, 0.34, 0.55)
-	b.add_theme_stylebox_override("disabled", dis)
-	b.add_theme_font_size_override("font_size", 11)
-	b.add_theme_color_override("font_color", Color(0.98, 0.94, 0.84))
+			b.expand_icon = true
+			b.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_apply_button_styles(b, accent, COL_GOLD_LINE if active else COL_GOLD_SOFT, 6, 1, 8, 4, active)
+	b.add_theme_font_size_override("font_size", font_sz)
 	return b
 
 
+func _make_cost_pills_row(
+	meta: Dictionary,
+	override_text: String = "",
+	override_col: Color = COL_MUTED,
+	include_pop: bool = false
+) -> HFlowContainer:
+	var row := HFlowContainer.new()
+	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_theme_constant_override("h_separation", 5)
+	row.add_theme_constant_override("v_separation", 1)
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	if not override_text.is_empty():
+		var lbl := Label.new()
+		lbl.text = override_text
+		lbl.add_theme_font_size_override("font_size", 10)
+		lbl.add_theme_color_override("font_color", override_col)
+		lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row.add_child(lbl)
+		return row
+
+	var specs := [
+		{ "k": "wood",  "col": COL_RES_WOOD,  "txt": Color(0.86, 0.71, 0.54) },
+		{ "k": "food",  "col": COL_RES_FOOD,  "txt": Color(0.97, 0.82, 0.50) },
+		{ "k": "gold",  "col": COL_RES_GOLD,  "txt": Color(0.99, 0.89, 0.44) },
+		{ "k": "stone", "col": COL_RES_STONE, "txt": Color(0.79, 0.84, 0.90) },
+	]
+
+	var any_cost: bool = false
+	for sp in specs:
+		var amt: int = int(meta.get(sp["k"], 0))
+		if amt <= 0:
+			continue
+		any_cost = true
+		var chip := HBoxContainer.new()
+		chip.add_theme_constant_override("separation", 3)
+		chip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+		var dot := Panel.new()
+		dot.custom_minimum_size = Vector2(6.0, 6.0)
+		dot.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var dst := StyleBoxFlat.new()
+		dst.bg_color = sp["col"] as Color
+		dst.set_corner_radius_all(3)
+		dot.add_theme_stylebox_override("panel", dst)
+		chip.add_child(dot)
+
+		var num := Label.new()
+		num.text = str(amt)
+		num.add_theme_font_size_override("font_size", 10)
+		num.add_theme_color_override("font_color", sp["txt"] as Color)
+		num.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		chip.add_child(num)
+		row.add_child(chip)
+
+	if include_pop:
+		var pop_c: int = int(meta.get("pop_cost", 0))
+		if pop_c > 0:
+			var plbl := Label.new()
+			plbl.text = "· %d нас." % pop_c
+			plbl.add_theme_font_size_override("font_size", 9)
+			plbl.add_theme_color_override("font_color", COL_MUTED)
+			plbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			row.add_child(plbl)
+
+	if not any_cost:
+		var flbl := Label.new()
+		flbl.text = "Без затрат"
+		flbl.add_theme_font_size_override("font_size", 10)
+		flbl.add_theme_color_override("font_color", COL_MUTED)
+		flbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row.add_child(flbl)
+
+	return row
+
+
+func _make_cmd_tile(
+	title: String,
+	subtitle: String,
+	icon_path: String,
+	min_sz: Vector2 = Vector2(132, 60),
+	accent: Color = COL_LACQUER_CARD,
+	disabled: bool = false,
+	active: bool = false,
+	sub_color: Color = COL_MUTED,
+	cost_meta: Dictionary = {},
+	include_pop: bool = false,
+	hotkey_tag: String = ""
+) -> Button:
+	var b := Button.new()
+	b.custom_minimum_size = min_sz
+	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	b.disabled = disabled
+	_apply_button_styles(b, accent, COL_GOLD_LINE if active else COL_GOLD_SOFT, 6, 1, 6, 4, active)
+
+	var hb := HBoxContainer.new()
+	hb.set_anchors_preset(Control.PRESET_FULL_RECT)
+	hb.offset_left = 6
+	hb.offset_right = -6
+	hb.offset_top = 4
+	hb.offset_bottom = -4
+	hb.add_theme_constant_override("separation", 6)
+	hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	b.add_child(hb)
+
+	if not icon_path.is_empty():
+		var bsz: float = 30.0 if min_sz.y < 52.0 else 34.0
+		var isz: float = 22.0 if min_sz.y < 52.0 else 26.0
+		var badge := _make_ink_icon_badge(icon_path, bsz, isz, COL_GOLD_LINE if active else COL_GOLD_SOFT, false, disabled)
+		hb.add_child(badge["frame"])
+
+	var vb := VBoxContainer.new()
+	vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	vb.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	vb.add_theme_constant_override("separation", 2)
+	vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hb.add_child(vb)
+
+	var title_text: String = ("%s %s" % [hotkey_tag, title]) if not hotkey_tag.is_empty() else title
+	var t_lbl := Label.new()
+	t_lbl.text = title_text
+	t_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	t_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	t_lbl.clip_text = false
+	t_lbl.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
+	t_lbl.add_theme_font_size_override("font_size", 11)
+	t_lbl.add_theme_constant_override("line_spacing", -1)
+	t_lbl.add_theme_color_override("font_color", Color(0.56, 0.52, 0.47, 0.78) if disabled else (COL_GOLD_BRIGHT if active else COL_HEADING))
+	t_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vb.add_child(t_lbl)
+
+	if not cost_meta.is_empty():
+		var override_txt: String = subtitle if disabled else ""
+		var override_c: Color = Color(0.84, 0.44, 0.38, 0.94) if disabled else sub_color
+		vb.add_child(_make_cost_pills_row(cost_meta, override_txt, override_c, include_pop))
+	elif not subtitle.is_empty():
+		var s_lbl := Label.new()
+		s_lbl.text = subtitle
+		s_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		s_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		s_lbl.clip_text = false
+		s_lbl.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
+		s_lbl.add_theme_font_size_override("font_size", 10)
+		s_lbl.add_theme_constant_override("line_spacing", -1)
+		s_lbl.add_theme_color_override("font_color", Color(0.78, 0.44, 0.38, 0.90) if disabled else sub_color)
+		s_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		vb.add_child(s_lbl)
+
+	return b
+
+
+func _make_progress_bar(fill_col: Color, bg_col: Color = Color(0.05, 0.048, 0.056, 0.96), h: float = 14.0, show_pct: bool = false) -> ProgressBar:
+	var pb := ProgressBar.new()
+	pb.custom_minimum_size = Vector2(0.0, h)
+	pb.show_percentage = show_pct
+	pb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var bg := StyleBoxFlat.new()
+	bg.bg_color = bg_col
+	bg.border_color = COL_GOLD_SOFT
+	bg.set_border_width_all(1)
+	bg.set_corner_radius_all(3)
+	pb.add_theme_stylebox_override("background", bg)
+	var fl := StyleBoxFlat.new()
+	fl.bg_color = fill_col
+	fl.set_corner_radius_all(2)
+	pb.add_theme_stylebox_override("fill", fl)
+	return pb
+
+
+func _make_hairline_v(col: Color = COL_GOLD_SOFT) -> ColorRect:
+	var cr := ColorRect.new()
+	cr.custom_minimum_size = Vector2(1.0, 0.0)
+	cr.color = col
+	cr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return cr
+
+
+func _make_hairline_h(col: Color = COL_GOLD_SOFT) -> ColorRect:
+	var cr := ColorRect.new()
+	cr.custom_minimum_size = Vector2(0.0, 1.0)
+	cr.color = col
+	cr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return cr
+
+
 # =============================================================================
-# 2. Top Washi Bar, Celestial Brush Bar & Left Vertical Karma Bar
+# 2. Floating Sumi-Lacquer Top Resource Pill Bar
 # =============================================================================
 
-func _build_top_washi_bar() -> void:
+func _build_top_resource_pill_bar() -> void:
 	var bar := PanelContainer.new()
-	bar.set_anchors_preset(Control.PRESET_TOP_WIDE)
-	bar.custom_minimum_size = Vector2(0, 48)
-	bar.add_theme_stylebox_override("panel", _make_washi_style(Color(0.09, 0.07, 0.12, 0.92), Color(0.86, 0.68, 0.28, 0.92), 0))
+	bar.name = "TopResourcePillBar"
+	bar.anchor_left = 0.0
+	bar.anchor_right = 1.0
+	bar.anchor_top = 0.0
+	bar.anchor_bottom = 0.0
+	bar.offset_left = 14.0
+	bar.offset_right = -14.0
+	bar.offset_top = 8.0
+	bar.offset_bottom = 54.0
+	bar.mouse_filter = Control.MOUSE_FILTER_STOP
+	var st := _make_lacquer_style(Color(0.062, 0.058, 0.066, 0.94), COL_GOLD_LINE, 10, 1, 14, 5)
+	st.shadow_color = Color(0.0, 0.0, 0.0, 0.44)
+	st.shadow_size = 10
+	bar.add_theme_stylebox_override("panel", st)
 	_root.add_child(bar)
 
 	var hbox := HBoxContainer.new()
-	hbox.add_theme_constant_override("separation", 14)
+	hbox.add_theme_constant_override("separation", 12)
 	bar.add_child(hbox)
 
-	# Resources with PNG icons
-	_lbl_wood = _add_res_chip(hbox, "icons/tech_bamboo_forestry.png", "Дерево", Color(0.68, 0.90, 0.52))
-	_lbl_food = _add_res_chip(hbox, "icons/tech_rice_harvest.png", "Рис", Color(1.0, 0.86, 0.48))
-	_lbl_gold = _add_res_chip(hbox, "icons/tech_market_koban.png", "Золото", Color(1.0, 0.80, 0.24))
-	_lbl_stone = _add_res_chip(hbox, "icons/tech_stone_base.png", "Камень", Color(0.78, 0.84, 0.94))
-	_lbl_pop = _add_res_chip(hbox, "icons/bldg_jp_house.png", "Люди", Color(0.96, 0.92, 0.84))
-	_lbl_spirit = _add_res_chip(hbox, "icons/tech_shinto_blessing.png", "Дух", Color(0.56, 0.94, 0.96))
+	_lbl_wood = _add_res_chip(hbox, "icons/tech_bamboo_forestry.png", "ДЕРЕВО", "Дерево и бамбук", Color(0.86, 0.72, 0.54), COL_RES_WOOD)
+	_lbl_food = _add_res_chip(hbox, "icons/tech_rice_harvest.png", "РИС", "Рис и продовольствие", Color(0.98, 0.84, 0.50), COL_RES_FOOD)
+	_lbl_gold = _add_res_chip(hbox, "icons/tech_market_koban.png", "ЗОЛОТО", "Золото Кобан", Color(0.99, 0.87, 0.36), COL_RES_GOLD)
+	_lbl_stone = _add_res_chip(hbox, "icons/tech_stone_base.png", "КАМЕНЬ", "Камень Исигаки", Color(0.80, 0.85, 0.92), COL_RES_STONE)
+	_lbl_pop = _add_res_chip(hbox, "icons/bldg_jp_house.png", "НАСЕЛЕНИЕ", "Население / Лимит", COL_HEADING, COL_GOLD_SOFT)
+	_lbl_spirit = _add_res_chip(hbox, "icons/tech_shinto_blessing.png", "ДУХ", "Дух Ками для Кисти Аматэрасу", COL_SPIRIT, Color(0.365, 0.882, 0.855, 0.55))
 
 	var spacer := Control.new()
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hbox.add_child(spacer)
 
-	# Era Badge
+	# Compact Age Pill
+	var age_pill := PanelContainer.new()
+	age_pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	age_pill.add_theme_stylebox_override("panel", _make_lacquer_style(COL_LACQUER_DEEP, COL_GOLD_SOFT, 8, 1, 8, 3))
+	hbox.add_child(age_pill)
+
 	var era_box := HBoxContainer.new()
 	era_box.add_theme_constant_override("separation", 6)
-	_era_icon = _make_icon_rect("icons/age_feudal.png", Vector2(28, 28))
-	era_box.add_child(_era_icon)
+	age_pill.add_child(era_box)
+
+	var era_badge := _make_ink_icon_badge("icons/age_feudal.png", 24.0, 18.0, COL_GOLD_LINE, true)
+	_era_icon = era_badge["icon"] as TextureRect
+	era_box.add_child(era_badge["frame"])
+
 	_lbl_era = Label.new()
 	_lbl_era.text = "I · 弥生 Яёй"
-	_lbl_era.add_theme_font_size_override("font_size", 15)
-	_lbl_era.add_theme_color_override("font_color", Color(1.0, 0.88, 0.48))
+	_lbl_era.add_theme_font_size_override("font_size", 13)
+	_lbl_era.add_theme_color_override("font_color", COL_GOLD_BRIGHT)
 	era_box.add_child(_lbl_era)
-	hbox.add_child(era_box)
+
+	hbox.add_child(_make_hairline_v(COL_GOLD_SOFT))
 
 	_lbl_timer = Label.new()
 	_lbl_timer.text = "00:00"
-	_lbl_timer.add_theme_font_size_override("font_size", 15)
-	_lbl_timer.add_theme_color_override("font_color", Color(0.95, 0.90, 0.80))
+	_lbl_timer.custom_minimum_size = Vector2(44.0, 0.0)
+	_lbl_timer.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_lbl_timer.add_theme_font_size_override("font_size", 13)
+	_lbl_timer.add_theme_color_override("font_color", COL_HEADING)
 	hbox.add_child(_lbl_timer)
 
-	_btn_speed = _make_hud_btn("1.0x", "", Vector2(54, 30), Color(0.20, 0.17, 0.28))
+	_btn_pause = _make_compact_btn("⏸", "", Vector2(32, 28), COL_LACQUER_CARD, 12, false, false)
+	_btn_pause.tooltip_text = "Пауза / Продолжить симуляцию"
+	_btn_pause.pressed.connect(_toggle_sim_pause)
+	hbox.add_child(_btn_pause)
+
+	_btn_speed = _make_compact_btn("1.0x", "", Vector2(48, 28), COL_LACQUER_CARD, 12, false, false)
+	_btn_speed.tooltip_text = "Скорость игры (1.0x / 1.5x / 2.0x)"
 	_btn_speed.pressed.connect(_cycle_speed)
 	hbox.add_child(_btn_speed)
 
-	_btn_time = _make_hud_btn("День [T]", "", Vector2(124, 30), Color(0.22, 0.16, 0.26))
-	_btn_time.pressed.connect(func() -> void: world.cycle_time_of_day())
+	_btn_time = _make_compact_btn("День", "", Vector2(74, 28), COL_LACQUER_CARD, 12, false, false)
+	_btn_time.tooltip_text = "Сменить время суток [T]"
+	_btn_time.pressed.connect(func() -> void:
+		world.cycle_time_of_day()
+		_play_click()
+	)
 	hbox.add_child(_btn_time)
 
-	var perf_btn := _make_hud_btn("FPS [F3]", "", Vector2(76, 30), Color(0.16, 0.22, 0.28))
+	var perf_btn := _make_compact_btn("FPS [F3]", "", Vector2(72, 28), COL_LACQUER_CARD, 11, false, false)
+	perf_btn.tooltip_text = "Показать / скрыть телеметрию [F3]"
 	perf_btn.pressed.connect(_toggle_perf_visibility)
 	hbox.add_child(perf_btn)
 
-	var pause_btn := _make_hud_btn("Меню [Esc]", "", Vector2(96, 30), Color(0.58, 0.18, 0.16))
+	var pause_btn := _make_compact_btn("Меню [Esc]", "", Vector2(96, 28), COL_VERMILION_BG, 12, false, false)
+	pause_btn.tooltip_text = "Настройки и пауза [Esc]"
 	pause_btn.pressed.connect(toggle_pause_modal)
 	hbox.add_child(pause_btn)
 
 
-func _add_res_chip(parent: Control, icon_path: String, tooltip: String, col: Color) -> Label:
+func _add_res_chip(parent: Control, icon_path: String, short_name: String, tooltip: String, val_col: Color, ring_col: Color) -> Label:
 	var hb := HBoxContainer.new()
 	hb.tooltip_text = tooltip
-	hb.add_theme_constant_override("separation", 5)
-	hb.add_child(_make_icon_rect(icon_path, Vector2(24, 24)))
+	hb.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	hb.add_theme_constant_override("separation", 6)
+
+	var badge := _make_ink_icon_badge(icon_path, 28.0, 18.0, Color(ring_col.r, ring_col.g, ring_col.b, 0.58), true)
+	hb.add_child(badge["frame"])
+
+	var tv := VBoxContainer.new()
+	tv.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	tv.add_theme_constant_override("separation", -2)
+	tv.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hb.add_child(tv)
+
+	var cap := Label.new()
+	cap.text = short_name
+	cap.add_theme_font_size_override("font_size", 8)
+	cap.add_theme_color_override("font_color", COL_MUTED)
+	cap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tv.add_child(cap)
+
 	var lbl := Label.new()
 	lbl.text = "0"
-	lbl.add_theme_font_size_override("font_size", 15)
-	lbl.add_theme_color_override("font_color", col)
-	hb.add_child(lbl)
+	lbl.add_theme_font_size_override("font_size", 13)
+	lbl.add_theme_color_override("font_color", val_col)
+	lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tv.add_child(lbl)
+
 	parent.add_child(hb)
 	return lbl
 
 
-func _build_brush_bar() -> void:
-	var panel := PanelContainer.new()
-	panel.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	panel.position = Vector2(-175, 54)
-	panel.custom_minimum_size = Vector2(350, 62)
-	panel.add_theme_stylebox_override("panel", _make_washi_style(Color(0.09, 0.07, 0.13, 0.88), Color(0.92, 0.72, 0.32, 0.90), 8))
-	_root.add_child(panel)
+# =============================================================================
+# 3. Interactive Left Kitsune <-> Oni Karma Card (with 100/200/300/400 ticks!)
+# =============================================================================
 
-	var hb := HBoxContainer.new()
-	hb.alignment = BoxContainer.ALIGNMENT_CENTER
-	hb.add_theme_constant_override("separation", 8)
-	panel.add_child(hb)
-
-	var defs := [
-		{ "key": "bloom",   "label": "[1] Цветение (40)", "icon": "icons/brush_bloom.png",   "col": Color(0.45, 0.16, 0.28) },
-		{ "key": "thunder", "label": "[2] Молния (65)",   "icon": "icons/brush_thunder.png", "col": Color(0.22, 0.28, 0.44) },
-		{ "key": "gale",    "label": "[3] Вихрь (50)",    "icon": "icons/brush_gale.png",    "col": Color(0.14, 0.36, 0.34) },
-	]
-	for i in range(defs.size()):
-		var d: Dictionary = defs[i]
-		var box := VBoxContainer.new()
-		box.add_theme_constant_override("separation", 2)
-		var btn := _make_hud_btn(str(d["label"]), str(d["icon"]), Vector2(106, 48), d["col"])
-		var bkey: String = str(d["key"])
-		btn.pressed.connect(func() -> void: cam_input.start_brush_mode(bkey))
-		box.add_child(btn)
-		var cd := Label.new()
-		cd.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		cd.add_theme_font_size_override("font_size", 11)
-		cd.add_theme_color_override("font_color", Color(1.0, 0.86, 0.42))
-		box.add_child(cd)
-		hb.add_child(box)
-		_brush_btns.append(btn)
-		_brush_cd_lbls.append(cd)
-
-
-func _build_left_karma_bar() -> void:
-	var panel := PanelContainer.new()
-	panel.set_anchors_preset(Control.PRESET_CENTER_LEFT)
-	panel.position = Vector2(12, -165)
-	panel.custom_minimum_size = Vector2(68, 310)
-	panel.add_theme_stylebox_override("panel", _make_washi_style(Color(0.08, 0.07, 0.12, 0.88), Color(0.86, 0.68, 0.30, 0.90), 8))
-	_root.add_child(panel)
+func _build_left_karma_card() -> void:
+	var card := PanelContainer.new()
+	card.name = "KarmaInteractiveCard"
+	card.set_anchors_preset(Control.PRESET_CENTER_LEFT)
+	card.offset_left = 14
+	card.offset_right = 120
+	card.offset_top = -170
+	card.offset_bottom = 170
+	card.mouse_filter = Control.MOUSE_FILTER_STOP
+	var cst := _make_lacquer_style(COL_LACQUER, COL_GOLD_LINE, 8, 1, 8, 8)
+	cst.shadow_color = Color(0.0, 0.0, 0.0, 0.42)
+	cst.shadow_size = 8
+	card.add_theme_stylebox_override("panel", cst)
+	_root.add_child(card)
 
 	var vb := VBoxContainer.new()
 	vb.alignment = BoxContainer.ALIGNMENT_CENTER
-	vb.add_theme_constant_override("separation", 5)
-	panel.add_child(vb)
+	vb.add_theme_constant_override("separation", 6)
+	vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	card.add_child(vb)
 
-	var kitsune_ic := _make_icon_rect("icons/yokai_kitsune.png", Vector2(38, 38))
-	kitsune_ic.tooltip_text = "Путь Кицунэ (+500): Свет, гармония и благословение Ками"
-	vb.add_child(kitsune_ic)
+	# Dual emblems top row with clean spacing + dark ink circular framing
+	var icons_row := HBoxContainer.new()
+	icons_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	icons_row.add_theme_constant_override("separation", 14)
+	icons_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var k_emblem := _make_ink_icon_badge("icons/yokai_kitsune.png", 34.0, 24.0, COL_KITSUNE, true)
+	var o_emblem := _make_ink_icon_badge("icons/yokai_oni.png", 34.0, 24.0, COL_ONI, true)
+	icons_row.add_child(k_emblem["frame"])
+	icons_row.add_child(o_emblem["frame"])
+	vb.add_child(icons_row)
 
-	var track := Control.new()
-	track.custom_minimum_size = Vector2(22, 168)
-	track.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	vb.add_child(track)
+	# Dual vertical progress tracks + center 400/300/200/100 tick labels
+	var bars_row := HBoxContainer.new()
+	bars_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	bars_row.add_theme_constant_override("separation", 6)
+	bars_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vb.add_child(bars_row)
 
-	var bg := ColorRect.new()
-	bg.color = Color(0.14, 0.12, 0.18, 0.95)
-	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
-	track.add_child(bg)
+	var track_h: float = 158.0
+	_karma_k_fill_mini = _build_vertical_karma_track(bars_row, 16.0, track_h, COL_KITSUNE, Color(0.92, 0.74, 0.30, 0.65))
 
-	_karma_fill_top = ColorRect.new()
-	_karma_fill_top.color = Color(1.0, 0.82, 0.28, 0.95)
-	_karma_fill_top.position = Vector2(3, 84)
-	_karma_fill_top.size = Vector2(16, 0)
-	track.add_child(_karma_fill_top)
+	# Clean center tick mark numbers (400 / 300 / 200 / 100) aligned to track notches
+	var scale_col := Control.new()
+	scale_col.custom_minimum_size = Vector2(26.0, track_h)
+	scale_col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bars_row.add_child(scale_col)
 
-	_karma_fill_bot = ColorRect.new()
-	_karma_fill_bot.color = Color(0.88, 0.14, 0.18, 0.95)
-	_karma_fill_bot.position = Vector2(3, 84)
-	_karma_fill_bot.size = Vector2(16, 0)
-	track.add_child(_karma_fill_bot)
+	var tick_specs := [
+		{ "val": "400", "frac": 0.2 },
+		{ "val": "300", "frac": 0.4 },
+		{ "val": "200", "frac": 0.6 },
+		{ "val": "100", "frac": 0.8 },
+	]
+	for ts in tick_specs:
+		var tlbl := Label.new()
+		tlbl.text = str(ts["val"])
+		tlbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		tlbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		tlbl.anchor_left = 0.0
+		tlbl.anchor_right = 1.0
+		tlbl.anchor_top = float(ts["frac"])
+		tlbl.anchor_bottom = float(ts["frac"])
+		tlbl.offset_top = -7.0
+		tlbl.offset_bottom = 7.0
+		tlbl.add_theme_font_size_override("font_size", 9)
+		tlbl.add_theme_color_override("font_color", COL_MUTED)
+		tlbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		scale_col.add_child(tlbl)
 
-	var mid := ColorRect.new()
-	mid.color = Color(1.0, 0.96, 0.86, 0.85)
-	mid.position = Vector2(0, 83)
-	mid.size = Vector2(22, 2)
-	track.add_child(mid)
+	_karma_o_fill_mini = _build_vertical_karma_track(bars_row, 16.0, track_h, COL_ONI, Color(0.86, 0.24, 0.24, 0.65))
 
-	var oni_ic := _make_icon_rect("icons/yokai_oni.png", Vector2(38, 38))
-	oni_ic.tooltip_text = "Путь Они (-500): При -200 открываются Казармы Демонов!"
-	vb.add_child(oni_ic)
+	# Live numeric scores row
+	var scores_row := HBoxContainer.new()
+	scores_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	scores_row.add_theme_constant_override("separation", 14)
+	scores_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vb.add_child(scores_row)
 
-	_karma_val_lbl = Label.new()
-	_karma_val_lbl.text = "0"
-	_karma_val_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_karma_val_lbl.add_theme_font_size_override("font_size", 13)
-	_karma_val_lbl.add_theme_color_override("font_color", Color(0.98, 0.92, 0.78))
-	vb.add_child(_karma_val_lbl)
+	_karma_k_lbl_mini = Label.new()
+	_karma_k_lbl_mini.text = "0"
+	_karma_k_lbl_mini.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_karma_k_lbl_mini.custom_minimum_size = Vector2(30, 0)
+	_karma_k_lbl_mini.add_theme_font_size_override("font_size", 12)
+	_karma_k_lbl_mini.add_theme_color_override("font_color", COL_KITSUNE)
+	_karma_k_lbl_mini.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	scores_row.add_child(_karma_k_lbl_mini)
+
+	_karma_o_lbl_mini = Label.new()
+	_karma_o_lbl_mini.text = "0"
+	_karma_o_lbl_mini.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_karma_o_lbl_mini.custom_minimum_size = Vector2(30, 0)
+	_karma_o_lbl_mini.add_theme_font_size_override("font_size", 12)
+	_karma_o_lbl_mini.add_theme_color_override("font_color", COL_ONI)
+	_karma_o_lbl_mini.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	scores_row.add_child(_karma_o_lbl_mini)
 
 	_karma_tier_lbl = Label.new()
 	_karma_tier_lbl.text = "Баланс"
 	_karma_tier_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_karma_tier_lbl.add_theme_font_size_override("font_size", 10)
-	_karma_tier_lbl.add_theme_color_override("font_color", Color(0.84, 0.78, 0.66))
+	_karma_tier_lbl.add_theme_color_override("font_color", COL_MUTED)
+	_karma_tier_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	vb.add_child(_karma_tier_lbl)
+
+	# Bottom gold pill caption "Свиток [K]"
+	var cap_box := PanelContainer.new()
+	cap_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	cap_box.add_theme_stylebox_override("panel", _make_lacquer_style(Color(0.16, 0.13, 0.07, 0.92), COL_GOLD_LINE, 5, 1, 6, 3))
+	vb.add_child(cap_box)
+
+	var cap_lbl := Label.new()
+	cap_lbl.text = "Свиток [K]"
+	cap_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	cap_lbl.add_theme_font_size_override("font_size", 10)
+	cap_lbl.add_theme_color_override("font_color", COL_GOLD_BRIGHT)
+	cap_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	cap_box.add_child(cap_lbl)
+
+	# Full-card interactive clickable overlay button with subtle gold hover ring
+	var hit := Button.new()
+	hit.name = "KarmaCardHitButton"
+	hit.set_anchors_preset(Control.PRESET_FULL_RECT)
+	hit.focus_mode = Control.FOCUS_NONE
+	hit.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	hit.tooltip_text = "Открыть Свиток Кармы: Богиня Кицунэ ↔ Демон Они [K]"
+
+	var n_st := StyleBoxFlat.new()
+	n_st.bg_color = Color(0.0, 0.0, 0.0, 0.0)
+	n_st.set_corner_radius_all(8)
+	hit.add_theme_stylebox_override("normal", n_st)
+
+	var h_st := StyleBoxFlat.new()
+	h_st.bg_color = Color(0.97, 0.84, 0.44, 0.09)
+	h_st.border_color = COL_GOLD_BRIGHT
+	h_st.set_border_width_all(2)
+	h_st.set_corner_radius_all(8)
+	hit.add_theme_stylebox_override("hover", h_st)
+
+	var p_st := StyleBoxFlat.new()
+	p_st.bg_color = Color(0.97, 0.84, 0.44, 0.16)
+	p_st.border_color = COL_GOLD_BRIGHT
+	p_st.set_border_width_all(2)
+	p_st.set_corner_radius_all(8)
+	hit.add_theme_stylebox_override("pressed", p_st)
+	hit.add_theme_stylebox_override("focus", h_st)
+
+	hit.pressed.connect(func() -> void:
+		toggle_karma_modal()
+		_play_click()
+	)
+	card.add_child(hit)
+
+
+func _build_vertical_karma_track(parent: Control, w: float, h: float, fill_col: Color, border_col: Color) -> ColorRect:
+	var frame := Panel.new()
+	frame.custom_minimum_size = Vector2(w, h)
+	frame.clip_contents = true
+	frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var fst := StyleBoxFlat.new()
+	fst.bg_color = COL_LACQUER_DEEP
+	fst.border_color = border_col
+	fst.set_border_width_all(1)
+	fst.set_corner_radius_all(4)
+	frame.add_theme_stylebox_override("panel", fst)
+	parent.add_child(frame)
+
+	var fill := ColorRect.new()
+	fill.color = fill_col
+	fill.anchor_left = 0.0
+	fill.anchor_right = 1.0
+	fill.anchor_bottom = 1.0
+	fill.anchor_top = 1.0
+	fill.offset_left = 2.0
+	fill.offset_right = -2.0
+	fill.offset_top = 0.0
+	fill.offset_bottom = -2.0
+	fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	frame.add_child(fill)
+
+	# Crisp milestone tick notches at 400 (0.2), 300 (0.4), 200 (0.6), 100 (0.8)
+	for t in [0.2, 0.4, 0.6, 0.8]:
+		var tick := ColorRect.new()
+		tick.color = Color(0.97, 0.93, 0.82, 0.36)
+		tick.anchor_left = 0.0
+		tick.anchor_right = 1.0
+		tick.anchor_top = t
+		tick.anchor_bottom = t
+		tick.offset_top = 0.0
+		tick.offset_bottom = 1.0
+		tick.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		frame.add_child(tick)
+
+	return fill
 
 
 # =============================================================================
-# 3. Bottom Bar: Minimap + Selection/Hero-Skills + Context Command Card
+# 4. Symmetrical Bottom Baseline: Minimap | Centered Command Dock | Brush Card
 # =============================================================================
 
 func _build_bottom_minimap() -> void:
 	var frame := PanelContainer.new()
+	frame.name = "BottomLeftMinimap"
 	frame.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
-	frame.position = Vector2(12, -252)
-	frame.custom_minimum_size = Vector2(244, 240)
-	frame.add_theme_stylebox_override("panel", _make_washi_style(Color(0.08, 0.06, 0.11, 0.94), Color(0.88, 0.70, 0.30, 0.95), 6))
+	frame.offset_left = 14
+	frame.offset_right = 234
+	frame.offset_top = -234
+	frame.offset_bottom = -14
+	frame.mouse_filter = Control.MOUSE_FILTER_STOP
+	var mst := _make_lacquer_style(COL_LACQUER_DEEP, COL_GOLD_LINE, 8, 1, 4, 4)
+	mst.shadow_color = Color(0.0, 0.0, 0.0, 0.46)
+	mst.shadow_size = 10
+	frame.add_theme_stylebox_override("panel", mst)
 	_root.add_child(frame)
 
 	_minimap = MinimapView.new()
 	_minimap.setup(world, cam_input)
+	_minimap.custom_minimum_size = Vector2(212.0, 212.0)
+	_minimap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_minimap.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	frame.add_child(_minimap)
 
 
-func _build_bottom_selection_panel() -> void:
-	var panel := PanelContainer.new()
-	panel.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
-	panel.offset_left = 268
-	panel.offset_right = -430
-	panel.offset_top = -212
-	panel.offset_bottom = -10
-	panel.add_theme_stylebox_override("panel", _make_washi_style(Color(0.09, 0.07, 0.12, 0.92), Color(0.84, 0.68, 0.30, 0.92), 8))
-	_root.add_child(panel)
+func _build_bottom_center_dock() -> void:
+	_center_dock = PanelContainer.new()
+	_center_dock.name = "BottomCenterCommandDock"
+	_center_dock.anchor_left = 0.5
+	_center_dock.anchor_right = 0.5
+	_center_dock.anchor_top = 1.0
+	_center_dock.anchor_bottom = 1.0
+	_center_dock.offset_left = -460
+	_center_dock.offset_right = 460
+	_center_dock.offset_top = -234
+	_center_dock.offset_bottom = -14
+	_center_dock.mouse_filter = Control.MOUSE_FILTER_STOP
+	var dock_st := _make_lacquer_style(COL_LACQUER, COL_GOLD_LINE, 8, 1, 10, 8)
+	dock_st.shadow_color = Color(0.0, 0.0, 0.0, 0.48)
+	dock_st.shadow_size = 12
+	_center_dock.add_theme_stylebox_override("panel", dock_st)
+	_root.add_child(_center_dock)
 
-	var hbox := HBoxContainer.new()
-	hbox.add_theme_constant_override("separation", 12)
-	panel.add_child(hbox)
+	var main_row := HBoxContainer.new()
+	main_row.add_theme_constant_override("separation", 10)
+	_center_dock.add_child(main_row)
 
-	# Portrait + Stats column
-	var left_v := VBoxContainer.new()
-	left_v.custom_minimum_size = Vector2(215, 0)
-	left_v.add_theme_constant_override("separation", 6)
-	hbox.add_child(left_v)
+	# --- Left Sub-Pane (304px): Selection Portrait, Full Wrapped Title/Role, Vitals, Stats & Full Lore ---
+	var sel_pane := VBoxContainer.new()
+	sel_pane.name = "SelectionInfoPane"
+	sel_pane.custom_minimum_size = Vector2(304.0, 0.0)
+	sel_pane.add_theme_constant_override("separation", 5)
+	main_row.add_child(sel_pane)
 
-	var top_r := HBoxContainer.new()
-	top_r.add_theme_constant_override("separation", 10)
-	left_v.add_child(top_r)
+	var head_row := HBoxContainer.new()
+	head_row.add_theme_constant_override("separation", 10)
+	sel_pane.add_child(head_row)
 
-	_sel_portrait = _make_icon_rect("icons/civ_oda.png", Vector2(68, 68))
-	top_r.add_child(_sel_portrait)
+	_sel_portrait_frame = PanelContainer.new()
+	_sel_portrait_frame.custom_minimum_size = Vector2(66.0, 66.0)
+	_sel_portrait_frame.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_sel_portrait_frame.add_theme_stylebox_override("panel", _make_lacquer_style(COL_LACQUER_DEEP, COL_GOLD_LINE, 6, 1, 3, 3))
+	head_row.add_child(_sel_portrait_frame)
 
-	var info_v := VBoxContainer.new()
-	info_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	top_r.add_child(info_v)
+	_sel_portrait = _make_icon_rect("icons/civ_oda.png", Vector2(58, 58))
+	_sel_portrait_frame.add_child(_sel_portrait)
 
+	var head_v := VBoxContainer.new()
+	head_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head_v.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	head_v.add_theme_constant_override("separation", 2)
+	head_row.add_child(head_v)
+
+	# Full wrapped Name label (NEVER truncates 'Дзумамото · Посланник Солнца'!)
 	_sel_name_lbl = Label.new()
-	_sel_name_lbl.text = "Выберите отряд или постройку"
-	_sel_name_lbl.add_theme_font_size_override("font_size", 15)
-	_sel_name_lbl.add_theme_color_override("font_color", Color(1.0, 0.90, 0.56))
-	info_v.add_child(_sel_name_lbl)
+	_sel_name_lbl.text = "Клан Сэнгоку"
+	_sel_name_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_sel_name_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_sel_name_lbl.clip_text = false
+	_sel_name_lbl.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
+	_sel_name_lbl.add_theme_font_size_override("font_size", 13)
+	_sel_name_lbl.add_theme_constant_override("line_spacing", -1)
+	_sel_name_lbl.add_theme_color_override("font_color", COL_HEADING)
+	head_v.add_child(_sel_name_lbl)
 
-	_sel_stats_lbl = Label.new()
-	_sel_stats_lbl.text = "ЛКМ: выбор · ПКМ: приказ · [1/2/3]: Кисть"
-	_sel_stats_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_sel_stats_lbl.add_theme_font_size_override("font_size", 12)
-	_sel_stats_lbl.add_theme_color_override("font_color", Color(0.88, 0.85, 0.78))
-	info_v.add_child(_sel_stats_lbl)
+	# Full wrapped Role / Clan Subtitle label (NEVER truncates 'строй ас...'!)
+	_sel_role_lbl = Label.new()
+	_sel_role_lbl.text = "Ками но Куни"
+	_sel_role_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_sel_role_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_sel_role_lbl.clip_text = false
+	_sel_role_lbl.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
+	_sel_role_lbl.add_theme_font_size_override("font_size", 10)
+	_sel_role_lbl.add_theme_constant_override("line_spacing", -1)
+	_sel_role_lbl.add_theme_color_override("font_color", COL_MUTED)
+	head_v.add_child(_sel_role_lbl)
 
-	_sel_hp_bar = ProgressBar.new()
-	_sel_hp_bar.custom_minimum_size = Vector2(0, 18)
-	_sel_hp_bar.visible = false
-	left_v.add_child(_sel_hp_bar)
+	# Live HP Bar with centered crisp HP / MaxHP text
+	_sel_hp_wrap = Control.new()
+	_sel_hp_wrap.custom_minimum_size = Vector2(0.0, 15.0)
+	_sel_hp_wrap.visible = false
+	head_v.add_child(_sel_hp_wrap)
+
+	_sel_hp_bar = _make_progress_bar(Color(0.20, 0.72, 0.36, 0.96), COL_LACQUER_DEEP, 15.0, false)
+	_sel_hp_bar.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_sel_hp_fill_sb = _sel_hp_bar.get_theme_stylebox("fill") as StyleBoxFlat
+	_sel_hp_wrap.add_child(_sel_hp_bar)
+
+	_sel_hp_text = Label.new()
+	_sel_hp_text.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_sel_hp_text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_sel_hp_text.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_sel_hp_text.add_theme_font_size_override("font_size", 10)
+	_sel_hp_text.add_theme_color_override("font_color", Color(0.99, 0.98, 0.94))
+	_sel_hp_wrap.add_child(_sel_hp_text)
+
+	# Live Hero Mana & Level Bar (visible when an Altar Hero is selected)
+	_sel_mana_wrap = Control.new()
+	_sel_mana_wrap.custom_minimum_size = Vector2(0.0, 14.0)
+	_sel_mana_wrap.visible = false
+	head_v.add_child(_sel_mana_wrap)
+
+	_sel_mana_bar = _make_progress_bar(COL_MANA, COL_LACQUER_DEEP, 14.0, false)
+	_sel_mana_bar.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_sel_mana_wrap.add_child(_sel_mana_bar)
+
+	_sel_mana_text = Label.new()
+	_sel_mana_text.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_sel_mana_text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_sel_mana_text.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_sel_mana_text.add_theme_font_size_override("font_size", 9)
+	_sel_mana_text.add_theme_color_override("font_color", Color(0.95, 0.98, 1.0))
+	_sel_mana_wrap.add_child(_sel_mana_text)
+
+	# Compact tabular stat pills row
+	_sel_pills_row = HBoxContainer.new()
+	_sel_pills_row.add_theme_constant_override("separation", 4)
+	_sel_pills_row.visible = false
+	sel_pane.add_child(_sel_pills_row)
+
+	# Building production queue progress strip
+	_sel_queue_box = VBoxContainer.new()
+	_sel_queue_box.add_theme_constant_override("separation", 2)
+	_sel_queue_box.visible = false
+	sel_pane.add_child(_sel_queue_box)
 
 	_sel_queue_lbl = Label.new()
-	_sel_queue_lbl.visible = false
-	_sel_queue_lbl.add_theme_font_size_override("font_size", 12)
-	_sel_queue_lbl.add_theme_color_override("font_color", Color(0.75, 0.90, 1.0))
-	left_v.add_child(_sel_queue_lbl)
+	_sel_queue_lbl.add_theme_font_size_override("font_size", 10)
+	_sel_queue_lbl.add_theme_color_override("font_color", COL_SPIRIT)
+	_sel_queue_box.add_child(_sel_queue_lbl)
 
-	_sel_queue_bar = ProgressBar.new()
-	_sel_queue_bar.custom_minimum_size = Vector2(0, 14)
-	_sel_queue_bar.visible = false
-	left_v.add_child(_sel_queue_bar)
+	_sel_queue_bar = _make_progress_bar(COL_GOLD_BRIGHT, COL_LACQUER_DEEP, 7.0, false)
+	_sel_queue_box.add_child(_sel_queue_bar)
 
-	# Right side: Multi-selection grid OR Dota-Style Hero 4-Skill Bar
-	var right_stack := VBoxContainer.new()
-	right_stack.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	hbox.add_child(right_stack)
+	# ALWAYS-VISIBLE full Russian unit/building description
+	_sel_desc_scroll = ScrollContainer.new()
+	_sel_desc_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_sel_desc_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	sel_pane.add_child(_sel_desc_scroll)
+
+	_sel_desc_lbl = Label.new()
+	_sel_desc_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_sel_desc_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_sel_desc_lbl.add_theme_font_size_override("font_size", 11)
+	_sel_desc_lbl.add_theme_color_override("font_color", COL_IVORY)
+	_sel_desc_lbl.add_theme_constant_override("line_spacing", 1)
+	_sel_desc_scroll.add_child(_sel_desc_lbl)
+
+	# Multi-selection concise summary + clickable portrait badges grid
+	_sel_multi_box = VBoxContainer.new()
+	_sel_multi_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_sel_multi_box.add_theme_constant_override("separation", 5)
+	_sel_multi_box.visible = false
+	sel_pane.add_child(_sel_multi_box)
+
+	_sel_multi_summary = Label.new()
+	_sel_multi_summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_sel_multi_summary.add_theme_font_size_override("font_size", 11)
+	_sel_multi_summary.add_theme_color_override("font_color", COL_IVORY)
+	_sel_multi_box.add_child(_sel_multi_summary)
+
+	var multi_scroll := ScrollContainer.new()
+	multi_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	multi_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_sel_multi_box.add_child(multi_scroll)
 
 	_sel_multi_grid = GridContainer.new()
-	_sel_multi_grid.columns = 9
-	_sel_multi_grid.add_theme_constant_override("h_separation", 4)
-	_sel_multi_grid.add_theme_constant_override("v_separation", 4)
-	right_stack.add_child(_sel_multi_grid)
+	_sel_multi_grid.columns = 5
+	_sel_multi_grid.add_theme_constant_override("h_separation", 5)
+	_sel_multi_grid.add_theme_constant_override("v_separation", 5)
+	multi_scroll.add_child(_sel_multi_grid)
 
-	_hero_skill_box = VBoxContainer.new()
-	_hero_skill_box.visible = false
-	_hero_skill_box.add_theme_constant_override("separation", 6)
-	right_stack.add_child(_hero_skill_box)
+	# Vertical burnished-gold hairline divider
+	main_row.add_child(_make_hairline_v(COL_GOLD_SOFT))
 
-	var htop := HBoxContainer.new()
-	_hero_meta_lbl = Label.new()
-	_hero_meta_lbl.text = "Ур. 1 · Мана"
-	_hero_meta_lbl.add_theme_font_size_override("font_size", 13)
-	_hero_meta_lbl.add_theme_color_override("font_color", Color(0.62, 0.86, 1.0))
-	htop.add_child(_hero_meta_lbl)
-	_hero_mana_bar = ProgressBar.new()
-	_hero_mana_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_hero_mana_bar.custom_minimum_size = Vector2(180, 18)
-	htop.add_child(_hero_mana_bar)
-	_hero_skill_box.add_child(htop)
+	# --- Right Sub-Pane (~580px): Categorized Command Matrix ---
+	_cmd_host = VBoxContainer.new()
+	_cmd_host.name = "CategorizedCommandDeck"
+	_cmd_host.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_cmd_host.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_cmd_host.add_theme_constant_override("separation", 5)
+	main_row.add_child(_cmd_host)
 
-	var skill_row := HBoxContainer.new()
-	skill_row.add_theme_constant_override("separation", 8)
-	_hero_skill_box.add_child(skill_row)
 
-	for si in range(4):
-		var sv := VBoxContainer.new()
-		sv.add_theme_constant_override("separation", 2)
-		var sb := _make_hud_btn("Скилл %d" % (si + 1), "", Vector2(92, 68), Color(0.24, 0.14, 0.18) if si == 3 else Color(0.16, 0.16, 0.26))
-		var slot := si
-		sb.pressed.connect(func() -> void:
-			if _active_hero_id >= 0:
-				cam_input.start_hero_skill(_active_hero_id, slot)
+func _build_bottom_brush_card() -> void:
+	var card := PanelContainer.new()
+	card.name = "BottomRightCelestialBrush"
+	card.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	card.offset_left = -234
+	card.offset_right = -14
+	card.offset_top = -234
+	card.offset_bottom = -14
+	card.mouse_filter = Control.MOUSE_FILTER_STOP
+	var bst := _make_lacquer_style(COL_LACQUER, COL_GOLD_LINE, 8, 1, 8, 8)
+	bst.shadow_color = Color(0.0, 0.0, 0.0, 0.46)
+	bst.shadow_size = 10
+	card.add_theme_stylebox_override("panel", bst)
+	_root.add_child(card)
+
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 5)
+	card.add_child(vb)
+
+	var hrow := HBoxContainer.new()
+	hrow.add_theme_constant_override("separation", 4)
+	vb.add_child(hrow)
+
+	var title := Label.new()
+	title.text = "КИСТЬ АМАТЭРАСУ"
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title.add_theme_font_size_override("font_size", 11)
+	title.add_theme_color_override("font_color", COL_GOLD_BRIGHT)
+	hrow.add_child(title)
+
+	_brush_spirit_lbl = Label.new()
+	_brush_spirit_lbl.text = "60/150"
+	_brush_spirit_lbl.add_theme_font_size_override("font_size", 11)
+	_brush_spirit_lbl.add_theme_color_override("font_color", COL_SPIRIT)
+	hrow.add_child(_brush_spirit_lbl)
+
+	_brush_spirit_bar = _make_progress_bar(COL_SPIRIT, COL_LACQUER_DEEP, 8.0, false)
+	_brush_spirit_bar.max_value = 150.0
+	_brush_spirit_bar.value = 60.0
+	vb.add_child(_brush_spirit_bar)
+
+	var defs := [
+		{ "key": "bloom",   "badge": "[5] Цветение", "cost": 40, "icon": "icons/brush_bloom.png",   "col": Color(0.20, 0.09, 0.14, 0.94), "ring": Color(0.94, 0.56, 0.72, 0.65), "fallback_desc": "Пробуждает лепестки сакуры и мгновенно исцеляет союзников в области." },
+		{ "key": "thunder", "badge": "[6] Гроза",    "cost": 65, "icon": "icons/brush_thunder.png", "col": Color(0.11, 0.13, 0.22, 0.94), "ring": Color(0.95, 0.78, 0.30, 0.65), "fallback_desc": "Обрушивает небесную грозу, нанося духовный урон врагам и постройкам." },
+		{ "key": "gale",    "badge": "[7] Вихрь",    "cost": 50, "icon": "icons/brush_gale.png",    "col": Color(0.08, 0.17, 0.17, 0.94), "ring": Color(0.36, 0.88, 0.85, 0.65), "fallback_desc": "Окружает союзников потоком ветра, ускоряя передвижение и темп атаки." },
+	]
+
+	for i in range(defs.size()):
+		var d: Dictionary = defs[i]
+		var bkey: String = str(d["key"])
+		var bcost: int = int(d["cost"])
+		var bdesc: String = str(d["fallback_desc"])
+		for bm in world.brush_meta:
+			if str(bm.get("key", "")) == bkey:
+				bdesc = str(bm.get("description", bdesc))
+				bcost = int(bm.get("spirit_cost", bcost))
+				break
+
+		var btn := Button.new()
+		btn.custom_minimum_size = Vector2(0.0, 48.0)
+		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		btn.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		btn.tooltip_text = "%s (%d Духа)\n%s" % [str(d["badge"]), bcost, bdesc]
+		_apply_button_styles(btn, d["col"] as Color, COL_GOLD_SOFT, 6, 1, 6, 4)
+
+		var row := HBoxContainer.new()
+		row.set_anchors_preset(Control.PRESET_FULL_RECT)
+		row.offset_left = 7
+		row.offset_right = -7
+		row.offset_top = 4
+		row.offset_bottom = -4
+		row.add_theme_constant_override("separation", 8)
+		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		btn.add_child(row)
+
+		var badge := _make_ink_icon_badge(str(d["icon"]), 32.0, 22.0, d["ring"] as Color, true)
+		row.add_child(badge["frame"])
+
+		var tv := VBoxContainer.new()
+		tv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		tv.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		tv.add_theme_constant_override("separation", 1)
+		tv.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row.add_child(tv)
+
+		var nl := Label.new()
+		nl.text = str(d["badge"])
+		nl.add_theme_font_size_override("font_size", 12)
+		nl.add_theme_color_override("font_color", COL_HEADING)
+		nl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		tv.add_child(nl)
+
+		var sl := Label.new()
+		sl.text = "Готово · %d Духа" % bcost
+		sl.add_theme_font_size_override("font_size", 10)
+		sl.add_theme_color_override("font_color", COL_SPIRIT)
+		sl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		tv.add_child(sl)
+
+		var cap_bkey: String = bkey
+		btn.pressed.connect(func() -> void:
+			_cancel_hud_target_mode()
+			cam_input.start_brush_mode(cap_bkey)
+			_play_click()
 		)
-		sv.add_child(sb)
-		var scd := Label.new()
-		scd.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		scd.add_theme_font_size_override("font_size", 11)
-		scd.add_theme_color_override("font_color", Color(1.0, 0.84, 0.36))
-		sv.add_child(scd)
-		skill_row.add_child(sv)
-		_hero_skill_btns.append(sb)
-		_hero_skill_cd_lbls.append(scd)
+		vb.add_child(btn)
+		_brush_btns.append(btn)
+		_brush_status_lbls.append(sl)
 
 
-func _build_bottom_command_card() -> void:
-	var panel := PanelContainer.new()
-	panel.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	panel.position = Vector2(-418, -252)
-	panel.custom_minimum_size = Vector2(406, 240)
-	panel.add_theme_stylebox_override("panel", _make_washi_style(Color(0.09, 0.07, 0.12, 0.94), Color(0.88, 0.70, 0.30, 0.95), 8))
-	_root.add_child(panel)
+# =============================================================================
+# 5. Full Centered Kitsune <-> Oni Scroll Modal ([K])
+# =============================================================================
+
+func _build_karma_scroll_modal() -> void:
+	_karma_modal = Control.new()
+	_karma_modal.name = "KitsuneOniKarmaModal"
+	_karma_modal.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_karma_modal.visible = false
+	_karma_modal.mouse_filter = Control.MOUSE_FILTER_STOP
+	add_child(_karma_modal)
+
+	# Click-outside dark backdrop
+	var backdrop := Button.new()
+	backdrop.set_anchors_preset(Control.PRESET_FULL_RECT)
+	backdrop.focus_mode = Control.FOCUS_NONE
+	var bd_st := StyleBoxFlat.new()
+	bd_st.bg_color = Color(0.02, 0.018, 0.024, 0.80)
+	backdrop.add_theme_stylebox_override("normal", bd_st)
+	backdrop.add_theme_stylebox_override("hover", bd_st)
+	backdrop.add_theme_stylebox_override("pressed", bd_st)
+	backdrop.add_theme_stylebox_override("focus", bd_st)
+	backdrop.pressed.connect(close_karma_modal)
+	_karma_modal.add_child(backdrop)
+
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_karma_modal.add_child(center)
+
+	_karma_scroll_card = PanelContainer.new()
+	_karma_scroll_card.custom_minimum_size = Vector2(1000.0, 650.0)
+	_karma_scroll_card.mouse_filter = Control.MOUSE_FILTER_STOP
+	var card_st := _make_lacquer_style(Color(0.062, 0.056, 0.064, 0.97), COL_GOLD_LINE, 10, 2, 18, 14)
+	card_st.shadow_color = Color(0.0, 0.0, 0.0, 0.68)
+	card_st.shadow_size = 24
+	_karma_scroll_card.add_theme_stylebox_override("panel", card_st)
+	center.add_child(_karma_scroll_card)
+
+	var root_v := VBoxContainer.new()
+	root_v.add_theme_constant_override("separation", 10)
+	_karma_scroll_card.add_child(root_v)
+
+	# --- Modal Header ---
+	var head := HBoxContainer.new()
+	head.add_theme_constant_override("separation", 12)
+	root_v.add_child(head)
+
+	head.add_child(_make_hanko_seal("狐", COL_KITSUNE, Color(0.24, 0.18, 0.06, 0.96)))
+
+	var title_v := VBoxContainer.new()
+	title_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title_v.add_theme_constant_override("separation", 2)
+	head.add_child(title_v)
+
+	_karma_modal_title = Label.new()
+	_karma_modal_title.text = "БОГИНЯ КИЦУНЭ (0/500)  ↔  ДЕМОН ОНИ (0/500)"
+	_karma_modal_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_karma_modal_title.add_theme_font_size_override("font_size", 19)
+	_karma_modal_title.add_theme_color_override("font_color", COL_GOLD_BRIGHT)
+	title_v.add_child(_karma_modal_title)
+
+	var sub := Label.new()
+	sub.text = "Два противоположных пути: возвышая одну силу, вы ослабляете другую"
+	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	sub.add_theme_font_size_override("font_size", 12)
+	sub.add_theme_color_override("font_color", COL_MUTED)
+	title_v.add_child(sub)
+
+	head.add_child(_make_hanko_seal("鬼", COL_ONI, Color(0.26, 0.07, 0.08, 0.96)))
+
+	var close_btn := _make_compact_btn("✕ Закрыть [Esc]", "", Vector2(132, 34), COL_VERMILION_BG, 12, false, false)
+	close_btn.pressed.connect(func() -> void:
+		close_karma_modal()
+		_play_click()
+	)
+	head.add_child(close_btn)
+
+	root_v.add_child(_make_hairline_h(COL_GOLD_LINE))
+
+	# --- 3-Column Triptych ---
+	var triptych := HBoxContainer.new()
+	triptych.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	triptych.add_theme_constant_override("separation", 14)
+	root_v.add_child(triptych)
+
+	# Left Portrait: Goddess Kitsune
+	triptych.add_child(_make_karma_portrait_frame(
+		"res://assets/branding/art_kitsune.png",
+		"九尾の狐 · Путь Света",
+		"Богиня Кицунэ",
+		COL_GOLD_LINE,
+		Color(0.11, 0.09, 0.05, 0.94),
+		COL_KITSUNE
+	))
+
+	# Center Stage: Dual Live Vertical Gauges + 5 Kitsune & 5 Oni Milestone Plaques
+	var stage := HBoxContainer.new()
+	stage.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	stage.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	stage.add_theme_constant_override("separation", 12)
+	triptych.add_child(stage)
+
+	# Kitsune Side: [Vertical Gauge] + [5 Plaques]
+	var k_side := HBoxContainer.new()
+	k_side.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	k_side.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	k_side.add_theme_constant_override("separation", 8)
+	stage.add_child(k_side)
+
+	var k_gauge_col := _make_modal_vertical_gauge(COL_KITSUNE, Color(0.86, 0.68, 0.28, 0.80))
+	k_side.add_child(k_gauge_col["root"])
+	_karma_modal_k_fill = k_gauge_col["fill"] as ColorRect
+
+	var k_stack := VBoxContainer.new()
+	k_stack.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	k_stack.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	k_stack.add_theme_constant_override("separation", 6)
+	k_side.add_child(k_stack)
+
+	_karma_k_plaques.clear()
+	for m in KITSUNE_MILESTONES:
+		var plaque := _make_karma_milestone_plaque(int(m["tier"]), str(m["title"]), str(m["sub"]), true)
+		k_stack.add_child(plaque["panel"])
+		_karma_k_plaques.append(plaque)
+
+	# Oni Side: [5 Plaques] + [Vertical Gauge]
+	var o_side := HBoxContainer.new()
+	o_side.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	o_side.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	o_side.add_theme_constant_override("separation", 8)
+	stage.add_child(o_side)
+
+	var o_stack := VBoxContainer.new()
+	o_stack.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	o_stack.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	o_stack.add_theme_constant_override("separation", 6)
+	o_side.add_child(o_stack)
+
+	_karma_o_plaques.clear()
+	for m in ONI_MILESTONES:
+		var plaque := _make_karma_milestone_plaque(int(m["tier"]), str(m["title"]), str(m["sub"]), false)
+		o_stack.add_child(plaque["panel"])
+		_karma_o_plaques.append(plaque)
+
+	var o_gauge_col := _make_modal_vertical_gauge(COL_ONI, Color(0.84, 0.22, 0.22, 0.85))
+	o_side.add_child(o_gauge_col["root"])
+	_karma_modal_o_fill = o_gauge_col["fill"] as ColorRect
+
+	# Right Portrait: Demon Oni
+	triptych.add_child(_make_karma_portrait_frame(
+		"res://assets/branding/art_oni.png",
+		"鬼王の道 · Путь Тьмы",
+		"Демон Они",
+		COL_ONI,
+		Color(0.13, 0.05, 0.06, 0.94),
+		COL_ONI
+	))
+
+	# --- Footer Rules Strip ---
+	var footer := PanelContainer.new()
+	footer.add_theme_stylebox_override("panel", _make_lacquer_style(COL_LACQUER_DEEP, COL_GOLD_SOFT, 6, 1, 12, 8))
+	root_v.add_child(footer)
+
+	var fv := VBoxContainer.new()
+	fv.add_theme_constant_override("separation", 4)
+	footer.add_child(fv)
+
+	var rule_lines := [
+		{ "prefix": "狐 Как растить Кицунэ: ", "col": COL_KITSUNE, "body": "выполнение квестов долины (+100..+120), помощь мирным хуторам (+28..+38), молитва на Алтаре (+24..+30), постройка Святилищ Дзиндзя (+35), найм Сохэев/Ямабуси (+15) и Дзумамото (+50)." },
+		{ "prefix": "鬼 Как растить Они: ", "col": COL_ONI, "body": "убийство вражеских крестьян (+18), разбой и разграбление мирных хуторов (+10..+18 Они / −Кицунэ), постройка Казарм Демонов (+20), призыв демонов (+6) и Демона Онидзюцу (+55)." },
+		{ "prefix": "律 Кара отступничества: ", "col": COL_GOLD_BRIGHT, "body": "рост одной шкалы снижает другую. При падении ниже рубежа дары изымаются обратно (ресурсы — вплоть до отрицательного долга, дарованные отряды переходят врагу, а павшие воины воскресают на стороне врага)." },
+	]
+	for rl in rule_lines:
+		var rlbl := RichTextLabel.new()
+		rlbl.bbcode_enabled = true
+		rlbl.fit_content = true
+		rlbl.scroll_active = false
+		rlbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		rlbl.add_theme_font_size_override("normal_font_size", 11)
+		rlbl.add_theme_font_size_override("bold_font_size", 11)
+		var hex: String = (rl["col"] as Color).to_html(false)
+		rlbl.text = "[color=#%s][b]%s[/b][/color][color=#e3dac6]%s[/color]" % [hex, str(rl["prefix"]), str(rl["body"])]
+		fv.add_child(rlbl)
+
+
+func _make_hanko_seal(kanji: String, border_col: Color, bg_col: Color) -> PanelContainer:
+	var p := PanelContainer.new()
+	p.custom_minimum_size = Vector2(36.0, 36.0)
+	p.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	p.add_theme_stylebox_override("panel", _make_lacquer_style(bg_col, border_col, 6, 2, 2, 2))
+	var l := Label.new()
+	l.text = kanji
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	l.add_theme_font_size_override("font_size", 18)
+	l.add_theme_color_override("font_color", COL_HEADING)
+	p.add_child(l)
+	return p
+
+
+func _make_karma_portrait_frame(
+	art_path: String,
+	kanji_caption: String,
+	title_caption: String,
+	border_col: Color,
+	bg_col: Color,
+	accent_col: Color
+) -> PanelContainer:
+	var frame := PanelContainer.new()
+	frame.custom_minimum_size = Vector2(194.0, 0.0)
+	frame.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	frame.add_theme_stylebox_override("panel", _make_lacquer_style(bg_col, border_col, 8, 2, 8, 8))
 
 	var vb := VBoxContainer.new()
 	vb.add_theme_constant_override("separation", 6)
-	panel.add_child(vb)
+	frame.add_child(vb)
 
-	_cmd_title = Label.new()
-	_cmd_title.text = "КОМАНДЫ КЛАНА"
-	_cmd_title.add_theme_font_size_override("font_size", 13)
-	_cmd_title.add_theme_color_override("font_color", Color(1.0, 0.88, 0.50))
-	vb.add_child(_cmd_title)
+	var img_box := PanelContainer.new()
+	img_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	img_box.add_theme_stylebox_override("panel", _make_lacquer_style(Color(0.03, 0.028, 0.035, 0.96), border_col.darkened(0.25), 6, 1, 3, 3))
+	vb.add_child(img_box)
+
+	var tr := _make_icon_rect(art_path, Vector2(172, 240))
+	tr.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tr.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	img_box.add_child(tr)
+
+	var k_lbl := Label.new()
+	k_lbl.text = kanji_caption
+	k_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	k_lbl.add_theme_font_size_override("font_size", 13)
+	k_lbl.add_theme_color_override("font_color", accent_col)
+	vb.add_child(k_lbl)
+
+	var t_lbl := Label.new()
+	t_lbl.text = title_caption
+	t_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	t_lbl.add_theme_font_size_override("font_size", 11)
+	t_lbl.add_theme_color_override("font_color", COL_IVORY)
+	vb.add_child(t_lbl)
+
+	return frame
+
+
+func _make_modal_vertical_gauge(fill_col: Color, border_col: Color) -> Dictionary:
+	var col := VBoxContainer.new()
+	col.custom_minimum_size = Vector2(28.0, 0.0)
+	col.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	col.add_theme_constant_override("separation", 3)
+
+	var top_tag := Label.new()
+	top_tag.text = "500"
+	top_tag.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	top_tag.add_theme_font_size_override("font_size", 10)
+	top_tag.add_theme_color_override("font_color", fill_col)
+	col.add_child(top_tag)
+
+	var track := Panel.new()
+	track.custom_minimum_size = Vector2(18.0, 0.0)
+	track.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	track.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	track.clip_contents = true
+	var tst := StyleBoxFlat.new()
+	tst.bg_color = COL_LACQUER_DEEP
+	tst.border_color = border_col
+	tst.set_border_width_all(1)
+	tst.set_corner_radius_all(4)
+	track.add_theme_stylebox_override("panel", tst)
+	col.add_child(track)
+
+	var fill := ColorRect.new()
+	fill.color = fill_col
+	fill.anchor_left = 0.0
+	fill.anchor_right = 1.0
+	fill.anchor_bottom = 1.0
+	fill.anchor_top = 1.0
+	fill.offset_left = 2.0
+	fill.offset_right = -2.0
+	fill.offset_top = 0.0
+	fill.offset_bottom = -2.0
+	track.add_child(fill)
+
+	for frac in [0.2, 0.4, 0.6, 0.8]:
+		var mark := ColorRect.new()
+		mark.color = Color(0.98, 0.94, 0.82, 0.30)
+		mark.anchor_left = 0.0
+		mark.anchor_right = 1.0
+		mark.anchor_top = frac
+		mark.anchor_bottom = frac
+		mark.offset_top = 0.0
+		mark.offset_bottom = 1.0
+		track.add_child(mark)
+
+	var bot_tag := Label.new()
+	bot_tag.text = "0"
+	bot_tag.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	bot_tag.add_theme_font_size_override("font_size", 10)
+	bot_tag.add_theme_color_override("font_color", COL_MUTED)
+	col.add_child(bot_tag)
+
+	return { "root": col, "fill": fill }
+
+
+func _make_karma_milestone_plaque(tier: int, title: String, sub: String, is_kitsune: bool) -> Dictionary:
+	var p := PanelContainer.new()
+	p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	p.size_flags_vertical = Control.SIZE_EXPAND_FILL
+
+	var lit_bd: Color = COL_KITSUNE if is_kitsune else COL_ONI
+	var idle_st := _make_lacquer_style(Color(0.068, 0.064, 0.072, 0.88), Color(0.36, 0.33, 0.30, 0.42), 6, 1, 9, 5)
+	var next_bg: Color = Color(0.145, 0.120, 0.072, 0.94) if is_kitsune else Color(0.155, 0.075, 0.080, 0.94)
+	var next_bd: Color = Color(lit_bd.r, lit_bd.g, lit_bd.b, 0.72)
+	var next_st := _make_lacquer_style(next_bg, next_bd, 6, 1, 9, 5)
+
+	var lit_bg: Color = Color(0.245, 0.185, 0.068, 0.96) if is_kitsune else Color(0.275, 0.075, 0.085, 0.96)
+	var lit_st := _make_lacquer_style(lit_bg, lit_bd, 6, 2, 9, 5)
+	lit_st.shadow_color = Color(lit_bd.r, lit_bd.g, lit_bd.b, 0.28)
+	lit_st.shadow_size = 8
+	p.add_theme_stylebox_override("panel", idle_st)
+
+	var vb := VBoxContainer.new()
+	vb.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	vb.add_theme_constant_override("separation", 2)
+	p.add_child(vb)
+
+	var top := HBoxContainer.new()
+	top.add_theme_constant_override("separation", 6)
+	vb.add_child(top)
+
+	var mark := Label.new()
+	mark.text = str(tier)
+	mark.add_theme_font_size_override("font_size", 12)
+	mark.add_theme_color_override("font_color", lit_bd)
+	top.add_child(mark)
+
+	var t_lbl := Label.new()
+	t_lbl.text = title
+	t_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	t_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	t_lbl.clip_text = false
+	t_lbl.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
+	t_lbl.add_theme_font_size_override("font_size", 11)
+	t_lbl.add_theme_color_override("font_color", COL_HEADING)
+	top.add_child(t_lbl)
+
+	# Next achievable tier badge
+	var next_pill := PanelContainer.new()
+	next_pill.visible = false
+	next_pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	next_pill.add_theme_stylebox_override("panel", _make_lacquer_style(Color(lit_bd.r * 0.35, lit_bd.g * 0.30, lit_bd.b * 0.22, 0.92), lit_bd, 4, 1, 5, 1))
+	top.add_child(next_pill)
+
+	var next_lbl := Label.new()
+	next_lbl.text = "СЛЕДУЮЩИЙ РУБЕЖ"
+	next_lbl.add_theme_font_size_override("font_size", 8)
+	next_lbl.add_theme_color_override("font_color", COL_GOLD_BRIGHT if is_kitsune else Color(1.0, 0.72, 0.68))
+	next_pill.add_child(next_lbl)
+
+	var chk := Label.new()
+	chk.text = "✓"
+	chk.visible = false
+	chk.add_theme_font_size_override("font_size", 13)
+	chk.add_theme_color_override("font_color", lit_bd)
+	top.add_child(chk)
+
+	var s_lbl := Label.new()
+	s_lbl.text = sub
+	s_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	s_lbl.add_theme_font_size_override("font_size", 10)
+	s_lbl.add_theme_color_override("font_color", COL_MUTED)
+	vb.add_child(s_lbl)
+
+	return {
+		"panel": p,
+		"tier": tier,
+		"check": chk,
+		"next_pill": next_pill,
+		"title": t_lbl,
+		"idle_st": idle_st,
+		"next_st": next_st,
+		"lit_st": lit_st,
+		"lit_col": lit_bd,
+	}
+
+
+func open_karma_modal() -> void:
+	if _karma_modal == null:
+		return
+	_karma_modal.visible = true
+	_refresh_karma_modal_from_lp(world.get_local_player_dict() if world != null else {})
+
+
+func close_karma_modal() -> void:
+	if _karma_modal != null:
+		_karma_modal.visible = false
+
+
+func toggle_karma_modal() -> void:
+	if _karma_modal == null:
+		return
+	if _karma_modal.visible:
+		close_karma_modal()
+	else:
+		open_karma_modal()
+
+
+func _refresh_karma_modal_from_lp(lp: Dictionary) -> void:
+	var align: float = clampf(float(lp.get("alignment", 0.0)), -500.0, 500.0)
+	var k_val: float = clampf(float(lp.get("kitsune_karma", maxf(0.0, align))), 0.0, 500.0)
+	var o_val: float = clampf(float(lp.get("oni_karma", maxf(0.0, -align))), 0.0, 500.0)
+	var k_int: int = int(round(k_val))
+	var o_int: int = int(round(o_val))
+
+	# Update Left Interactive Karma Card
+	if _karma_k_fill_mini != null:
+		_karma_k_fill_mini.anchor_top = 1.0 - clampf(k_val / 500.0, 0.0, 1.0)
+	if _karma_o_fill_mini != null:
+		_karma_o_fill_mini.anchor_top = 1.0 - clampf(o_val / 500.0, 0.0, 1.0)
+	if _karma_k_lbl_mini != null:
+		_karma_k_lbl_mini.text = str(k_int)
+	if _karma_o_lbl_mini != null:
+		_karma_o_lbl_mini.text = str(o_int)
+	if _karma_tier_lbl != null:
+		if k_val >= 100.0:
+			_karma_tier_lbl.text = "Кицунэ ★"
+			_karma_tier_lbl.add_theme_color_override("font_color", COL_KITSUNE)
+		elif o_val >= 200.0:
+			_karma_tier_lbl.text = "Они ★"
+			_karma_tier_lbl.add_theme_color_override("font_color", COL_ONI)
+		elif o_val >= 100.0:
+			_karma_tier_lbl.text = "Тень Они"
+			_karma_tier_lbl.add_theme_color_override("font_color", Color(0.92, 0.48, 0.44))
+		else:
+			_karma_tier_lbl.text = "Баланс"
+			_karma_tier_lbl.add_theme_color_override("font_color", COL_MUTED)
+
+	# Update Full Karma Scroll Modal
+	if _karma_modal_title != null:
+		_karma_modal_title.text = "БОГИНЯ КИЦУНЭ (%d/500)  ↔  ДЕМОН ОНИ (%d/500)" % [k_int, o_int]
+	if _karma_modal_k_fill != null:
+		_karma_modal_k_fill.anchor_top = 1.0 - clampf(k_val / 500.0, 0.0, 1.0)
+	if _karma_modal_o_fill != null:
+		_karma_modal_o_fill.anchor_top = 1.0 - clampf(o_val / 500.0, 0.0, 1.0)
+
+	_apply_karma_plaque_states(_karma_k_plaques, k_val, true)
+	_apply_karma_plaque_states(_karma_o_plaques, o_val, false)
+
+
+func _apply_karma_plaque_states(plaques: Array[Dictionary], score: float, is_kitsune: bool) -> void:
+	# Determine the lowest unreached tier (next achievable tier)
+	var next_tier: int = -1
+	for pq in plaques:
+		var t: int = int(pq["tier"])
+		if score < float(t):
+			if next_tier < 0 or t < next_tier:
+				next_tier = t
+
+	for pq in plaques:
+		var t: int = int(pq["tier"])
+		var panel := pq["panel"] as PanelContainer
+		var chk := pq["check"] as Label
+		var npill := pq["next_pill"] as PanelContainer
+		var title_lbl := pq["title"] as Label
+		var reached: bool = score >= float(t)
+		var is_next: bool = (not reached) and (t == next_tier)
+
+		if reached:
+			panel.add_theme_stylebox_override("panel", pq["lit_st"] as StyleBoxFlat)
+			panel.modulate = Color(1.0, 1.0, 1.0, 1.0)
+			chk.visible = true
+			npill.visible = false
+			title_lbl.add_theme_color_override("font_color", COL_GOLD_BRIGHT if is_kitsune else Color(1.0, 0.72, 0.68))
+		elif is_next:
+			panel.add_theme_stylebox_override("panel", pq["next_st"] as StyleBoxFlat)
+			panel.modulate = Color(1.0, 1.0, 1.0, 1.0)
+			chk.visible = false
+			npill.visible = true
+			title_lbl.add_theme_color_override("font_color", COL_HEADING)
+		else:
+			panel.add_theme_stylebox_override("panel", pq["idle_st"] as StyleBoxFlat)
+			panel.modulate = Color(0.68, 0.65, 0.68, 0.72)
+			chk.visible = false
+			npill.visible = false
+			title_lbl.add_theme_color_override("font_color", COL_MUTED)
+
+
+# =============================================================================
+# 6. Training Sandbox Spawner Panel («Песочница · Тренировка» + [F2] + x1/x5)
+# =============================================================================
+
+func _build_training_sandbox_panel() -> void:
+	_sandbox_toggle_btn = _make_compact_btn("Песочница [F2] ▾", "icons/age_sengoku.png", Vector2(188, 32), Color(0.16, 0.13, 0.08, 0.95), 12, true, false)
+	_sandbox_toggle_btn.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	_sandbox_toggle_btn.offset_left = -202
+	_sandbox_toggle_btn.offset_right = -14
+	_sandbox_toggle_btn.offset_top = 60
+	_sandbox_toggle_btn.offset_bottom = 92
+	_sandbox_toggle_btn.tooltip_text = "Свернуть / развернуть панель песочницы [F2]"
+	_sandbox_toggle_btn.pressed.connect(_toggle_sandbox_panel)
+	_root.add_child(_sandbox_toggle_btn)
+
+	_sandbox_panel = PanelContainer.new()
+	_sandbox_panel.name = "TrainingSandboxPanel"
+	_sandbox_panel.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	_sandbox_panel.offset_left = -460
+	_sandbox_panel.offset_right = -14
+	_sandbox_panel.offset_top = 98
+	_sandbox_panel.offset_bottom = 556
+	_sandbox_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	var sst := _make_lacquer_style(COL_LACQUER, COL_GOLD_LINE, 8, 1, 10, 8)
+	sst.shadow_color = Color(0.0, 0.0, 0.0, 0.48)
+	sst.shadow_size = 12
+	_sandbox_panel.add_theme_stylebox_override("panel", sst)
+	_root.add_child(_sandbox_panel)
+
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 6)
+	_sandbox_panel.add_child(vb)
+
+	# Header
+	var hdr := HBoxContainer.new()
+	vb.add_child(hdr)
+	var h_lbl := Label.new()
+	h_lbl.text = "ПЕСОЧНИЦА · ТРЕНИРОВКА"
+	h_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	h_lbl.add_theme_font_size_override("font_size", 12)
+	h_lbl.add_theme_color_override("font_color", COL_GOLD_BRIGHT)
+	hdr.add_child(h_lbl)
+	var h_hint := Label.new()
+	h_hint.text = "[F2] свернуть · спавн в центре"
+	h_hint.add_theme_font_size_override("font_size", 10)
+	h_hint.add_theme_color_override("font_color", COL_MUTED)
+	hdr.add_child(h_hint)
+
+	# Team toggle + x1 / x5 batch multiplier row
+	var team_row := HBoxContainer.new()
+	team_row.add_theme_constant_override("separation", 5)
+	vb.add_child(team_row)
+
+	_sandbox_team_ally_btn = _make_compact_btn("Свой (Синие)", "", Vector2(0, 28), Color(0.10, 0.18, 0.34, 0.94), 11, true, false)
+	_sandbox_team_ally_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_sandbox_team_ally_btn.pressed.connect(func() -> void:
+		_sandbox_team = 0
+		_refresh_sandbox_team_and_batch_buttons()
+		_play_click()
+	)
+	team_row.add_child(_sandbox_team_ally_btn)
+
+	_sandbox_team_enemy_btn = _make_compact_btn("Враг (Красные)", "", Vector2(0, 28), Color(0.32, 0.10, 0.12, 0.94), 11, false, false)
+	_sandbox_team_enemy_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_sandbox_team_enemy_btn.pressed.connect(func() -> void:
+		_sandbox_team = 1
+		_refresh_sandbox_team_and_batch_buttons()
+		_play_click()
+	)
+	team_row.add_child(_sandbox_team_enemy_btn)
+
+	_sandbox_batch_1_btn = _make_compact_btn("×1", "", Vector2(40, 28), COL_LACQUER_CARD, 11, true, false)
+	_sandbox_batch_1_btn.tooltip_text = "Спавнить по 1 юниту"
+	_sandbox_batch_1_btn.pressed.connect(func() -> void:
+		_sandbox_batch_count = 1
+		_refresh_sandbox_team_and_batch_buttons()
+		_play_click()
+	)
+	team_row.add_child(_sandbox_batch_1_btn)
+
+	_sandbox_batch_5_btn = _make_compact_btn("×5", "", Vector2(40, 28), COL_LACQUER_CARD, 11, false, false)
+	_sandbox_batch_5_btn.tooltip_text = "Спавнить сразу по 5 юнитов"
+	_sandbox_batch_5_btn.pressed.connect(func() -> void:
+		_sandbox_batch_count = 5
+		_refresh_sandbox_team_and_batch_buttons()
+		_play_click()
+	)
+	team_row.add_child(_sandbox_batch_5_btn)
+	_refresh_sandbox_team_and_batch_buttons()
+
+	# Quick actions grid (3x3 = 9 crisp buttons, zero clipping!)
+	var qa_grid := GridContainer.new()
+	qa_grid.columns = 3
+	qa_grid.add_theme_constant_override("h_separation", 5)
+	qa_grid.add_theme_constant_override("v_separation", 5)
+	vb.add_child(qa_grid)
+
+	var b_res := _make_compact_btn("+5000 Рес", "", Vector2(0, 27), Color(0.13, 0.18, 0.12, 0.94), 11, false, false)
+	b_res.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	b_res.pressed.connect(func() -> void:
+		_sandbox_quick_resources()
+		_play_click()
+	)
+	qa_grid.add_child(b_res)
+
+	var b_age := _make_compact_btn("Эпоха IV", "", Vector2(0, 27), Color(0.20, 0.16, 0.08, 0.94), 11, false, false)
+	b_age.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	b_age.pressed.connect(func() -> void:
+		_sandbox_quick_age4()
+		_play_click()
+	)
+	qa_grid.add_child(b_age)
+
+	var b_spr := _make_compact_btn("Дух MAX", "", Vector2(0, 27), Color(0.08, 0.19, 0.21, 0.94), 11, false, false)
+	b_spr.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	b_spr.pressed.connect(func() -> void:
+		_sandbox_quick_spirit_max()
+		_play_click()
+	)
+	qa_grid.add_child(b_spr)
+
+	var b_kit := _make_compact_btn("+100 Кицунэ", "", Vector2(0, 27), Color(0.23, 0.18, 0.07, 0.94), 11, false, false)
+	b_kit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	b_kit.pressed.connect(func() -> void:
+		_sandbox_quick_karma(100.0)
+		_play_click()
+	)
+	qa_grid.add_child(b_kit)
+
+	var b_oni := _make_compact_btn("+100 Они", "", Vector2(0, 27), Color(0.26, 0.08, 0.09, 0.94), 11, false, false)
+	b_oni.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	b_oni.pressed.connect(func() -> void:
+		_sandbox_quick_karma(-100.0)
+		_play_click()
+	)
+	qa_grid.add_child(b_oni)
+
+	var b_kreset := _make_compact_btn("Сброс кармы", "", Vector2(0, 27), Color(0.16, 0.14, 0.12, 0.94), 11, false, false)
+	b_kreset.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	b_kreset.tooltip_text = "Обнулить карму Кицунэ и Они (0 / 0)"
+	b_kreset.pressed.connect(func() -> void:
+		_sandbox_quick_reset_karma()
+		_play_click()
+	)
+	qa_grid.add_child(b_kreset)
+
+	var b_cdreset := _make_compact_btn("Сброс КД", "", Vector2(0, 27), Color(0.11, 0.16, 0.24, 0.94), 11, false, false)
+	b_cdreset.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	b_cdreset.tooltip_text = "Сбросить перезарядки всех умений героев и Кисти + полная мана"
+	b_cdreset.pressed.connect(func() -> void:
+		_sandbox_quick_reset_cooldowns()
+		_play_click()
+	)
+	qa_grid.add_child(b_cdreset)
+
+	var b_del := _make_compact_btn("Удалить выбранных", "", Vector2(0, 27), COL_VERMILION_BG, 10, false, false)
+	b_del.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	b_del.tooltip_text = "Удалить выделенных юнитов с поля"
+	b_del.pressed.connect(func() -> void:
+		_sandbox_quick_delete_selected()
+		_play_click()
+	)
+	qa_grid.add_child(b_del)
+
+	_sandbox_ai_btn = _make_compact_btn("ИИ: Выкл", "", Vector2(0, 27), Color(0.14, 0.13, 0.19, 0.94), 11, false, false)
+	_sandbox_ai_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_sandbox_ai_btn.pressed.connect(func() -> void:
+		_sandbox_ai_enabled = not _sandbox_ai_enabled
+		_sandbox_ai_btn.text = "ИИ: Вкл" if _sandbox_ai_enabled else "ИИ: Выкл"
+		_apply_button_styles(_sandbox_ai_btn, Color(0.14, 0.13, 0.19, 0.94), COL_GOLD_SOFT, 6, 1, 6, 4, _sandbox_ai_enabled)
+		_sandbox_quick_toggle_ai(_sandbox_ai_enabled)
+		_play_click()
+	)
+	qa_grid.add_child(_sandbox_ai_btn)
+
+	vb.add_child(_make_hairline_h(COL_GOLD_SOFT))
+
+	# Categorized Unit Spawner Tabs
+	var tab_row := HBoxContainer.new()
+	tab_row.add_theme_constant_override("separation", 4)
+	vb.add_child(tab_row)
+
+	_sandbox_tab_btns.clear()
+	for ci in range(SANDBOX_UNIT_CATEGORIES.size()):
+		var cat: Dictionary = SANDBOX_UNIT_CATEGORIES[ci]
+		var tb := _make_compact_btn(str(cat["name"]), "", Vector2(0, 26), COL_LACQUER_CARD, 11, ci == _sandbox_cat_idx, false)
+		tb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var cap_ci: int = ci
+		tb.pressed.connect(func() -> void:
+			_sandbox_cat_idx = cap_ci
+			_rebuild_sandbox_unit_grid()
+			_play_click()
+		)
+		tab_row.add_child(tb)
+		_sandbox_tab_btns.append(tb)
 
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	vb.add_child(scroll)
 
-	_cmd_grid = GridContainer.new()
-	_cmd_grid.columns = 5
-	_cmd_grid.add_theme_constant_override("h_separation", 5)
-	_cmd_grid.add_theme_constant_override("v_separation", 5)
-	scroll.add_child(_cmd_grid)
+	_sandbox_unit_grid = GridContainer.new()
+	_sandbox_unit_grid.columns = 2
+	_sandbox_unit_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_sandbox_unit_grid.add_theme_constant_override("h_separation", 6)
+	_sandbox_unit_grid.add_theme_constant_override("v_separation", 5)
+	scroll.add_child(_sandbox_unit_grid)
 
+	_rebuild_sandbox_unit_grid()
+
+
+func _toggle_sandbox_panel() -> void:
+	if _sandbox_panel == null or _sandbox_toggle_btn == null:
+		return
+	_sandbox_expanded = not _sandbox_expanded
+	_sandbox_panel.visible = _sandbox_expanded
+	_sandbox_toggle_btn.text = "Песочница [F2] ▾" if _sandbox_expanded else "Песочница [F2] ▸"
+	_update_responsive_layout()
+	_play_click()
+
+
+func _refresh_sandbox_team_and_batch_buttons() -> void:
+	if _sandbox_team_ally_btn != null:
+		var ally_on: bool = (_sandbox_team == 0)
+		_apply_button_styles(_sandbox_team_ally_btn, Color(0.11, 0.22, 0.42, 0.96) if ally_on else Color(0.08, 0.11, 0.18, 0.90), COL_GOLD_BRIGHT if ally_on else COL_GOLD_SOFT, 6, 2 if ally_on else 1, 6, 4, false)
+		_sandbox_team_ally_btn.add_theme_color_override("font_color", COL_GOLD_BRIGHT if ally_on else COL_MUTED)
+	if _sandbox_team_enemy_btn != null:
+		var en_on: bool = (_sandbox_team == 1)
+		_apply_button_styles(_sandbox_team_enemy_btn, Color(0.38, 0.10, 0.12, 0.96) if en_on else Color(0.15, 0.08, 0.10, 0.90), COL_ONI if en_on else COL_GOLD_SOFT, 6, 2 if en_on else 1, 6, 4, false)
+		_sandbox_team_enemy_btn.add_theme_color_override("font_color", Color(1.0, 0.84, 0.82) if en_on else COL_MUTED)
+	if _sandbox_batch_1_btn != null:
+		_apply_button_styles(_sandbox_batch_1_btn, COL_LACQUER_CARD, COL_GOLD_SOFT, 6, 1, 4, 4, _sandbox_batch_count == 1)
+	if _sandbox_batch_5_btn != null:
+		_apply_button_styles(_sandbox_batch_5_btn, COL_LACQUER_CARD, COL_GOLD_SOFT, 6, 1, 4, 4, _sandbox_batch_count == 5)
+
+
+func _rebuild_sandbox_unit_grid() -> void:
+	if _sandbox_unit_grid == null:
+		return
+	for ci in range(_sandbox_tab_btns.size()):
+		var active: bool = (ci == _sandbox_cat_idx)
+		_apply_button_styles(_sandbox_tab_btns[ci], COL_LACQUER_CARD, COL_GOLD_SOFT, 6, 1, 6, 3, active)
+
+	for c in _sandbox_unit_grid.get_children():
+		c.queue_free()
+
+	var cat: Dictionary = SANDBOX_UNIT_CATEGORIES[clampi(_sandbox_cat_idx, 0, SANDBOX_UNIT_CATEGORIES.size() - 1)]
+	var keys: Array = cat["keys"]
+	for raw_k in keys:
+		var ukey: String = str(raw_k)
+		var umeta := _find_unit_meta_by_key(ukey)
+		var uname: String = str(umeta.get("name", ukey))
+		var uicon: String = str(umeta.get("icon_path", "icons/unit_samurai.png"))
+		var stat_sub: String = "HP %d · АТК %.0f" % [int(umeta.get("hp", 0)), float(umeta.get("attack", 0))]
+		var accent := Color(0.18, 0.09, 0.11, 0.94) if _sandbox_cat_idx == 3 else (Color(0.19, 0.14, 0.08, 0.94) if _sandbox_cat_idx == 2 else COL_LACQUER_CARD)
+		var btn := _make_cmd_tile(uname, stat_sub, uicon, Vector2(196, 52), accent, false, false, COL_MUTED)
+		btn.tooltip_text = "%s\n%s\n%s" % [uname, stat_sub, str(umeta.get("description", ""))]
+		var cap_ukey: String = ukey
+		btn.pressed.connect(func() -> void:
+			_sandbox_spawn_unit(cap_ukey)
+		)
+		_sandbox_unit_grid.add_child(btn)
+
+
+func _sandbox_spawn_unit(ukey: String) -> void:
+	if world == null or world.sim_bridge == null or cam_input == null:
+		return
+	var fx: float = cam_input.target_focus.x
+	var fz: float = cam_input.target_focus.z
+	if world.sim_bridge.has_method("CmdSandboxSpawnUnit"):
+		var count: int = maxi(1, _sandbox_batch_count)
+		for _i in range(count):
+			world.sim_bridge.CmdSandboxSpawnUnit(ukey, fx, fz, _sandbox_team)
+	_play_click()
+
+
+func _sandbox_quick_resources() -> void:
+	if world == null or world.sim_bridge == null:
+		return
+	_call_sim_method_safe(
+		["CmdSandboxAddResources", "CmdSandboxResources", "CmdAddResources"],
+		[[5000], [5000, 5000, 5000, 5000], [world.local_team, 5000], []]
+	)
+	_ui_accum = 1.0
+
+
+func _sandbox_quick_age4() -> void:
+	if world == null or world.sim_bridge == null:
+		return
+	_call_sim_method_safe(
+		["CmdSandboxSetAge", "CmdSandboxAge", "CmdSetAge", "CmdSandboxMaxAge"],
+		[[4], [world.local_team, 4], []]
+	)
+	_ui_accum = 1.0
+
+
+func _sandbox_quick_spirit_max() -> void:
+	if world == null or world.sim_bridge == null:
+		return
+	_call_sim_method_safe(
+		["CmdSandboxRefillSpirit", "CmdSandboxMaxSpirit", "CmdSandboxSetSpirit", "CmdSandboxFillSpirit"],
+		[[], [150.0], [world.local_team, 150.0]]
+	)
+	_ui_accum = 1.0
+
+
+func _sandbox_quick_karma(delta_val: float) -> void:
+	if world == null or world.sim_bridge == null:
+		return
+	_call_sim_method_safe(
+		["CmdSandboxAdjustKarma", "CmdAdjustKarma", "CmdSandboxKarma"],
+		[[delta_val], [world.local_team, delta_val]]
+	)
+	_ui_accum = 1.0
+
+
+func _sandbox_quick_reset_karma() -> void:
+	if world == null or world.sim_bridge == null:
+		return
+	_call_sim_method_safe(
+		["CmdSandboxResetKarma"],
+		[[world.local_team], []]
+	)
+	_ui_accum = 1.0
+
+
+func _sandbox_quick_reset_cooldowns() -> void:
+	if world == null or world.sim_bridge == null:
+		return
+	_call_sim_method_safe(
+		["CmdSandboxResetCooldowns", "CmdSandboxRefillSpirit"],
+		[[world.local_team], []]
+	)
+	_ui_accum = 1.0
+
+
+func _sandbox_quick_delete_selected() -> void:
+	if world == null or world.sim_bridge == null or world.selected_unit_ids.is_empty():
+		return
+	if world.sim_bridge.has_method("CmdSandboxDeleteSelected"):
+		world.sim_bridge.CmdSandboxDeleteSelected(world.local_team, world.selected_unit_ids)
+		world.set_selection(PackedInt32Array(), -1)
+	_ui_accum = 1.0
+
+
+func _sandbox_quick_toggle_ai(enabled: bool) -> void:
+	if world == null or world.sim_bridge == null:
+		return
+	_call_sim_method_safe(
+		["CmdSandboxSetAiEnabled", "CmdSandboxToggleAi", "CmdSetAiEnabled"],
+		[[enabled], []]
+	)
+
+
+func _cache_sim_method_arities() -> void:
+	_sim_method_arities.clear()
+	if world == null or world.sim_bridge == null:
+		return
+	var mlist: Array = world.sim_bridge.get_method_list()
+	for md in mlist:
+		var mname: String = str(md.get("name", ""))
+		if mname.begins_with("Cmd"):
+			var args_arr: Array = md.get("args", [])
+			var def_arr: Array = md.get("default_args", [])
+			_sim_method_arities[mname] = {
+				"max": args_arr.size(),
+				"min": maxi(0, args_arr.size() - def_arr.size()),
+			}
+
+
+func _call_sim_method_safe(method_names: Array, arg_variants: Array) -> bool:
+	if world == null or world.sim_bridge == null:
+		return false
+	for raw_name in method_names:
+		var mname: String = str(raw_name)
+		if not world.sim_bridge.has_method(mname):
+			continue
+		if _sim_method_arities.has(mname):
+			var ar: Dictionary = _sim_method_arities[mname]
+			var min_a: int = int(ar["min"])
+			var max_a: int = int(ar["max"])
+			for args in arg_variants:
+				var a: Array = args
+				if a.size() >= min_a and a.size() <= max_a:
+					world.sim_bridge.callv(mname, a)
+					return true
+		elif not arg_variants.is_empty():
+			world.sim_bridge.callv(mname, arg_variants[0])
+			return true
+	return false
+
+
+# =============================================================================
+# 7. Telemetry [F3], Mode & Quest Banners, Victory Overlay
+# =============================================================================
 
 func _build_telemetry_panel() -> void:
 	_perf_panel = PanelContainer.new()
-	_perf_panel.position = Vector2(14, 58)
-	_perf_panel.add_theme_stylebox_override("panel", _make_washi_style(Color(0.06, 0.05, 0.09, 0.82), Color(0.84, 0.68, 0.30, 0.78), 6))
+	_perf_panel.position = Vector2(14, 60)
+	_perf_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_perf_panel.add_theme_stylebox_override("panel", _make_lacquer_style(Color(0.048, 0.045, 0.052, 0.86), COL_GOLD_SOFT, 7, 1, 9, 6))
 	_root.add_child(_perf_panel)
 
 	_perf_lbl = Label.new()
-	_perf_lbl.add_theme_font_size_override("font_size", 12)
-	_perf_lbl.add_theme_color_override("font_color", Color(0.95, 0.93, 0.84))
+	_perf_lbl.add_theme_font_size_override("font_size", 11)
+	_perf_lbl.add_theme_color_override("font_color", COL_IVORY)
 	_perf_panel.add_child(_perf_lbl)
 
 
 func _build_mode_and_quest_banners() -> void:
 	_mode_banner = PanelContainer.new()
 	_mode_banner.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	_mode_banner.position = Vector2(-190, 124)
-	_mode_banner.custom_minimum_size = Vector2(380, 34)
+	_mode_banner.offset_left = -280
+	_mode_banner.offset_right = 280
+	_mode_banner.offset_top = 60
+	_mode_banner.offset_bottom = 94
 	_mode_banner.visible = false
-	_mode_banner.add_theme_stylebox_override("panel", _make_washi_style(Color(0.46, 0.14, 0.12, 0.92), Color(1.0, 0.84, 0.38)))
+	_mode_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_mode_banner.add_theme_stylebox_override("panel", _make_lacquer_style(COL_VERMILION_BG, COL_GOLD_BRIGHT, 7, 1, 14, 6))
 	_root.add_child(_mode_banner)
 
 	_mode_lbl = Label.new()
 	_mode_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_mode_lbl.add_theme_font_size_override("font_size", 14)
-	_mode_lbl.add_theme_color_override("font_color", Color(1.0, 0.95, 0.84))
+	_mode_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_mode_lbl.add_theme_font_size_override("font_size", 13)
+	_mode_lbl.add_theme_color_override("font_color", COL_HEADING)
 	_mode_banner.add_child(_mode_lbl)
 
 	_quest_banner = PanelContainer.new()
 	_quest_banner.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	_quest_banner.position = Vector2(-340, 58)
-	_quest_banner.custom_minimum_size = Vector2(326, 0)
+	_quest_banner.offset_left = -346
+	_quest_banner.offset_right = -14
+	_quest_banner.offset_top = 60
+	_quest_banner.custom_minimum_size = Vector2(320.0, 0.0)
 	_quest_banner.visible = false
-	_quest_banner.add_theme_stylebox_override("panel", _make_washi_style(Color(0.12, 0.10, 0.16, 0.90), Color(0.95, 0.76, 0.32)))
+	_quest_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_quest_banner.add_theme_stylebox_override("panel", _make_lacquer_style(COL_LACQUER, COL_GOLD_LINE, 7, 1, 12, 8))
 	_root.add_child(_quest_banner)
 
 	_quest_lbl = Label.new()
 	_quest_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_quest_lbl.add_theme_font_size_override("font_size", 12)
-	_quest_lbl.add_theme_color_override("font_color", Color(0.98, 0.92, 0.80))
+	_quest_lbl.add_theme_color_override("font_color", COL_IVORY)
 	_quest_banner.add_child(_quest_lbl)
 
 
@@ -571,7 +2390,7 @@ func _build_victory_overlay() -> void:
 	add_child(_victory_overlay)
 
 	var bg := ColorRect.new()
-	bg.color = Color(0.05, 0.03, 0.08, 0.78)
+	bg.color = Color(0.025, 0.020, 0.030, 0.82)
 	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_victory_overlay.add_child(bg)
 
@@ -580,8 +2399,8 @@ func _build_victory_overlay() -> void:
 	_victory_overlay.add_child(center)
 
 	var card := PanelContainer.new()
-	card.custom_minimum_size = Vector2(520, 260)
-	card.add_theme_stylebox_override("panel", _make_washi_style(Color(0.11, 0.08, 0.14, 0.96), Color(1.0, 0.82, 0.34), 10))
+	card.custom_minimum_size = Vector2(540.0, 260.0)
+	card.add_theme_stylebox_override("panel", _make_lacquer_style(Color(0.062, 0.056, 0.064, 0.97), COL_GOLD_BRIGHT, 10, 2, 24, 20))
 	center.add_child(card)
 
 	var vb := VBoxContainer.new()
@@ -591,14 +2410,14 @@ func _build_victory_overlay() -> void:
 
 	_victory_title = Label.new()
 	_victory_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_victory_title.add_theme_font_size_override("font_size", 34)
-	_victory_title.add_theme_color_override("font_color", Color(1.0, 0.86, 0.38))
+	_victory_title.add_theme_font_size_override("font_size", 32)
+	_victory_title.add_theme_color_override("font_color", COL_GOLD_BRIGHT)
 	vb.add_child(_victory_title)
 
 	_victory_stats = Label.new()
 	_victory_stats.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_victory_stats.add_theme_font_size_override("font_size", 16)
-	_victory_stats.add_theme_color_override("font_color", Color(0.95, 0.90, 0.82))
+	_victory_stats.add_theme_font_size_override("font_size", 15)
+	_victory_stats.add_theme_color_override("font_color", COL_IVORY)
 	vb.add_child(_victory_stats)
 
 	var row := HBoxContainer.new()
@@ -606,23 +2425,28 @@ func _build_victory_overlay() -> void:
 	row.add_theme_constant_override("separation", 14)
 	vb.add_child(row)
 
-	var rematch := _make_hud_btn("Реванш", "", Vector2(150, 44), Color(0.20, 0.50, 0.30))
+	var rematch := _make_compact_btn("Реванш", "", Vector2(156, 42), Color(0.14, 0.32, 0.20, 0.96), 14, false, false)
 	rematch.pressed.connect(_on_restart_match)
 	row.add_child(rematch)
 
-	var back := _make_hud_btn("В Главное Меню", "", Vector2(165, 44), Color(0.66, 0.18, 0.16))
+	var back := _make_compact_btn("В Главное Меню", "", Vector2(174, 42), COL_VERMILION_BG, 14, false, false)
 	back.pressed.connect(_on_return_to_menu)
 	row.add_child(back)
 
 
 # =============================================================================
-# 4. Live Refresh (Resources, Karma, Brush, Hero Skills, Telemetry, Victory)
+# 8. Live HUD Refresh Loop
 # =============================================================================
 
 func _refresh_hud_live() -> void:
 	var snap: Dictionary = world.latest_snapshot
 	if snap.is_empty():
 		return
+
+	var is_paused_sim: bool = bool(snap.get("paused", false))
+	if _btn_pause != null and not _paused_by_modal:
+		_btn_pause.text = "▶" if is_paused_sim else "⏸"
+
 	var lp := world.get_local_player_dict()
 	if not lp.is_empty():
 		_lbl_wood.text = str(int(lp.get("wood", 0)))
@@ -630,57 +2454,60 @@ func _refresh_hud_live() -> void:
 		_lbl_gold.text = str(int(lp.get("gold", 0)))
 		_lbl_stone.text = str(int(lp.get("stone", 0)))
 		_lbl_pop.text = "%d/%d" % [int(lp.get("pop", 0)), int(lp.get("pop_cap", 0))]
-		_lbl_spirit.text = "%d/%d" % [int(lp.get("spirit", 0)), int(lp.get("max_spirit", 150))]
+		var spirit_v: float = float(lp.get("spirit", 0.0))
+		var max_spirit_v: float = maxf(1.0, float(lp.get("max_spirit", 150.0)))
+		_lbl_spirit.text = "%d/%d" % [int(spirit_v), int(max_spirit_v)]
 
 		var age: int = clampi(int(lp.get("age", 1)), 1, 4)
 		var am: Dictionary = AGE_META[age]
 		_lbl_era.text = "%s · %s %s" % [am["roman"], am["kanji"], am["name"]]
-		var etex := GameSettings.load_icon(str(am["icon"]))
+		var etex := _load_icon(str(am["icon"]))
 		if etex != null:
 			_era_icon.texture = etex
 
-		# Vertical Karma Bar (+500 Kitsune / -500 Oni)
-		var align: float = clampf(float(lp.get("alignment", 0.0)), -500.0, 500.0)
-		_karma_val_lbl.text = "%+d" % int(round(align))
-		if align >= 0.0:
-			var h := (align / 500.0) * 82.0
-			_karma_fill_top.position = Vector2(3, 84.0 - h)
-			_karma_fill_top.size = Vector2(16, h)
-			_karma_fill_bot.size = Vector2(16, 0)
-			_karma_tier_lbl.text = "Кицунэ" if align >= 100.0 else "Баланс"
-		else:
-			var h := (-align / 500.0) * 82.0
-			_karma_fill_top.size = Vector2(16, 0)
-			_karma_fill_bot.position = Vector2(3, 84.0)
-			_karma_fill_bot.size = Vector2(16, h)
-			_karma_tier_lbl.text = "Они ★" if align <= -200.0 else "Тень"
+		# Kitsune <-> Oni mini card & full scroll modal
+		_refresh_karma_modal_from_lp(lp)
 
-		# Celestial Brush cooldowns & spirit affordability
-		var spirit: float = float(lp.get("spirit", 0.0))
+		# Bottom-Right Celestial Brush Spirit bar & live cooldowns
+		if _brush_spirit_lbl != null:
+			_brush_spirit_lbl.text = "%d / %d" % [int(spirit_v), int(max_spirit_v)]
+		if _brush_spirit_bar != null:
+			_brush_spirit_bar.max_value = max_spirit_v
+			_brush_spirit_bar.value = spirit_v
+
 		var cds := [float(lp.get("bloom_cd", 0.0)), float(lp.get("thunder_cd", 0.0)), float(lp.get("gale_cd", 0.0))]
 		var costs := [40.0, 65.0, 50.0]
-		for i in range(3):
+		var free_brush: bool = _is_training_mode()
+		for i in range(mini(3, _brush_btns.size())):
 			var cd_v: float = cds[i]
-			_brush_btns[i].disabled = cd_v > 0.1 or spirit < costs[i]
-			_brush_cd_lbls[i].text = ("КД %.0fс" % cd_v) if cd_v > 0.1 else "Готово"
+			var need_sp: bool = (not free_brush) and (spirit_v < costs[i])
+			_brush_btns[i].disabled = cd_v > 0.1 or need_sp
+			if cd_v > 0.1:
+				_brush_status_lbls[i].text = "КД %.0fс" % cd_v
+				_brush_status_lbls[i].add_theme_color_override("font_color", COL_GOLD_BRIGHT)
+			elif need_sp:
+				_brush_status_lbls[i].text = "Нужно %.0f Духа" % costs[i]
+				_brush_status_lbls[i].add_theme_color_override("font_color", Color(0.84, 0.44, 0.42))
+			else:
+				_brush_status_lbls[i].text = ("Готово · Бесплатно" if free_brush else "Готово · %.0f Духа" % costs[i])
+				_brush_status_lbls[i].add_theme_color_override("font_color", COL_SPIRIT)
 
-		# Victory / Defeat Check
+		# Victory / Defeat check
 		var winner: int = int(snap.get("winner", -1))
 		if winner >= 0 and not _victory_overlay.visible:
 			_victory_overlay.visible = true
-			var won := (winner == world.local_team)
+			var won: bool = (winner == world.local_team)
 			_victory_title.text = "ПОБЕДА КЛАНА · 勝利!" if won else "ПОРАЖЕНИЕ · 敗北"
 			_victory_stats.text = "Повержено врагов: %d  |  Потери: %d  |  Время: %s" % [
 				int(lp.get("kills", 0)), int(lp.get("losses", 0)), _lbl_timer.text
 			]
 
-	# Timer
 	var elapsed: float = float(snap.get("elapsed", 0.0))
-	var mins := int(elapsed) / 60
-	var secs := int(elapsed) % 60
+	var mins: int = int(elapsed) / 60
+	var secs: int = int(elapsed) % 60
 	_lbl_timer.text = "%02d:%02d" % [mins, secs]
 
-	# Quest / Dialog toast
+	# Quest / Dialog banner
 	var dtitle: String = str(snap.get("dialog_title", ""))
 	var dtext: String = str(snap.get("dialog_text", ""))
 	if not dtitle.is_empty():
@@ -689,14 +2516,17 @@ func _refresh_hud_live() -> void:
 	else:
 		_quest_banner.visible = false
 
-	# Live Selection HP / Building Queue / Hero Mana & Cooldowns
+	# Live idle-dock macro counters if visible
+	if _cmd_signature == "empty":
+		_update_idle_macro_counts()
+
+	# Live selection HP / hero mana & cooldowns / queue / stance highlight
 	_refresh_selection_and_commands(false)
 
-	# Telemetry [F3]
+	# Telemetry [F3] with EMA-smoothed FPS
 	if _perf_visible and _perf_panel.visible:
 		var vp := get_viewport()
 		var vp_rid := vp.get_viewport_rid()
-		var fps := Performance.get_monitor(Performance.TIME_FPS)
 		var gpu_ms := RenderingServer.viewport_get_measured_render_time_gpu(vp_rid)
 		var cpu_ms := RenderingServer.viewport_get_measured_render_time_cpu(vp_rid)
 		var sim_ms := float(snap.get("sim_ms", 0.0))
@@ -712,350 +2542,1433 @@ func _refresh_hud_live() -> void:
 			"Юниты: %d | Здания: %d | Ресурсы: %d\n" +
 			"%dx%d · %s"
 		) % [
-			fps, gpu_ms, cpu_ms, sim_ms, dc, prims, vram,
+			_ema_fps, gpu_ms, cpu_ms, sim_ms, dc, prims, vram,
 			int(snap.get("unit_count", 0)), int(snap.get("building_count", 0)), int(snap.get("resource_count", 0)),
 			int(vp_sz.x), int(vp_sz.y), pname
 		]
 
 
+# =============================================================================
+# 9. Selection Info Card & Categorized Command Matrix
+# =============================================================================
+
 func _on_selection_changed(_u: PackedInt32Array, _b: int) -> void:
+	_mixed_show_orders = false
+	_cancel_hud_target_mode()
 	_refresh_selection_and_commands(true)
+
+
+func _set_hp_bar_live(hp: float, max_hp: float) -> void:
+	var mh: float = maxf(1.0, max_hp)
+	var ratio: float = clampf(hp / mh, 0.0, 1.0)
+	_sel_hp_wrap.visible = true
+	_sel_hp_bar.max_value = mh
+	_sel_hp_bar.value = clampf(hp, 0.0, mh)
+	_sel_hp_text.text = "%d / %d HP" % [int(ceil(hp)), int(round(mh))]
+	if _sel_hp_fill_sb != null:
+		if ratio > 0.55:
+			_sel_hp_fill_sb.bg_color = Color(0.20, 0.72, 0.36, 0.96)
+		elif ratio > 0.28:
+			_sel_hp_fill_sb.bg_color = Color(0.86, 0.64, 0.18, 0.96)
+		else:
+			_sel_hp_fill_sb.bg_color = Color(0.84, 0.22, 0.20, 0.96)
+
+
+func _set_stat_pills(items: Array) -> void:
+	for c in _sel_pills_row.get_children():
+		c.queue_free()
+	_sel_pills_row.visible = not items.is_empty()
+	for it in items:
+		var d: Dictionary = it
+		var p := PanelContainer.new()
+		p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		p.add_theme_stylebox_override("panel", _make_lacquer_style(COL_LACQUER_DEEP, COL_GOLD_SOFT, 5, 1, 5, 2))
+		var l := Label.new()
+		l.text = "%s %s" % [str(d["k"]), str(d["v"])]
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		l.add_theme_font_size_override("font_size", 10)
+		l.add_theme_color_override("font_color", d.get("col", COL_IVORY) as Color)
+		p.add_child(l)
+		_sel_pills_row.add_child(p)
 
 
 func _refresh_selection_and_commands(force_rebuild_cmds: bool) -> void:
 	var uids := world.selected_unit_ids
 	var bid := world.selected_building_id
+	var lp := world.get_local_player_dict()
+	var cur_age: int = int(lp.get("age", 1))
+	var alignment: float = float(lp.get("alignment", 0.0))
+	var oni_unlocked: int = 1 if (-alignment) >= 200.0 or _is_training_mode() else 0
+	var sunmo_flag: int = 1 if bool(lp.get("sunmo_unlocked", false)) or _is_training_mode() else 0
 	_active_hero_id = -1
 
+	# --- Case 1: Single Unit Selected ---
 	if uids.size() == 1:
-		var uid := uids[0]
+		var uid: int = uids[0]
 		var rec := world.get_unit_record(uid)
 		if not rec.is_empty():
 			var kind: int = int(rec.get("kind", 0))
-			var meta: Dictionary = world.units_meta[kind] if kind < world.units_meta.size() else {}
-			_sel_portrait.texture = GameSettings.load_icon(str(meta.get("icon_path", "icons/unit_samurai.png")))
+			var team: int = int(rec.get("team", -1))
+			var meta: Dictionary = world.units_meta[kind] if kind >= 0 and kind < world.units_meta.size() else {}
+
+			var ptex := _load_icon(str(meta.get("icon_path", "icons/unit_samurai.png")))
+			if ptex != null:
+				_sel_portrait.texture = ptex
 			_sel_name_lbl.text = str(meta.get("name", "Воин"))
-			var hp: float = float(rec.get("hp", 0.0))
-			var max_hp: float = maxf(1.0, float(rec.get("max_hp", 1.0)))
-			_sel_stats_lbl.text = "HP: %d/%d | Атк: %.0f | Брн: %.0f/%.0f | Дал: %.1f" % [
-				int(hp), int(max_hp), float(meta.get("attack", 0)), float(meta.get("melee_armor", 0)), float(meta.get("pierce_armor", 0)), float(meta.get("range", 1))
-			]
-			_sel_hp_bar.visible = true
-			_sel_hp_bar.max_value = max_hp
-			_sel_hp_bar.value = hp
-			_sel_queue_bar.visible = false
-			_sel_queue_lbl.visible = false
-			_sel_multi_grid.visible = false
+			_sel_role_lbl.text = _get_unit_role_badge(kind, meta, team)
+			_set_hp_bar_live(float(rec.get("hp", 0.0)), float(rec.get("max_hp", 1.0)))
 
-			# Check if Altar Hero -> show Dota-style 4-Skill Bar
-			if bool(meta.get("is_hero", false)) and int(rec.get("team", -1)) == world.local_team:
+			var is_ally: bool = (team == world.local_team)
+			var is_altar_hero: bool = is_ally and (kind in [15, 16, 17] or bool(meta.get("is_hero", false)))
+			_sel_mana_wrap.visible = is_altar_hero
+			if is_altar_hero:
 				_active_hero_id = uid
-				_hero_skill_box.visible = true
-				_update_hero_skill_bar(uid, meta)
-			else:
-				_hero_skill_box.visible = false
 
-			_rebuild_command_card_if_needed("unit_%d_%d" % [kind, int(rec.get("team", -1))], force_rebuild_cmds)
+			var atk_v: float = float(meta.get("attack", 0.0))
+			var ma_v: float = float(meta.get("melee_armor", 0.0))
+			var pa_v: float = float(meta.get("pierce_armor", 0.0))
+			var rng_v: float = float(meta.get("range", 1.0))
+			var spd_v: float = float(meta.get("move_speed", 4.0))
+			var upills_sig: String = "u_%d_%d_%.0f" % [uid, kind, atk_v]
+			if force_rebuild_cmds or _last_pills_sig != upills_sig:
+				_last_pills_sig = upills_sig
+				_set_stat_pills([
+					{ "k": "АТК", "v": "%.0f" % atk_v, "col": Color(0.98, 0.74, 0.44) },
+					{ "k": "БРН", "v": "%.0f/%.0f" % [ma_v, pa_v], "col": Color(0.75, 0.85, 0.96) },
+					{ "k": "ДАЛ", "v": "%.1f" % rng_v, "col": Color(0.84, 0.90, 0.72) },
+					{ "k": "СКР", "v": "%.1f" % spd_v, "col": COL_SPIRIT },
+				])
+
+			_sel_queue_box.visible = false
+			_sel_multi_box.visible = false
+			_sel_desc_scroll.visible = true
+			var desc: String = str(meta.get("description", "")).strip_edges()
+			_sel_desc_lbl.text = desc if not desc.is_empty() else "Воин эпохи Сэнгоку, верный знамени своего клана."
+
+			var sig: String
+			if not is_ally:
+				sig = "enemy_unit_%d" % kind
+			elif kind == 0:
+				sig = "vill_cat%d_a%d_o%d" % [_build_cat_idx, cur_age, oni_unlocked]
+			elif is_altar_hero:
+				sig = "hero_%d_%d_s%d_m0" % [uid, kind, sunmo_flag]
+			else:
+				var has_st: int = 1 if kind in [5, 13] else 0
+				sig = "mil_st%d_sm%d_m0" % [has_st, sunmo_flag]
+
+			_rebuild_command_deck_if_needed(sig, force_rebuild_cmds, lp, rec)
+
+			if is_altar_hero:
+				_update_hero_skill_bar_live(uid, meta)
+			if is_ally and kind != 0:
+				_update_stance_formation_highlights(uid, rec)
 			return
 
+	# --- Case 2: Multiple Units Selected ---
 	elif uids.size() > 1:
-		_sel_hp_bar.visible = false
-		_sel_queue_bar.visible = false
-		_sel_queue_lbl.visible = false
-		_hero_skill_box.visible = false
-		_sel_multi_grid.visible = true
-		_sel_name_lbl.text = "Выбрано отрядов: %d" % uids.size()
-		_sel_stats_lbl.text = "ПКМ — приказ · [A] — атака в движении · [X] — скрытность"
+		var lead_uid: int = uids[0]
+		var lead_rec := world.get_unit_record(lead_uid)
+		var lead_kind: int = int(lead_rec.get("kind", 0))
+		var lead_meta: Dictionary = world.units_meta[lead_kind] if lead_kind >= 0 and lead_kind < world.units_meta.size() else {}
+		var ptex := _load_icon(str(lead_meta.get("icon_path", "icons/unit_samurai.png")))
+		if ptex != null:
+			_sel_portrait.texture = ptex
+		_sel_name_lbl.text = "Отряд: %d воинов" % uids.size()
+		_sel_role_lbl.text = "Клик по портрету — выделить бойца"
+		_sel_hp_wrap.visible = false
+		_sel_mana_wrap.visible = false
+		_sel_pills_row.visible = false
+		_sel_queue_box.visible = false
+		_sel_desc_scroll.visible = false
+		_sel_multi_box.visible = true
 
-		# Show first hero if any in multi-selection
-		var has_villager := false
+		var has_villager: bool = false
+		var has_military: bool = false
+		var has_stealth: bool = false
+		var counts_by_name: Dictionary = {}
+		var multi_sig_parts: PackedStringArray = PackedStringArray()
 		for uid in uids:
 			var rec := world.get_unit_record(uid)
-			if int(rec.get("kind", -1)) == 0:
+			if rec.is_empty():
+				continue
+			var k: int = int(rec.get("kind", 0))
+			if k == 0:
 				has_villager = true
+			else:
+				has_military = true
+			if k in [5, 13]:
+				has_stealth = true
+			var m: Dictionary = world.units_meta[k] if k >= 0 and k < world.units_meta.size() else {}
+			var nm: String = str(m.get("name", "Воин"))
+			counts_by_name[nm] = int(counts_by_name.get(nm, 0)) + 1
+			multi_sig_parts.append(str(uid))
 
-		if force_rebuild_cmds:
+		var sum_parts: PackedStringArray = PackedStringArray()
+		for nm in counts_by_name.keys():
+			sum_parts.append("%s ×%d" % [str(nm), int(counts_by_name[nm])])
+		_sel_multi_summary.text = " · ".join(sum_parts)
+
+		var msig: String = ",".join(multi_sig_parts)
+		if force_rebuild_cmds or msig != _sel_multi_sig:
+			_sel_multi_sig = msig
 			for c in _sel_multi_grid.get_children():
 				c.queue_free()
-			for i in range(mini(uids.size(), 18)):
-				var uid := uids[i]
+			for i in range(mini(uids.size(), 15)):
+				var uid: int = uids[i]
 				var rec := world.get_unit_record(uid)
 				var k: int = int(rec.get("kind", 0))
-				var meta: Dictionary = world.units_meta[k] if k < world.units_meta.size() else {}
-				var b := _make_hud_btn("", str(meta.get("icon_path", "")), Vector2(40, 40))
-				var cap_id := uid
-				b.pressed.connect(func() -> void: world.set_selection(PackedInt32Array([cap_id]), -1))
+				var meta: Dictionary = world.units_meta[k] if k >= 0 and k < world.units_meta.size() else {}
+				var hp_r: float = clampf(float(rec.get("hp", 1.0)) / maxf(1.0, float(rec.get("max_hp", 1.0))), 0.0, 1.0)
+				var b := _make_multi_unit_badge(uid, meta, hp_r)
 				_sel_multi_grid.add_child(b)
 
-		_rebuild_command_card_if_needed("multi_%s" % ("vill" if has_villager else "mil"), force_rebuild_cmds)
+		var sig: String
+		if has_villager and not _mixed_show_orders:
+			sig = "mvill_%d_cat%d_a%d_o%d" % [1 if has_military else 0, _build_cat_idx, cur_age, oni_unlocked]
+		else:
+			sig = "mmil_v%d_st%d_sm%d_m1" % [1 if has_villager else 0, 1 if has_stealth else 0, sunmo_flag]
+
+		_rebuild_command_deck_if_needed(sig, force_rebuild_cmds, lp, lead_rec)
+		if not has_villager or _mixed_show_orders:
+			_update_stance_formation_highlights(lead_uid, lead_rec)
 		return
 
+	# --- Case 3: Building Selected ---
 	elif bid >= 0:
 		var rec := world.get_building_record(bid)
 		if not rec.is_empty():
-			var kind: int = int(rec.get("kind", 0))
-			var meta: Dictionary = world.buildings_meta[kind] if kind < world.buildings_meta.size() else {}
-			_sel_portrait.texture = GameSettings.load_icon(str(meta.get("icon_path", "icons/bldg_jp_tc.png")))
-			_sel_name_lbl.text = str(meta.get("name", "Постройка"))
-			var hp: float = float(rec.get("hp", 0.0))
-			var max_hp: float = maxf(1.0, float(rec.get("max_hp", 1.0)))
+			var bkind: int = int(rec.get("kind", 0))
+			var team: int = int(rec.get("team", -1))
+			var bmeta: Dictionary = world.buildings_meta[bkind] if bkind >= 0 and bkind < world.buildings_meta.size() else {}
+			var ptex := _load_icon(str(bmeta.get("icon_path", "icons/bldg_jp_tc.png")))
+			if ptex != null:
+				_sel_portrait.texture = ptex
+			_sel_name_lbl.text = str(bmeta.get("name", "Постройка"))
+			_sel_role_lbl.text = _get_building_role_badge(bmeta, rec)
+			_set_hp_bar_live(float(rec.get("hp", 0.0)), float(rec.get("max_hp", 1.0)))
+			_sel_mana_wrap.visible = false
+
 			var qinfo: Dictionary = world.sim_bridge.GetBuildingFrontQueue(bid)
 			var gar: int = int(qinfo.get("garrison_count", 0))
-			_sel_stats_lbl.text = "HP: %d/%d | Гарнизон: %d" % [int(hp), int(max_hp), gar]
-			_sel_hp_bar.visible = true
-			_sel_hp_bar.max_value = max_hp
-			_sel_hp_bar.value = hp
-			_sel_multi_grid.visible = false
-			_hero_skill_box.visible = false
+			var pop_prov: int = int(bmeta.get("pop_provide", 0))
+			var pills: Array = []
+			pills.append({ "k": "ГАР", "v": str(gar), "col": Color(0.76, 0.88, 0.98) })
+			if pop_prov > 0:
+				pills.append({ "k": "ЛЮДИ", "v": "+%d" % pop_prov, "col": Color(0.72, 0.94, 0.62) })
+			var b_age: int = clampi(int(bmeta.get("age_req", 1)), 1, 4)
+			pills.append({ "k": "ЭП", "v": str(AGE_META[b_age]["roman"]), "col": COL_GOLD_BRIGHT })
+			var bpills_sig: String = "b_%d_%d_%d" % [bid, gar, pop_prov]
+			if force_rebuild_cmds or _last_pills_sig != bpills_sig:
+				_last_pills_sig = bpills_sig
+				_set_stat_pills(pills)
 
 			var qcount: int = int(qinfo.get("queue_count", 0))
 			if qcount > 0:
-				_sel_queue_lbl.visible = true
-				_sel_queue_bar.visible = true
-				_sel_queue_lbl.text = "Очередь обучения: %d" % qcount
+				_sel_queue_box.visible = true
+				_sel_queue_lbl.text = "В очереди: %d" % qcount
 				_sel_queue_bar.max_value = maxf(0.1, float(qinfo.get("total", 1.0)))
 				_sel_queue_bar.value = float(qinfo.get("progress", 0.0))
 			else:
-				_sel_queue_lbl.visible = false
-				_sel_queue_bar.visible = false
+				_sel_queue_box.visible = false
 
-			_rebuild_command_card_if_needed("bldg_%d_%d_%d" % [bid, kind, int(rec.get("team", -1))], force_rebuild_cmds)
+			_sel_multi_box.visible = false
+			_sel_desc_scroll.visible = true
+			var bdesc: String = str(bmeta.get("description", "")).strip_edges()
+			_sel_desc_lbl.text = bdesc if not bdesc.is_empty() else "Укрепление и хозяйственная постройка клана Сэнгоку."
+
+			var gate_locked: int = 1 if (int(rec.get("flags", 0)) & 4) != 0 else 0
+			var sig: String = "bldg_%d_%d_t%d_a%d_gl%d" % [bid, bkind, team, cur_age, gate_locked]
+			_rebuild_command_deck_if_needed(sig, force_rebuild_cmds, lp, rec)
 			return
 
-	# Nothing selected
-	_sel_name_lbl.text = "Клан Сэнгоку · Ками но Куни"
-	_sel_stats_lbl.text = "ЛКМ/Рамка: выбор · ПКМ: приказ · [1/2/3]: Кисть · [T]: Время суток"
-	_sel_hp_bar.visible = false
-	_sel_queue_bar.visible = false
-	_sel_queue_lbl.visible = false
-	_sel_multi_grid.visible = false
-	_hero_skill_box.visible = false
-	_rebuild_command_card_if_needed("empty", force_rebuild_cmds)
+	# --- Case 4: Idle (No Selection — Clan Crest, Full Motto & Real RTS Macro Tools) ---
+	var civ_key: String = str(lp.get("civ", "oda"))
+	var cmeta := _find_civ_meta_by_key(civ_key)
+	var ctex := _load_icon(str(cmeta.get("banner_icon", "icons/civ_oda.png")))
+	if ctex != null:
+		_sel_portrait.texture = ctex
+	var cname: String = str(cmeta.get("name", "Клан Сэнгоку"))
+	var ckanji: String = str(cmeta.get("kanji", "戦国"))
+	_sel_name_lbl.text = "%s · %s" % [cname, ckanji]
+	_sel_role_lbl.text = str(cmeta.get("subtitle", "Ками но Куни"))
+	_sel_hp_wrap.visible = false
+	_sel_mana_wrap.visible = false
+	_sel_pills_row.visible = false
+	_sel_queue_box.visible = false
+	_sel_multi_box.visible = false
+	_sel_desc_scroll.visible = true
+	var cdesc: String = str(cmeta.get("description", "")).strip_edges()
+	_sel_desc_lbl.text = cdesc if not cdesc.is_empty() else "ЛКМ / рамка — выбор отряда · ПКМ — приказ · [K] — Свиток Кармы."
+	_rebuild_command_deck_if_needed("empty", force_rebuild_cmds, lp, {})
 
 
-func _update_hero_skill_bar(hero_id: int, meta: Dictionary) -> void:
+func _make_multi_unit_badge(uid: int, meta: Dictionary, hp_ratio: float) -> Button:
+	var b := Button.new()
+	b.custom_minimum_size = Vector2(48.0, 48.0)
+	b.tooltip_text = "%s (%d%% HP)\nКлик — сфокусировать на бойце" % [str(meta.get("name", "Воин")), int(round(hp_ratio * 100.0))]
+	_apply_button_styles(b, COL_LACQUER_DEEP, COL_GOLD_SOFT, 5, 1, 2, 2)
+
+	var ic := _make_icon_rect(str(meta.get("icon_path", "icons/unit_samurai.png")), Vector2(36, 36))
+	ic.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	ic.offset_left = -18
+	ic.offset_right = 18
+	ic.offset_top = 3
+	ic.offset_bottom = 39
+	b.add_child(ic)
+
+	var bar_bg := ColorRect.new()
+	bar_bg.color = Color(0.05, 0.05, 0.07, 0.95)
+	bar_bg.anchor_left = 0.0
+	bar_bg.anchor_right = 1.0
+	bar_bg.anchor_top = 1.0
+	bar_bg.anchor_bottom = 1.0
+	bar_bg.offset_left = 3
+	bar_bg.offset_right = -3
+	bar_bg.offset_top = -6
+	bar_bg.offset_bottom = -2
+	bar_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	b.add_child(bar_bg)
+
+	var bar_fl := ColorRect.new()
+	bar_fl.color = Color(0.24, 0.84, 0.42) if hp_ratio > 0.5 else (Color(0.92, 0.70, 0.22) if hp_ratio > 0.25 else Color(0.90, 0.24, 0.22))
+	bar_fl.anchor_left = 0.0
+	bar_fl.anchor_right = clampf(hp_ratio, 0.05, 1.0)
+	bar_fl.anchor_top = 0.0
+	bar_fl.anchor_bottom = 1.0
+	bar_fl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bar_bg.add_child(bar_fl)
+
+	var cap_uid: int = uid
+	b.pressed.connect(func() -> void:
+		world.set_selection(PackedInt32Array([cap_uid]), -1)
+		_play_click()
+	)
+	return b
+
+
+# =============================================================================
+# 10. Command Matrix Builders (Idle Macro, Villager Build, Hero/Combat, Building)
+# =============================================================================
+
+func _rebuild_command_deck_if_needed(sig: String, force: bool, lp: Dictionary, rec: Dictionary) -> void:
+	if sig == _cmd_signature and not force:
+		return
+	_cmd_signature = sig
+
+	for c in _cmd_host.get_children():
+		c.queue_free()
+	_hero_skill_btns.clear()
+	_hero_skill_title_lbls.clear()
+	_hero_skill_cd_lbls.clear()
+	_hero_skill_icon_rects.clear()
+	_hero_skill_sweeps.clear()
+	_stance_btns.clear()
+	_formation_btns.clear()
+	_idle_vill_sub_lbl = null
+	_army_sub_lbl = null
+	_active_train_keys.clear()
+	_active_train_bid = -1
+
+	if sig.begins_with("vill_") or sig.begins_with("mvill_"):
+		var has_mil: bool = sig.begins_with("mvill_1_")
+		_build_cmd_construction_deck(lp, has_mil)
+	elif sig.begins_with("hero_"):
+		_build_cmd_military_deck(lp, true, false, false, false)
+	elif sig.begins_with("mil_") or sig.begins_with("mmil_"):
+		var has_st: bool = sig.contains("_st1_")
+		var has_vill_back: bool = sig.begins_with("mmil_v1_")
+		var is_multi: bool = sig.ends_with("_m1")
+		_build_cmd_military_deck(lp, false, has_st, has_vill_back, is_multi)
+	elif sig.begins_with("bldg_"):
+		_build_cmd_building_deck(lp, rec)
+	elif sig.begins_with("enemy_unit_"):
+		_build_cmd_enemy_notice("ВРАЖЕСКИЙ ОТРЯД", "Выберите своих воинов и нажмите ПКМ по цели для атаки.")
+	else:
+		_build_cmd_idle_macro_deck()
+
+
+func _build_cmd_construction_deck(lp: Dictionary, has_mixed_military: bool) -> void:
+	var cur_age: int = int(lp.get("age", 1))
+	var alignment: float = float(lp.get("alignment", 0.0))
+	var is_training: bool = _is_training_mode()
+
+	# Row 1: Clean 4-category segmented tabs (generous min widths so tabs NEVER collapse!)
+	var seg_frame := PanelContainer.new()
+	seg_frame.add_theme_stylebox_override("panel", _make_lacquer_style(COL_LACQUER_DEEP, COL_GOLD_SOFT, 7, 1, 3, 3))
+	_cmd_host.add_child(seg_frame)
+
+	var top_bar := HBoxContainer.new()
+	top_bar.add_theme_constant_override("separation", 4)
+	seg_frame.add_child(top_bar)
+
+	for ci in range(BUILD_CATEGORIES.size()):
+		var cat: Dictionary = BUILD_CATEGORIES[ci]
+		var active: bool = (ci == _build_cat_idx)
+		var tb := _make_compact_btn(str(cat["name"]), "", Vector2(96, 26), COL_LACQUER_CARD, 11, active, false)
+		tb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var cap_ci: int = ci
+		tb.pressed.connect(func() -> void:
+			_build_cat_idx = cap_ci
+			_mixed_show_orders = false
+			_refresh_selection_and_commands(true)
+			_play_click()
+		)
+		top_bar.add_child(tb)
+
+	if has_mixed_military:
+		var ob := _make_compact_btn("Отряд →", "", Vector2(78, 26), Color(0.16, 0.12, 0.22, 0.94), 11, false, false)
+		ob.pressed.connect(func() -> void:
+			_mixed_show_orders = true
+			_refresh_selection_and_commands(true)
+			_play_click()
+		)
+		top_bar.add_child(ob)
+
+	# Row 2: Quick top utility row (Стоп [X], Ремонт + crisp hint)
+	var util_row := HBoxContainer.new()
+	util_row.add_theme_constant_override("separation", 6)
+	_cmd_host.add_child(util_row)
+
+	var stop_b := _make_compact_btn("Стоп [X]", "", Vector2(78, 23), COL_LACQUER_CARD, 10, false, false)
+	stop_b.tooltip_text = "Остановить крестьян [X]"
+	stop_b.pressed.connect(func() -> void:
+		_issue_stop_command()
+		_play_click()
+	)
+	util_row.add_child(stop_b)
+
+	var rep_b := _make_compact_btn("Ремонт", "", Vector2(74, 23), Color(0.11, 0.17, 0.13, 0.94), 10, false, false)
+	rep_b.tooltip_text = "Отправить крестьян чинить ближайшую повреждённую постройку (или ПКМ по зданию)"
+	rep_b.pressed.connect(func() -> void:
+		_issue_nearest_repair_command()
+		_play_click()
+	)
+	util_row.add_child(rep_b)
+
+	var sp := Control.new()
+	sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	util_row.add_child(sp)
+
+	var hint := Label.new()
+	hint.text = "[Space] — поворот · ПКМ — отмена"
+	hint.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	hint.add_theme_font_size_override("font_size", 10)
+	hint.add_theme_color_override("font_color", COL_MUTED)
+	util_row.add_child(hint)
+
+	# Row 3: Construction cards with colored cost dots/pills & 2-line wrapped names (ZERO '...'!)
+	var cat_spec: Dictionary = BUILD_CATEGORIES[clampi(_build_cat_idx, 0, BUILD_CATEGORIES.size() - 1)]
+	var cat_keys: Array = cat_spec["keys"]
+	var added_keys: Dictionary = {}
+	var items: Array[Dictionary] = []
+	for raw_k in cat_keys:
+		var target_key: String = str(raw_k)
+		var bmeta := _find_building_meta_by_key(target_key)
+		if bmeta.is_empty():
+			continue
+		var actual_key: String = str(bmeta.get("key", target_key))
+		if added_keys.has(actual_key):
+			continue
+		added_keys[actual_key] = true
+		items.append({ "key": actual_key, "meta": bmeta })
+
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_cmd_host.add_child(scroll)
+
+	var center_wrap := VBoxContainer.new()
+	center_wrap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	center_wrap.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	center_wrap.alignment = BoxContainer.ALIGNMENT_CENTER
+	scroll.add_child(center_wrap)
+
+	var grid := GridContainer.new()
+	grid.columns = 4 if items.size() >= 7 else 3
+	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	grid.add_theme_constant_override("h_separation", 6)
+	grid.add_theme_constant_override("v_separation", 6)
+	center_wrap.add_child(grid)
+
+	for it in items:
+		var actual_key: String = str(it["key"])
+		var bmeta: Dictionary = it["meta"]
+		var bname: String = str(bmeta.get("name", actual_key))
+		var age_req: int = int(bmeta.get("age_req", 1))
+		var oni_req: float = float(bmeta.get("required_oni_karma", 0.0))
+		var locked_oni: bool = (not is_training) and (oni_req > 0.0 and (-alignment) < oni_req)
+		var locked_age: bool = (not is_training) and (cur_age < age_req)
+		var locked: bool = locked_oni or locked_age
+
+		var lock_txt: String = ""
+		if locked_oni:
+			lock_txt = "Они ≥ %.0f" % oni_req
+		elif locked_age:
+			var r_age: int = clampi(age_req, 1, 4)
+			lock_txt = "Эпоха %s" % str(AGE_META[r_age]["roman"])
+
+		var accent := Color(0.22, 0.09, 0.11, 0.94) if oni_req > 0.0 else COL_LACQUER_CARD
+		var card_min := Vector2(132.0, 62.0) if grid.columns == 4 else Vector2(174.0, 62.0)
+		var tile := _make_cmd_tile(bname, lock_txt, str(bmeta.get("icon_path", "")), card_min, accent, locked, false, COL_MUTED, bmeta, false)
+		tile.tooltip_text = "%s\nСтоимость: %s\n%s" % [bname, _format_cost_tooltip(bmeta), str(bmeta.get("description", ""))]
+		var cap_bk: String = actual_key
+		var cap_rad: float = float(bmeta.get("radius", 2.5))
+		tile.pressed.connect(func() -> void:
+			_cancel_hud_target_mode()
+			cam_input.start_build_mode(cap_bk, cap_rad)
+			_play_click()
+		)
+		grid.add_child(tile)
+
+
+func _build_cmd_military_deck(lp: Dictionary, is_hero: bool, has_stealth: bool, has_villager_tab: bool, show_formations: bool) -> void:
+	var row_h: float = 34.0 if is_hero else (40.0 if show_formations else 46.0)
+
+	# Hero Skills Row ([1] [2] [3] [4]) with cooldown sweep & mana cost badges
+	if is_hero:
+		var skill_row := HBoxContainer.new()
+		skill_row.add_theme_constant_override("separation", 6)
+		_cmd_host.add_child(skill_row)
+
+		for si in range(4):
+			var is_ult: bool = (si == 3)
+			var accent := Color(0.22, 0.10, 0.12, 0.95) if is_ult else Color(0.10, 0.11, 0.16, 0.95)
+			var sb := Button.new()
+			sb.custom_minimum_size = Vector2(0.0, 66.0)
+			sb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			_apply_button_styles(sb, accent, COL_GOLD_LINE if is_ult else COL_GOLD_SOFT, 6, 1, 5, 4)
+
+			# Cooldown sweep overlay (shrinks cleanly from top as skill cools down)
+			var sweep := ColorRect.new()
+			sweep.color = Color(0.03, 0.025, 0.04, 0.68)
+			sweep.anchor_left = 0.0
+			sweep.anchor_right = 1.0
+			sweep.anchor_top = 0.0
+			sweep.anchor_bottom = 0.0
+			sweep.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			sweep.visible = false
+			sb.add_child(sweep)
+
+			var shb := HBoxContainer.new()
+			shb.set_anchors_preset(Control.PRESET_FULL_RECT)
+			shb.offset_left = 6
+			shb.offset_right = -6
+			shb.offset_top = 4
+			shb.offset_bottom = -4
+			shb.add_theme_constant_override("separation", 6)
+			shb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			sb.add_child(shb)
+
+			var sbadge := _make_ink_icon_badge("", 32.0, 24.0, COL_GOLD_LINE if is_ult else COL_GOLD_SOFT, false)
+			shb.add_child(sbadge["frame"])
+			var sic := sbadge["icon"] as TextureRect
+
+			var svb := VBoxContainer.new()
+			svb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			svb.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			svb.add_theme_constant_override("separation", 2)
+			svb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			shb.add_child(svb)
+
+			var stl := Label.new()
+			stl.text = "[%d] Навык" % (si + 1)
+			stl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			stl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			stl.clip_text = false
+			stl.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
+			stl.add_theme_font_size_override("font_size", 11)
+			stl.add_theme_constant_override("line_spacing", -1)
+			stl.add_theme_color_override("font_color", COL_GOLD_BRIGHT if is_ult else COL_HEADING)
+			stl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			svb.add_child(stl)
+
+			var scd := Label.new()
+			scd.text = "Готово"
+			scd.add_theme_font_size_override("font_size", 10)
+			scd.add_theme_color_override("font_color", COL_SPIRIT)
+			scd.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			svb.add_child(scd)
+
+			var cap_slot: int = si
+			sb.pressed.connect(func() -> void:
+				if _active_hero_id >= 0:
+					_cancel_hud_target_mode()
+					cam_input.start_hero_skill(_active_hero_id, cap_slot)
+					_play_click()
+			)
+			skill_row.add_child(sb)
+			_hero_skill_btns.append(sb)
+			_hero_skill_title_lbls.append(stl)
+			_hero_skill_cd_lbls.append(scd)
+			_hero_skill_icon_rects.append(sic)
+			_hero_skill_sweeps.append(sweep)
+
+	# Compact Tactical Header + Optional Special Ability Pills (so main Orders row never crowds!)
+	var show_sunmo: bool = bool(lp.get("sunmo_unlocked", false)) or _is_training_mode()
+	var top_hdr := HBoxContainer.new()
+	top_hdr.add_theme_constant_override("separation", 6)
+	_cmd_host.add_child(top_hdr)
+
+	var hdr_lbl := Label.new()
+	hdr_lbl.text = "УМЕНИЯ ГЕРОЯ И ТАКТИКА" if is_hero else ("ТАКТИКА ОТРЯДА" if show_formations else "ПРИКАЗЫ И СТОЙКА")
+	hdr_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hdr_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	hdr_lbl.add_theme_font_size_override("font_size", 10)
+	hdr_lbl.add_theme_color_override("font_color", COL_GOLD_BRIGHT)
+	top_hdr.add_child(hdr_lbl)
+
+	if has_stealth:
+		var st_btn := _make_compact_btn("Скрытность", "", Vector2(92, 23), Color(0.20, 0.11, 0.28, 0.94), 10, false, false)
+		st_btn.tooltip_text = "Активировать скрытность Синоби / Дзёнина Ига"
+		st_btn.pressed.connect(func() -> void:
+			world.sim_bridge.CmdActivateStealth(world.selected_unit_ids)
+			_play_click()
+		)
+		top_hdr.add_child(st_btn)
+
+	if show_sunmo:
+		var sm_btn := _make_compact_btn("Дар Суньмо", "", Vector2(92, 23), Color(0.09, 0.22, 0.22, 0.94), 10, false, false)
+		sm_btn.tooltip_text = "Призвать Щит Суньмо: 30 секунд священного перемирия"
+		sm_btn.pressed.connect(func() -> void:
+			world.sim_bridge.CmdCastSunmoGift()
+			_play_click()
+		)
+		top_hdr.add_child(sm_btn)
+
+	if has_villager_tab:
+		var vb_btn := _make_compact_btn("← Стройка", "", Vector2(82, 23), COL_LACQUER_CARD, 10, false, false)
+		vb_btn.pressed.connect(func() -> void:
+			_mixed_show_orders = false
+			_refresh_selection_and_commands(true)
+			_play_click()
+		)
+		top_hdr.add_child(vb_btn)
+
+	var rows_wrap := VBoxContainer.new()
+	rows_wrap.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	rows_wrap.alignment = BoxContainer.ALIGNMENT_CENTER
+	rows_wrap.add_theme_constant_override("separation", 6 if is_hero else 8)
+	_cmd_host.add_child(rows_wrap)
+
+	# Row 1: ПРИКАЗЫ — Атака в движении [F], Патруль [P], Стоп [X], Держать [V] (ZERO clipping, ZERO WASD/QE conflicts!)
+	var r_orders := _make_labeled_cmd_row(rows_wrap, "ПРИКАЗЫ")
+
+	var atk_btn := _make_compact_btn("Атака в движении [F]", "", Vector2(158, row_h), COL_VERMILION_BG, 11, false, false)
+	atk_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	atk_btn.size_flags_stretch_ratio = 1.65
+	atk_btn.tooltip_text = "Идти к указанной точке, атакуя всех врагов по пути [F]"
+	atk_btn.pressed.connect(func() -> void:
+		_start_attack_move_mode()
+		_play_click()
+	)
+	r_orders.add_child(atk_btn)
+
+	var pat_btn := _make_compact_btn("Патруль [P]", "", Vector2(92, row_h), Color(0.14, 0.14, 0.19, 0.94), 11, false, false)
+	pat_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	pat_btn.size_flags_stretch_ratio = 1.0
+	pat_btn.tooltip_text = "Патрулировать маршрут между текущей и указанной точкой [P]"
+	pat_btn.pressed.connect(func() -> void:
+		_start_patrol_mode()
+		_play_click()
+	)
+	r_orders.add_child(pat_btn)
+
+	var stop_btn := _make_compact_btn("Стоп [X]", "", Vector2(76, row_h), COL_LACQUER_CARD, 11, false, false)
+	stop_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	stop_btn.size_flags_stretch_ratio = 0.88
+	stop_btn.tooltip_text = "Остановить отряд на месте [X]"
+	stop_btn.pressed.connect(func() -> void:
+		_issue_stop_command()
+		_play_click()
+	)
+	r_orders.add_child(stop_btn)
+
+	var hold_btn := _make_compact_btn("Держать [V]", "", Vector2(94, row_h), Color(0.16, 0.13, 0.09, 0.94), 11, false, false)
+	hold_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hold_btn.size_flags_stretch_ratio = 1.05
+	hold_btn.tooltip_text = "Удерживать позицию: остановиться и не преследовать врага [V]"
+	hold_btn.pressed.connect(func() -> void:
+		_issue_hold_position_command()
+		_play_click()
+	)
+	r_orders.add_child(hold_btn)
+
+	# Row 2: СТОЙКИ — Агрессивная, Защитная, Стоять на месте (burnished gold active highlight!)
+	var r_stance := _make_labeled_cmd_row(rows_wrap, "СТОЙКИ")
+	var stance_specs := [
+		{ "idx": 0, "key": "aggressive",   "label": "Агрессивная",     "tip": "Свободно преследовать и атаковать врагов" },
+		{ "idx": 1, "key": "defensive",    "label": "Защитная",        "tip": "Контратаковать поблизости и возвращаться на позицию" },
+		{ "idx": 2, "key": "stand_ground", "label": "Стоять на месте", "tip": "Не сходить с места, атаковать только в радиусе" },
+	]
+	for st_sp in stance_specs:
+		var sidx: int = int(st_sp["idx"])
+		var skey: String = str(st_sp["key"])
+		var b := _make_compact_btn(str(st_sp["label"]), "", Vector2(0, row_h), COL_LACQUER_CARD, 11, false, false)
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.tooltip_text = str(st_sp["tip"])
+		var cap_sidx: int = sidx
+		var cap_skey: String = skey
+		b.pressed.connect(func() -> void:
+			world.sim_bridge.CmdSetStance(world.selected_unit_ids, cap_skey)
+			for u in world.selected_unit_ids:
+				_local_unit_stance[u] = cap_sidx
+			_apply_active_row_highlight(_stance_btns, cap_sidx)
+			_play_click()
+		)
+		r_stance.add_child(b)
+		_stance_btns.append(b)
+
+	# Row 3: ПОСТРОЕНИЯ — automatically hidden when only 1 unit is selected!
+	if show_formations:
+		var r_form := _make_labeled_cmd_row(rows_wrap, "ПОСТРОЕНИЯ")
+		var form_specs := [
+			{ "idx": 0, "key": "line",      "label": "Шеренга",   "tip": "Широкий фронт для залпа и натиска" },
+			{ "idx": 1, "key": "box",       "label": "Каре",      "tip": "Плотная круговая оборона" },
+			{ "idx": 2, "key": "staggered", "label": "Рассыпной", "tip": "Рассредоточенный строй против сплеш-урона" },
+		]
+		for fm_sp in form_specs:
+			var fidx: int = int(fm_sp["idx"])
+			var fkey: String = str(fm_sp["key"])
+			var b := _make_compact_btn(str(fm_sp["label"]), "", Vector2(0, row_h), COL_LACQUER_CARD, 11, false, false)
+			b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			b.tooltip_text = str(fm_sp["tip"])
+			var cap_fidx: int = fidx
+			var cap_fkey: String = fkey
+			b.pressed.connect(func() -> void:
+				world.sim_bridge.CmdSetFormation(world.selected_unit_ids, cap_fkey)
+				for u in world.selected_unit_ids:
+					_local_unit_formation[u] = cap_fidx
+				_apply_active_row_highlight(_formation_btns, cap_fidx)
+				_play_click()
+			)
+			r_form.add_child(b)
+			_formation_btns.append(b)
+
+
+func _make_labeled_cmd_row(parent: Control, label_text: String) -> HBoxContainer:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 6)
+	parent.add_child(row)
+
+	var lbl := Label.new()
+	lbl.text = label_text
+	lbl.custom_minimum_size = Vector2(76.0, 0.0)
+	lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	lbl.add_theme_font_size_override("font_size", 10)
+	lbl.add_theme_color_override("font_color", COL_MUTED)
+	row.add_child(lbl)
+
+	var btns := HBoxContainer.new()
+	btns.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	btns.add_theme_constant_override("separation", 6)
+	row.add_child(btns)
+	return btns
+
+
+func _update_stance_formation_highlights(lead_uid: int, rec: Dictionary) -> void:
+	if not _stance_btns.is_empty():
+		var st_idx: int = int(rec.get("stance", _local_unit_stance.get(lead_uid, 0)))
+		_apply_active_row_highlight(_stance_btns, clampi(st_idx, 0, _stance_btns.size() - 1))
+	if not _formation_btns.is_empty():
+		var fm_idx: int = int(rec.get("formation", _local_unit_formation.get(lead_uid, 0)))
+		_apply_active_row_highlight(_formation_btns, clampi(fm_idx, 0, _formation_btns.size() - 1))
+
+
+func _apply_active_row_highlight(btns: Array[Button], active_idx: int) -> void:
+	for i in range(btns.size()):
+		var is_act: bool = (i == active_idx)
+		_apply_button_styles(btns[i], COL_LACQUER_CARD, COL_GOLD_SOFT, 6, 1, 8, 4, is_act)
+
+
+func _update_hero_skill_bar_live(hero_id: int, meta: Dictionary) -> void:
 	var snap: Dictionary = world.latest_snapshot
 	var ids: PackedInt32Array = snap.get("unit_ids", PackedInt32Array())
-	var idx := ids.find(hero_id)
-	var lvl := 1
-	var mana := 100.0
-	var max_mana := 100.0
+	var idx: int = ids.find(hero_id)
+	var lvl: int = 1
+	var mana: float = 100.0
+	var max_mana: float = 100.0
 	if idx >= 0:
 		var lvls: PackedInt32Array = snap.get("unit_hero_levels", PackedInt32Array())
 		var m_arr: PackedFloat32Array = snap.get("unit_hero_mana", PackedFloat32Array())
 		var mm_arr: PackedFloat32Array = snap.get("unit_hero_max_mana", PackedFloat32Array())
-		if idx < lvls.size(): lvl = lvls[idx]
-		if idx < m_arr.size(): mana = m_arr[idx]
-		if idx < mm_arr.size(): max_mana = maxf(1.0, mm_arr[idx])
+		if idx < lvls.size():
+			lvl = lvls[idx]
+		if idx < m_arr.size():
+			mana = m_arr[idx]
+		if idx < mm_arr.size():
+			max_mana = maxf(1.0, mm_arr[idx])
 
-	_hero_meta_lbl.text = "Ур.%d  Мана %d/%d" % [lvl, int(mana), int(max_mana)]
-	_hero_mana_bar.max_value = max_mana
-	_hero_mana_bar.value = mana
+	# Update Left Card Hero Mana & Level Bar
+	if _sel_mana_bar != null and _sel_mana_text != null:
+		_sel_mana_bar.max_value = max_mana
+		_sel_mana_bar.value = clampf(mana, 0.0, max_mana)
+		_sel_mana_text.text = "Ур. %d · Мана %d / %d" % [lvl, int(mana), int(max_mana)]
 
+	# Update Hero Skill Buttons ([1]..[4]) with cooldown sweep & mana cost badges
 	var cds: PackedFloat32Array = world.sim_bridge.GetUnitHeroCooldowns(hero_id)
 	var skills: Array = meta.get("skills", [])
-	for i in range(mini(4, skills.size())):
+	for i in range(mini(4, mini(skills.size(), _hero_skill_btns.size()))):
 		var sk: Dictionary = skills[i]
 		var btn := _hero_skill_btns[i]
 		var cd_v: float = cds[i] if i < cds.size() else 0.0
+		var max_cd: float = maxf(1.0, float(sk.get("cooldown", 15.0)))
 		var mcost: float = float(sk.get("mana_cost", 0.0))
-		btn.text = "[%s] %s" % [str(sk.get("hotkey", str(i + 1))), str(sk.get("short_label", ""))]
-		btn.tooltip_text = "%s (%s)\nМана: %.0f | КД: %.0fс\n%s" % [
-			str(sk.get("name", "")), str(sk.get("kanji", "")), mcost, float(sk.get("cooldown", 0)), str(sk.get("desc", ""))
+		var short_nm: String = str(sk.get("short_label", sk.get("name", "Навык")))
+		_hero_skill_title_lbls[i].text = "[%d] %s" % [i + 1, short_nm]
+		btn.tooltip_text = "[%d] %s (%s)\nМана: %.0f | Перезарядка: %.0fс\n%s" % [
+			i + 1, str(sk.get("name", "")), str(sk.get("kanji", "")), mcost, max_cd, str(sk.get("desc", ""))
 		]
-		var tex := GameSettings.load_icon(str(sk.get("icon_path", "")))
+		var tex := _load_icon(str(sk.get("icon_path", "")))
 		if tex != null:
-			btn.icon = tex
-		btn.disabled = cd_v > 0.1 or mana < mcost
-		_hero_skill_cd_lbls[i].text = ("%.0fс" % cd_v) if cd_v > 0.1 else ("%.0f МП" % mcost)
+			_hero_skill_icon_rects[i].texture = tex
+
+		var no_mana: bool = mana < mcost
+		var on_cd: bool = cd_v > 0.1
+		btn.disabled = on_cd or no_mana
+
+		# Visual cooldown sweep curtain
+		if i < _hero_skill_sweeps.size():
+			var sw := _hero_skill_sweeps[i]
+			sw.visible = on_cd
+			if on_cd:
+				sw.anchor_bottom = clampf(cd_v / max_cd, 0.0, 1.0)
+
+		if on_cd:
+			_hero_skill_cd_lbls[i].text = "КД %.0fс" % cd_v
+			_hero_skill_cd_lbls[i].add_theme_color_override("font_color", COL_GOLD_BRIGHT)
+		elif no_mana:
+			_hero_skill_cd_lbls[i].text = "%.0f МП" % mcost
+			_hero_skill_cd_lbls[i].add_theme_color_override("font_color", Color(0.88, 0.42, 0.40))
+		else:
+			_hero_skill_cd_lbls[i].text = ("Бесплатно" if mcost <= 0.1 else "%.0f МП" % mcost)
+			_hero_skill_cd_lbls[i].add_theme_color_override("font_color", COL_SPIRIT)
 
 
-func _rebuild_command_card_if_needed(sig: String, force: bool) -> void:
-	if sig == _cmd_signature and not force:
+func _build_cmd_building_deck(lp: Dictionary, rec: Dictionary) -> void:
+	var bid: int = world.selected_building_id
+	if rec.is_empty() or int(rec.get("team", -1)) != world.local_team:
+		_build_cmd_enemy_notice("ЧУЖАЯ ПОСТРОЙКА", "Выберите свои отряды и нажмите ПКМ по зданию для осады.")
 		return
-	_cmd_signature = sig
-	for c in _cmd_grid.get_children():
-		c.queue_free()
 
-	var lp := world.get_local_player_dict()
+	var bkind: int = int(rec.get("kind", 0))
+	var bmeta: Dictionary = world.buildings_meta[bkind] if bkind >= 0 and bkind < world.buildings_meta.size() else {}
 	var cur_age: int = int(lp.get("age", 1))
 	var cur_civ: String = str(lp.get("civ", "oda"))
-	var alignment: float = float(lp.get("alignment", 0.0))
+	var is_training: bool = _is_training_mode()
 
-	if sig == "unit_0_%d" % world.local_team or sig == "multi_vill":
-		_cmd_title.text = "СТРОИТЕЛЬСТВО (18 ПОСТРОЕК · [R] поворот)"
-		for bmeta in world.buildings_meta:
-			var bkey: String = str(bmeta.get("key", ""))
-			var bname: String = str(bmeta.get("name", bkey))
-			var age_req: int = int(bmeta.get("age_req", 1))
-			var oni_req: float = float(bmeta.get("required_oni_karma", 0.0))
-			var locked := (cur_age < age_req) or (oni_req > 0.0 and (-alignment) < oni_req)
-			var label := bname.substr(0, 10)
-			if oni_req > 0.0 and (-alignment) < oni_req:
-				label = "Они≥200"
-			elif cur_age < age_req:
-				label = "Эп.%d" % age_req
-			var btn := _make_hud_btn(label, str(bmeta.get("icon_path", "")), Vector2(72, 58), Color(0.26, 0.12, 0.14) if oni_req > 0 else Color(0.16, 0.15, 0.22))
-			btn.disabled = locked
-			btn.tooltip_text = "%s\nД:%d П:%d З:%d К:%d\n%s" % [
-				bname, int(bmeta.get("wood", 0)), int(bmeta.get("food", 0)), int(bmeta.get("gold", 0)), int(bmeta.get("stone", 0)), str(bmeta.get("description", ""))
-			]
-			var rad: float = float(bmeta.get("radius", 2.5))
-			btn.pressed.connect(func() -> void: cam_input.start_build_mode(bkey, rad))
-			_cmd_grid.add_child(btn)
+	var train_list: Array = bmeta.get("trainable_units", [])
+	var visible_units: Array = []
+	for raw_uk in train_list:
+		var ukey: String = str(raw_uk)
+		var umeta := _find_unit_meta_by_key(ukey)
+		if umeta.is_empty():
+			continue
+		var civ_only: String = str(umeta.get("civ_only", ""))
+		if not is_training and not civ_only.is_empty() and civ_only != cur_civ:
+			continue
+		visible_units.append({ "key": ukey, "meta": umeta })
 
-	elif sig.begins_with("bldg_"):
-		var bid := world.selected_building_id
-		var rec := world.get_building_record(bid)
-		if rec.is_empty() or int(rec.get("team", -1)) != world.local_team:
-			_cmd_title.text = "ЧУЖАЯ ПОСТРОЙКА"
-			return
-		var bkind: int = int(rec.get("kind", 0))
-		var bmeta: Dictionary = world.buildings_meta[bkind]
-		_cmd_title.text = "ОБУЧЕНИЕ И ТЕХНОЛОГИИ · %s" % str(bmeta.get("name", ""))
+	# Quick top bar for Rally Point / Garrison / Gate / Altar actions
+	var has_rally: bool = not visible_units.is_empty()
+	var has_garrison: bool = (bkind in [0, 6, 7, 8, 10, 12, 15, 17])
+	if has_rally or has_garrison or bkind in [0, 14, 16]:
+		var ctrl_bar := HBoxContainer.new()
+		ctrl_bar.add_theme_constant_override("separation", 6)
+		_cmd_host.add_child(ctrl_bar)
 
-		# 1. Trainable units
-		for ukey in bmeta.get("trainable_units", []):
-			var umeta := _find_unit_meta_by_key(str(ukey))
-			if umeta.is_empty():
-				continue
-			var civ_only: String = str(umeta.get("civ_only", ""))
-			if not civ_only.is_empty() and civ_only != cur_civ:
-				continue
-			var age_req: int = int(umeta.get("age_req", 1))
-			var btn := _make_hud_btn(str(umeta.get("name", ukey)).substr(0, 10), str(umeta.get("icon_path", "")), Vector2(72, 58), Color(0.16, 0.24, 0.20))
-			btn.disabled = cur_age < age_req
-			btn.tooltip_text = "%s (Эп.%d)\nД:%d П:%d З:%d К:%d\n%s" % [
-				str(umeta.get("name", "")), age_req, int(umeta.get("wood", 0)), int(umeta.get("food", 0)), int(umeta.get("gold", 0)), int(umeta.get("stone", 0)), str(umeta.get("description", ""))
-			]
-			var cap_uk := str(ukey)
-			btn.pressed.connect(func() -> void:
-				world.sim_bridge.CmdTrain(bid, cap_uk)
+		if has_rally:
+			var r_btn := _make_compact_btn("Точка сбора [R]", "", Vector2(114, 24), COL_LACQUER_CARD, 10, false, false)
+			r_btn.tooltip_text = "Указать точку сбора для обученных отрядов [R]"
+			r_btn.pressed.connect(func() -> void:
+				_start_rally_point_mode(bid)
 				_play_click()
 			)
-			_cmd_grid.add_child(btn)
+			ctrl_bar.add_child(r_btn)
 
-		# 2. Town Center Age-Up, Emergency Town Guards & Ungarrison
+		if has_garrison:
+			var ug_btn := _make_compact_btn("Выпустить гарнизон", "", Vector2(132, 24), COL_LACQUER_CARD, 10, false, false)
+			ug_btn.tooltip_text = "Выпустить укрытые в постройке отряды"
+			ug_btn.pressed.connect(func() -> void:
+				world.sim_bridge.CmdUngarrison(bid)
+				_play_click()
+			)
+			ctrl_bar.add_child(ug_btn)
+
 		if bkind == 0:
-			if cur_age < 4:
-				var next_age := cur_age + 1
-				var age_btn := _make_hud_btn("Эпоха %s" % AGE_META[next_age]["roman"], str(AGE_META[next_age]["icon"]), Vector2(72, 58), Color(0.46, 0.34, 0.12))
-				age_btn.tooltip_text = "Переход в эпоху %s (%s)" % [AGE_META[next_age]["name"], AGE_META[next_age]["kanji"]]
-				age_btn.pressed.connect(func() -> void:
-					world.sim_bridge.CmdAgeUp(bid)
-					_play_click()
-				)
-				_cmd_grid.add_child(age_btn)
-			var guard_btn := _make_hud_btn("Ополчение", "icons/unit_ashigaru.png", Vector2(72, 58), Color(0.50, 0.20, 0.14))
-			guard_btn.tooltip_text = "Созвать экстренную стражу усадьбы!"
-			guard_btn.pressed.connect(func() -> void:
+			var gd_btn := _make_compact_btn("Ополчение", "", Vector2(88, 24), COL_VERMILION_BG, 10, false, false)
+			gd_btn.tooltip_text = "Созвать экстренную стражу усадьбы для обороны!"
+			gd_btn.pressed.connect(func() -> void:
 				world.sim_bridge.CmdCallTownGuards(bid)
 				_play_click()
 			)
-			_cmd_grid.add_child(guard_btn)
-			var ungar := _make_hud_btn("Выпустить", "icons/unit_villager.png", Vector2(72, 58), Color(0.20, 0.24, 0.32))
-			ungar.pressed.connect(func() -> void: world.sim_bridge.CmdUngarrison(bid))
-			_cmd_grid.add_child(ungar)
+			ctrl_bar.add_child(gd_btn)
 
-		# 3. Castle Gate Lock [L]
 		if bkind == 14:
-			var lock_btn := _make_hud_btn("Запереть [L]", "icons/bldg_jp_gate.png", Vector2(72, 58), Color(0.42, 0.22, 0.16))
-			lock_btn.pressed.connect(func() -> void: world.sim_bridge.CmdToggleGateLock(bid))
-			_cmd_grid.add_child(lock_btn)
+			var is_locked: bool = (int(rec.get("flags", 0)) & 4) != 0
+			var lk_btn := _make_compact_btn("Открыть ворота" if is_locked else "Запереть ворота", "", Vector2(128, 24), COL_VERMILION_BG if is_locked else COL_LACQUER_CARD, 10, is_locked, false)
+			lk_btn.pressed.connect(func() -> void:
+				world.sim_bridge.CmdToggleGateLock(bid)
+				_play_click()
+			)
+			ctrl_bar.add_child(lk_btn)
 
-		# 4. Hero Altar Pray to Kitsune
 		if bkind == 16:
-			var pray_btn := _make_hud_btn("Молитва", "icons/yokai_kitsune.png", Vector2(72, 58), Color(0.48, 0.38, 0.14))
-			pray_btn.tooltip_text = "Молитва Кицунэ (+Карма Света и Дух Ками)"
-			pray_btn.pressed.connect(func() -> void:
+			var pr_btn := _make_compact_btn("Молитва (+Кицунэ)", "", Vector2(132, 24), Color(0.24, 0.18, 0.07, 0.95), 10, false, false)
+			pr_btn.tooltip_text = "Молитва Богине Кицунэ (+24..+30 Кармы Света и Дух Ками)"
+			pr_btn.pressed.connect(func() -> void:
 				world.sim_bridge.CmdPrayAltar(bid)
 				_play_click()
 			)
-			_cmd_grid.add_child(pray_btn)
+			ctrl_bar.add_child(pr_btn)
 
-		# 5. Market Trade Buy / Sell
-		if bkind == 11:
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_cmd_host.add_child(scroll)
+
+	var stack := VBoxContainer.new()
+	stack.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	stack.add_theme_constant_override("separation", 7)
+	scroll.add_child(stack)
+
+	# --- Section 1: ОБУЧЕНИЕ (Trainable Units with colored cost pills, pop & hotkeys [1..4]) ---
+	if not visible_units.is_empty():
+		var t_hdr := Label.new()
+		t_hdr.text = "ОБУЧЕНИЕ"
+		t_hdr.add_theme_font_size_override("font_size", 10)
+		t_hdr.add_theme_color_override("font_color", COL_GOLD_BRIGHT)
+		stack.add_child(t_hdr)
+
+		var u_grid := GridContainer.new()
+		u_grid.columns = 3
+		u_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		u_grid.add_theme_constant_override("h_separation", 6)
+		u_grid.add_theme_constant_override("v_separation", 5)
+		stack.add_child(u_grid)
+
+		_active_train_bid = bid
+		for ui in range(visible_units.size()):
+			var entry: Dictionary = visible_units[ui]
+			var ukey: String = str(entry["key"])
+			var umeta: Dictionary = entry["meta"]
+			var uname: String = str(umeta.get("name", ukey))
+			var age_req: int = int(umeta.get("age_req", 1))
+			var locked: bool = (not is_training) and (cur_age < age_req)
+			var lock_txt: String = "Эпоха %s" % str(AGE_META[clampi(age_req, 1, 4)]["roman"]) if locked else ""
+			var hk: String = "[%d]" % (ui + 1) if ui < 4 else ""
+			if ui < 4:
+				_active_train_keys.append(ukey)
+
+			var ubtn := _make_cmd_tile(uname, lock_txt, str(umeta.get("icon_path", "")), Vector2(174, 56), Color(0.09, 0.14, 0.13, 0.94), locked, false, COL_MUTED, umeta, true, hk)
+			ubtn.tooltip_text = "%s (Эпоха %d · Население %d)\nСтоимость: %s\n%s" % [
+				uname, age_req, int(umeta.get("pop_cost", 1)), _format_cost_tooltip(umeta), str(umeta.get("description", ""))
+			]
+			var cap_uk: String = ukey
+			ubtn.pressed.connect(func() -> void:
+				world.sim_bridge.CmdTrain(bid, cap_uk)
+				_play_click()
+			)
+			u_grid.add_child(ubtn)
+
+	# --- Section 2: ТЕХНОЛОГИИ / ЭПОХА (and Market Trade) ---
+	var tech_list: Array = bmeta.get("researchable_techs", [])
+	var has_age_up: bool = (bkind == 0 and cur_age < 4)
+	var is_market: bool = (bkind == 11)
+	if has_age_up or is_market or not tech_list.is_empty():
+		var a_hdr := Label.new()
+		a_hdr.text = "ТЕХНОЛОГИИ И ЭПОХА" if has_age_up else ("ТОРГОВЛЯ И ТЕХНОЛОГИИ" if is_market else "ТЕХНОЛОГИИ")
+		a_hdr.add_theme_font_size_override("font_size", 10)
+		a_hdr.add_theme_color_override("font_color", COL_GOLD_BRIGHT)
+		stack.add_child(a_hdr)
+
+		var a_grid := GridContainer.new()
+		a_grid.columns = 3
+		a_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		a_grid.add_theme_constant_override("h_separation", 6)
+		a_grid.add_theme_constant_override("v_separation", 5)
+		stack.add_child(a_grid)
+
+		if has_age_up:
+			var next_age: int = cur_age + 1
+			var age_btn := _make_cmd_tile(
+				"Эпоха %s · %s" % [str(AGE_META[next_age]["roman"]), str(AGE_META[next_age]["name"])],
+				"Переход в новую эпоху",
+				str(AGE_META[next_age]["icon"]),
+				Vector2(174, 56),
+				Color(0.24, 0.18, 0.07, 0.95),
+				false,
+				false,
+				COL_GOLD_BRIGHT
+			)
+			age_btn.tooltip_text = "Переход в эпоху %s (%s)" % [AGE_META[next_age]["name"], AGE_META[next_age]["kanji"]]
+			age_btn.pressed.connect(func() -> void:
+				world.sim_bridge.CmdAgeUp(bid)
+				_play_click()
+			)
+			a_grid.add_child(age_btn)
+
+		if is_market:
 			for res_spec in [["wood", "Дерево"], ["food", "Рис"], ["stone", "Камень"]]:
-				var rk: String = res_spec[0]
-				var rl: String = res_spec[1]
-				var buy_b := _make_hud_btn("+%s" % rl, "icons/tech_market_koban.png", Vector2(72, 58), Color(0.18, 0.34, 0.22))
-				buy_b.tooltip_text = "Купить 100 %s за золото" % rl
-				buy_b.pressed.connect(func() -> void: world.sim_bridge.CmdTrade(rk, true))
-				_cmd_grid.add_child(buy_b)
-				var sell_b := _make_hud_btn("-%s" % rl, "icons/tech_market_koban.png", Vector2(72, 58), Color(0.38, 0.26, 0.14))
-				sell_b.tooltip_text = "Продать 100 %s за золото" % rl
-				sell_b.pressed.connect(func() -> void: world.sim_bridge.CmdTrade(rk, false))
-				_cmd_grid.add_child(sell_b)
+				var rk: String = str(res_spec[0])
+				var rl: String = str(res_spec[1])
+				var buy_b := _make_cmd_tile("Купить %s" % rl, "+100 за золото", "icons/tech_market_koban.png", Vector2(174, 54), Color(0.09, 0.19, 0.13, 0.95))
+				buy_b.pressed.connect(func() -> void:
+					world.sim_bridge.CmdTrade(rk, true)
+					_play_click()
+				)
+				a_grid.add_child(buy_b)
 
-		# 6. Researchable Techs
-		for tkey in bmeta.get("researchable_techs", []):
-			var tmeta := _find_tech_meta_by_key(str(tkey))
+				var sell_b := _make_cmd_tile("Продать %s" % rl, "−100 за золото", "icons/tech_market_koban.png", Vector2(174, 54), Color(0.22, 0.15, 0.08, 0.95))
+				sell_b.pressed.connect(func() -> void:
+					world.sim_bridge.CmdTrade(rk, false)
+					_play_click()
+				)
+				a_grid.add_child(sell_b)
+
+		for raw_tk in tech_list:
+			var tkey: String = str(raw_tk)
+			var tmeta := _find_tech_meta_by_key(tkey)
 			if tmeta.is_empty():
 				continue
+			var tname: String = str(tmeta.get("name", tkey))
 			var age_req: int = int(tmeta.get("age_req", 1))
-			var tbtn := _make_hud_btn(str(tmeta.get("name", tkey)).substr(0, 10), str(tmeta.get("icon_path", "")), Vector2(72, 58), Color(0.22, 0.18, 0.32))
-			tbtn.disabled = cur_age < age_req
-			tbtn.tooltip_text = "%s (Эп.%d)\nД:%d П:%d З:%d К:%d\n%s" % [
-				str(tmeta.get("name", "")), age_req, int(tmeta.get("wood", 0)), int(tmeta.get("food", 0)), int(tmeta.get("gold", 0)), int(tmeta.get("stone", 0)), str(tmeta.get("description", ""))
+			var locked: bool = (not is_training) and (cur_age < age_req)
+			var lock_txt: String = "Эпоха %s" % str(AGE_META[clampi(age_req, 1, 4)]["roman"]) if locked else ""
+			var tbtn := _make_cmd_tile(tname, lock_txt, str(tmeta.get("icon_path", "")), Vector2(174, 56), Color(0.12, 0.10, 0.18, 0.94), locked, false, COL_MUTED, tmeta, false)
+			tbtn.tooltip_text = "%s (Эпоха %d)\nСтоимость: %s\n%s" % [
+				tname, age_req, _format_cost_tooltip(tmeta), str(tmeta.get("description", ""))
 			]
-			var cap_tk := str(tkey)
+			var cap_tk: String = tkey
 			tbtn.pressed.connect(func() -> void:
 				world.sim_bridge.CmdResearch(bid, cap_tk)
 				_play_click()
 			)
-			_cmd_grid.add_child(tbtn)
+			a_grid.add_child(tbtn)
 
-	elif sig.begins_with("unit_") or sig == "multi_mil":
-		_cmd_title.text = "ТАКТИКА, СТОЙКИ И ПОСТРОЕНИЯ"
-		var atk_b := _make_hud_btn("Атака [A]", "icons/tech_bushido.png", Vector2(72, 58), Color(0.52, 0.18, 0.16))
-		atk_b.pressed.connect(func() -> void:
-			cam_input.input_mode = RtsCameraInput.InputMode.ATTACK_MOVE
-			cam_input.mode_changed.emit("attack_move", "Атака в движении (ЛКМ)")
-		)
-		_cmd_grid.add_child(atk_b)
 
-		for st_spec in [["aggressive", "Агрессия"], ["defensive", "Защита"], ["stand_ground", "Держать"]]:
-			var skey: String = st_spec[0]
-			var b := _make_hud_btn(str(st_spec[1]), "icons/tech_oyoroi_armor.png", Vector2(72, 58), Color(0.22, 0.20, 0.30))
-			b.pressed.connect(func() -> void: world.sim_bridge.CmdSetStance(world.selected_unit_ids, skey))
-			_cmd_grid.add_child(b)
+func _build_cmd_idle_macro_deck() -> void:
+	var hdr_row := HBoxContainer.new()
+	_cmd_host.add_child(hdr_row)
 
-		for fm_spec in [["line", "Шеренга"], ["box", "Каре"], ["staggered", "Рассыпн."]]:
-			var fkey: String = fm_spec[0]
-			var b := _make_hud_btn(str(fm_spec[1]), "icons/tech_straw_sandals.png", Vector2(72, 58), Color(0.18, 0.26, 0.28))
-			b.pressed.connect(func() -> void: world.sim_bridge.CmdSetFormation(world.selected_unit_ids, fkey))
-			_cmd_grid.add_child(b)
+	var hdr := Label.new()
+	hdr.text = "МАКРО-УПРАВЛЕНИЕ КЛАНОМ"
+	hdr.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hdr.add_theme_font_size_override("font_size", 11)
+	hdr.add_theme_color_override("font_color", COL_GOLD_BRIGHT)
+	hdr_row.add_child(hdr)
 
-		var stealth_b := _make_hud_btn("Тень [X]", "icons/skill_stealth.png", Vector2(72, 58), Color(0.26, 0.16, 0.38))
-		stealth_b.tooltip_text = "Скрытность Синоби / Дзёнина Ига"
-		stealth_b.pressed.connect(func() -> void: world.sim_bridge.CmdActivateStealth(world.selected_unit_ids))
-		_cmd_grid.add_child(stealth_b)
+	var khint := Label.new()
+	khint.text = "WASD — камера · QE — вращение"
+	khint.add_theme_font_size_override("font_size", 10)
+	khint.add_theme_color_override("font_color", COL_MUTED)
+	hdr_row.add_child(khint)
 
-		if bool(lp.get("sunmo_unlocked", false)):
-			var sunmo_b := _make_hud_btn("Дар Суньмо", "icons/tech_shinto_blessing.png", Vector2(72, 58), Color(0.16, 0.44, 0.42))
-			sunmo_b.pressed.connect(func() -> void: world.sim_bridge.CmdCastSunmoGift())
-			_cmd_grid.add_child(sunmo_b)
+	var wrap := VBoxContainer.new()
+	wrap.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	wrap.alignment = BoxContainer.ALIGNMENT_CENTER
+	_cmd_host.add_child(wrap)
+
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	grid.add_theme_constant_override("h_separation", 10)
+	grid.add_theme_constant_override("v_separation", 10)
+	wrap.add_child(grid)
+
+	# 1. Свободный крестьянин [.]
+	var idle_v_btn := _make_cmd_tile("Свободный крестьянин [.]", "Найти и выбрать свободного рабочего", "icons/unit_villager.png", Vector2(240, 68), COL_LACQUER_CARD, false, false, COL_MUTED)
+	idle_v_btn.pressed.connect(func() -> void:
+		_macro_select_idle_villager()
+	)
+	grid.add_child(idle_v_btn)
+	_idle_vill_sub_lbl = _find_tile_subtitle_label(idle_v_btn)
+
+	# 2. Вся армия [,]
+	var army_btn := _make_cmd_tile("Вся армия [,]", "Выбрать все боевые отряды клана", "icons/unit_samurai.png", Vector2(240, 68), Color(0.16, 0.11, 0.12, 0.94), false, false, COL_MUTED)
+	army_btn.pressed.connect(func() -> void:
+		_macro_select_all_military()
+	)
+	grid.add_child(army_btn)
+	_army_sub_lbl = _find_tile_subtitle_label(army_btn)
+
+	# 3. К усадьбе [H]
+	var home_b := _make_cmd_tile("К усадьбе [H]", "Перейти к Главной усадьбе клана", "icons/bldg_jp_tc.png", Vector2(240, 68), COL_LACQUER_CARD)
+	home_b.pressed.connect(func() -> void:
+		_macro_jump_to_town_center()
+	)
+	grid.add_child(home_b)
+
+	# 4. Свиток Кармы [K]
+	var karma_b := _make_cmd_tile("Свиток Кармы [K]", "Богиня Кицунэ ↔ Демон Они", "icons/yokai_kitsune.png", Vector2(240, 68), Color(0.15, 0.12, 0.07, 0.94), false, false, COL_KITSUNE)
+	karma_b.pressed.connect(func() -> void:
+		toggle_karma_modal()
+		_play_click()
+	)
+	grid.add_child(karma_b)
+
+	_update_idle_macro_counts()
+
+
+func _find_tile_subtitle_label(tile_btn: Button) -> Label:
+	for ch in tile_btn.get_children():
+		if ch is HBoxContainer:
+			for sub in ch.get_children():
+				if sub is VBoxContainer and sub.get_child_count() >= 2:
+					var cand := sub.get_child(1)
+					if cand is Label:
+						return cand as Label
+	return null
+
+
+func _update_idle_macro_counts() -> void:
+	if world == null:
+		return
+	var idle_vills := _get_local_idle_villager_ids()
+	var mil_ids := _get_local_military_ids()
+	if _idle_vill_sub_lbl != null:
+		if idle_vills.is_empty():
+			_idle_vill_sub_lbl.text = "Все крестьяне заняты · выбрать рабочего"
+			_idle_vill_sub_lbl.add_theme_color_override("font_color", COL_MUTED)
+		else:
+			_idle_vill_sub_lbl.text = "Свободно: %d · перейти к крестьянину" % idle_vills.size()
+			_idle_vill_sub_lbl.add_theme_color_override("font_color", COL_GOLD_BRIGHT)
+	if _army_sub_lbl != null:
+		_army_sub_lbl.text = "Бойцов в строю: %d · выделить всех" % mil_ids.size() if not mil_ids.is_empty() else "Нет боевых отрядов · обучите в Додзё"
+
+
+func _build_cmd_enemy_notice(title: String, hint: String) -> void:
+	var vb := VBoxContainer.new()
+	vb.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	vb.alignment = BoxContainer.ALIGNMENT_CENTER
+	vb.add_theme_constant_override("separation", 6)
+	_cmd_host.add_child(vb)
+
+	var t := Label.new()
+	t.text = title
+	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	t.add_theme_font_size_override("font_size", 14)
+	t.add_theme_color_override("font_color", COL_ONI)
+	vb.add_child(t)
+
+	var h := Label.new()
+	h.text = hint
+	h.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	h.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	h.add_theme_font_size_override("font_size", 12)
+	h.add_theme_color_override("font_color", COL_IVORY)
+	vb.add_child(h)
+
+
+# =============================================================================
+# 11. Tactical Orders, RTS Macro Tools & Targeting Helpers
+# =============================================================================
+
+func _start_attack_move_mode() -> void:
+	_cancel_hud_target_mode()
+	cam_input.input_mode = RtsCameraInput.InputMode.ATTACK_MOVE
+	cam_input.mode_changed.emit("attack_move", "")
+
+
+func _start_patrol_mode() -> void:
+	cam_input.cancel_mode()
+	_hud_target_mode = "patrol"
+	_hud_target_bid = -1
+	_mode_banner.visible = true
+	_mode_lbl.text = "Патруль  ·  ЛКМ по точке назначения  ·  ПКМ / [Esc] — отмена"
+
+
+func _start_rally_point_mode(bid: int) -> void:
+	cam_input.cancel_mode()
+	_hud_target_mode = "rally"
+	_hud_target_bid = bid
+	_mode_banner.visible = true
+	_mode_lbl.text = "Точка сбора  ·  ЛКМ по земле  ·  ПКМ / [Esc] — отмена"
+
+
+func _cancel_hud_target_mode() -> void:
+	if _hud_target_mode.is_empty():
+		return
+	_hud_target_mode = ""
+	_hud_target_bid = -1
+	if cam_input != null and cam_input.input_mode == RtsCameraInput.InputMode.NORMAL:
+		_mode_banner.visible = false
+
+
+func _raycast_world_ground(screen_pos: Vector2) -> Vector3:
+	if cam_input == null or cam_input.camera == null or world == null:
+		return Vector3.ZERO
+	var cam: Camera3D = cam_input.camera
+	var origin: Vector3 = cam.project_ray_origin(screen_pos)
+	var dir: Vector3 = cam.project_ray_normal(screen_pos)
+	if absf(dir.y) < 0.0001:
+		return cam_input.focus
+	var t: float = clampf(-origin.y / dir.y, 0.5, 420.0)
+	var p: Vector3 = origin + dir * t
+	var h: float = world.sample_terrain_height(p.x, p.z)
+	if absf(dir.y) > 0.01:
+		var t2: float = (h - origin.y) / dir.y
+		if t2 > 0.5 and t2 < 420.0:
+			p = origin + dir * t2
+			p.y = world.sample_terrain_height(p.x, p.z)
+	var lim: float = world.world_size * 0.49
+	p.x = clampf(p.x, -lim, lim)
+	p.z = clampf(p.z, -lim, lim)
+	return p
+
+
+func _issue_stop_command() -> void:
+	if world == null or world.sim_bridge == null or world.selected_unit_ids.is_empty():
+		return
+	if world.sim_bridge.has_method("CmdStop"):
+		world.sim_bridge.CmdStop(world.selected_unit_ids)
+		return
+	for uid in world.selected_unit_ids:
+		var rec := world.get_unit_record(uid)
+		if not rec.is_empty():
+			var pos: Vector3 = rec.get("target_pos", Vector3.ZERO)
+			world.sim_bridge.CmdMove(PackedInt32Array([uid]), pos.x, pos.z, false)
+
+
+func _issue_hold_position_command() -> void:
+	if world == null or world.sim_bridge == null or world.selected_unit_ids.is_empty():
+		return
+	world.sim_bridge.CmdSetStance(world.selected_unit_ids, "stand_ground")
+	for u in world.selected_unit_ids:
+		_local_unit_stance[u] = 2
+	_apply_active_row_highlight(_stance_btns, 2)
+	_issue_stop_command()
+
+
+func _issue_nearest_repair_command() -> void:
+	if world == null or world.sim_bridge == null or world.selected_unit_ids.is_empty():
+		return
+	var builders := PackedInt32Array()
+	var sum_pos := Vector3.ZERO
+	for uid in world.selected_unit_ids:
+		var rec := world.get_unit_record(uid)
+		if not rec.is_empty() and int(rec.get("kind", -1)) == 0 and int(rec.get("team", -1)) == world.local_team:
+			builders.append(uid)
+			sum_pos += rec.get("target_pos", Vector3.ZERO) as Vector3
+	if builders.is_empty():
+		return
+	var center: Vector3 = sum_pos / float(builders.size())
+	var best_bid: int = -1
+	var best_d2: float = 1e12
+	var bldgs := world.get_all_building_records()
+	for bid_var in bldgs.keys():
+		var bid: int = int(bid_var)
+		var brec: Dictionary = bldgs[bid]
+		if int(brec.get("team", -1)) != world.local_team:
+			continue
+		var hp: float = float(brec.get("hp", 1.0))
+		var mhp: float = float(brec.get("max_hp", 1.0))
+		var built: bool = (int(brec.get("flags", 0)) & 1) != 0
+		if not built or hp < mhp * 0.995:
+			var bp: Vector3 = brec.get("pos", Vector3.ZERO) as Vector3
+			var d2: float = Vector2(bp.x - center.x, bp.z - center.z).length_squared()
+			if d2 < best_d2:
+				best_d2 = d2
+				best_bid = bid
+	if best_bid >= 0:
+		world.sim_bridge.CmdRepair(builders, best_bid)
 	else:
-		_cmd_title.text = "БЫСТРЫЕ ДЕЙСТВИЯ КЛАНА"
-		var home_b := _make_hud_btn("База [Home]", "icons/bldg_jp_tc.png", Vector2(72, 58))
-		home_b.pressed.connect(func() -> void: cam_input.jump_to_world(world.get_local_base_position()))
-		_cmd_grid.add_child(home_b)
-		var time_b := _make_hud_btn("Сутки [T]", "icons/skill_solar_zenith.png", Vector2(72, 58))
-		time_b.pressed.connect(func() -> void: world.cycle_time_of_day())
-		_cmd_grid.add_child(time_b)
-		var cfg_b := _make_hud_btn("Графика", "icons/age_sengoku.png", Vector2(72, 58))
-		cfg_b.pressed.connect(toggle_pause_modal)
-		_cmd_grid.add_child(cfg_b)
+		_mode_banner.visible = true
+		_mode_lbl.text = "Все постройки клана целы · ПКМ по повреждённому зданию для ремонта"
+
+
+func _get_local_idle_villager_ids() -> PackedInt32Array:
+	var out := PackedInt32Array()
+	if world == null:
+		return out
+	var snap: Dictionary = world.latest_snapshot
+	var ids: PackedInt32Array = snap.get("unit_ids", PackedInt32Array())
+	var kinds: PackedInt32Array = snap.get("unit_kinds", PackedInt32Array())
+	var teams: PackedInt32Array = snap.get("unit_teams", PackedInt32Array())
+	var hps: PackedFloat32Array = snap.get("unit_hp", PackedFloat32Array())
+	var flags: PackedInt32Array = snap.get("unit_flags", PackedInt32Array())
+	var orders: PackedInt32Array = snap.get("unit_orders", PackedInt32Array())
+	var has_orders: bool = (orders.size() == ids.size())
+	for i in range(ids.size()):
+		if teams[i] != world.local_team or kinds[i] != 0 or hps[i] <= 0.0:
+			continue
+		if (flags[i] & 1) != 0: # Garrisoned
+			continue
+		if not has_orders or orders[i] == 0: # OrderKind.Idle == 0
+			out.append(ids[i])
+	return out
+
+
+func _get_local_military_ids() -> PackedInt32Array:
+	var out := PackedInt32Array()
+	if world == null:
+		return out
+	var snap: Dictionary = world.latest_snapshot
+	var ids: PackedInt32Array = snap.get("unit_ids", PackedInt32Array())
+	var kinds: PackedInt32Array = snap.get("unit_kinds", PackedInt32Array())
+	var teams: PackedInt32Array = snap.get("unit_teams", PackedInt32Array())
+	var hps: PackedFloat32Array = snap.get("unit_hp", PackedFloat32Array())
+	var flags: PackedInt32Array = snap.get("unit_flags", PackedInt32Array())
+	for i in range(ids.size()):
+		if teams[i] != world.local_team or kinds[i] == 0 or hps[i] <= 0.0:
+			continue
+		if (flags[i] & 1) != 0: # Garrisoned
+			continue
+		out.append(ids[i])
+	return out
+
+
+func _macro_select_idle_villager() -> void:
+	if world == null or cam_input == null:
+		return
+	var vills := _get_local_idle_villager_ids()
+	if vills.is_empty():
+		# Fallback: cycle any alive local villager
+		var snap: Dictionary = world.latest_snapshot
+		var ids: PackedInt32Array = snap.get("unit_ids", PackedInt32Array())
+		var kinds: PackedInt32Array = snap.get("unit_kinds", PackedInt32Array())
+		var teams: PackedInt32Array = snap.get("unit_teams", PackedInt32Array())
+		var hps: PackedFloat32Array = snap.get("unit_hp", PackedFloat32Array())
+		var flags: PackedInt32Array = snap.get("unit_flags", PackedInt32Array())
+		for i in range(ids.size()):
+			if teams[i] == world.local_team and kinds[i] == 0 and hps[i] > 0.0 and (flags[i] & 1) == 0:
+				vills.append(ids[i])
+	if vills.is_empty():
+		return
+	_idle_vill_cursor = _idle_vill_cursor % vills.size()
+	var pick_id: int = vills[_idle_vill_cursor]
+	_idle_vill_cursor = (_idle_vill_cursor + 1) % vills.size()
+	world.set_selection(PackedInt32Array([pick_id]), -1)
+	var rec := world.get_unit_record(pick_id)
+	if not rec.is_empty():
+		cam_input.jump_to_world(rec.get("target_pos", world.get_local_base_position()) as Vector3)
+	_play_click()
+
+
+func _macro_select_all_military() -> void:
+	if world == null or cam_input == null:
+		return
+	var mil := _get_local_military_ids()
+	if mil.is_empty():
+		return
+	world.set_selection(mil, -1)
+	var sum_pos := Vector3.ZERO
+	var cnt: int = 0
+	for uid in mil:
+		var rec := world.get_unit_record(uid)
+		if not rec.is_empty():
+			sum_pos += rec.get("target_pos", Vector3.ZERO) as Vector3
+			cnt += 1
+	if cnt > 0:
+		cam_input.jump_to_world(sum_pos / float(cnt))
+	_play_click()
+
+
+func _macro_jump_to_town_center() -> void:
+	if world == null or cam_input == null:
+		return
+	var bldgs := world.get_all_building_records()
+	for bid_var in bldgs.keys():
+		var bid: int = int(bid_var)
+		var brec: Dictionary = bldgs[bid]
+		if int(brec.get("team", -1)) == world.local_team and int(brec.get("kind", -1)) == 0:
+			world.set_selection(PackedInt32Array(), bid)
+			cam_input.jump_to_world(brec.get("pos", world.get_local_base_position()) as Vector3)
+			_play_click()
+			return
+	cam_input.jump_to_world(world.get_local_base_position())
+	_play_click()
 
 
 # =============================================================================
-# 5. Signal Handlers & Helpers
+# 12. Formatting, Metadata Lookup & Signal Handlers
 # =============================================================================
+
+func _is_training_mode() -> bool:
+	var gs := get_node_or_null("/root/GameSettings")
+	return gs != null and str(gs.get("mode")) == "training"
+
+
+func _format_cost_tooltip(meta: Dictionary) -> String:
+	var parts: PackedStringArray = PackedStringArray()
+	var w: int = int(meta.get("wood", 0))
+	var f: int = int(meta.get("food", 0))
+	var g: int = int(meta.get("gold", 0))
+	var s: int = int(meta.get("stone", 0))
+	if w > 0:
+		parts.append("Дерево %d" % w)
+	if f > 0:
+		parts.append("Рис %d" % f)
+	if g > 0:
+		parts.append("Золото %d" % g)
+	if s > 0:
+		parts.append("Камень %d" % s)
+	return " · ".join(parts) if not parts.is_empty() else "Без затрат"
+
+
+func _get_unit_role_badge(kind: int, meta: Dictionary, team: int) -> String:
+	if team != world.local_team:
+		return "Нейтральный отряд" if team >= 5 else "Вражеский отряд"
+	if kind == 0:
+		return "Экономика · Строитель"
+	if kind == 15:
+		return "Герой Алтаря · Пламя"
+	if kind == 16:
+		return "Герой Алтаря · Солнце"
+	if kind == 17:
+		return "Герой Алтаря · Небо"
+	if kind in [18, 19, 20, 21]:
+		return "Демон Они · 鬼"
+	if kind in [22, 23]:
+		return "Призванный дух"
+	var civ_only: String = str(meta.get("civ_only", ""))
+	if not civ_only.is_empty():
+		var cm := _find_civ_meta_by_key(civ_only)
+		return "Элита · %s" % str(cm.get("name", "Клан"))
+	var age_rom: String = str(AGE_META[clampi(int(meta.get("age_req", 1)), 1, 4)]["roman"])
+	if kind == 8:
+		return "Полководец · Эп. %s" % age_rom
+	if kind == 9:
+		return "Осада · Эп. %s" % age_rom
+	if kind == 5:
+		return "Разведка · Скрытность"
+	if kind == 6:
+		return "Монах · Исцеление"
+	if kind in [3, 7]:
+		return "Дальний бой · Эп. %s" % age_rom
+	if kind == 4:
+		return "Кавалерия · Эп. %s" % age_rom
+	return "Пехота · Эп. %s" % age_rom
+
+
+func _get_building_role_badge(bmeta: Dictionary, rec: Dictionary) -> String:
+	if int(rec.get("team", -1)) != world.local_team:
+		return "Чужая постройка"
+	var constructed: bool = (int(rec.get("flags", 0)) & 1) != 0
+	if not constructed:
+		var pct: int = clampi(int(round(float(rec.get("progress", 0.0)) * 100.0)), 0, 99)
+		return "Строительство · %d%%" % pct
+	var b_age: int = clampi(int(bmeta.get("age_req", 1)), 1, 4)
+	if float(bmeta.get("required_oni_karma", 0.0)) > 0.0:
+		return "Храм Тьмы · Они"
+	return "Постройка клана · Эпоха %s" % str(AGE_META[b_age]["roman"])
+
 
 func _find_unit_meta_by_key(ukey: String) -> Dictionary:
 	for u in world.units_meta:
 		if str(u.get("key", "")) == ukey:
 			return u
+	return {}
+
+
+func _find_building_meta_by_key(bkey: String) -> Dictionary:
+	for b in world.buildings_meta:
+		var k: String = str(b.get("key", ""))
+		if k == bkey:
+			return b
+		if bkey == "tc" and k == "town_center":
+			return b
+		if bkey == "tower" and k == "watch_tower":
+			return b
 	return {}
 
 
@@ -1066,17 +3979,53 @@ func _find_tech_meta_by_key(tkey: String) -> Dictionary:
 	return {}
 
 
+func _find_civ_meta_by_key(ckey: String) -> Dictionary:
+	for c in world.civs_meta:
+		if str(c.get("key", "")) == ckey:
+			return c
+	return {}
+
+
 func _on_mode_changed(mname: String, detail: String) -> void:
+	if mname != "normal":
+		_hud_target_mode = ""
+		_hud_target_bid = -1
 	if mname == "normal":
-		_mode_banner.visible = false
+		if _hud_target_mode.is_empty():
+			_mode_banner.visible = false
+	elif mname == "build":
+		var bm := _find_building_meta_by_key(detail)
+		var bname: String = str(bm.get("name", detail))
+		_mode_banner.visible = true
+		_mode_lbl.text = "Строительство: %s  ·  [Space] — поворот  ·  ПКМ / [Esc] — отмена" % bname
+	elif mname == "brush":
+		var btitle: String = "Цветение" if detail == "bloom" else ("Гроза" if detail == "thunder" else "Вихрь")
+		_mode_banner.visible = true
+		_mode_lbl.text = "Кисть Аматэрасу: %s  ·  ЛКМ — применить  ·  ПКМ / [Esc] — отмена" % btitle
+	elif mname == "attack_move":
+		_mode_banner.visible = true
+		_mode_lbl.text = "Атака в движении  ·  ЛКМ по цели  ·  ПКМ / [Esc] — отмена"
+	elif mname == "hero_skill":
+		_mode_banner.visible = true
+		_mode_lbl.text = "Способность героя (%s)  ·  ЛКМ — применить  ·  ПКМ / [Esc] — отмена" % detail
 	else:
 		_mode_banner.visible = true
-		_mode_lbl.text = "Режим: %s %s  (ПКМ / Esc — отмена)" % [mname.to_upper(), detail]
+		_mode_lbl.text = "Режим: %s %s  ·  ПКМ / [Esc] — отмена" % [mname.to_upper(), detail]
 
 
 func _on_time_phase_changed(phase_name: String) -> void:
 	if _btn_time != null:
-		_btn_time.text = "%s [T]" % phase_name.split(" ")[0]
+		_btn_time.text = phase_name.split(" ")[0]
+
+
+func _toggle_sim_pause() -> void:
+	_user_paused = not _user_paused
+	if world != null and world.sim_bridge != null:
+		world.sim_bridge.SetPaused(_user_paused)
+	if _btn_pause != null:
+		_btn_pause.text = "▶" if _user_paused else "⏸"
+		_apply_button_styles(_btn_pause, COL_LACQUER_CARD, COL_GOLD_SOFT, 6, 1, 6, 4, _user_paused)
+	_play_click()
 
 
 func _cycle_speed() -> void:
@@ -1085,9 +4034,17 @@ func _cycle_speed() -> void:
 	_btn_speed.text = "%.1fx" % spd
 	if world.sim_bridge != null:
 		world.sim_bridge.SetGameSpeed(spd)
+	_play_click()
 
 
 func toggle_pause_modal() -> void:
+	# Cancel HUD sub-mode or close Karma scroll modal FIRST on [Esc] before Pause/Settings!
+	if not _hud_target_mode.is_empty():
+		_cancel_hud_target_mode()
+		return
+	if _karma_modal != null and _karma_modal.visible:
+		close_karma_modal()
+		return
 	if _settings_modal.visible:
 		_settings_modal.close_modal()
 	else:
@@ -1101,7 +4058,7 @@ func _on_settings_closed() -> void:
 	if _paused_by_modal:
 		_paused_by_modal = false
 		if world.sim_bridge != null:
-			world.sim_bridge.SetPaused(false)
+			world.sim_bridge.SetPaused(_user_paused)
 
 
 func _on_reveal_toggled(revealed: bool) -> void:

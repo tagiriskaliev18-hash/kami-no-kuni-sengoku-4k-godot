@@ -607,7 +607,7 @@ namespace KamisOfSengoku.Sim
                 dragon.AnimState = UnitAnimState.Fly;
                 dragon.MaxHp = 340f + (lvl - 1) * 28f;
                 dragon.Hp = dragon.MaxHp;
-                var nearE = FindNearestHostileUnit(dragon.X, dragon.Z, team, 34f, 0f, true);
+                var nearE = FindNearestHostileUnit(dragon.X, dragon.Z, team, 34f, 0f, true, allowNeutralShumon: false, prioritizeCombat: true);
                 if (nearE != null)
                 {
                     dragon.Order = new UnitOrder { Kind = OrderKind.AttackMove, HasTargetPos = true, TargetPos = new Vec2(nearE.X, nearE.Z) };

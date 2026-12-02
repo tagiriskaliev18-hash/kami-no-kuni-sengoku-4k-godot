@@ -25,3 +25,6 @@ __pycache__/
 .optix_gpu.lock
 *.blend1
 *.blend2
+
+build_v2/
+

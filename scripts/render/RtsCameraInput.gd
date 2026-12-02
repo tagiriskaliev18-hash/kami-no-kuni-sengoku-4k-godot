@@ -6,13 +6,14 @@ class_name RtsCameraInput
 # Exact CameraController.ts feel: FOV 28 deg, zoom 6m-85m, pitch 0.22-1.18 rad
 # (default 0.77), yaw 45 deg, exponential damping, Sobel Ink quad on Camera3D.
 # Supports Marquee Selection, Double-Click same kind, Smart RMB Context Orders,
-# Attack-Move [A], Build Placement Ghost [R], Celestial Brush [1/2/3] & Hero Skills.
+# Pure WASD/Arrows Pan, Q/E/MMB Orbit, Hero Skills [1-4], Brush [5-7], Build Rotate [Space/Tab].
 # =============================================================================
 
 signal mode_changed(mode_name: String, detail: String)
 signal pause_requested()
 signal toggle_hud_requested()
 signal toggle_perf_requested()
+signal toggle_karma_requested()
 
 const SHADER_SOBEL := "res://shaders/sobel_ink_post.gdshader"
 
@@ -27,10 +28,15 @@ var target_focus: Vector3 = Vector3.ZERO
 var focus: Vector3 = Vector3.ZERO
 var target_yaw: float = 0.785398 # 45 deg
 var yaw: float = 0.785398
-var target_pitch: float = 0.77
-var pitch: float = 0.77
-var target_dist: float = 46.0
-var dist: float = 46.0
+var target_pitch: float = 0.72
+var pitch: float = 0.72
+var _user_pitch_offset: float = 0.0
+var target_dist: float = 44.0
+var dist: float = 44.0
+var _pan_velocity: Vector3 = Vector3.ZERO
+var _qa_focus_applied: bool = false
+var _qa_move_issued: bool = false
+var _qa_frames: int = 0
 
 var _dragging_orbit: bool = false
 var _marquee_active: bool = false
@@ -76,26 +82,47 @@ func setup(p_world: WorldController) -> void:
 	var base := world.get_local_base_position()
 	target_focus = Vector3(base.x, base.y, base.z)
 	focus = target_focus
+
+	var gs := get_node_or_null("/root/GameSettings")
+	if gs != null:
+		if float(gs.qa_cam_dist) > 0.0:
+			target_dist = float(gs.qa_cam_dist)
+			dist = target_dist
+		if float(gs.qa_cam_pitch) > 0.0:
+			target_pitch = float(gs.qa_cam_pitch)
+			pitch = target_pitch
+		else:
+			target_pitch = _compute_zoom_pitch(target_dist)
+			pitch = target_pitch
 	_apply_camera_transform()
 
 	world.sobel_mat = sobel_mat
-	var gs := get_node_or_null("/root/GameSettings")
 	if gs != null:
 		gs.apply_to_scene(get_viewport(), world.env, world.sun, sobel_mat, world.terrain_mat, world.water_mat)
+
+
+func _compute_zoom_pitch(d: float) -> float:
+	# Smooth cinematic pitch adaptation: low heroic angle up close, tactical overhead when zoomed out
+	var zoom_t := clampf((d - 8.0) / 80.0, 0.0, 1.0)
+	var base_p := lerpf(0.46, 0.86, smoothstep(0.0, 1.0, zoom_t))
+	return clampf(base_p + _user_pitch_offset, 0.22, 1.18)
 
 
 func _process(delta: float) -> void:
 	if world == null or camera == null:
 		return
 	var dt := minf(delta, 0.05)
+	_apply_qa_focus_if_needed()
 	_handle_keyboard_pan_orbit(dt)
 
-	# Smooth exponential damping
-	var damp := 1.0 - exp(-12.0 * dt)
-	focus = focus.lerp(target_focus, damp)
-	yaw = lerp_angle(yaw, target_yaw, damp)
-	pitch = lerpf(pitch, target_pitch, damp)
-	dist = lerpf(dist, target_dist, damp)
+	# Smooth critically-damped camera glide
+	var damp_pos := 1.0 - exp(-10.5 * dt)
+	var damp_rot := 1.0 - exp(-11.5 * dt)
+	var damp_zoom := 1.0 - exp(-9.5 * dt)
+	focus = focus.lerp(target_focus, damp_pos)
+	yaw = lerp_angle(yaw, target_yaw, damp_rot)
+	pitch = lerpf(pitch, target_pitch, damp_rot)
+	dist = lerpf(dist, target_dist, damp_zoom)
 	_apply_camera_transform()
 
 	# Update 3D build ghost / brush / hero skill target cursor
@@ -136,41 +163,46 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif k == KEY_T:
 			world.cycle_time_of_day()
 			return
+		elif k == KEY_K:
+			toggle_karma_requested.emit()
+			get_viewport().set_input_as_handled()
+			return
 		elif k == KEY_HOME:
 			var base := world.get_local_base_position()
 			jump_to_world(base)
 			return
 		elif k == KEY_1:
-			start_brush_mode("bloom")
+			if _try_trigger_selected_hero_skill(0):
+				get_viewport().set_input_as_handled()
 			return
 		elif k == KEY_2:
-			start_brush_mode("thunder")
+			if _try_trigger_selected_hero_skill(1):
+				get_viewport().set_input_as_handled()
 			return
 		elif k == KEY_3:
+			if _try_trigger_selected_hero_skill(2):
+				get_viewport().set_input_as_handled()
+			return
+		elif k == KEY_4:
+			if _try_trigger_selected_hero_skill(3):
+				get_viewport().set_input_as_handled()
+			return
+		elif k == KEY_5:
+			start_brush_mode("bloom")
+			get_viewport().set_input_as_handled()
+			return
+		elif k == KEY_6:
+			start_brush_mode("thunder")
+			get_viewport().set_input_as_handled()
+			return
+		elif k == KEY_7:
 			start_brush_mode("gale")
+			get_viewport().set_input_as_handled()
 			return
-		elif k == KEY_A and not ke.ctrl_pressed:
-			if not world.selected_unit_ids.is_empty():
-				input_mode = InputMode.ATTACK_MOVE
-				mode_changed.emit("attack_move", "Атака в движении (ЛКМ)")
-			return
-		elif k == KEY_R:
+		elif k == KEY_SPACE or k == KEY_TAB:
 			if input_mode == InputMode.BUILD:
 				pending_build_rot = fmod(pending_build_rot + PI * 0.25, TAU)
-				return
-			elif _try_trigger_selected_hero_skill(3):
-				return
-		elif k == KEY_Z or k == KEY_Q:
-			if k == KEY_Q and _has_selected_hero():
-				if _try_trigger_selected_hero_skill(0):
-					return
-		elif k == KEY_X:
-			if not world.selected_unit_ids.is_empty():
-				world.sim_bridge.CmdActivateStealth(world.selected_unit_ids)
-				return
-		elif k == KEY_L:
-			if world.selected_building_id >= 0:
-				world.sim_bridge.CmdToggleGateLock(world.selected_building_id)
+				get_viewport().set_input_as_handled()
 				return
 		elif k == KEY_F2:
 			var gs := get_node_or_null("/root/GameSettings")
@@ -181,9 +213,11 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
 		if mb.button_index == MOUSE_BUTTON_WHEEL_UP and mb.pressed:
-			target_dist = clampf(target_dist * 0.88, 6.0, 85.0)
+			target_dist = clampf(target_dist * 0.87, 6.0, 92.0)
+			target_pitch = _compute_zoom_pitch(target_dist)
 		elif mb.button_index == MOUSE_BUTTON_WHEEL_DOWN and mb.pressed:
-			target_dist = clampf(target_dist * 1.13, 6.0, 85.0)
+			target_dist = clampf(target_dist * 1.15, 6.0, 92.0)
+			target_pitch = _compute_zoom_pitch(target_dist)
 		elif mb.button_index == MOUSE_BUTTON_MIDDLE:
 			_dragging_orbit = mb.pressed
 		elif mb.button_index == MOUSE_BUTTON_LEFT:
@@ -200,8 +234,9 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event is InputEventMouseMotion:
 		var mm := event as InputEventMouseMotion
 		if _dragging_orbit:
-			target_yaw -= mm.relative.x * 0.0065
-			target_pitch = clampf(target_pitch + mm.relative.y * 0.0055, 0.22, 1.18)
+			target_yaw -= mm.relative.x * 0.0062
+			_user_pitch_offset = clampf(_user_pitch_offset + mm.relative.y * 0.0052, -0.45, 0.45)
+			target_pitch = _compute_zoom_pitch(target_dist)
 		elif _marquee_active:
 			_marquee_end = mm.position
 			_update_marquee_rect()
@@ -556,29 +591,86 @@ func _raycast_ground(screen_pos: Vector2) -> Vector3:
 # Keyboard Movement, Camera Transform & 3D Cursors
 # =============================================================================
 
+func _apply_qa_focus_if_needed() -> void:
+	var gs := get_node_or_null("/root/GameSettings")
+	if gs == null:
+		return
+	var tgt: String = str(gs.qa_focus_target)
+	if tgt.is_empty():
+		return
+	_qa_frames += 1
+	if not _qa_focus_applied and _qa_frames >= 4:
+		var found := Vector3.ZERO
+		var ok := false
+		if tgt == "kitsune":
+			var kp := world.find_animal_position_by_kind(12)
+			if kp != Vector3(99999.0, 0.0, 0.0):
+				found = kp + Vector3(0.0, 0.85, 0.0)
+				ok = true
+		elif tgt == "wolf":
+			var wp := world.find_animal_position_by_kind(9)
+			if wp != Vector3(99999.0, 0.0, 0.0):
+				found = wp + Vector3(0.0, 0.75, 0.0)
+				ok = true
+		elif tgt == "units":
+			var up := world.find_local_unit_cluster_center()
+			if up != Vector3(99999.0, 0.0, 0.0):
+				found = up + Vector3(0.0, 0.7, 0.0)
+				ok = true
+		if ok:
+			target_focus = found
+			focus = found
+			if float(gs.qa_cam_dist) > 0.0:
+				target_dist = float(gs.qa_cam_dist)
+				dist = target_dist
+			if float(gs.qa_cam_pitch) > 0.0:
+				target_pitch = float(gs.qa_cam_pitch)
+				pitch = target_pitch
+			_qa_focus_applied = true
+	if tgt == "units" and not _qa_move_issued and _qa_frames == 12:
+		_qa_move_issued = true
+		var my_units := PackedInt32Array()
+		var center := Vector3.ZERO
+		for uid in world.get_all_unit_records().keys():
+			var rec: Dictionary = world.get_unit_record(uid)
+			if int(rec.get("team", -1)) == world.local_team:
+				my_units.append(int(uid))
+				center += rec.get("target_pos", Vector3.ZERO) as Vector3
+		if not my_units.is_empty() and world.sim_bridge != null:
+			center /= float(my_units.size())
+			world.sim_bridge.CmdMove(my_units, center.x + 8.0, center.z + 6.0, false)
+
+
 func _handle_keyboard_pan_orbit(delta: float) -> void:
 	var move := Vector2.ZERO
 	if Input.is_action_pressed("cam_forward") or Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP):
 		move.y += 1.0
 	if Input.is_action_pressed("cam_back") or Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN):
 		move.y -= 1.0
-	if Input.is_action_pressed("cam_left") or Input.is_key_pressed(KEY_LEFT):
+	if Input.is_action_pressed("cam_left") or Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT):
 		move.x -= 1.0
 	if Input.is_action_pressed("cam_right") or Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT):
 		move.x += 1.0
 
+	var desired_vel := Vector3.ZERO
 	if move.length_squared() > 0.001:
 		move = move.normalized()
-		var pan_speed := clampf(dist * 1.15, 16.0, 72.0) * delta
+		var pan_speed := clampf(dist * 1.12, 14.0, 68.0)
 		var right := Vector3(cos(yaw), 0.0, -sin(yaw))
 		var fwd := Vector3(-sin(yaw), 0.0, -cos(yaw))
-		target_focus += (right * move.x + fwd * move.y) * pan_speed
+		desired_vel = (right * move.x + fwd * move.y) * pan_speed
+
+	# Smooth inertial acceleration / coasting stop (no jarring snaps)
+	var vel_damp := 1.0 - exp(-11.0 * delta)
+	_pan_velocity = _pan_velocity.lerp(desired_vel, vel_damp)
+	if _pan_velocity.length_squared() > 0.0004:
+		target_focus += _pan_velocity * delta
 		var lim := world.world_size * 0.47
 		target_focus.x = clampf(target_focus.x, -lim, lim)
 		target_focus.z = clampf(target_focus.z, -lim, lim)
 		target_focus.y = maxf(0.0, world.sample_terrain_height(target_focus.x, target_focus.z))
 
-	if Input.is_key_pressed(KEY_Q) and not _has_selected_hero():
+	if Input.is_key_pressed(KEY_Q):
 		target_yaw += 1.35 * delta
 	if Input.is_key_pressed(KEY_E):
 		target_yaw -= 1.35 * delta
@@ -611,9 +703,9 @@ func _build_camera_and_sobel() -> void:
 		sobel_mat = ShaderMaterial.new()
 		sobel_mat.shader = sobel_shader
 		sobel_mat.set_shader_parameter("enable_ink_pass", true)
-		sobel_mat.set_shader_parameter("outline_thickness", 1.65)
-		sobel_mat.set_shader_parameter("fade_start", 95.0)
-		sobel_mat.set_shader_parameter("fade_end", 160.0)
+		sobel_mat.set_shader_parameter("outline_thickness", 1.08)
+		sobel_mat.set_shader_parameter("fade_start", 58.0)
+		sobel_mat.set_shader_parameter("fade_end", 115.0)
 
 		var qmi := MeshInstance3D.new()
 		qmi.name = "SobelInkPostQuad"

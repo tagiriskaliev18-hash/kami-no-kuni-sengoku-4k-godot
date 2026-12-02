@@ -43,19 +43,20 @@ const CLAN_DEFS := [
 ]
 
 const MODE_DEFS := [
-	{ "id": "skirmish",     "title": "Схватка",        "sub": "Полноценная RTS битва 2–5 кланов",   "col": Color(0.58, 0.16, 0.14) },
-	{ "id": "training",     "title": "Тренировка",     "sub": "Спокойная экономика и тест героев",  "col": Color(0.18, 0.42, 0.30) },
-	{ "id": "test_arena",   "title": "4K Витрина",     "sub": "Test Arena 4K · все модели и шейдеры","col": Color(0.22, 0.30, 0.50) },
-	{ "id": "StressTest400","title": "Стресс-тест 4K", "sub": "400+ юнитов · 4 клана · Ночь",       "col": Color(0.46, 0.14, 0.38) },
+	{ "id": "skirmish",     "title": "Схватка",        "sub": "Полноценная RTS битва 2–5 кланов",      "col": Color(0.58, 0.16, 0.14) },
+	{ "id": "training",     "title": "Тренировка",     "sub": "Песочница всех отрядов и тест героев",  "col": Color(0.18, 0.42, 0.30) },
+	{ "id": "test_arena",   "title": "Витрина 3D",     "sub": "Галерея моделей, шейдеров и анимаций",  "col": Color(0.22, 0.30, 0.50) },
+	{ "id": "StressTest400","title": "Стресс-тест",    "sub": "400+ юнитов · 4 клана · Ночной бой",    "col": Color(0.46, 0.14, 0.38) },
 ]
 
 var _cam: Camera3D
-var _cam_angle: float = 0.35
+var _cam_time: float = 0.0
 var _env: Environment
 var _sun: DirectionalLight3D
 var _sobel_mat: ShaderMaterial
 var _water_mat: ShaderMaterial
 var _sakura: GPUParticles3D
+var _lantern_lights: Array[OmniLight3D] = []
 var _settings_modal: SettingsModal
 
 var _selected_civ: String = "oda"
@@ -85,25 +86,33 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
-	_cam_angle += delta * 0.11
+	_cam_time += delta
 	if _cam != null:
-		var r := 17.8
-		_cam.position = Vector3(sin(_cam_angle) * r, 5.2 + sin(_cam_angle * 0.7) * 0.45, cos(_cam_angle) * r)
-		_cam.look_at(Vector3(0.0, 2.75, 0.0), Vector3.UP)
+		# Cinematic hero shrine framing: graceful ±24 deg sway facing the Vermilion Torii & Mount Fuji
+		var yaw := sin(_cam_time * 0.16) * 0.42
+		var r := 16.2 + sin(_cam_time * 0.11) * 0.85
+		var cam_y := 3.65 + sin(_cam_time * 0.21) * 0.28
+		_cam.position = Vector3(sin(yaw) * r, cam_y, cos(yaw) * r)
+		_cam.look_at(Vector3(0.0, 2.85, -0.4), Vector3.UP)
 	if _water_mat != null:
-		_water_mat.set_shader_parameter("sim_time", Time.get_ticks_msec() * 0.001)
+		_water_mat.set_shader_parameter("sim_time", _cam_time)
+	for i in range(_lantern_lights.size()):
+		var lt := _lantern_lights[i]
+		if is_instance_valid(lt):
+			lt.light_energy = 2.6 + 0.45 * sin(_cam_time * 6.4 + float(i) * 2.1) + 0.2 * sin(_cam_time * 12.8 + float(i))
 
 
 # =============================================================================
-# 1. Live 3D Rotating Sengoku Shrine Diorama Background
+# 1. Live 3D Ukiyo-e Sengoku Shrine Sanctuary Diorama
 # =============================================================================
 
 func _build_3d_diorama() -> void:
 	var sky_mat := ProceduralSkyMaterial.new()
-	sky_mat.sky_top_color = Color(0.24, 0.20, 0.44)
-	sky_mat.sky_horizon_color = Color(0.96, 0.56, 0.34)
-	sky_mat.ground_bottom_color = Color(0.10, 0.12, 0.18)
-	sky_mat.ground_horizon_color = Color(0.55, 0.36, 0.32)
+	sky_mat.sky_top_color = Color(0.11, 0.14, 0.36)
+	sky_mat.sky_horizon_color = Color(0.95, 0.46, 0.28)
+	sky_mat.ground_bottom_color = Color(0.08, 0.10, 0.18)
+	sky_mat.ground_horizon_color = Color(0.36, 0.22, 0.32)
+	sky_mat.sun_angle_max = 16.0
 	var sky := Sky.new()
 	sky.sky_material = sky_mat
 
@@ -111,27 +120,46 @@ func _build_3d_diorama() -> void:
 	_env.background_mode = Environment.BG_SKY
 	_env.sky = sky
 	_env.tonemap_mode = Environment.TONE_MAPPER_AGX
-	_env.tonemap_exposure = 1.08
+	_env.tonemap_exposure = 1.06
+	_env.tonemap_white = 1.18
+	_env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	_env.ambient_light_energy = 0.56
 	_env.glow_enabled = true
-	_env.glow_bloom = 0.22
-	_env.sdfgi_enabled = true
-	_env.volumetric_fog_enabled = true
-	_env.volumetric_fog_density = 0.0055
-	_env.volumetric_fog_albedo = Color(1.0, 0.72, 0.54)
+	_env.glow_intensity = 0.40
+	_env.glow_bloom = 0.05
+	_env.glow_hdr_threshold = 1.38
+	_env.sdfgi_enabled = false
+	_env.ssao_enabled = true
+	_env.ssao_radius = 1.3
+	_env.ssao_intensity = 1.55
+	_env.fog_enabled = true
+	_env.fog_light_color = Color(0.86, 0.50, 0.42)
+	_env.fog_density = 0.0012
+	_env.fog_aerial_perspective = 0.32
 
 	var we := WorldEnvironment.new()
 	we.environment = _env
 	add_child(we)
 
 	_sun = DirectionalLight3D.new()
-	_sun.rotation_degrees = Vector3(-24.0, -48.0, 0.0)
-	_sun.light_color = Color(1.0, 0.62, 0.36)
-	_sun.light_energy = 2.4
+	_sun.rotation_degrees = Vector3(-24.0, -32.0, 0.0)
+	_sun.light_color = Color(1.0, 0.80, 0.56)
+	_sun.light_energy = 2.05
 	_sun.shadow_enabled = true
+	_sun.shadow_bias = 0.03
+	_sun.shadow_blur = 1.5
 	add_child(_sun)
 
+	# Cool Hiroshige indigo rim fill from behind-right so shadows read deep indigo-blue, never muddy grey
+	var fill := DirectionalLight3D.new()
+	fill.rotation_degrees = Vector3(-30.0, 145.0, 0.0)
+	fill.light_color = Color(0.55, 0.68, 0.98)
+	fill.light_energy = 0.42
+	fill.shadow_enabled = false
+	add_child(fill)
+
 	_cam = Camera3D.new()
-	_cam.fov = 38.0
+	_cam.fov = 36.0
 	_cam.current = true
 	add_child(_cam)
 
@@ -148,112 +176,258 @@ func _build_3d_diorama() -> void:
 
 	var factory := ProceduralModelFactory.new()
 
-	# Sacred island pedestal + Hokusai shimmering lake
+	# 1. Layered Sanctuary Mound (mossy olive grass + dark volcanic rock shore cliff)
+	var shore := MeshInstance3D.new()
+	var scyl := CylinderMesh.new()
+	scyl.top_radius = 10.6; scyl.bottom_radius = 13.8; scyl.height = 1.8; scyl.radial_segments = 32
+	shore.mesh = scyl
+	shore.material_override = factory.make_comic_material(Color(0.32, 0.30, 0.28), false, Color.WHITE, false, 0.92, 0.04)
+	shore.position = Vector3(0.0, -1.05, 0.0)
+	add_child(shore)
+
 	var island := MeshInstance3D.new()
-	var icyl := CylinderMesh.new(); icyl.top_radius = 9.0; icyl.bottom_radius = 12.0; icyl.height = 2.2; icyl.radial_segments = 24
+	var icyl := CylinderMesh.new()
+	icyl.top_radius = 9.8; icyl.bottom_radius = 10.8; icyl.height = 0.72; icyl.radial_segments = 32
 	island.mesh = icyl
-	island.material_override = factory.make_comic_material(Color(0.28, 0.52, 0.24), false, Color.WHITE, false, 0.85, 0.02)
-	island.position = Vector3(0.0, -0.8, 0.0)
+	island.material_override = factory.make_comic_material(Color(0.36, 0.47, 0.24), false, Color.WHITE, false, 0.90, 0.02)
+	island.position = Vector3(0.0, -0.06, 0.0)
 	add_child(island)
 
+	# 2. Carved Granite Shrine Steps & Flagstone Sando Path running directly through the Torii Gate
+	var stone_mat := factory.make_comic_material(Color(0.68, 0.65, 0.59), false, Color.WHITE, true, 0.86, 0.04)
+	var dark_stone_mat := factory.make_comic_material(Color(0.46, 0.45, 0.43), false, Color.WHITE, true, 0.90, 0.04)
+	for si in range(7):
+		var slab := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		var w := 2.95 - absf(float(si) - 3.0) * 0.08
+		bm.size = Vector3(w, 0.14, 1.38)
+		slab.mesh = bm
+		slab.material_override = stone_mat if (si % 2 == 0) else dark_stone_mat
+		var zpos := 6.6 - float(si) * 1.62
+		slab.position = Vector3(sin(float(si) * 1.4) * 0.06, 0.28, zpos)
+		slab.rotation.y = sin(float(si) * 2.1) * 0.025
+		add_child(slab)
+	# Entry stone landing steps at water's edge
+	for step_i in range(3):
+		var step_m := MeshInstance3D.new()
+		var sb := BoxMesh.new()
+		sb.size = Vector3(3.4 + float(step_i) * 0.35, 0.22, 0.75)
+		step_m.mesh = sb
+		step_m.material_override = dark_stone_mat
+		step_m.position = Vector3(0.0, 0.16 - float(step_i) * 0.18, 8.2 + float(step_i) * 0.68)
+		add_child(step_m)
+
+	# 3. Shimmering Hokusai Twilight Lake
 	var water := MeshInstance3D.new()
-	var wp := PlaneMesh.new(); wp.size = Vector2(160.0, 160.0); wp.subdivide_width = 48; wp.subdivide_depth = 48
+	var wp := PlaneMesh.new(); wp.size = Vector2(220.0, 220.0); wp.subdivide_width = 48; wp.subdivide_depth = 48
 	water.mesh = wp
 	var wsh := load("res://shaders/hokusai_water_4k.gdshader") as Shader
 	if wsh != null:
 		_water_mat = ShaderMaterial.new()
 		_water_mat.shader = wsh
-		_water_mat.set_shader_parameter("sky_reflect_color", Color(0.92, 0.54, 0.36))
+		_water_mat.set_shader_parameter("sky_reflect_color", Color(0.88, 0.56, 0.42))
 		water.material_override = _water_mat
-	water.position = Vector3(0.0, -0.35, 0.0)
+	water.position = Vector3(0.0, -0.42, 0.0)
 	add_child(water)
 
-	# Monumental Vermilion Torii Gate (uses AAA prop_torii_gate.tscn if imported) + Flanking Stone Lanterns
+	# 4. Distant Layered Sumi-e Indigo Mountains & Iconic Snow-Capped Mount Fuji Silhouette
+	var mtn_far_mat := factory.make_comic_material(Color(0.20, 0.21, 0.36), false, Color.WHITE, false, 0.96, 0.0)
+	var mtn_mid_mat := factory.make_comic_material(Color(0.28, 0.26, 0.42), false, Color.WHITE, false, 0.95, 0.0)
+	var snow_mat := factory.make_comic_material(Color(0.95, 0.88, 0.84), false, Color.WHITE, false, 0.82, 0.0)
+	var fuji := MeshInstance3D.new()
+	var fcone := CylinderMesh.new(); fcone.top_radius = 3.2; fcone.bottom_radius = 28.0; fcone.height = 24.0; fcone.radial_segments = 24
+	fuji.mesh = fcone; fuji.material_override = mtn_far_mat
+	fuji.position = Vector3(-14.0, 10.5, -72.0)
+	fuji.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(fuji)
+	var fuji_cap := MeshInstance3D.new()
+	var fcap := CylinderMesh.new(); fcap.top_radius = 3.25; fcap.bottom_radius = 10.2; fcap.height = 6.6; fcap.radial_segments = 24
+	fuji_cap.mesh = fcap; fuji_cap.material_override = snow_mat
+	fuji_cap.position = Vector3(-14.0, 19.3, -72.0)
+	fuji_cap.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(fuji_cap)
+	for mp in [
+		[Vector3(34.0, 7.5, -68.0), 22.0, 16.0, mtn_far_mat],
+		[Vector3(-48.0, 6.0, -60.0), 20.0, 14.0, mtn_far_mat],
+		[Vector3(16.0, 4.8, -52.0), 17.0, 11.0, mtn_mid_mat],
+		[Vector3(-32.0, 4.2, -46.0), 15.0, 9.5, mtn_mid_mat],
+		[Vector3(52.0, 5.2, -48.0), 18.0, 11.5, mtn_mid_mat],
+	]:
+		var m := MeshInstance3D.new()
+		var mc := CylinderMesh.new(); mc.top_radius = 1.6; mc.bottom_radius = float(mp[1]); mc.height = float(mp[2]); mc.radial_segments = 12
+		m.mesh = mc; m.material_override = mp[3]
+		m.position = mp[0]
+		m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(m)
+
+	# 5. Monumental Vermilion Torii Gate (freshly aligned pillars & pedestals!)
 	var torii_prefab := factory.find_prefab("prop_torii_gate")
 	if torii_prefab != null:
 		var tnode := torii_prefab.instantiate() as Node3D
 		if tnode != null:
-			tnode.position = Vector3(0.0, 0.25, 0.0)
+			tnode.position = Vector3(0.0, 0.28, -0.35)
 			tnode.scale = Vector3.ONE * 1.28
 			add_child(tnode)
-	else:
-		var vermilion := factory.make_comic_material(Color(0.88, 0.14, 0.10), false, Color.WHITE, true, 0.40, 0.10)
-		var lacquer := factory.make_comic_material(Color(0.08, 0.07, 0.12), false, Color.WHITE, false, 0.30, 0.20)
-		var gold := factory.make_comic_material(Color(0.98, 0.78, 0.22), false, Color.WHITE, false, 0.24, 0.80, Color(1.0, 0.72, 0.20), 0.9)
-		for sx in [-3.0, 3.0]:
-			var p := MeshInstance3D.new()
-			var pc := CylinderMesh.new(); pc.top_radius = 0.28; pc.bottom_radius = 0.34; pc.height = 6.8
-			p.mesh = pc; p.material_override = vermilion; p.position = Vector3(sx, 3.4, 0.0)
-			add_child(p)
-		var top := MeshInstance3D.new()
-		var tb := BoxMesh.new(); tb.size = Vector3(9.4, 0.52, 0.72)
-		top.mesh = tb; top.material_override = lacquer; top.position = Vector3(0.0, 6.95, 0.0)
-		add_child(top)
-		var bar := MeshInstance3D.new()
-		var bb := BoxMesh.new(); bb.size = Vector3(8.0, 0.36, 0.36)
-		bar.mesh = bb; bar.material_override = vermilion; bar.position = Vector3(0.0, 5.55, 0.0)
-		add_child(bar)
-		var plaque := MeshInstance3D.new()
-		var pb := BoxMesh.new(); pb.size = Vector3(0.9, 1.2, 0.18)
-		plaque.mesh = pb; plaque.material_override = gold; plaque.position = Vector3(0.0, 6.2, 0.0)
-		add_child(plaque)
 
-	# Flanking Stone Lanterns + Warm OmniLights
+	# 6. Framing Blooming Sakura Trees, Bamboo Groves & Garden Boulders
+	var sakura_prefab := factory.find_prefab("tree_sakura")
+	if sakura_prefab != null:
+		for ts in [
+			[Vector3(-5.8, 0.22, -2.2), 1.08, 0.4],
+			[Vector3(6.1, 0.22, -3.1), 0.96, -1.2],
+			[Vector3(-4.8, 0.18, -6.2), 0.85, 2.1],
+		]:
+			var snode := sakura_prefab.instantiate() as Node3D
+			if snode != null:
+				snode.position = ts[0]
+				snode.scale = Vector3.ONE * float(ts[1])
+				snode.rotation.y = float(ts[2])
+				add_child(snode)
+
+	var bamboo_prefab := factory.find_prefab("tree_bamboo")
+	if bamboo_prefab != null:
+		for bs in [[Vector3(5.2, 0.22, -5.8), 0.95, 0.6], [Vector3(6.8, 0.18, -1.2), 0.88, 1.9]]:
+			var bnode := bamboo_prefab.instantiate() as Node3D
+			if bnode != null:
+				bnode.position = bs[0]
+				bnode.scale = Vector3.ONE * float(bs[1])
+				bnode.rotation.y = float(bs[2])
+				add_child(bnode)
+
+	var bush_prefab := factory.find_prefab("res_berry_bush")
+	if bush_prefab != null:
+		for bp in [Vector3(-4.2, 0.24, 1.8), Vector3(4.5, 0.24, 1.4), Vector3(-6.2, 0.20, 3.6), Vector3(5.8, 0.20, 4.1)]:
+			var bush := bush_prefab.instantiate() as Node3D
+			if bush != null:
+				bush.position = bp
+				bush.scale = Vector3.ONE * 0.85
+				add_child(bush)
+
+	# 7. Swaying Meadow Grass Tufts carpeting the sanctuary island
+	_build_menu_grass()
+
+	# 8. Flanking Stone Lanterns + Flickering Warm Candle OmniLights
+	_lantern_lights.clear()
 	var lantern_prefab := factory.find_prefab("prop_stone_lantern")
-	for lp in [Vector3(-4.6, 0.3, 3.2), Vector3(4.6, 0.3, 3.2), Vector3(0.0, 0.3, -4.5)]:
+	for lp in [Vector3(-3.3, 0.28, 3.6), Vector3(3.3, 0.28, 3.6), Vector3(-3.8, 0.28, -3.8), Vector3(3.8, 0.28, -3.8)]:
 		if lantern_prefab != null:
 			var lnode := lantern_prefab.instantiate() as Node3D
 			if lnode != null:
 				lnode.position = lp
 				add_child(lnode)
 		var omni := OmniLight3D.new()
-		omni.position = lp + Vector3(0.0, 1.65, 0.0)
-		omni.light_color = Color(1.0, 0.66, 0.28)
-		omni.light_energy = 4.2
-		omni.omni_range = 14.0
+		omni.position = lp + Vector3(0.0, 1.55, 0.0)
+		omni.light_color = Color(1.0, 0.72, 0.34)
+		omni.light_energy = 2.6
+		omni.omni_range = 10.5
 		add_child(omni)
+		_lantern_lights.append(omni)
 
-	# Floating Notched Japanese Sakura Petals
+	# 9. Floating Notched Japanese Sakura Petals
 	_sakura = GPUParticles3D.new()
-	_sakura.amount = 2400
-	_sakura.lifetime = 8.0
-	_sakura.preprocess = 2.0
-	_sakura.position = Vector3(0.0, 12.0, 0.0)
-	_sakura.visibility_aabb = AABB(Vector3(-30, -14, -30), Vector3(60, 30, 60))
+	_sakura.amount = 1400
+	_sakura.lifetime = 8.5
+	_sakura.preprocess = 2.5
+	_sakura.position = Vector3(0.0, 11.0, 0.0)
+	_sakura.visibility_aabb = AABB(Vector3(-28, -14, -28), Vector3(56, 28, 56))
 	var pm := ParticleProcessMaterial.new()
 	pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
-	pm.emission_box_extents = Vector3(24.0, 4.0, 24.0)
-	pm.direction = Vector3(0.8, -0.45, 0.3)
+	pm.emission_box_extents = Vector3(20.0, 3.5, 20.0)
+	pm.direction = Vector3(0.75, -0.42, 0.25)
 	pm.spread = 28.0
-	pm.initial_velocity_min = 1.4
-	pm.initial_velocity_max = 3.2
-	pm.gravity = Vector3(0.3, -0.9, 0.1)
+	pm.initial_velocity_min = 1.2
+	pm.initial_velocity_max = 2.6
+	pm.gravity = Vector3(0.25, -0.82, 0.1)
 	pm.turbulence_enabled = true
-	pm.turbulence_noise_strength = 1.2
-	pm.angular_velocity_min = -150.0
-	pm.angular_velocity_max = 150.0
-	pm.scale_min = 0.75
-	pm.scale_max = 1.35
-	pm.color = Color(1.0, 0.76, 0.88)
+	pm.turbulence_noise_strength = 1.0
+	pm.angular_velocity_min = -140.0
+	pm.angular_velocity_max = 140.0
+	pm.scale_min = 0.65
+	pm.scale_max = 1.15
+	pm.color = Color(1.0, 0.78, 0.88)
 	_sakura.process_material = pm
-	var pq := QuadMesh.new(); pq.size = Vector2(0.22, 0.24)
+	var pq := QuadMesh.new(); pq.size = Vector2(0.18, 0.20)
 	var petal_sh := load("res://shaders/sakura_petal.gdshader") as Shader
 	if petal_sh != null:
 		var psm := ShaderMaterial.new()
 		psm.shader = petal_sh
 		pq.material = psm
-	else:
-		var pqm := StandardMaterial3D.new()
-		pqm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		pqm.cull_mode = BaseMaterial3D.CULL_DISABLED
-		pqm.albedo_color = Color(1.0, 0.78, 0.88)
-		pq.material = pqm
 	_sakura.draw_pass_1 = pq
 	add_child(_sakura)
 
 
+func _build_menu_grass() -> void:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var blades := [
+		[Vector3(-0.08, 0.0, -0.05), 0.42, 0.036, 0.2, 0.08],
+		[Vector3( 0.09, 0.0, -0.04), 0.36, 0.032, 1.4, 0.07],
+		[Vector3(-0.02, 0.0,  0.09), 0.48, 0.038, 2.7, 0.10],
+		[Vector3( 0.05, 0.0,  0.07), 0.31, 0.030, 4.1, 0.06],
+		[Vector3(-0.09, 0.0,  0.04), 0.39, 0.034, 5.2, 0.08],
+	]
+	for b in blades:
+		var base: Vector3 = b[0]
+		var h: float = float(b[1])
+		var w: float = float(b[2])
+		var ang: float = float(b[3])
+		var bend: float = float(b[4])
+		var rx := Vector3(cos(ang), 0.0, sin(ang))
+		var fwd := Vector3(-sin(ang), 0.0, cos(ang))
+		var p0 := base - rx * w
+		var p1 := base + rx * w
+		var pm0 := base - rx * (w * 0.55) + Vector3(0, h * 0.55, 0) + fwd * (bend * 0.35)
+		var pm1 := base + rx * (w * 0.55) + Vector3(0, h * 0.55, 0) + fwd * (bend * 0.35)
+		var pt := base + Vector3(0, h, 0) + fwd * bend
+		st.set_uv(Vector2(0, 1)); st.add_vertex(p0)
+		st.set_uv(Vector2(1, 1)); st.add_vertex(p1)
+		st.set_uv(Vector2(1, 0.45)); st.add_vertex(pm1)
+		st.set_uv(Vector2(0, 1)); st.add_vertex(p0)
+		st.set_uv(Vector2(1, 0.45)); st.add_vertex(pm1)
+		st.set_uv(Vector2(0, 0.45)); st.add_vertex(pm0)
+		st.set_uv(Vector2(0, 0.45)); st.add_vertex(pm0)
+		st.set_uv(Vector2(1, 0.45)); st.add_vertex(pm1)
+		st.set_uv(Vector2(0.5, 0.0)); st.add_vertex(pt)
+	st.generate_normals()
+	var gmesh := st.commit()
+	var gsh := load("res://shaders/meadow_grass.gdshader") as Shader
+	if gsh != null:
+		var gm := ShaderMaterial.new()
+		gm.shader = gsh
+		gmesh.surface_set_material(0, gm)
+
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = gmesh
+	mm.instance_count = 420
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4077
+	var idx := 0
+	for _attempt in range(900):
+		if idx >= 420:
+			break
+		var r := sqrt(rng.randf()) * 8.9
+		var a := rng.randf() * TAU
+		var gx := cos(a) * r
+		var gz := sin(a) * r
+		# Keep stone sando path clear in the center
+		if absf(gx) < 1.95 and gz > -4.6 and gz < 8.5:
+			continue
+		var sc := rng.randf_range(0.75, 1.38)
+		var b := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(sc, sc, sc))
+		mm.set_instance_transform(idx, Transform3D(b, Vector3(gx, 0.28, gz)))
+		idx += 1
+	mm.visible_instance_count = idx
+
+	var mmi := MultiMeshInstance3D.new()
+	mmi.name = "MenuGrassTufts"
+	mmi.multimesh = mm
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mmi)
+
+
 # =============================================================================
-# 2. 4K Ukiyo-e Washi Main Menu UI (Framing the Center 3D Shrine Diorama)
+# 2. Ukiyo-e Washi & Lacquer Main Menu UI (Framing the Center 3D Shrine Diorama)
 # =============================================================================
 
 func _build_menu_ui() -> void:
@@ -273,9 +447,9 @@ func _build_menu_ui() -> void:
 	main_v.add_theme_constant_override("separation", 14)
 	margin.add_child(main_v)
 
-	# Title Crest Header (compact translucent lacquer banner)
+	# Title Crest Header (clean lacquer & gold banner — zero technical dev stamps!)
 	var header_p := PanelContainer.new()
-	header_p.add_theme_stylebox_override("panel", _panel_style(Color(0.08, 0.06, 0.12, 0.76), Color(0.95, 0.76, 0.32, 0.92)))
+	header_p.add_theme_stylebox_override("panel", _panel_style(Color(0.07, 0.055, 0.11, 0.78), Color(0.92, 0.74, 0.34, 0.90)))
 	main_v.add_child(header_p)
 
 	var header_v := VBoxContainer.new()
@@ -283,17 +457,17 @@ func _build_menu_ui() -> void:
 	header_p.add_child(header_v)
 
 	var title := Label.new()
-	title.text = "神の国 · KAMI NO KUNI: SENGOKU LEGENDS — 4K AAA REMASTER"
+	title.text = "神の国 · KAMI NO KUNI: SENGOKU LEGENDS"
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	title.add_theme_font_size_override("font_size", 28)
 	title.add_theme_color_override("font_color", Color(1.0, 0.88, 0.50))
 	header_v.add_child(title)
 
 	var sub := Label.new()
-	sub.text = "Эпоха Сэнгоку · 5 Кланов · 3 Легендарных Героя · 4 Демона · Небесная Кисть · Forward+ Vulkan 4K"
+	sub.text = "Эпоха Сэнгоку · Пять Кланов · Три Легендарных Героя · Четыре Демона · Небесная Кисть Аматэрасу"
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	sub.add_theme_font_size_override("font_size", 14)
-	sub.add_theme_color_override("font_color", Color(0.92, 0.86, 0.76))
+	sub.add_theme_color_override("font_color", Color(0.92, 0.87, 0.78))
 	header_v.add_child(sub)
 
 	# Middle split: Left = Compact 5 Clan Selector, Center = Open 3D Torii Diorama Viewport, Right = Modes & Launch
@@ -449,9 +623,14 @@ func _build_menu_ui() -> void:
 	)
 	cfg_grid.add_child(_preset_opt)
 
+	var rev_box := PanelContainer.new()
+	rev_box.add_theme_stylebox_override("panel", _panel_style(Color(0.13, 0.10, 0.19, 0.86), Color(0.68, 0.56, 0.34, 0.65)))
+	rv.add_child(rev_box)
 	_reveal_check = CheckBox.new()
 	_reveal_check.text = "Открыть всю карту (без Тумана войны)"
-	rv.add_child(_reveal_check)
+	_reveal_check.add_theme_font_size_override("font_size", 13)
+	_reveal_check.add_theme_color_override("font_color", Color(0.95, 0.90, 0.80))
+	rev_box.add_child(_reveal_check)
 
 	var spacer := Control.new()
 	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -548,6 +727,12 @@ func _apply_preset() -> void:
 	if gs == null:
 		return
 	gs.apply_to_scene(get_viewport(), _env, _sun, _sobel_mat, null, _water_mat)
+	# Keep the Main Menu shrine diorama crystal-clear so Mount Fuji & the Vermilion Torii shine vividly!
+	if _env != null:
+		_env.volumetric_fog_enabled = false
+		_env.fog_enabled = true
+		_env.fog_density = 0.0012
+		_env.glow_bloom = 0.05
 
 
 func _panel_style(bg: Color, border: Color) -> StyleBoxFlat:

@@ -451,6 +451,37 @@ namespace KamisOfSengoku.Sim
             _ => HeroOnijutsuSkills,
         };
 
+        /// <summary>
+        /// Case-insensitive parser supporting snake_case keys (EnumCodec), PascalCase enum names,
+        /// model names, and compact keys across all UnitKinds.
+        /// </summary>
+        public static bool TryParseUnitKind(string? unitKey, out UnitKind kind)
+        {
+            kind = UnitKind.Villager;
+            if (string.IsNullOrWhiteSpace(unitKey)) return false;
+            string trimmed = unitKey.Trim();
+
+            if (EnumCodec.TryParseUnit(trimmed, out kind)) return true;
+            if (Enum.TryParse<UnitKind>(trimmed, ignoreCase: true, out kind)) return true;
+
+            string compact = trimmed.Replace("_", "", StringComparison.Ordinal).Replace("-", "", StringComparison.Ordinal).Replace(" ", "", StringComparison.Ordinal);
+            if (Enum.TryParse<UnitKind>(compact, ignoreCase: true, out kind)) return true;
+
+            for (int i = 0; i < Units.Length; i++)
+            {
+                var u = Units[i];
+                if (u == null) continue;
+                if (string.Equals(u.ModelName, trimmed, StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(u.NameEn, trimmed, StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(u.Name, trimmed, StringComparison.OrdinalIgnoreCase))
+                {
+                    kind = u.Kind;
+                    return true;
+                }
+            }
+            return false;
+        }
+
         private static void InitAges()
         {
             Ages[1] = new AgeInfo { Age = 1, Name = "Эпоха Яёй", NameEn = "Yayoi Era", Kanji = "弥生", Roman = "I", Subtitle = "Первые рисовые поля, общины и священные рощи" };
@@ -478,19 +509,19 @@ namespace KamisOfSengoku.Sim
             {
                 Id = BrushPowerId.Bloom, Name = "Цветение Сакуры", NameEn = "Bloom", Kanji = "桜花",
                 Description = "Кисть Жизни пробуждает лепестки сакуры: мгновенно исцеляет союзные отряды и снимает усталость в области.",
-                SpiritCost = 40f, Cooldown = 18f, Radius = 12f, Hotkey = "1", IconPath = "icons/brush_bloom.png", Color = "#f2799b"
+                SpiritCost = 40f, Cooldown = 18f, Radius = 12f, Hotkey = "5", IconPath = "icons/brush_bloom.png", Color = "#f2799b"
             };
             BrushPowers[(int)BrushPowerId.Thunder] = new BrushPowerDef
             {
                 Id = BrushPowerId.Thunder, Name = "Небесная Молния", NameEn = "Thunderstorm", Kanji = "迅雷",
                 Description = "Кисть Грозы обрушивает разряд с небес (откат 2 мин), нанося умеренный духовный урон вражеским отрядам и укреплениям в области.",
-                SpiritCost = 65f, Cooldown = 120f, Radius = 6.0f, Hotkey = "2", IconPath = "icons/brush_thunder.png", Color = "#e5b83b"
+                SpiritCost = 65f, Cooldown = 120f, Radius = 6.0f, Hotkey = "6", IconPath = "icons/brush_thunder.png", Color = "#e5b83b"
             };
             BrushPowers[(int)BrushPowerId.Gale] = new BrushPowerDef
             {
                 Id = BrushPowerId.Gale, Name = "Вихрь Ками", NameEn = "Galestorm", Kanji = "疾風",
                 Description = "Кисть Ветра окружает союзников священным потоком: ускоряет передвижение и темп атаки на 10 секунд.",
-                SpiritCost = 50f, Cooldown = 22f, Radius = 11f, Hotkey = "3", IconPath = "icons/brush_gale.png", Color = "#46b5a7"
+                SpiritCost = 50f, Cooldown = 22f, Radius = 11f, Hotkey = "7", IconPath = "icons/brush_gale.png", Color = "#46b5a7"
             };
         }
 

@@ -47,10 +47,10 @@ const PRESET_SPECS := [
 	},
 	{
 		"index": 1,
-		"name": "Medium (1440p / FSR 2.2 Quality)",
-		"name_ru": "Средние (1440p · FSR 2.2 Quality)",
-		"scaling_mode": Viewport.SCALING_3D_MODE_FSR2,
-		"scaling_scale": 0.67,
+		"name": "Medium (1440p · Balanced)",
+		"name_ru": "Средние (1440p · Сбалансированные)",
+		"scaling_mode": Viewport.SCALING_3D_MODE_BILINEAR,
+		"scaling_scale": 0.85,
 		"msaa": Viewport.MSAA_2X,
 		"shadow_size": 2048,
 		"shadow_splits": DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS,
@@ -67,35 +67,35 @@ const PRESET_SPECS := [
 		"pom_enabled": true,
 		"pom_steps": 6,
 		"water_refraction": 0.014,
-		"grass_ratio": 0.50,
+		"grass_ratio": 0.55,
 		"sakura_count": 2500,
-		"vfx_particle_scale": 0.70,
+		"vfx_particle_scale": 0.75,
 	},
 	{
 		"index": 2,
-		"name": "High (4K 60 FPS / FSR 2.2 Ultra)",
-		"name_ru": "Высокие (4K 60 FPS · SDFGI + Туман)",
-		"scaling_mode": Viewport.SCALING_3D_MODE_FSR2,
-		"scaling_scale": 0.77,
+		"name": "High (Native Crisp · MSAA 2x · 60+ FPS)",
+		"name_ru": "Высокие (Native · MSAA 2x · 60+ FPS)",
+		"scaling_mode": Viewport.SCALING_3D_MODE_BILINEAR,
+		"scaling_scale": 1.0,
 		"msaa": Viewport.MSAA_2X,
 		"shadow_size": 4096,
 		"shadow_splits": DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS,
 		"shadow_quality": RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM,
-		"shadow_max_dist": 105.0,
-		"sdfgi": true,
+		"shadow_max_dist": 110.0,
+		"sdfgi": false,
 		"sdfgi_min_cell_size": 0.65,
 		"ssil": false,
 		"ssao": true,
 		"volumetric_fog": true,
-		"volumetric_fog_length": 135.0,
+		"volumetric_fog_length": 145.0,
 		"god_rays": true,
 		"sobel_ink": true,
 		"pom_enabled": true,
 		"pom_steps": 8,
 		"water_refraction": 0.022,
-		"grass_ratio": 0.75,
+		"grass_ratio": 0.85,
 		"sakura_count": 6000,
-		"vfx_particle_scale": 0.90,
+		"vfx_particle_scale": 0.92,
 	},
 	{
 		"index": 3,
@@ -148,6 +148,10 @@ var muted: bool = false
 # Universal QA screenshot & resolution CLI support
 var screenshot_path: String = ""
 var shot_frame: int = 140
+var qa_cam_dist: float = -1.0
+var qa_cam_pitch: float = -1.0
+var qa_focus_target: String = "" # "" | "kitsune" | "units" | "wolf"
+var qa_open_karma: bool = false
 var _shot_frame_counter: int = 0
 var _shot_capturing: bool = false
 
@@ -156,6 +160,11 @@ var _icon_cache: Dictionary = {}
 
 func _ready() -> void:
 	_parse_cmdline_args()
+	Engine.max_fps = 0
+	if DisplayServer.get_name() != "headless":
+		var win_mode := DisplayServer.window_get_mode()
+		if win_mode == DisplayServer.WINDOW_MODE_WINDOWED or win_mode == DisplayServer.WINDOW_MODE_MAXIMIZED or win_mode == DisplayServer.WINDOW_MODE_FULLSCREEN or win_mode == DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN:
+			DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ENABLED)
 	var vp := get_viewport()
 	if vp != null:
 		RenderingServer.viewport_set_measure_render_time(vp.get_viewport_rid(), true)
@@ -220,6 +229,14 @@ func _parse_cmdline_args() -> void:
 			screenshot_path = arg.substr(13).strip_edges().trim_prefix("\"").trim_suffix("\"")
 		elif arg.begins_with("--shot-frame="):
 			shot_frame = maxi(10, int(arg.substr(13)))
+		elif arg.begins_with("--cam-dist="):
+			qa_cam_dist = clampf(float(arg.substr(11)), 5.0, 95.0)
+		elif arg.begins_with("--cam-pitch="):
+			qa_cam_pitch = clampf(float(arg.substr(12)), 0.18, 1.25)
+		elif arg.begins_with("--focus="):
+			qa_focus_target = arg.substr(8).strip_edges().to_lower()
+		elif arg == "--open-karma":
+			qa_open_karma = true
 		elif arg.begins_with("--res="):
 			var parts := arg.substr(6).to_lower().split("x")
 			if parts.size() == 2:
@@ -314,7 +331,7 @@ func apply_to_scene(
 	if sobel_mat != null:
 		var ink_on := bool(spec["sobel_ink"]) and sobel_ink_user_enabled
 		sobel_mat.set_shader_parameter("enable_ink_pass", ink_on)
-		sobel_mat.set_shader_parameter("outline_thickness", 1.52 if graphics_preset == GraphicsPreset.ULTRA_4K else 1.45)
+		sobel_mat.set_shader_parameter("outline_thickness", 1.62 if graphics_preset == GraphicsPreset.ULTRA_4K else 1.48)
 
 	if terrain_mat != null:
 		terrain_mat.set_shader_parameter("enable_pom", bool(spec["pom_enabled"]))

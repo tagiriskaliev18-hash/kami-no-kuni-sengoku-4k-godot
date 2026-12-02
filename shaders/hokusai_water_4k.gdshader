@@ -17,13 +17,13 @@ uniform sampler2D tex_normal_a : hint_normal, filter_linear_mipmap_anisotropic, 
 uniform sampler2D tex_normal_b : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 
 group_uniforms hokusai_palette;
-uniform vec3 shallow_color : source_color = vec3(0.180, 0.722, 0.690); // #2eb8b0 Turquoise
-uniform vec3 deep_color : source_color = vec3(0.051, 0.184, 0.369);    // #0d2f5e Deep Indigo Sapphire
-uniform vec3 foam_color : source_color = vec3(0.985, 0.980, 0.960);    // Crisp Washi White Foam
-uniform vec3 ink_color : source_color = vec3(0.045, 0.030, 0.075);     // Sumi-e Crest Ink
-uniform vec3 sky_reflect_color : source_color = vec3(0.32, 0.62, 0.84);
-uniform float absorption_rate : hint_range(0.1, 4.0) = 1.25;
-uniform float cel_depth_quantize : hint_range(0.0, 1.0) = 0.62;
+uniform vec3 shallow_color : source_color = vec3(0.14, 0.62, 0.64);   // Rich jade-turquoise shallow stream
+uniform vec3 deep_color : source_color = vec3(0.06, 0.22, 0.44);      // Deep Hokusai Prussian indigo
+uniform vec3 foam_color : source_color = vec3(0.97, 0.95, 0.90);      // Warm Washi cream foam
+uniform vec3 ink_color : source_color = vec3(0.08, 0.16, 0.30);       // Prussian indigo crest ink (never black!)
+uniform vec3 sky_reflect_color : source_color = vec3(0.28, 0.58, 0.78);
+uniform float absorption_rate : hint_range(0.1, 4.0) = 1.95;
+uniform float cel_depth_quantize : hint_range(0.0, 1.0) = 0.48;
 
 group_uniforms waves_and_refraction;
 uniform vec2 flow_direction = vec2(0.7071, 0.7071);
@@ -187,30 +187,30 @@ void fragment() {
 	water_body = mix(water_body, deep_color * 0.42, ink_trough * 0.55);
 	water_body = mix(water_body, shallow_color * 1.18, current_wash * 0.28 * depth_mask);
 
-	// Blend refracted riverbed with absorbing water body
-	float body_opacity = mix(0.24, 0.92, clamp(absorb, 0.0, 1.0));
-	vec3 col = mix(bg_col * mix(vec3(1.0), shallow_color * 1.25, 0.45), water_body, body_opacity);
+	// Blend refracted riverbed with absorbing water body (always reads as vivid turquoise-indigo water!)
+	float body_opacity = mix(0.56, 0.94, clamp(absorb, 0.0, 1.0));
+	vec3 col = mix(bg_col * mix(vec3(1.0), shallow_color * 1.15, 0.55), water_body, body_opacity);
 
-	// Fresnel sky reflection
-	float fresnel = 0.12 + 0.88 * pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.4);
-	col = mix(col, mix(sky_reflect_color, shallow_color * 1.12, 0.38), clamp(fresnel * 0.52, 0.0, 0.68));
+	// Gentle Fresnel sky reflection (doesn't wash water out into white concrete!)
+	float fresnel = 0.06 + 0.62 * pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.6);
+	col = mix(col, mix(sky_reflect_color, shallow_color * 1.05, 0.52), clamp(fresnel * 0.36, 0.0, 0.42));
 
-	// Apply Hokusai crest ink + bright foam ribbons
-	col = mix(col, ink_color, crest_ink * 0.92);
-	col = mix(col, foam_color, ribbon_mask * 0.95);
+	// Apply refined Hokusai Prussian-indigo crest ink + crisp foam ribbons
+	col = mix(col, ink_color, crest_ink * 0.48);
+	col = mix(col, foam_color, ribbon_mask * 0.86);
 
-	// 7. Shoreline / ford bank foam rings + crisp sumi-e water-edge contour
+	// 7. Shoreline / ford bank foam rings + delicate indigo water-edge contour
 	if (water_depth < shoreline_foam_depth) {
 		float foam_zone = 1.0 - smoothstep(0.02, shoreline_foam_depth, water_depth);
 		float f_noise = fbm2(v_world_pos.xz * 1.35 + vec2(t * 0.24, -t * 0.18));
-		float f_wave = 0.5 + 0.5 * sin(water_depth * 22.0 - t * 2.8 + f_noise * 3.8);
-		float foam_ring = foam_zone * smoothstep(0.46, 0.66, f_wave * 0.68 + f_noise * 0.42);
-		float foam_ink = foam_zone * smoothstep(0.30, 0.46, f_wave * 0.68 + f_noise * 0.42) * (1.0 - foam_ring);
+		float f_wave = 0.5 + 0.5 * sin(water_depth * 20.0 - t * 2.6 + f_noise * 3.6);
+		float foam_ring = foam_zone * smoothstep(0.48, 0.68, f_wave * 0.68 + f_noise * 0.42);
+		float foam_ink = foam_zone * smoothstep(0.32, 0.48, f_wave * 0.68 + f_noise * 0.42) * (1.0 - foam_ring);
 		float shore_ink = smoothstep(0.02, 0.07, water_depth) * (1.0 - smoothstep(0.10, 0.18, water_depth));
 
-		col = mix(col, ink_color, foam_ink * 0.84);
-		col = mix(col, foam_color, clamp(foam_ring * 0.94, 0.0, 0.96));
-		col = mix(col, ink_color, shore_ink * 0.88);
+		col = mix(col, ink_color, foam_ink * 0.42);
+		col = mix(col, foam_color, clamp(foam_ring * 0.88, 0.0, 0.92));
+		col = mix(col, ink_color, shore_ink * 0.42);
 	}
 
 	// Dynamic ripple rings (ink outer rim + bright foam crest)

@@ -19,6 +19,8 @@ const SHADER_TERRAIN := "res://shaders/terrain_4k_pom.gdshader"
 const SHADER_WATER := "res://shaders/hokusai_water_4k.gdshader"
 const SHADER_MASTER := "res://shaders/okami_comic_master.gdshader"
 const SHADER_HULL := "res://shaders/hero_hull_outline.gdshader"
+const SHADER_GRASS := "res://shaders/meadow_grass.gdshader"
+const SHADER_SPIRIT_FIRE := "res://shaders/spirit_fire.gdshader"
 const SIM_BRIDGE_CS := "res://scripts/sim/SimBridge.cs"
 
 # UnitSnap.StatusFlags bitmasks (exact match with GameTypes.cs)
@@ -48,9 +50,14 @@ const ANIM_STATE_NAMES := [
 	"Emerge", "Statue", "Awaken", "Transform", "Eat", "DanceSpin", "Leap", "Death"
 ]
 
+const LOOPING_ANIM_CLIPS := [
+	"Idle", "Walk", "Run", "Fly", "Attack", "Attack2", "Chop", "Mine", "Farm",
+	"Forage", "Butcher", "Build", "Carry", "Eat", "DanceSpin", "Leap"
+]
+
 const CYCLE_DURATION := 180.0
-const MAX_GRASS_TOTAL := 40000
-const GRASS_CHUNKS := 4
+const MAX_GRASS_TOTAL := 96000
+const GRASS_CHUNKS := 6
 
 # Core systems
 var sim_bridge: Node
@@ -87,10 +94,21 @@ var sobel_mat: ShaderMaterial # Set by RtsCameraInput
 
 var _lantern_lights: Array[OmniLight3D] = []
 var _lantern_mats: Array[ShaderMaterial] = []
+var _lantern_base_energy: float = 0.45
+var _living_lights: Array[Dictionary] = []
+var _cranes: Array[Dictionary] = []
 var _fireflies: GPUParticles3D
 var _sakura_particles: GPUParticles3D
 var _grass_chunks: Array[MultiMeshInstance3D] = []
 var _grass_chunk_totals: Array[int] = []
+var _spirit_fire_shader: Shader
+var _foxfire_particle_mesh: QuadMesh
+var _solar_particle_mesh: QuadMesh
+var _ember_particle_mesh: QuadMesh
+var _dust_particle_mesh: QuadMesh
+var _dust_mm: MultiMeshInstance3D
+var _dust_puffs: Array[Dictionary] = []
+var _dust_spawn_cd: float = 0.0
 
 # Day/Night state (0.0=Dawn, 0.25=Day, 0.55=Sunset, 0.80=Night)
 var day_cycle_time: float = 45.0 # Starts bright morning/day unless start_at_night
@@ -123,7 +141,10 @@ var _res_multimeshes: Dictionary = {} # nature_kind -> MultiMeshInstance3D
 var _res_cap: Dictionary = {}
 var _proj_mm: MultiMeshInstance3D
 var _sel_ring_mm: MultiMeshInstance3D
+var _team_ring_mm: MultiMeshInstance3D
+var _contact_shadow_mm: MultiMeshInstance3D
 var _hp_bar_mm: MultiMeshInstance3D
+var _hp_bg_mm: MultiMeshInstance3D
 
 # Special Hero/Demon overlay meshes
 var _mandala_mesh: TorusMesh
@@ -131,11 +152,19 @@ var _dome_mesh: SphereMesh
 var _mandala_mat: StandardMaterial3D
 var _dome_mat: StandardMaterial3D
 var _possess_halo_mat: StandardMaterial3D
+var _possess_outer_ring_mesh: TorusMesh
+var _possess_inner_ring_mesh: TorusMesh
+var _possess_wisp_mesh: SphereMesh
+var _possess_outer_mat: StandardMaterial3D
+var _possess_inner_mat: StandardMaterial3D
+var _possess_wisp_crimson_mat: StandardMaterial3D
+var _possess_wisp_violet_mat: StandardMaterial3D
 
 var _entities_root: Node3D
 var _env_root: Node3D
 var _last_sim_tick: int = -1
-var _poll_accum: float = 0.0
+var _tick_elapsed: float = 0.0
+var _sim_tick_dt: float = 0.05
 var _cull_frame_idx: int = 0
 var _initial_cull_done: bool = false
 var _team_mat_cache: Dictionary = {}
@@ -163,12 +192,14 @@ func _ready() -> void:
 	add_child(vfx_manager)
 
 	_build_shared_aura_assets()
+	_build_shared_living_vfx_assets()
 	_init_sim_bridge()
 	_build_lighting_and_sky()
 	_build_terrain_4k()
 	_build_hokusai_water()
 	_build_landmarks_and_lanterns()
 	_build_chunked_grass()
+	_build_ambient_valley_details()
 	_build_sakura_petals()
 	_build_night_fireflies()
 	_build_resource_multimeshes()
@@ -205,15 +236,19 @@ func _exit_tree() -> void:
 func _process(delta: float) -> void:
 	var dt := minf(delta, 0.05)
 	_sim_time += dt
+	_tick_elapsed += dt
 	_ripple_cooldown = maxf(0.0, _ripple_cooldown - dt)
+	_dust_spawn_cd = maxf(0.0, _dust_spawn_cd - dt)
 
 	_update_day_night(dt)
-	_poll_accum += dt
-	if _poll_accum >= 0.038 or _last_sim_tick < 0:
-		_poll_accum = 0.0
-		_poll_and_sync_snapshot(dt)
+	# Lock-free zero-alloc tick check every frame: syncs the exact frame C# publishes a new 20Hz tick!
+	if sim_bridge != null:
+		var cur_tick: int = int(sim_bridge.GetSimTick())
+		if cur_tick != _last_sim_tick or _last_sim_tick < 0:
+			_poll_and_sync_snapshot(dt)
 	_cull_units_staggered()
 	_interpolate_entities(dt)
+	_update_living_world(dt)
 	_update_selection_and_hp_overlays()
 	if vfx_manager != null:
 		vfx_manager.update(dt)
@@ -371,9 +406,9 @@ func get_time_phase_name() -> String:
 
 func _build_lighting_and_sky() -> void:
 	sky_mat = ProceduralSkyMaterial.new()
-	sky_mat.sun_angle_max = 20.0
-	sky_mat.ground_bottom_color = Color(0.14, 0.19, 0.15)
-	sky_mat.ground_horizon_color = Color(0.68, 0.72, 0.65)
+	sky_mat.sun_angle_max = 22.0
+	sky_mat.ground_bottom_color = Color(0.24, 0.30, 0.24)
+	sky_mat.ground_horizon_color = Color(0.74, 0.78, 0.72)
 
 	var sky := Sky.new()
 	sky.sky_material = sky_mat
@@ -382,34 +417,34 @@ func _build_lighting_and_sky() -> void:
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	env.tonemap_mode = Environment.TONE_MAPPER_AGX
-	env.tonemap_exposure = 1.08
-	env.tonemap_white = 1.12
+	env.tonemap_exposure = 1.00
+	env.tonemap_white = 1.16
 
-	env.sdfgi_enabled = true
+	env.sdfgi_enabled = false
 	env.sdfgi_cascades = 4
-	env.sdfgi_min_cell_size = 0.45
-	env.sdfgi_bounce_feedback = 0.60
+	env.sdfgi_min_cell_size = 0.50
+	env.sdfgi_bounce_feedback = 0.68
 	env.sdfgi_use_occlusion = true
 
 	env.ssao_enabled = true
-	env.ssao_radius = 1.25
-	env.ssao_intensity = 1.35
+	env.ssao_radius = 1.05
+	env.ssao_intensity = 0.78
 	env.ssil_enabled = true
-	env.ssil_intensity = 0.80
+	env.ssil_intensity = 0.70
 
 	env.glow_enabled = true
-	env.glow_intensity = 0.52
-	env.glow_bloom = 0.16
-	env.glow_hdr_threshold = 1.06
+	env.glow_intensity = 0.44
+	env.glow_bloom = 0.14
+	env.glow_hdr_threshold = 1.08
 
 	env.volumetric_fog_enabled = true
-	env.volumetric_fog_density = 0.0036
-	env.volumetric_fog_anisotropy = 0.68
-	env.volumetric_fog_length = 175.0
+	env.volumetric_fog_density = 0.0024
+	env.volumetric_fog_anisotropy = 0.65
+	env.volumetric_fog_length = 170.0
 
 	env.adjustment_enabled = true
-	env.adjustment_saturation = 1.18
-	env.adjustment_contrast = 1.05
+	env.adjustment_saturation = 1.06
+	env.adjustment_contrast = 1.02
 
 	world_env = WorldEnvironment.new()
 	world_env.name = "WorldEnvironment4K"
@@ -427,13 +462,13 @@ func _build_lighting_and_sky() -> void:
 	sun.directional_shadow_max_distance = 195.0
 	sun.shadow_bias = 0.045
 	sun.shadow_normal_bias = 1.45
-	sun.light_volumetric_fog_energy = 1.85
+	sun.light_volumetric_fog_energy = 1.55
 	_env_root.add_child(sun)
 
 	fill_light = DirectionalLight3D.new()
 	fill_light.name = "SkyBounceFill"
 	fill_light.shadow_enabled = false
-	fill_light.rotation_degrees = Vector3(-36.0, -142.0, 0.0)
+	fill_light.rotation_degrees = Vector3(-42.0, -142.0, 0.0)
 	_env_root.add_child(fill_light)
 
 
@@ -460,59 +495,59 @@ func _update_day_night(delta: float) -> void:
 
 	if t < 0.18:
 		var k := smoothstep(0.0, 0.18, t)
-		sun_col = Color(1.0, 0.64, 0.44).lerp(Color(1.0, 0.93, 0.78), k)
-		sun_energy = lerpf(1.85, 2.45, k)
-		sun_rot = Vector3(lerpf(-24.0, -52.0, k), lerpf(64.0, 38.0, k), 0.0)
-		fill_col = Color(0.92, 0.70, 0.66).lerp(Color(0.58, 0.76, 0.96), k)
-		fill_energy = lerpf(0.36, 0.44, k)
-		sky_top = Color(0.40, 0.48, 0.76).lerp(Color(0.22, 0.56, 0.90), k)
-		sky_hor = Color(1.0, 0.74, 0.64).lerp(Color(0.88, 0.90, 0.84), k)
-		fog_col = Color(1.0, 0.82, 0.74).lerp(Color(0.95, 0.92, 0.82), k)
-		fog_dens = lerpf(0.0062, 0.0032, k)
-		water_ref = Color(0.88, 0.66, 0.70).lerp(Color(0.32, 0.64, 0.86), k)
-		lantern_e = lerpf(1.8, 0.15, k)
+		sun_col = Color(1.0, 0.72, 0.52).lerp(Color(1.0, 0.94, 0.82), k)
+		sun_energy = lerpf(1.75, 2.18, k)
+		sun_rot = Vector3(lerpf(-26.0, -52.0, k), lerpf(64.0, 38.0, k), 0.0)
+		fill_col = Color(0.92, 0.76, 0.74).lerp(Color(0.64, 0.80, 0.98), k)
+		fill_energy = lerpf(0.46, 0.56, k)
+		sky_top = Color(0.42, 0.50, 0.78).lerp(Color(0.28, 0.58, 0.88), k)
+		sky_hor = Color(1.0, 0.78, 0.68).lerp(Color(0.90, 0.91, 0.86), k)
+		fog_col = Color(1.0, 0.84, 0.76).lerp(Color(0.94, 0.92, 0.86), k)
+		fog_dens = lerpf(0.0042, 0.0022, k)
+		water_ref = Color(0.86, 0.68, 0.72).lerp(Color(0.36, 0.66, 0.86), k)
+		lantern_e = lerpf(1.8, 0.35, k)
 		phase_name = "Рассвет (Сакура)"
 	elif t < 0.48:
 		var k := smoothstep(0.18, 0.48, t)
-		sun_col = Color(1.0, 0.93, 0.78).lerp(Color(1.0, 0.84, 0.62), k)
-		sun_energy = lerpf(2.45, 2.35, k)
+		sun_col = Color(1.0, 0.94, 0.82).lerp(Color(1.0, 0.86, 0.66), k)
+		sun_energy = lerpf(2.18, 2.10, k)
 		sun_rot = Vector3(lerpf(-52.0, -38.0, k), lerpf(38.0, -24.0, k), 0.0)
-		fill_col = Color(0.58, 0.76, 0.96).lerp(Color(0.72, 0.68, 0.84), k)
-		fill_energy = 0.42
-		sky_top = Color(0.22, 0.56, 0.90).lerp(Color(0.28, 0.44, 0.74), k)
-		sky_hor = Color(0.88, 0.90, 0.84).lerp(Color(0.96, 0.78, 0.56), k)
-		fog_col = Color(0.95, 0.92, 0.82).lerp(Color(0.98, 0.80, 0.62), k)
-		fog_dens = lerpf(0.0032, 0.0044, k)
-		water_ref = Color(0.32, 0.64, 0.86).lerp(Color(0.68, 0.58, 0.52), k)
-		lantern_e = lerpf(0.15, 0.6, k)
+		fill_col = Color(0.64, 0.80, 0.98).lerp(Color(0.76, 0.74, 0.88), k)
+		fill_energy = 0.55
+		sky_top = Color(0.28, 0.58, 0.88).lerp(Color(0.34, 0.48, 0.76), k)
+		sky_hor = Color(0.90, 0.91, 0.86).lerp(Color(0.96, 0.80, 0.62), k)
+		fog_col = Color(0.94, 0.92, 0.86).lerp(Color(0.96, 0.82, 0.68), k)
+		fog_dens = lerpf(0.0022, 0.0030, k)
+		water_ref = Color(0.36, 0.66, 0.86).lerp(Color(0.68, 0.60, 0.56), k)
+		lantern_e = lerpf(0.35, 0.75, k)
 		phase_name = "День (Синсю)"
 	elif t < 0.72:
 		var k := smoothstep(0.48, 0.72, t)
-		sun_col = Color(1.0, 0.48, 0.22).lerp(Color(0.56, 0.68, 0.96), k)
-		sun_energy = lerpf(2.20, 0.92, k)
-		sun_rot = Vector3(lerpf(-22.0, -48.0, k), lerpf(-66.0, 42.0, k), 0.0)
-		fill_col = Color(0.76, 0.48, 0.66).lerp(Color(0.24, 0.34, 0.58), k)
-		fill_energy = lerpf(0.36, 0.28, k)
-		sky_top = Color(0.32, 0.20, 0.48).lerp(Color(0.05, 0.08, 0.18), k)
-		sky_hor = Color(0.98, 0.50, 0.26).lerp(Color(0.14, 0.20, 0.36), k)
-		fog_col = Color(0.98, 0.58, 0.38).lerp(Color(0.20, 0.28, 0.50), k)
-		fog_dens = lerpf(0.0058, 0.0066, k)
-		water_ref = Color(0.92, 0.46, 0.30).lerp(Color(0.16, 0.28, 0.52), k)
-		lantern_e = lerpf(2.4, 4.6, k)
+		sun_col = Color(1.0, 0.54, 0.28).lerp(Color(0.60, 0.72, 0.98), k)
+		sun_energy = lerpf(2.05, 1.05, k)
+		sun_rot = Vector3(lerpf(-24.0, -48.0, k), lerpf(-66.0, 42.0, k), 0.0)
+		fill_col = Color(0.80, 0.56, 0.72).lerp(Color(0.30, 0.40, 0.64), k)
+		fill_energy = lerpf(0.46, 0.36, k)
+		sky_top = Color(0.34, 0.24, 0.52).lerp(Color(0.07, 0.11, 0.22), k)
+		sky_hor = Color(0.98, 0.54, 0.32).lerp(Color(0.18, 0.25, 0.42), k)
+		fog_col = Color(0.96, 0.62, 0.44).lerp(Color(0.24, 0.32, 0.54), k)
+		fog_dens = lerpf(0.0038, 0.0044, k)
+		water_ref = Color(0.90, 0.50, 0.34).lerp(Color(0.20, 0.32, 0.56), k)
+		lantern_e = lerpf(2.4, 4.4, k)
 		phase_name = "Закат (Багряный Эдо)"
 	else:
 		var k := smoothstep(0.72, 1.0, t)
-		sun_col = Color(0.56, 0.70, 0.98).lerp(Color(0.96, 0.62, 0.46), k)
-		sun_energy = lerpf(0.92, 1.75, k)
-		sun_rot = Vector3(lerpf(-48.0, -24.0, k), lerpf(42.0, 64.0, k), 0.0)
-		fill_col = Color(0.24, 0.34, 0.58).lerp(Color(0.84, 0.66, 0.66), k)
-		fill_energy = lerpf(0.28, 0.36, k)
-		sky_top = Color(0.05, 0.08, 0.18).lerp(Color(0.38, 0.46, 0.74), k)
-		sky_hor = Color(0.14, 0.20, 0.36).lerp(Color(0.96, 0.72, 0.62), k)
-		fog_col = Color(0.20, 0.28, 0.50).lerp(Color(0.96, 0.80, 0.72), k)
-		fog_dens = lerpf(0.0066, 0.0062, k)
-		water_ref = Color(0.16, 0.28, 0.52).lerp(Color(0.84, 0.64, 0.68), k)
-		lantern_e = lerpf(4.8, 1.8, k)
+		sun_col = Color(0.60, 0.74, 0.98).lerp(Color(0.98, 0.68, 0.52), k)
+		sun_energy = lerpf(1.05, 1.75, k)
+		sun_rot = Vector3(lerpf(-48.0, -26.0, k), lerpf(42.0, 64.0, k), 0.0)
+		fill_col = Color(0.30, 0.40, 0.64).lerp(Color(0.88, 0.72, 0.72), k)
+		fill_energy = lerpf(0.36, 0.46, k)
+		sky_top = Color(0.07, 0.11, 0.22).lerp(Color(0.42, 0.50, 0.78), k)
+		sky_hor = Color(0.18, 0.25, 0.42).lerp(Color(0.98, 0.76, 0.66), k)
+		fog_col = Color(0.24, 0.32, 0.54).lerp(Color(0.96, 0.82, 0.74), k)
+		fog_dens = lerpf(0.0044, 0.0042, k)
+		water_ref = Color(0.20, 0.32, 0.56).lerp(Color(0.86, 0.68, 0.72), k)
+		lantern_e = lerpf(4.4, 1.8, k)
 		phase_name = "Ночь (Фонари Кагура)"
 
 	sun.light_color = sun_col
@@ -528,17 +563,10 @@ func _update_day_night(delta: float) -> void:
 	if water_mat != null:
 		water_mat.set_shader_parameter("sky_reflect_color", water_ref)
 
-	for omni in _lantern_lights:
-		if is_instance_valid(omni):
-			omni.light_energy = lantern_e
-			omni.visible = lantern_e > 0.35
-	for lmat in _lantern_mats:
-		if lmat != null:
-			lmat.set_shader_parameter("emission_strength", 0.6 + lantern_e * 0.9)
-
+	_lantern_base_energy = lantern_e
 	if _fireflies != null:
-		_fireflies.emitting = lantern_e > 1.9
-		_fireflies.visible = lantern_e > 1.5
+		_fireflies.emitting = lantern_e > 1.6
+		_fireflies.visible = lantern_e > 1.3
 
 	if phase_name != _last_phase_name:
 		_last_phase_name = phase_name
@@ -712,7 +740,7 @@ func _build_horizon_skirt(inner_half: float, outer_half: float) -> void:
 	var skirt := MeshInstance3D.new()
 	skirt.name = "HorizonMountainSkirt"
 	skirt.mesh = st.commit()
-	var smat := _factory.make_comic_material(Color(0.24, 0.34, 0.44), false, Color.WHITE, false, 0.92, 0.02)
+	var smat := _factory.make_comic_material(Color(0.36, 0.47, 0.56), false, Color.WHITE, false, 0.94, 0.0)
 	skirt.material_override = smat
 	skirt.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_env_root.add_child(skirt)
@@ -789,6 +817,7 @@ func _build_landmarks_and_lanterns() -> void:
 		var node: Node3D
 		if torii_prefab != null:
 			node = torii_prefab.instantiate() as Node3D
+			_normalize_static_lod_ranges(node)
 		else:
 			node = _make_procedural_torii(vermilion, lacquer)
 		node.position = Vector3(tx, ty, tz)
@@ -805,6 +834,8 @@ func _build_landmarks_and_lanterns() -> void:
 		var fz: float = float(ford.get("z", 0.0))
 		var fang: float = float(ford.get("angle", 0.0))
 		var bridge: Node3D = (bridge_prefab.instantiate() as Node3D) if bridge_prefab != null else _make_drum_bridge(wood_mat, vermilion)
+		if bridge_prefab != null:
+			_normalize_static_lod_ranges(bridge)
 		bridge.position = Vector3(fx, maxf(0.12, fy + 0.15), fz)
 		bridge.rotation.y = fang
 		lm_root.add_child(bridge)
@@ -877,27 +908,40 @@ func _make_stone_lantern(stone_mat: Material, idx: int) -> Node3D:
 	if pref != null:
 		var inst := pref.instantiate() as Node3D
 		if inst != null:
+			_normalize_static_lod_ranges(inst)
 			root.add_child(inst)
 	else:
-		var glow_mat := _factory.make_comic_material(Color(1.0, 0.88, 0.62), false, Color.WHITE, false, 0.6, 0.0, Color(1.0, 0.64, 0.24), 1.8)
-		_lantern_mats.append(glow_mat)
-
 		var post := MeshInstance3D.new()
 		var pc := CylinderMesh.new(); pc.top_radius = 0.16; pc.bottom_radius = 0.26; pc.height = 1.5
 		post.mesh = pc; post.material_override = stone_mat; post.position = Vector3(0, 0.75, 0)
 		root.add_child(post)
 
-		var box := MeshInstance3D.new()
-		var bm := BoxMesh.new(); bm.size = Vector3(0.42, 0.48, 0.42)
-		box.mesh = bm; box.material_override = glow_mat; box.position = Vector3(0, 1.72, 0)
-		root.add_child(box)
+	# Living warm hearth flame core inside firebox
+	var flame_mi := MeshInstance3D.new()
+	var fm := SphereMesh.new(); fm.radius = 0.14; fm.height = 0.34; fm.radial_segments = 8; fm.rings = 5
+	flame_mi.mesh = fm
+	flame_mi.position = Vector3(0, 1.72, 0)
+	flame_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	if _spirit_fire_shader != null:
+		var fmat := ShaderMaterial.new()
+		fmat.shader = _spirit_fire_shader
+		fmat.set_shader_parameter("core_color", Color(1.0, 0.96, 0.78))
+		fmat.set_shader_parameter("mid_color", Color(1.0, 0.68, 0.22))
+		fmat.set_shader_parameter("outer_color", Color(0.95, 0.32, 0.06))
+		fmat.set_shader_parameter("emission_strength", 2.2)
+		fmat.set_shader_parameter("flame_speed", 3.6 + float(idx % 3) * 0.4)
+		fmat.set_shader_parameter("wobble_amp", 0.022)
+		fmat.set_shader_parameter("is_core", true)
+		flame_mi.material_override = fmat
+		_lantern_mats.append(fmat)
+	root.add_child(flame_mi)
 
 	var omni := OmniLight3D.new()
-	omni.position = Vector3(0, 1.8, 0)
-	omni.light_color = Color(1.0, 0.66, 0.28)
-	omni.omni_range = 16.0
+	omni.position = Vector3(0, 1.82, 0)
+	omni.light_color = Color(1.0, 0.68, 0.30)
+	omni.omni_range = 15.0
 	omni.omni_attenuation = 1.35
-	omni.shadow_enabled = false # 4096px 4-cascade DirectionalLight handles world shadows cleanly at 60+ FPS
+	omni.shadow_enabled = false
 	root.add_child(omni)
 	_lantern_lights.append(omni)
 	return root
@@ -908,26 +952,75 @@ func _build_chunked_grass() -> void:
 	grass_root.name = "ChunkedGrass4K"
 	_env_root.add_child(grass_root)
 
-	# Crossed stylized grass blade tuft mesh (only 4 triangles per instance!)
+	# Slender 7-blade gracefully arched meadow clump mesh (half-width ~0.022 -> ~0.044m total, UV.y 1.0 root -> 0.0 tip!)
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for ang_deg in [0.0, 60.0, 120.0]:
-		var a := deg_to_rad(ang_deg)
-		var dx := cos(a) * 0.16
-		var dz := sin(a) * 0.16
-		st.set_normal(Vector3(0, 1, 0))
-		st.set_uv(Vector2(0.0, 1.0)); st.add_vertex(Vector3(-dx, 0.0, -dz))
-		st.set_uv(Vector2(1.0, 1.0)); st.add_vertex(Vector3(dx, 0.0, dz))
-		st.set_uv(Vector2(0.5, 0.0)); st.add_vertex(Vector3(dx * 0.2, 0.56, dz * 0.2))
-	var tuft_mesh := st.commit()
+	var blade_specs := [
+		[0.0,    0.00,  0.00, 0.023, 0.40, 0.17],
+		[52.0,   0.05,  0.02, 0.020, 0.34, 0.15],
+		[108.0, -0.04,  0.05, 0.022, 0.37, 0.16],
+		[164.0, -0.06, -0.02, 0.019, 0.30, 0.14],
+		[218.0, -0.02, -0.06, 0.021, 0.35, 0.16],
+		[272.0,  0.06, -0.04, 0.020, 0.32, 0.15],
+		[322.0,  0.03,  0.06, 0.018, 0.27, 0.13],
+	]
+	for bs in blade_specs:
+		var ang := deg_to_rad(float(bs[0]))
+		var ox := float(bs[1])
+		var oz := float(bs[2])
+		var bw := float(bs[3])
+		var bh := float(bs[4])
+		var bend := float(bs[5])
+		var tx := cos(ang)
+		var tz := sin(ang)
+		var bx := -tz # outward natural arch direction
+		var bz := tx
 
-	var gmat := _factory.make_comic_material(Color(0.36, 0.68, 0.22), false, Color.WHITE, false, 0.85, 0.0)
-	gmat.set_shader_parameter("wind_sway", true)
-	gmat.set_shader_parameter("wind_amp", 0.14)
-	gmat.set_shader_parameter("wind_speed", 2.4)
-	gmat.set_shader_parameter("cavity_ink_strength", 0.25)
-	gmat.set_shader_parameter("hatch_strength", 0.15)
-	tuft_mesh.surface_set_material(0, gmat)
+		# 3-tier gracefully arched tapered ribbon (root -> lower-mid -> upper-mid -> needle tip)
+		var p0l := Vector3(ox - tx * bw, 0.0, oz - tz * bw)
+		var p0r := Vector3(ox + tx * bw, 0.0, oz + tz * bw)
+		var p1l := Vector3(ox - tx * bw * 0.62 + bx * bend * 0.18, bh * 0.36, oz - tz * bw * 0.62 + bz * bend * 0.18)
+		var p1r := Vector3(ox + tx * bw * 0.62 + bx * bend * 0.18, bh * 0.36, oz + tz * bw * 0.62 + bz * bend * 0.18)
+		var p2l := Vector3(ox - tx * bw * 0.28 + bx * bend * 0.56, bh * 0.72, oz - tz * bw * 0.28 + bz * bend * 0.56)
+		var p2r := Vector3(ox + tx * bw * 0.28 + bx * bend * 0.56, bh * 0.72, oz + tz * bw * 0.28 + bz * bend * 0.56)
+		var p3  := Vector3(ox + bx * bend, bh * 0.96, oz + bz * bend)
+
+		st.set_normal(Vector3(0, 1, 0))
+		st.set_uv(Vector2(0.0, 1.0)); st.add_vertex(p0l)
+		st.set_uv(Vector2(1.0, 1.0)); st.add_vertex(p0r)
+		st.set_uv(Vector2(0.12, 0.64)); st.add_vertex(p1l)
+
+		st.set_uv(Vector2(1.0, 1.0)); st.add_vertex(p0r)
+		st.set_uv(Vector2(0.88, 0.64)); st.add_vertex(p1r)
+		st.set_uv(Vector2(0.12, 0.64)); st.add_vertex(p1l)
+
+		st.set_uv(Vector2(0.12, 0.64)); st.add_vertex(p1l)
+		st.set_uv(Vector2(0.88, 0.64)); st.add_vertex(p1r)
+		st.set_uv(Vector2(0.28, 0.28)); st.add_vertex(p2l)
+
+		st.set_uv(Vector2(0.88, 0.64)); st.add_vertex(p1r)
+		st.set_uv(Vector2(0.72, 0.28)); st.add_vertex(p2r)
+		st.set_uv(Vector2(0.28, 0.28)); st.add_vertex(p2l)
+
+		st.set_uv(Vector2(0.28, 0.28)); st.add_vertex(p2l)
+		st.set_uv(Vector2(0.72, 0.28)); st.add_vertex(p2r)
+		st.set_uv(Vector2(0.5, 0.0)); st.add_vertex(p3)
+
+	var tuft_mesh := st.commit()
+	var grass_sh := load(SHADER_GRASS) as Shader
+	if grass_sh != null:
+		var gmat := ShaderMaterial.new()
+		gmat.shader = grass_sh
+		gmat.set_shader_parameter("root_color", Color(0.18, 0.24, 0.14))
+		gmat.set_shader_parameter("tip_color", Color(0.54, 0.66, 0.24))
+		gmat.set_shader_parameter("wind_strength", 0.16)
+		gmat.set_shader_parameter("wind_speed", 2.15)
+		gmat.set_shader_parameter("fade_start", 48.0)
+		gmat.set_shader_parameter("fade_end", 82.0)
+		tuft_mesh.surface_set_material(0, gmat)
+	else:
+		var gmat_fb := _factory.make_comic_material(Color(0.32, 0.48, 0.20), false, Color.WHITE, false, 0.85, 0.0)
+		tuft_mesh.surface_set_material(0, gmat_fb)
 
 	var per_chunk_budget := int(MAX_GRASS_TOTAL / (GRASS_CHUNKS * GRASS_CHUNKS))
 	var chunk_size := world_size / float(GRASS_CHUNKS)
@@ -942,35 +1035,49 @@ func _build_chunked_grass() -> void:
 			var transforms: Array[Transform3D] = []
 			var colors: Array[Color] = []
 
-			var attempts := int(per_chunk_budget * 1.45)
+			var attempts := int(per_chunk_budget * 0.95)
 			for _i in range(attempts):
 				if transforms.size() >= per_chunk_budget:
 					break
-				var wx := rng.randf_range(x_min + 0.5, x_min + chunk_size - 0.5)
-				var wz := rng.randf_range(z_min + 0.5, z_min + chunk_size - 0.5)
-				var wy := sample_terrain_height(wx, wz)
-				if wy < 0.35 or wy > 5.8:
+				var anchor_x := rng.randf_range(x_min + 0.4, x_min + chunk_size - 0.4)
+				var anchor_z := rng.randf_range(z_min + 0.4, z_min + chunk_size - 0.4)
+				var anchor_y := sample_terrain_height(anchor_x, anchor_z)
+				if anchor_y < 0.32 or anchor_y > 6.2:
 					continue
-				# Check biome_weights: keep grass off roads/sand
-				var gx := clampi(int((wx + half) / world_size * float(grid_size)), 0, grid_size - 1)
-				var gz := clampi(int((wz + half) / world_size * float(grid_size)), 0, grid_size - 1)
-				var b_idx := (gz * grid_size + gx) * 4
-				if b_idx + 3 < biome_weights.size():
-					var w_grass := biome_weights[b_idx]
-					var w_road := biome_weights[b_idx + 2]
-					if w_grass < 110 or w_road > 65:
+				# Keep grass strictly off cobblestones/roads/sand
+				var agx := clampi(int((anchor_x + half) / world_size * float(grid_size)), 0, grid_size - 1)
+				var agz := clampi(int((anchor_z + half) / world_size * float(grid_size)), 0, grid_size - 1)
+				var ab_idx := (agz * grid_size + agx) * 4
+				if ab_idx + 3 < biome_weights.size():
+					if biome_weights[ab_idx] < 105 or biome_weights[ab_idx + 2] > 48:
 						continue
-				var sc := rng.randf_range(0.65, 1.38)
-				var basis := Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(sc, sc * rng.randf_range(0.85, 1.25), sc))
-				transforms.append(Transform3D(basis, Vector3(wx, wy - 0.04, wz)))
-				# Occasional pink/gold wildflower tint
-				var r_fl := rng.randf()
-				if r_fl > 0.94:
-					colors.append(Color(1.0, 0.72, 0.84))
-				elif r_fl > 0.89:
-					colors.append(Color(1.0, 0.88, 0.42))
-				else:
-					colors.append(Color(rng.randf_range(0.75, 1.1), rng.randf_range(0.88, 1.15), rng.randf_range(0.72, 1.0)))
+
+				# Spawn 2-3 clustered tufts per natural meadow clump for organic density!
+				var clump_n := rng.randi_range(2, 3)
+				for _ci in range(clump_n):
+					if transforms.size() >= per_chunk_budget:
+						break
+					var wx := clampf(anchor_x + rng.randf_range(-0.34, 0.34), x_min + 0.2, x_min + chunk_size - 0.2)
+					var wz := clampf(anchor_z + rng.randf_range(-0.34, 0.34), z_min + 0.2, z_min + chunk_size - 0.2)
+					var wy := sample_terrain_height(wx, wz)
+					if wy < 0.32 or wy > 6.2:
+						continue
+					var sc := rng.randf_range(0.76, 1.32)
+					var sy := sc * rng.randf_range(0.84, 1.24)
+					var basis := Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(sc, sy, sc))
+					transforms.append(Transform3D(basis, Vector3(wx, wy - 0.03, wz)))
+
+					# Spatially grouped meadow patches (warm sunlit grass + golden rapeseed & soft sakura clover!)
+					var patch_gold := sin(wx * 0.075 + cos(wz * 0.065) * 1.4)
+					var patch_pink := cos(wx * 0.060 - wz * 0.082)
+					var r_fl := rng.randf()
+					if patch_gold > 0.65 and r_fl > 0.72:
+						colors.append(Color(1.0, 0.80, 0.22)) # Golden rapeseed blossoms
+					elif patch_pink > 0.68 and r_fl > 0.76:
+						colors.append(Color(1.0, 0.72, 0.82)) # Soft sakura clover blossoms
+					else:
+						var g_tint := rng.randf_range(0.88, 1.06)
+						colors.append(Color(g_tint * rng.randf_range(0.92, 1.00), g_tint * rng.randf_range(0.98, 1.06), g_tint * rng.randf_range(0.82, 0.92)))
 
 			if transforms.is_empty():
 				continue
@@ -987,11 +1094,190 @@ func _build_chunked_grass() -> void:
 			mmi.name = "GrassChunk_%d_%d" % [cx, cz]
 			mmi.multimesh = mm
 			mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			mmi.visibility_range_end = 82.0
+			mmi.visibility_range_end = 80.0
 			mmi.visibility_range_end_margin = 10.0
 			grass_root.add_child(mmi)
 			_grass_chunks.append(mmi)
 			_grass_chunk_totals.append(transforms.size())
+
+
+func _build_ambient_valley_details() -> void:
+	var details_root := Node3D.new()
+	details_root.name = "AmbientValleyLife"
+	_env_root.add_child(details_root)
+
+	var half := world_size * 0.5
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 8088
+
+	# 1. Riverbank mossy pebbles & smooth stones (grounds the river shores organically!)
+	var stone_mesh := SphereMesh.new()
+	stone_mesh.radius = 0.26
+	stone_mesh.height = 0.30
+	stone_mesh.radial_segments = 7
+	stone_mesh.rings = 4
+	var stone_mat := _factory.make_comic_material(Color(0.45, 0.48, 0.43), false, Color.WHITE, false, 0.88, 0.04)
+	stone_mat.set_shader_parameter("cavity_ink_strength", 0.22)
+	stone_mat.set_shader_parameter("hatch_strength", 0.06)
+	stone_mesh.material = stone_mat
+
+	var stone_xforms: Array[Transform3D] = []
+	for _i in range(5200):
+		if stone_xforms.size() >= 1200:
+			break
+		var wx := rng.randf_range(-half + 6.0, half - 6.0)
+		var wz := rng.randf_range(-half + 6.0, half - 6.0)
+		var wy := sample_terrain_height(wx, wz)
+		if wy >= 0.04 and wy <= 0.72:
+			var s := rng.randf_range(0.55, 1.95)
+			var b := Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(s, s * rng.randf_range(0.45, 0.78), s * rng.randf_range(0.75, 1.25)))
+			stone_xforms.append(Transform3D(b, Vector3(wx, wy - 0.02, wz)))
+
+	if not stone_xforms.is_empty():
+		var smm := MultiMesh.new()
+		smm.transform_format = MultiMesh.TRANSFORM_3D
+		smm.mesh = stone_mesh
+		smm.instance_count = stone_xforms.size()
+		for i in range(stone_xforms.size()):
+			smm.set_instance_transform(i, stone_xforms[i])
+		var smmi := MultiMeshInstance3D.new()
+		smmi.name = "RiverbankStones"
+		smmi.multimesh = smm
+		smmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		smmi.visibility_range_end = 95.0
+		details_root.add_child(smmi)
+
+	# 2. Swaying waterside reeds & tall sedge along river banks
+	var reed_st := SurfaceTool.new()
+	reed_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for ri in range(4):
+		var a := deg_to_rad(float(ri) * 90.0 + 18.0)
+		var ox := cos(a) * 0.09
+		var oz := sin(a) * 0.09
+		var bw := 0.032
+		var bh := 0.92 + float(ri % 2) * 0.24
+		var tx := cos(a); var tz := sin(a)
+		reed_st.set_normal(Vector3(0, 1, 0))
+		reed_st.set_uv(Vector2(0.0, 1.0)); reed_st.add_vertex(Vector3(ox - tx * bw, 0.0, oz - tz * bw))
+		reed_st.set_uv(Vector2(1.0, 1.0)); reed_st.add_vertex(Vector3(ox + tx * bw, 0.0, oz + tz * bw))
+		reed_st.set_uv(Vector2(0.5, 0.0)); reed_st.add_vertex(Vector3(ox - tz * 0.16, bh, oz + tx * 0.16))
+	var reed_mesh := reed_st.commit()
+	var grass_sh := load(SHADER_GRASS) as Shader
+	if grass_sh != null:
+		var rmat := ShaderMaterial.new()
+		rmat.shader = grass_sh
+		rmat.set_shader_parameter("root_color", Color(0.22, 0.34, 0.16))
+		rmat.set_shader_parameter("tip_color", Color(0.56, 0.58, 0.28))
+		rmat.set_shader_parameter("wind_strength", 0.22)
+		rmat.set_shader_parameter("wind_speed", 1.85)
+		rmat.set_shader_parameter("fade_start", 55.0)
+		rmat.set_shader_parameter("fade_end", 95.0)
+		reed_mesh.surface_set_material(0, rmat)
+
+	var reed_xforms: Array[Transform3D] = []
+	for _i in range(7500):
+		if reed_xforms.size() >= 2200:
+			break
+		var wx := rng.randf_range(-half + 6.0, half - 6.0)
+		var wz := rng.randf_range(-half + 6.0, half - 6.0)
+		var wy := sample_terrain_height(wx, wz)
+		if wy >= -0.06 and wy <= 0.44:
+			var gx := clampi(int((wx + half) / world_size * float(grid_size)), 0, grid_size - 1)
+			var gz := clampi(int((wz + half) / world_size * float(grid_size)), 0, grid_size - 1)
+			var b_idx := (gz * grid_size + gx) * 4
+			if b_idx + 3 < biome_weights.size() and biome_weights[b_idx + 2] > 40:
+				continue
+			var s := rng.randf_range(0.75, 1.35)
+			var b := Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(s, s * rng.randf_range(0.85, 1.25), s))
+			reed_xforms.append(Transform3D(b, Vector3(wx, wy - 0.05, wz)))
+
+	if not reed_xforms.is_empty():
+		var rmm := MultiMesh.new()
+		rmm.transform_format = MultiMesh.TRANSFORM_3D
+		rmm.use_colors = true
+		rmm.mesh = reed_mesh
+		rmm.instance_count = reed_xforms.size()
+		for i in range(reed_xforms.size()):
+			rmm.set_instance_transform(i, reed_xforms[i])
+			rmm.set_instance_color(i, Color(rng.randf_range(0.88, 1.08), rng.randf_range(0.92, 1.08), rng.randf_range(0.82, 0.98)))
+		var rmmi := MultiMeshInstance3D.new()
+		rmmi.name = "RiverbankReeds"
+		rmmi.multimesh = rmm
+		rmmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		rmmi.visibility_range_end = 98.0
+		details_root.add_child(rmmi)
+
+	# 3. Soaring white Japanese Cranes (Tsuru) gracefully circling high over the valley!
+	var crane_mat := StandardMaterial3D.new()
+	crane_mat.albedo_color = Color(0.96, 0.95, 0.92)
+	crane_mat.roughness = 0.72
+	var tip_mat := StandardMaterial3D.new()
+	tip_mat.albedo_color = Color(0.14, 0.14, 0.18)
+	tip_mat.roughness = 0.8
+
+	for ci in range(7):
+		var croot := Node3D.new()
+		croot.name = "ValleyCrane_%d" % ci
+		var body := MeshInstance3D.new()
+		var bm := CapsuleMesh.new(); bm.radius = 0.12; bm.height = 0.95; bm.radial_segments = 6; bm.rings = 3
+		body.mesh = bm; body.material_override = crane_mat; body.rotation_degrees = Vector3(90.0, 0.0, 0.0)
+		body.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		croot.add_child(body)
+
+		var wl := Node3D.new(); wl.position = Vector3(-0.08, 0.02, 0.0)
+		var wl_mi := MeshInstance3D.new()
+		var wm := BoxMesh.new(); wm.size = Vector3(1.15, 0.04, 0.42)
+		wl_mi.mesh = wm; wl_mi.material_override = crane_mat; wl_mi.position = Vector3(-0.56, 0.0, 0.0)
+		wl_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		wl.add_child(wl_mi)
+		var wlt := MeshInstance3D.new()
+		var wtm := BoxMesh.new(); wtm.size = Vector3(0.32, 0.042, 0.36)
+		wlt.mesh = wtm; wlt.material_override = tip_mat; wlt.position = Vector3(-1.12, 0.0, 0.03)
+		wlt.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		wl.add_child(wlt)
+		croot.add_child(wl)
+
+		var wr := Node3D.new(); wr.position = Vector3(0.08, 0.02, 0.0)
+		var wr_mi := MeshInstance3D.new()
+		wr_mi.mesh = wm; wr_mi.material_override = crane_mat; wr_mi.position = Vector3(0.56, 0.0, 0.0)
+		wr_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		wr.add_child(wr_mi)
+		var wrt := MeshInstance3D.new()
+		wrt.mesh = wtm; wrt.material_override = tip_mat; wrt.position = Vector3(1.12, 0.0, 0.03)
+		wrt.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		wr.add_child(wrt)
+		croot.add_child(wr)
+
+		details_root.add_child(croot)
+		_cranes.append({
+			"node": croot, "wl": wl, "wr": wr,
+			"center": Vector3(rng.randf_range(-65.0, 65.0), rng.randf_range(16.0, 25.0), rng.randf_range(-65.0, 65.0)),
+			"radius": rng.randf_range(26.0, 58.0),
+			"speed": rng.randf_range(0.14, 0.24) * (1.0 if ci % 2 == 0 else -1.0),
+			"phase": rng.randf_range(0.0, TAU),
+			"flap_speed": rng.randf_range(4.2, 5.4),
+		})
+
+	# 4. Lightweight pooled footstep / hoof dust puffs MultiMesh (adds grounded motion weight!)
+	var dmesh := SphereMesh.new()
+	dmesh.radius = 0.22; dmesh.height = 0.26; dmesh.radial_segments = 6; dmesh.rings = 4
+	var dmat := StandardMaterial3D.new()
+	dmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	dmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	dmat.vertex_color_use_as_albedo = true
+	dmat.albedo_color = Color(0.86, 0.82, 0.72, 0.42)
+	dmesh.material = dmat
+	var dmm := MultiMesh.new()
+	dmm.transform_format = MultiMesh.TRANSFORM_3D
+	dmm.use_colors = true
+	dmm.mesh = dmesh
+	dmm.instance_count = 96
+	dmm.visible_instance_count = 0
+	_dust_mm = MultiMeshInstance3D.new()
+	_dust_mm.name = "FootstepDustPuffs"
+	_dust_mm.multimesh = dmm
+	_dust_mm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	details_root.add_child(_dust_mm)
 
 
 func _build_sakura_petals() -> void:
@@ -1128,8 +1414,10 @@ func _build_resource_multimeshes() -> void:
 					mmi_c.multimesh = mm_c
 					mmi_c.custom_aabb = box_aabb
 					mmi_c.visibility_range_begin = 0.0
-					mmi_c.visibility_range_end = 72.0
-					mmi_c.visibility_range_end_margin = 6.0
+					mmi_c.visibility_range_end = 260.0
+					mmi_c.visibility_range_begin_margin = 0.0
+					mmi_c.visibility_range_end_margin = 0.0
+					mmi_c.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 					mmi_c.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 					res_root.add_child(mmi_c)
 
@@ -1142,9 +1430,11 @@ func _build_resource_multimeshes() -> void:
 					mmi_f.name = "ResFar_%d_%d_%d" % [kind_i, cx, cz]
 					mmi_f.multimesh = mm_f
 					mmi_f.custom_aabb = box_aabb
-					mmi_f.visibility_range_begin = 72.0
-					mmi_f.visibility_range_begin_margin = 6.0
-					mmi_f.visibility_range_end = 215.0
+					mmi_f.visibility_range_begin = 260.0
+					mmi_f.visibility_range_begin_margin = 0.0
+					mmi_f.visibility_range_end = 360.0
+					mmi_f.visibility_range_end_margin = 0.0
+					mmi_f.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 					mmi_f.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 					res_root.add_child(mmi_f)
 
@@ -1160,7 +1450,11 @@ func _build_resource_multimeshes() -> void:
 			var mmi := MultiMeshInstance3D.new()
 			mmi.name = "ResMultiMesh_%d" % kind_i
 			mmi.multimesh = mm
-			mmi.visibility_range_end = 145.0
+			mmi.visibility_range_begin = 0.0
+			mmi.visibility_range_end = 250.0
+			mmi.visibility_range_begin_margin = 0.0
+			mmi.visibility_range_end_margin = 0.0
+			mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 			mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			res_root.add_child(mmi)
 			_res_multimeshes[kind_i] = mmi
@@ -1308,12 +1602,77 @@ func _build_batched_overlays_and_projectiles() -> void:
 	_sel_ring_mm = MultiMeshInstance3D.new()
 	_sel_ring_mm.name = "BatchedSelectionRings"
 	_sel_ring_mm.multimesh = rmm
+	_sel_ring_mm.extra_cull_margin = 500.0
 	_sel_ring_mm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_entities_root.add_child(_sel_ring_mm)
 
-	# 3. Batched Floating HP Bars MultiMesh
+	# 2b. Batched Permanent Subtle Team Ground Rings (combat unit clan readability!)
+	var tmesh := TorusMesh.new()
+	tmesh.inner_radius = 0.89
+	tmesh.outer_radius = 1.0
+	tmesh.rings = 24
+	tmesh.ring_segments = 6
+	var tmat := StandardMaterial3D.new()
+	tmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	tmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	tmat.vertex_color_use_as_albedo = true
+	tmat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	tmat.render_priority = -1
+	tmesh.material = tmat
+
+	var tmm := MultiMesh.new()
+	tmm.transform_format = MultiMesh.TRANSFORM_3D
+	tmm.use_colors = true
+	tmm.mesh = tmesh
+	tmm.instance_count = 640
+	tmm.visible_instance_count = 0
+	_team_ring_mm = MultiMeshInstance3D.new()
+	_team_ring_mm.name = "BatchedTeamRings"
+	_team_ring_mm.multimesh = tmm
+	_team_ring_mm.extra_cull_margin = 500.0
+	_team_ring_mm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_entities_root.add_child(_team_ring_mm)
+
+	# 2c. Batched Contact AO Shadow Discs (grounds every unit, animal & building firmly to earth!)
+	var cs_sz := 32
+	var cs_img := Image.create(cs_sz, cs_sz, false, Image.FORMAT_RGBA8)
+	for py in range(cs_sz):
+		for px in range(cs_sz):
+			var u := (float(px) + 0.5) / float(cs_sz) * 2.0 - 1.0
+			var v := (float(py) + 0.5) / float(cs_sz) * 2.0 - 1.0
+			var d := sqrt(u * u + v * v)
+			var a := pow(clampf(1.0 - d, 0.0, 1.0), 1.65)
+			cs_img.set_pixel(px, py, Color(1.0, 1.0, 1.0, a))
+	var cs_tex := ImageTexture.create_from_image(cs_img)
+
+	var csmesh := PlaneMesh.new()
+	csmesh.size = Vector2(2.0, 2.0)
+	var csmat := StandardMaterial3D.new()
+	csmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	csmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	csmat.vertex_color_use_as_albedo = true
+	csmat.albedo_texture = cs_tex
+	csmat.albedo_color = Color.WHITE
+	csmat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	csmat.render_priority = -2
+	csmesh.material = csmat
+
+	var csmm := MultiMesh.new()
+	csmm.transform_format = MultiMesh.TRANSFORM_3D
+	csmm.use_colors = true
+	csmm.mesh = csmesh
+	csmm.instance_count = 1024
+	csmm.visible_instance_count = 0
+	_contact_shadow_mm = MultiMeshInstance3D.new()
+	_contact_shadow_mm.name = "BatchedContactShadows"
+	_contact_shadow_mm.multimesh = csmm
+	_contact_shadow_mm.extra_cull_margin = 500.0
+	_contact_shadow_mm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_entities_root.add_child(_contact_shadow_mm)
+
+	# 3. Batched Floating HP Bars + Dark Backing Plates MultiMeshes
 	var hmesh := BoxMesh.new()
-	hmesh.size = Vector3(1.15, 0.12, 0.08)
+	hmesh.size = Vector3(1.15, 0.12, 0.06)
 	var hmat := StandardMaterial3D.new()
 	hmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	hmat.vertex_color_use_as_albedo = true
@@ -1328,8 +1687,30 @@ func _build_batched_overlays_and_projectiles() -> void:
 	_hp_bar_mm = MultiMeshInstance3D.new()
 	_hp_bar_mm.name = "BatchedHpBars"
 	_hp_bar_mm.multimesh = hmm
+	_hp_bar_mm.extra_cull_margin = 500.0
 	_hp_bar_mm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_entities_root.add_child(_hp_bar_mm)
+
+	var bgmesh := BoxMesh.new()
+	bgmesh.size = Vector3(1.23, 0.17, 0.04)
+	var bgmat := StandardMaterial3D.new()
+	bgmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	bgmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	bgmat.vertex_color_use_as_albedo = true
+	bgmesh.material = bgmat
+
+	var bgmm := MultiMesh.new()
+	bgmm.transform_format = MultiMesh.TRANSFORM_3D
+	bgmm.use_colors = true
+	bgmm.mesh = bgmesh
+	bgmm.instance_count = 640
+	bgmm.visible_instance_count = 0
+	_hp_bg_mm = MultiMeshInstance3D.new()
+	_hp_bg_mm.name = "BatchedHpBarBgs"
+	_hp_bg_mm.multimesh = bgmm
+	_hp_bg_mm.extra_cull_margin = 500.0
+	_hp_bg_mm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_entities_root.add_child(_hp_bg_mm)
 
 
 func _build_shared_aura_assets() -> void:
@@ -1364,6 +1745,224 @@ func _build_shared_aura_assets() -> void:
 	_possess_halo_mat.emission_enabled = true
 	_possess_halo_mat.emission = Color(0.95, 0.16, 0.85)
 	_possess_halo_mat.emission_energy_multiplier = 4.2
+
+	# Haunting Akuryo twin-ring phantom sigil + orbiting crimson & violet wisps (shared zero-GC meshes/mats)
+	_possess_outer_ring_mesh = TorusMesh.new()
+	_possess_outer_ring_mesh.inner_radius = 0.40
+	_possess_outer_ring_mesh.outer_radius = 0.48
+	_possess_outer_ring_mesh.rings = 24
+	_possess_outer_ring_mesh.ring_segments = 8
+
+	_possess_inner_ring_mesh = TorusMesh.new()
+	_possess_inner_ring_mesh.inner_radius = 0.24
+	_possess_inner_ring_mesh.outer_radius = 0.30
+	_possess_inner_ring_mesh.rings = 20
+	_possess_inner_ring_mesh.ring_segments = 8
+
+	_possess_wisp_mesh = SphereMesh.new()
+	_possess_wisp_mesh.radius = 0.085
+	_possess_wisp_mesh.height = 0.17
+	_possess_wisp_mesh.radial_segments = 10
+	_possess_wisp_mesh.rings = 6
+
+	_possess_outer_mat = StandardMaterial3D.new()
+	_possess_outer_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_possess_outer_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_possess_outer_mat.albedo_color = Color(0.52, 0.04, 0.12, 0.88)
+	_possess_outer_mat.emission_enabled = true
+	_possess_outer_mat.emission = Color(0.85, 0.08, 0.18)
+	_possess_outer_mat.emission_energy_multiplier = 3.2
+
+	_possess_inner_mat = StandardMaterial3D.new()
+	_possess_inner_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_possess_inner_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_possess_inner_mat.albedo_color = Color(0.76, 0.14, 0.96, 0.92)
+	_possess_inner_mat.emission_enabled = true
+	_possess_inner_mat.emission = Color(0.86, 0.18, 1.0)
+	_possess_inner_mat.emission_energy_multiplier = 4.2
+
+	_possess_wisp_crimson_mat = StandardMaterial3D.new()
+	_possess_wisp_crimson_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_possess_wisp_crimson_mat.albedo_color = Color(1.0, 0.18, 0.24)
+	_possess_wisp_crimson_mat.emission_enabled = true
+	_possess_wisp_crimson_mat.emission = Color(1.0, 0.14, 0.20)
+	_possess_wisp_crimson_mat.emission_energy_multiplier = 5.0
+
+	_possess_wisp_violet_mat = StandardMaterial3D.new()
+	_possess_wisp_violet_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_possess_wisp_violet_mat.albedo_color = Color(0.82, 0.22, 1.0)
+	_possess_wisp_violet_mat.emission_enabled = true
+	_possess_wisp_violet_mat.emission = Color(0.84, 0.20, 1.0)
+	_possess_wisp_violet_mat.emission_energy_multiplier = 5.0
+
+
+func _build_shared_living_vfx_assets() -> void:
+	_spirit_fire_shader = load(SHADER_SPIRIT_FIRE) as Shader
+
+	# Build a soft radial glow texture in memory for crisp flame/ember/mote particles
+	var sz := 32
+	var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+	for py in range(sz):
+		for px in range(sz):
+			var u := (float(px) + 0.5) / float(sz) * 2.0 - 1.0
+			var v := (float(py) + 0.5) / float(sz) * 2.0 - 1.0
+			var d := sqrt(u * u + v * v)
+			var a := pow(clampf(1.0 - d, 0.0, 1.0), 1.85)
+			img.set_pixel(px, py, Color(1.0, 1.0, 1.0, a))
+	var glow_tex := ImageTexture.create_from_image(img)
+
+	# 1. Kitsune cyan-gold Foxfire flame particle quad
+	_foxfire_particle_mesh = QuadMesh.new()
+	_foxfire_particle_mesh.size = Vector2(0.24, 0.34)
+	var fmat := StandardMaterial3D.new()
+	fmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	fmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	fmat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	fmat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	fmat.vertex_color_use_as_albedo = true
+	fmat.albedo_texture = glow_tex
+	fmat.albedo_color = Color(0.55, 0.96, 1.0, 0.95)
+	fmat.emission_enabled = true
+	fmat.emission = Color(0.32, 0.90, 1.0)
+	fmat.emission_energy_multiplier = 2.6
+	fmat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	_foxfire_particle_mesh.material = fmat
+
+	# 2. Amaterasu / Dzumamoto golden solar spark quad
+	_solar_particle_mesh = QuadMesh.new()
+	_solar_particle_mesh.size = Vector2(0.20, 0.26)
+	var smat := StandardMaterial3D.new()
+	smat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	smat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	smat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	smat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	smat.vertex_color_use_as_albedo = true
+	smat.albedo_texture = glow_tex
+	smat.albedo_color = Color(1.0, 0.90, 0.45, 0.92)
+	smat.emission_enabled = true
+	smat.emission = Color(1.0, 0.72, 0.20)
+	smat.emission_energy_multiplier = 2.6
+	smat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	_solar_particle_mesh.material = smat
+
+	# 3. Oni / Onijutsu / Dragon crimson fire ember quad
+	_ember_particle_mesh = QuadMesh.new()
+	_ember_particle_mesh.size = Vector2(0.18, 0.24)
+	var emat := StandardMaterial3D.new()
+	emat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	emat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	emat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	emat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	emat.vertex_color_use_as_albedo = true
+	emat.albedo_texture = glow_tex
+	emat.albedo_color = Color(1.0, 0.56, 0.18, 0.92)
+	emat.emission_enabled = true
+	emat.emission = Color(1.0, 0.34, 0.08)
+	emat.emission_energy_multiplier = 2.5
+	emat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	_ember_particle_mesh.material = emat
+
+
+func _make_living_flame_emitter(
+	quad_mesh: QuadMesh,
+	amount: int,
+	lifetime: float,
+	radius: float,
+	rise_min: float,
+	rise_max: float,
+	col_start: Color,
+	col_end: Color,
+	scale_min: float = 0.55,
+	scale_max: float = 1.25
+) -> GPUParticles3D:
+	var gp := GPUParticles3D.new()
+	gp.amount = amount
+	gp.lifetime = lifetime
+	gp.preprocess = lifetime * 0.5
+	gp.local_coords = false # Trails gracefully through world space when moving!
+	gp.visibility_aabb = AABB(Vector3(-4.0, -2.0, -4.0), Vector3(8.0, 8.0, 8.0))
+	gp.visibility_range_end = 78.0
+	gp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+	var pm := ParticleProcessMaterial.new()
+	pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+	pm.emission_sphere_radius = radius
+	pm.direction = Vector3(0.0, 1.0, 0.0)
+	pm.spread = 28.0
+	pm.initial_velocity_min = rise_min
+	pm.initial_velocity_max = rise_max
+	pm.gravity = Vector3(0.0, 0.65, 0.0)
+	pm.turbulence_enabled = true
+	pm.turbulence_noise_strength = 0.9
+	pm.turbulence_noise_scale = 2.4
+	pm.scale_min = scale_min
+	pm.scale_max = scale_max
+	var grad := Gradient.new()
+	grad.set_color(0, col_start)
+	grad.set_color(1, Color(col_end.r, col_end.g, col_end.b, 0.0))
+	var gtex := GradientTexture1D.new()
+	gtex.gradient = grad
+	pm.color_ramp = gtex
+
+	gp.process_material = pm
+	gp.draw_pass_1 = quad_mesh
+	return gp
+
+
+func _configure_anim_loops(ap: AnimationPlayer) -> void:
+	if ap == null:
+		return
+	for aname in ap.get_animation_list():
+		var anim := ap.get_animation(aname)
+		if anim == null:
+			continue
+		var short_name := String(aname).get_slice("/", String(aname).get_slice_count("/") - 1)
+		if LOOPING_ANIM_CLIPS.has(short_name):
+			anim.loop_mode = Animation.LOOP_LINEAR
+
+
+func _compute_locomotion_speed_scale(ap: AnimationPlayer, clip: String, move_speed: float) -> float:
+	if ap == null or clip.is_empty():
+		return 1.0
+	var anim_res := ap.get_animation(clip)
+	var clip_len: float = anim_res.length if (anim_res != null and anim_res.length > 0.05) else 1.0
+	var base_cycle: float = 0.72 if clip == "Run" else 1.05
+	var speed_ratio: float = clampf(move_speed / 3.8, 0.65, 1.45) if move_speed > 0.2 else 1.0
+	var ideal_cycle: float = clampf(base_cycle / speed_ratio, 0.58, 1.25)
+	return clampf(clip_len / ideal_cycle, 0.70, 1.35)
+
+
+func _resolve_anim_clip(ap: AnimationPlayer, anim_id: int, move_speed: float) -> String:
+	if ap == null:
+		return ""
+	var desired: String = ANIM_STATE_NAMES[anim_id] if anim_id >= 0 and anim_id < ANIM_STATE_NAMES.size() else "Idle"
+	# If simulation reports Idle while entity is visibly moving, drive Walk/Run cleanly!
+	if anim_id == 0 and move_speed > 0.35:
+		desired = "Run" if move_speed > 3.8 else "Walk"
+	# Villager Forage & Butcher can bend horizontal; map cleanly to upright Build/Farm so ZERO villagers lie sideways!
+	if desired == "Forage" or desired == "Butcher":
+		if ap.has_animation("Build"):
+			desired = "Build"
+		elif ap.has_animation("Farm"):
+			desired = "Farm"
+	if ap.has_animation(desired):
+		return desired
+	# Sensible clip fallbacks across diverse unit/animal rigs
+	if desired == "Run" and ap.has_animation("Walk"):
+		return "Walk"
+	if desired == "Walk" and ap.has_animation("Run"):
+		return "Run"
+	if desired == "Attack2" and ap.has_animation("Attack"):
+		return "Attack"
+	if desired in ["Chop", "Mine", "Build", "Farm", "Forage", "Butcher", "CastSlam", "CastSummon", "CastDevour", "Leap"]:
+		if ap.has_animation("Attack"):
+			return "Attack"
+	if desired == "Carry" and ap.has_animation("Walk"):
+		return "Walk"
+	if ap.has_animation("Idle"):
+		return "Idle"
+	var list := ap.get_animation_list()
+	return str(list[0]) if not list.is_empty() else ""
 
 
 # =============================================================================
@@ -1400,6 +1999,7 @@ func _poll_and_sync_snapshot(delta: float) -> void:
 		)
 
 	# Update Fog-of-War GPU texture ONLY when fog_version changes
+	var fog_changed := false
 	var fog_ver: int = int(snap.get("fog_version", -1))
 	if fog_ver != _last_fog_version:
 		_last_fog_version = fog_ver
@@ -1408,16 +2008,25 @@ func _poll_and_sync_snapshot(delta: float) -> void:
 			fog_bytes = new_fog
 			_fog_img.set_data(grid_size, grid_size, false, Image.FORMAT_R8, fog_bytes)
 			_fog_tex.update(_fog_img)
+			fog_changed = true
 
 	# Only rebuild visual pools when a new C# tick arrives (20 Hz), while interpolation runs at 60-144 FPS
 	var sim_tick: int = int(snap.get("tick", -1))
 	if sim_tick != _last_sim_tick:
+		var tick_diff := maxi(1, sim_tick - _last_sim_tick) if _last_sim_tick >= 0 else 1
+		var gspeed := maxf(0.25, float(snap.get("game_speed", 1.0)))
+		_sim_tick_dt = clampf(0.05 * float(tick_diff) / gspeed, 0.025, 0.12)
+		_tick_elapsed = 0.0
 		_last_sim_tick = sim_tick
 		_sync_units(snap)
 		_sync_buildings(snap)
 		_sync_animals(snap)
 		_sync_resources(snap)
 		_sync_projectiles(snap)
+		_sync_treasures(snap)
+	elif fog_changed:
+		# Immediately reveal/hide trees, mines, berries & treasures when FoW updates!
+		_sync_resources(snap)
 		_sync_treasures(snap)
 
 	snapshot_updated.emit(snap)
@@ -1451,6 +2060,11 @@ func _sync_units(snap: Dictionary) -> void:
 	var max_hps: PackedFloat32Array = snap.get("unit_max_hp", PackedFloat32Array())
 	var anims: PackedInt32Array = snap.get("unit_anims", PackedInt32Array())
 	var flags_arr: PackedInt32Array = snap.get("unit_flags", PackedInt32Array())
+	var possessing_ids: PackedInt32Array = snap.get("unit_possessing_ids", PackedInt32Array())
+	var possess_progs: PackedFloat32Array = snap.get("unit_possess_progress", PackedFloat32Array())
+	var being_possessed_arr: PackedInt32Array = snap.get("unit_being_possessed_by", PackedInt32Array())
+	var stances: PackedInt32Array = snap.get("unit_stances", PackedInt32Array())
+	var formations: PackedInt32Array = snap.get("unit_formations", PackedInt32Array())
 
 	var focus := _get_focus_world_pos()
 	var gs := get_node_or_null("/root/GameSettings")
@@ -1472,23 +2086,35 @@ func _sync_units(snap: Dictionary) -> void:
 		var rec: Dictionary
 		if not _unit_pool.has(uid):
 			rec = _create_unit_stub(uid, kind, team, pos, rot)
+			rec["joro_morph"] = 1.0 if (fl & FLAG_JOROGUMO_MUTATED) != 0 else 0.0
 			_unit_pool[uid] = rec
 			var garrisoned_init := (fl & FLAG_GARRISONED) != 0
 			var fog_ok := (team == local_team) or reveal_all or _is_world_pos_visible_fog(pos.x, pos.z)
-			if not garrisoned_init and fog_ok and _dist_xz(pos, focus) <= 95.0:
+			if not garrisoned_init and fog_ok and _dist_xz(pos, focus) <= 150.0:
 				_materialize_unit_visual(rec)
 		else:
 			rec = _unit_pool[uid]
 
 		var prev_pos: Vector3 = rec["target_pos"]
+		var prev_rot: float = float(rec["target_rot"])
+		rec["prev_sim_pos"] = prev_pos
+		rec["prev_sim_rot"] = prev_rot
 		rec["target_pos"] = pos
 		rec["target_rot"] = rot
+		var horiz_dist := Vector2(pos.x - prev_pos.x, pos.z - prev_pos.z).length()
+		var inst_speed := horiz_dist / maxf(0.025, _sim_tick_dt)
+		rec["move_speed"] = lerpf(float(rec.get("move_speed", 0.0)), inst_speed, 0.55)
 		rec["hp"] = hp
 		rec["max_hp"] = max_hp
 		rec["anim"] = anim_id
 		rec["flags"] = fl
 		rec["team"] = team
 		rec["kind"] = kind
+		rec["possessing_target_id"] = possessing_ids[i] if i < possessing_ids.size() else -1
+		rec["possess_progress"] = possess_progs[i] if i < possess_progs.size() else 0.0
+		rec["being_possessed_by"] = being_possessed_arr[i] if i < being_possessed_arr.size() else -1
+		rec["stance"] = stances[i] if i < stances.size() else 0
+		rec["formation"] = formations[i] if i < formations.size() else 0
 
 		var garrisoned := (fl & FLAG_GARRISONED) != 0
 		rec["garrisoned"] = garrisoned
@@ -1500,6 +2126,11 @@ func _sync_units(snap: Dictionary) -> void:
 		if not garrisoned and unode != null and unode.visible and _ripple_cooldown <= 0.0 and pos.y <= 0.28 and pos.distance_squared_to(prev_pos) > 0.02:
 			_spawn_water_ripple(pos.x, pos.z, 0.72)
 			_ripple_cooldown = 0.22
+		# Subtle footstep / hoof dust puffs when moving across ground
+		elif not garrisoned and unode != null and unode.visible and _dust_spawn_cd <= 0.0 and pos.y > 0.28 and inst_speed > 1.8 and (fl & FLAG_FLYING) == 0:
+			var is_cav := kind in [4, 11, 28]
+			_spawn_dust_puff(pos, 1.35 if is_cav else 0.72)
+			_dust_spawn_cd = 0.09 if is_cav else 0.16
 
 		# Apply unit animation & runtime gameplay mesh/bone hooks (only if materialized)
 		if unode != null:
@@ -1525,6 +2156,16 @@ func _is_world_pos_visible_fog(wx: float, wz: float) -> bool:
 	return fog_bytes[gz * n + gx] >= 2
 
 
+func _is_world_pos_explored_fog(wx: float, wz: float) -> bool:
+	var n := grid_size
+	if fog_bytes.size() != n * n:
+		return true
+	var half := world_size * 0.5
+	var gx := clampi(int((wx + half) / world_size * float(n)), 0, n - 1)
+	var gz := clampi(int((wz + half) / world_size * float(n)), 0, n - 1)
+	return fog_bytes[gz * n + gx] >= 1
+
+
 func _cull_units_staggered() -> void:
 	var cam := get_viewport().get_camera_3d()
 	if cam == null:
@@ -1535,21 +2176,18 @@ func _cull_units_staggered() -> void:
 
 	var do_all := not _initial_cull_done
 	_initial_cull_done = true
-	var active_bucket := _cull_frame_idx
-	_cull_frame_idx = (_cull_frame_idx + 1) & 3
-	var spawns_left := 999 if do_all else 14
+	var spawns_left := 999 if do_all else 6
 
+	# Evaluate visibility for ALL units, buildings, and animals every frame (ZERO staggered zoom pop-in/out!)
 	for rec in _unit_pool.values():
-		if not do_all and int(rec["cull_bucket"]) != active_bucket:
-			continue
 		spawns_left = _evaluate_unit_cull(rec, cam, cam_pos, reveal_all, spawns_left)
 
 	for brec in _bldg_pool.values():
-		if not do_all and int(brec["cull_bucket"]) != active_bucket:
-			continue
 		var bpos: Vector3 = brec["pos"]
+		var bteam: int = int(brec["team"])
+		var b_fog_ok := (bteam == local_team) or reveal_all or _is_world_pos_explored_fog(bpos.x, bpos.z)
 		var bd := cam_pos.distance_to(bpos)
-		var b_in_view := (bd < 132.0) and (bd < 34.0 or cam.is_position_in_frustum(bpos + Vector3(0.0, 2.5, 0.0)))
+		var b_in_view := b_fog_ok and (bd < 250.0) and (bd < 135.0 or cam.is_position_in_frustum(bpos + Vector3(0.0, 2.5, 0.0)))
 		var bnode: Node3D = brec["node"]
 		if bnode == null:
 			if b_in_view and spawns_left > 0:
@@ -1560,11 +2198,10 @@ func _cull_units_staggered() -> void:
 			bnode.visible = b_in_view
 
 	for arec in _animal_pool.values():
-		if not do_all and int(arec["cull_bucket"]) != active_bucket:
-			continue
 		var apos: Vector3 = arec["target_pos"]
+		var a_fog_ok := reveal_all or _is_world_pos_visible_fog(apos.x, apos.z)
 		var ad := cam_pos.distance_to(apos)
-		var avis := (ad < 110.0) and (ad < 26.0 or cam.is_position_in_frustum(apos + Vector3(0.0, 1.0, 0.0)))
+		var avis := a_fog_ok and (ad < 205.0) and (ad < 105.0 or cam.is_position_in_frustum(apos + Vector3(0.0, 1.0, 0.0)))
 		var anode: Node3D = arec["node"]
 		if anode == null:
 			if avis and spawns_left > 0:
@@ -1574,17 +2211,28 @@ func _cull_units_staggered() -> void:
 		if anode == null:
 			continue
 		anode.visible = avis
-		var sp_on := avis and ad < 38.0
+		var sp_on := avis and ad < 55.0
 		if sp_on != bool(arec["springs_active"]):
 			arec["springs_active"] = sp_on
 			for sb_var in arec["spring_sims"]:
 				if is_instance_valid(sb_var):
 					(sb_var as SpringBoneSimulator3D).active = sp_on
+		# Keep AnimationTree DISABLED so AnimationPlayer drives real Walk/Run/Idle/Attack clips!
 		var at: AnimationTree = arec["anim_tree"]
-		var at_on := avis and ad < 62.0
-		if at != null and at_on != bool(arec["tree_active"]):
-			arec["tree_active"] = at_on
-			at.active = at_on
+		if at != null and at.active:
+			at.active = false
+		var aap: AnimationPlayer = arec.get("anim_player", null)
+		if aap != null:
+			var a_pause := (not avis) or (ad >= 145.0)
+			if a_pause != bool(arec.get("anim_paused", false)):
+				arec["anim_paused"] = a_pause
+				if a_pause:
+					if aap.is_playing():
+						aap.pause()
+				else:
+					var aclip := _resolve_anim_clip(aap, int(arec.get("anim", 0)), float(arec.get("move_speed", 0.0)))
+					if not aclip.is_empty():
+						aap.play(aclip, 0.14)
 
 
 func _evaluate_unit_cull(rec: Dictionary, cam: Camera3D, cam_pos: Vector3, reveal_all: bool, spawns_left: int = 14) -> int:
@@ -1594,7 +2242,7 @@ func _evaluate_unit_cull(rec: Dictionary, cam: Camera3D, cam_pos: Vector3, revea
 
 	var fog_vis := (team == local_team) or reveal_all or _is_world_pos_visible_fog(pos.x, pos.z)
 	var d := cam_pos.distance_to(pos)
-	var in_view := (not garrisoned) and fog_vis and (d < 118.0) and (d < 26.0 or cam.is_position_in_frustum(pos + Vector3(0.0, 1.2, 0.0)))
+	var in_view := (not garrisoned) and fog_vis and (d < 215.0) and (d < 110.0 or cam.is_position_in_frustum(pos + Vector3(0.0, 1.2, 0.0)))
 
 	var node: Node3D = rec["node"]
 	if node == null:
@@ -1613,7 +2261,7 @@ func _evaluate_unit_cull(rec: Dictionary, cam: Camera3D, cam_pos: Vector3, revea
 		node.position = pos
 		node.rotation.y = float(rec["target_rot"])
 
-	var spring_on := in_view and d < 38.0
+	var spring_on := in_view and d < 55.0
 	if spring_on != bool(rec["springs_active"]):
 		rec["springs_active"] = spring_on
 		for sb_var in rec["spring_sims"]:
@@ -1621,27 +2269,23 @@ func _evaluate_unit_cull(rec: Dictionary, cam: Camera3D, cam_pos: Vector3, revea
 			if is_instance_valid(sb):
 				sb.active = spring_on
 
+	# NEVER activate AnimationTree (it only has a frozen Idle state that hijacks AnimationPlayer!)
 	var atree: AnimationTree = rec["anim_tree"]
-	var tree_on := in_view and d < 62.0
-	if atree != null and tree_on != bool(rec["tree_active"]):
-		rec["tree_active"] = tree_on
-		atree.active = tree_on
+	if atree != null and atree.active:
+		atree.active = false
 
 	var ap: AnimationPlayer = rec["anim_player"]
 	if ap != null:
-		var should_pause := (not in_view) or (d >= 68.0)
+		var should_pause := (not in_view) or (d >= 150.0)
 		if should_pause != bool(rec["anim_paused"]):
 			rec["anim_paused"] = should_pause
 			if should_pause:
 				if ap.is_playing():
 					ap.pause()
 			else:
-				var anim_id: int = int(rec["anim"])
-				var clip: String = ANIM_STATE_NAMES[anim_id] if anim_id >= 0 and anim_id < ANIM_STATE_NAMES.size() else "Idle"
-				if ap.has_animation(clip):
-					ap.play(clip, 0.10)
-				elif ap.has_animation("Idle"):
-					ap.play("Idle", 0.10)
+				var clip := _resolve_anim_clip(ap, int(rec["anim"]), float(rec.get("move_speed", 0.0)))
+				if not clip.is_empty():
+					ap.play(clip, 0.12)
 	return spawns_left
 
 
@@ -1669,33 +2313,52 @@ func _convert_moving_pick_collider(root: Node3D, etype: String, eid: int) -> voi
 		pc.set_meta("entity_id", eid)
 
 
+func _normalize_static_lod_ranges(root: Node) -> void:
+	if root == null:
+		return
+	var stack: Array[Node] = [root]
+	while not stack.is_empty():
+		var cur: Node = stack.pop_back()
+		if cur is MeshInstance3D:
+			_apply_unit_lod_ranges(cur as MeshInstance3D, true, false)
+		for ch in cur.get_children():
+			stack.append(ch)
+
+
 func _apply_unit_lod_ranges(mi: MeshInstance3D, is_focal_star: bool, dropped_lod0: bool = false) -> void:
 	var mn := mi.name
 	if mn.ends_with("_LOD0"):
 		mi.visibility_range_begin = 0.0
-		mi.visibility_range_end = 26.0 if is_focal_star else 18.0
+		mi.visibility_range_end = 45.0 if is_focal_star else 30.0
 		mi.visibility_range_begin_margin = 0.0
-		mi.visibility_range_end_margin = 1.5 if is_focal_star else 1.2
-		mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+		mi.visibility_range_end_margin = 0.0
+		mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 	elif mn.ends_with("_LOD1"):
-		mi.visibility_range_begin = 0.0 if dropped_lod0 else (26.0 if is_focal_star else 18.0)
-		mi.visibility_range_end = 56.0 if is_focal_star else 34.0
-		mi.visibility_range_begin_margin = 0.0 if dropped_lod0 else (1.5 if is_focal_star else 1.2)
-		mi.visibility_range_end_margin = 2.0 if is_focal_star else 1.8
-		mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+		mi.visibility_range_begin = 0.0 if dropped_lod0 else (45.0 if is_focal_star else 30.0)
+		mi.visibility_range_end = 95.0 if is_focal_star else 65.0
+		mi.visibility_range_begin_margin = 0.0
+		mi.visibility_range_end_margin = 0.0
+		mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 	elif mn.ends_with("_LOD2"):
-		mi.visibility_range_begin = 56.0 if is_focal_star else 34.0
-		mi.visibility_range_end = 120.0 if is_focal_star else 75.0
-		mi.visibility_range_begin_margin = 2.0 if is_focal_star else 1.8
-		mi.visibility_range_end_margin = 4.0 if is_focal_star else 3.0
-		mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+		mi.visibility_range_begin = 95.0 if is_focal_star else 65.0
+		mi.visibility_range_end = 175.0 if is_focal_star else 130.0
+		mi.visibility_range_begin_margin = 0.0
+		mi.visibility_range_end_margin = 0.0
+		mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 	elif mn.ends_with("_LOD3"):
-		mi.visibility_range_begin = 120.0 if is_focal_star else 75.0
-		mi.visibility_range_end = 360.0 if is_focal_star else 260.0
-		mi.visibility_range_begin_margin = 4.0 if is_focal_star else 3.0
-		mi.visibility_range_end_margin = 8.0 if is_focal_star else 6.0
-		mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+		mi.visibility_range_begin = 175.0 if is_focal_star else 130.0
+		mi.visibility_range_end = 360.0 if is_focal_star else 280.0
+		mi.visibility_range_begin_margin = 0.0
+		mi.visibility_range_end_margin = 0.0
+		mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	else:
+		# Single-mesh clean models (no _LOD suffix): always visible, ZERO zoom blink!
+		mi.visibility_range_begin = 0.0
+		mi.visibility_range_end = 0.0
+		mi.visibility_range_begin_margin = 0.0
+		mi.visibility_range_end_margin = 0.0
+		mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 
 
 func _create_unit_stub(uid: int, kind: int, team: int, pos: Vector3, rot: float) -> Dictionary:
@@ -1716,13 +2379,24 @@ func _create_unit_stub(uid: int, kind: int, team: int, pos: Vector3, rot: float)
 		"anim_paused": false,
 		"base_scale": sc,
 		"radius": rad,
+		"prev_sim_pos": pos,
+		"prev_sim_rot": rot,
 		"target_pos": pos,
 		"target_rot": rot,
+		"move_speed": 0.0,
 		"hp": float(meta.get("hp", 100.0)),
 		"max_hp": float(meta.get("hp", 100.0)),
 		"anim": 0,
 		"last_anim": -1,
+		"last_clip": "",
 		"flags": 0,
+		"possessing_target_id": -1,
+		"possess_progress": 0.0,
+		"being_possessed_by": -1,
+		"stance": 0,
+		"formation": 0,
+		"joro_morph": 0.0,
+		"possess_beam_cd": 0.0,
 		"mesh_surfaces": [],
 		"spring_sims": [],
 		"anim_player": null,
@@ -1852,8 +2526,9 @@ func _materialize_unit_visual(rec: Dictionary) -> void:
 			_set_hook_array_visible(hooks, tkey, false)
 		_set_hook_array_visible(hooks, "Era1_Gear", true)
 	elif kind == 19:
-		_set_hook_array_visible(hooks, "Jorogumo_MaidenSkirt", true)
-		_set_hook_array_visible(hooks, "Jorogumo_SpiderParts", false)
+		var jm := float(rec.get("joro_morph", 0.0))
+		_set_hook_array_visible(hooks, "Jorogumo_MaidenSkirt", jm < 0.35)
+		_set_hook_array_visible(hooks, "Jorogumo_SpiderParts", jm >= 0.20)
 
 	# Hero Dzumamoto golden sanctuary mandala & dome attachment
 	if kind == 16:
@@ -1874,6 +2549,43 @@ func _materialize_unit_visual(rec: Dictionary) -> void:
 		dome.visible = false
 		node.add_child(dome)
 		hooks["dome"] = dome
+
+	# Hero & Demon living elemental aura VFX (volcanic embers, golden sacred motes, dragon fire)
+	if kind == 15: # Hero Onijutsu — smoldering volcano embers
+		var onij_gp := _make_living_flame_emitter(_ember_particle_mesh, 20, 1.35, 0.72, 0.75, 1.55, Color(1.0, 0.72, 0.25, 0.92), Color(0.92, 0.16, 0.04, 0.0), 0.55, 1.15)
+		onij_gp.position = Vector3(0.0, 1.1, 0.0)
+		node.add_child(onij_gp)
+	elif kind == 16: # Hero Dzumamoto — rising golden sunlight motes
+		var dzu_gp := _make_living_flame_emitter(_solar_particle_mesh, 18, 1.6, 0.85, 0.55, 1.25, Color(1.0, 0.96, 0.72, 0.88), Color(1.0, 0.74, 0.18, 0.0), 0.50, 1.05)
+		dzu_gp.position = Vector3(0.0, 1.3, 0.0)
+		node.add_child(dzu_gp)
+	elif kind == 17 or kind == 22: # Hero Shiro / Kansai Dragon — crimson-gold dragon embers
+		var shi_gp := _make_living_flame_emitter(_ember_particle_mesh, 20, 1.25, 0.95, 0.65, 1.50, Color(1.0, 0.84, 0.36, 0.90), Color(0.95, 0.24, 0.05, 0.0), 0.55, 1.2)
+		shi_gp.position = Vector3(0.0, 1.2, 0.0)
+		node.add_child(shi_gp)
+	elif kind >= 18 and kind <= 21: # Demons — eerie crimson/violet spirit embers
+		var dem_col := Color(0.88, 0.28, 0.98, 0.85) if kind == 18 else Color(1.0, 0.26, 0.16, 0.88)
+		var dem_gp := _make_living_flame_emitter(_ember_particle_mesh, 14, 1.3, 0.55, 0.55, 1.15, dem_col, Color(0.32, 0.04, 0.12, 0.0), 0.45, 0.95)
+		dem_gp.position = Vector3(0.0, 1.0, 0.0)
+		node.add_child(dem_gp)
+	elif kind in [11, 12, 14]: # Elite clan spirit accents (Akazonae fire / Hatamoto gold / Yamabushi aura)
+		var em_mesh := _ember_particle_mesh if kind == 11 else _solar_particle_mesh
+		var em_c0 := Color(1.0, 0.42, 0.14, 0.75) if kind == 11 else Color(1.0, 0.88, 0.42, 0.72)
+		var cl_gp := _make_living_flame_emitter(em_mesh, 8, 1.1, 0.42, 0.45, 0.95, em_c0, Color(em_c0.r, em_c0.g, em_c0.b, 0.0), 0.38, 0.78)
+		cl_gp.position = Vector3(0.0, 1.05, 0.0)
+		node.add_child(cl_gp)
+
+	# Ensure every looping clip loops seamlessly and start immediately with per-unit phase offset!
+	if anim_player != null:
+		_configure_anim_loops(anim_player)
+		var init_clip := _resolve_anim_clip(anim_player, int(rec["anim"]), 0.0)
+		if not init_clip.is_empty():
+			anim_player.play(init_clip)
+			var anim_res := anim_player.get_animation(init_clip)
+			if anim_res != null and anim_res.length > 0.15:
+				anim_player.seek(fmod(float(uid) * 0.41, anim_res.length), true)
+			anim_player.speed_scale = 0.94 + fmod(float(uid) * 0.037, 0.12)
+			rec["last_clip"] = init_clip
 
 	rec["node"] = node
 	rec["mesh_surfaces"] = mesh_surfaces
@@ -1905,7 +2617,8 @@ func _set_hook_array_visible(hooks: Dictionary, key: String, vis: bool) -> void:
 
 
 func _get_shared_team_material(base_mat: ShaderMaterial, team: int, tcol: Color) -> ShaderMaterial:
-	if not bool(base_mat.get_shader_parameter("use_player_color")):
+	var upc: Variant = base_mat.get_shader_parameter("use_player_color")
+	if not (upc is bool and upc):
 		return base_mat
 	var key := "%d_%d" % [base_mat.get_instance_id(), team]
 	if _team_mat_cache.has(key):
@@ -1946,18 +2659,23 @@ func _apply_unit_runtime_hooks(rec: Dictionary, kind: int, anim_id: int, fl: int
 		return
 	var hooks: Dictionary = rec["hooks"]
 
-	# 1. Play NLA animation state via AnimationPlayer (only if not paused/culled!)
-	if anim_id != int(rec["last_anim"]):
-		rec["last_anim"] = anim_id
-		if not bool(rec["anim_paused"]):
-			var clip: String = ANIM_STATE_NAMES[anim_id] if anim_id >= 0 and anim_id < ANIM_STATE_NAMES.size() else "Idle"
-			var ap: AnimationPlayer = rec["anim_player"]
-			if ap != null:
-				if ap.has_animation(clip):
-					if ap.current_animation != clip:
-						ap.play(clip, 0.14)
-				elif ap.has_animation("Idle") and ap.current_animation != "Idle":
-					ap.play("Idle", 0.18)
+	# 1. Play NLA animation state via AnimationPlayer (smooth crossfade + stride speed sync!)
+	var ap: AnimationPlayer = rec["anim_player"]
+	if ap != null and not bool(rec["anim_paused"]):
+		var move_speed: float = float(rec.get("move_speed", 0.0))
+		var clip := _resolve_anim_clip(ap, anim_id, move_speed)
+		if not clip.is_empty():
+			if clip != str(rec.get("last_clip", "")) or not ap.is_playing():
+				rec["last_clip"] = clip
+				rec["last_anim"] = anim_id
+				ap.play(clip, 0.16)
+			# Normalize walk/run stride playback speed using actual clip length so every rig marches naturally!
+			if clip == "Walk" or clip == "Run":
+				ap.speed_scale = _compute_locomotion_speed_scale(ap, clip, move_speed)
+			elif clip == "Idle":
+				ap.speed_scale = 0.94 + fmod(float(int(rec["id"])) * 0.037, 0.12)
+			else:
+				ap.speed_scale = 1.0
 
 	# 2. Lazy material override for Crimson Demon Copy + Selected/Hovered hull highlight
 	var is_demon_copy := (fl & FLAG_DEMON_COPY) != 0
@@ -1989,13 +2707,7 @@ func _apply_unit_runtime_hooks(rec: Dictionary, kind: int, anim_id: int, fl: int
 		if hooks.has("dome"):
 			(hooks["dome"] as Node3D).visible = invuln
 
-	# 5. Demon Jorogumo maiden <-> spider morph (ALL LOD0..LOD3 meshes) + 1.52x scale
-	if kind == 19:
-		var mutated := (fl & FLAG_JOROGUMO_MUTATED) != 0
-		_set_hook_array_visible(hooks, "Jorogumo_MaidenSkirt", not mutated)
-		_set_hook_array_visible(hooks, "Jorogumo_SpiderParts", mutated)
-		var target_sc := float(rec["base_scale"]) * (1.52 if mutated else 1.0)
-		node.scale = node.scale.lerp(Vector3.ONE * target_sc, 0.25)
+	# 5. Demon Jorogumo smooth progressive maiden <-> spider morph is driven per-frame in _interpolate_entities()
 
 	# 6. Villager Era1..4_Gear + ricehat (Era 2) + Tool_* + Carry_* across ALL LOD0..LOD3 meshes
 	if kind == 0 or kind == 29 or kind == 25:
@@ -2033,17 +2745,45 @@ func _apply_unit_runtime_hooks(rec: Dictionary, kind: int, anim_id: int, fl: int
 						dup.set_shader_parameter("emission_strength", 4.5 if awakened == 1 else 0.0)
 						emi.set_surface_override_material(0, dup)
 
-	# 8. Akuryo possession crimson halo on victim (created lazily only if possessed!)
+	# 8. Akuryo possession haunting twin-ring phantom sigil + 2 orbiting crimson & violet wisps (created lazily!)
 	var possessed := (fl & FLAG_POSSESSED) != 0
 	if possessed and not hooks.has("possess_halo"):
-		var phalo := MeshInstance3D.new()
-		phalo.name = "PossessHalo"
-		phalo.mesh = _sel_ring_mm.multimesh.mesh if _sel_ring_mm != null else TorusMesh.new()
-		phalo.material_override = _possess_halo_mat
-		phalo.position = Vector3(0, 2.35, 0)
-		phalo.scale = Vector3(0.52, 0.52, 0.52)
-		node.add_child(phalo)
-		hooks["possess_halo"] = phalo
+		var aura_grp := Node3D.new()
+		aura_grp.name = "PossessHalo"
+		aura_grp.position = Vector3(0.0, 2.15, -0.10)
+
+		var outer_ring := MeshInstance3D.new()
+		outer_ring.name = "OuterRing"
+		outer_ring.mesh = _possess_outer_ring_mesh
+		outer_ring.material_override = _possess_outer_mat
+		outer_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		aura_grp.add_child(outer_ring)
+
+		var inner_ring := MeshInstance3D.new()
+		inner_ring.name = "InnerRing"
+		inner_ring.mesh = _possess_inner_ring_mesh
+		inner_ring.material_override = _possess_inner_mat
+		inner_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		aura_grp.add_child(inner_ring)
+
+		var wisp_crimson := MeshInstance3D.new()
+		wisp_crimson.name = "WispCrimson"
+		wisp_crimson.mesh = _possess_wisp_mesh
+		wisp_crimson.material_override = _possess_wisp_crimson_mat
+		wisp_crimson.position = Vector3(0.46, 0.0, 0.0)
+		wisp_crimson.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		aura_grp.add_child(wisp_crimson)
+
+		var wisp_violet := MeshInstance3D.new()
+		wisp_violet.name = "WispViolet"
+		wisp_violet.mesh = _possess_wisp_mesh
+		wisp_violet.material_override = _possess_wisp_violet_mat
+		wisp_violet.position = Vector3(-0.46, 0.0, 0.0)
+		wisp_violet.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		aura_grp.add_child(wisp_violet)
+
+		node.add_child(aura_grp)
+		hooks["possess_halo"] = aura_grp
 	if hooks.has("possess_halo"):
 		(hooks["possess_halo"] as Node3D).visible = possessed
 
@@ -2061,6 +2801,8 @@ func _sync_buildings(snap: Dictionary) -> void:
 	var flags_arr: PackedInt32Array = snap.get("bldg_flags", PackedInt32Array())
 
 	var focus := _get_focus_world_pos()
+	var gs := get_node_or_null("/root/GameSettings")
+	var reveal_all: bool = bool(gs.reveal_map) if gs != null else false
 	var seen: Dictionary = {}
 	for i in range(count):
 		var bid := ids[i]
@@ -2074,11 +2816,12 @@ func _sync_buildings(snap: Dictionary) -> void:
 		var prog := progs[i]
 		var fl := flags_arr[i]
 
+		var b_fog_ok := (team == local_team) or reveal_all or _is_world_pos_explored_fog(pos.x, pos.z)
 		var rec: Dictionary
 		if not _bldg_pool.has(bid):
 			rec = _create_building_stub(bid, kind, team, pos, rot)
 			_bldg_pool[bid] = rec
-			if _dist_xz(pos, focus) <= 115.0:
+			if b_fog_ok and _dist_xz(pos, focus) <= 150.0:
 				_materialize_building_visual(rec)
 		else:
 			rec = _bldg_pool[bid]
@@ -2185,8 +2928,7 @@ func _materialize_building_visual(rec: Dictionary) -> void:
 			gate_r = cur as Node3D
 		elif cur is MeshInstance3D:
 			var mi := cur as MeshInstance3D
-			if mi.name.ends_with("_LOD3"):
-				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			_apply_unit_lod_ranges(mi, true, false)
 			var scount := mi.mesh.get_surface_count() if mi.mesh != null else mi.get_surface_override_material_count()
 			for s in range(scount):
 				var mat := mi.get_active_material(s)
@@ -2217,31 +2959,64 @@ func _sync_animals(snap: Dictionary) -> void:
 	var rots: PackedFloat32Array = snap.get("animal_rotations", PackedFloat32Array())
 	var hps: PackedFloat32Array = snap.get("animal_hp", PackedFloat32Array())
 	var max_hps: PackedFloat32Array = snap.get("animal_max_hp", PackedFloat32Array())
+	var anims: PackedInt32Array = snap.get("animal_anims", PackedInt32Array())
 
 	var focus := _get_focus_world_pos()
+	var gs := get_node_or_null("/root/GameSettings")
+	var reveal_all: bool = bool(gs.reveal_map) if gs != null else false
 	var seen: Dictionary = {}
 	for i in range(count):
 		var aid := ids[i]
 		seen[aid] = true
 		var pos := positions[i]
 		var rot := rots[i]
+		var anim_id := anims[i] if i < anims.size() else 0
 		if not _animal_pool.has(aid):
 			var arec := {
 				"id": aid, "kind": kinds[i], "node": null,
+				"prev_sim_pos": pos, "prev_sim_rot": rot,
 				"target_pos": pos, "target_rot": rot,
+				"move_speed": 0.0,
 				"hp": hps[i], "max_hp": maxf(1.0, max_hps[i]),
+				"anim": anim_id, "last_clip": "",
+				"anim_player": null, "anim_paused": false,
+				"skeleton": null,
 				"spring_sims": [], "anim_tree": null,
 				"springs_active": false, "tree_active": false, "cull_bucket": aid & 3
 			}
 			_animal_pool[aid] = arec
-			if _dist_xz(pos, focus) <= 92.0:
+			var a_fog_ok := reveal_all or _is_world_pos_visible_fog(pos.x, pos.z)
+			if a_fog_ok and _dist_xz(pos, focus) <= 150.0:
 				_materialize_animal_visual(arec)
 		else:
 			var rec: Dictionary = _animal_pool[aid]
+			var prev_pos: Vector3 = rec["target_pos"]
+			rec["prev_sim_pos"] = prev_pos
+			rec["prev_sim_rot"] = float(rec["target_rot"])
 			rec["target_pos"] = pos
 			rec["target_rot"] = rot
+			var horiz_d := Vector2(pos.x - prev_pos.x, pos.z - prev_pos.z).length()
+			var inst_spd := horiz_d / maxf(0.025, _sim_tick_dt)
+			rec["move_speed"] = lerpf(float(rec.get("move_speed", 0.0)), inst_spd, 0.5)
 			rec["hp"] = hps[i]
 			rec["max_hp"] = maxf(1.0, max_hps[i])
+			rec["anim"] = anim_id
+
+		var live_rec: Dictionary = _animal_pool[aid]
+		var aap: AnimationPlayer = live_rec.get("anim_player", null)
+		if aap != null and not bool(live_rec.get("anim_paused", false)):
+			var mspd: float = float(live_rec.get("move_speed", 0.0))
+			var clip := _resolve_anim_clip(aap, anim_id, mspd)
+			if not clip.is_empty():
+				if clip != str(live_rec.get("last_clip", "")) or not aap.is_playing():
+					live_rec["last_clip"] = clip
+					aap.play(clip, 0.18)
+				if clip == "Walk" or clip == "Run":
+					aap.speed_scale = _compute_locomotion_speed_scale(aap, clip, mspd)
+				elif clip == "Idle":
+					aap.speed_scale = 0.92 + fmod(float(aid) * 0.051, 0.16)
+				else:
+					aap.speed_scale = 1.0
 
 	for aid in _animal_pool.keys():
 		if not seen.has(aid):
@@ -2268,23 +3043,119 @@ func _materialize_animal_visual(rec: Dictionary) -> void:
 	var is_mythic: bool = kind >= 9
 	var sp_sims: Array = []
 	var atree: AnimationTree = null
+	var aap: AnimationPlayer = null
+	var skel: Skeleton3D = null
 	var astack: Array[Node] = [node]
 	while not astack.is_empty():
 		var c: Node = astack.pop_back()
 		if c is MeshInstance3D:
-			_apply_unit_lod_ranges(c as MeshInstance3D, is_mythic)
+			var mi := c as MeshInstance3D
+			_apply_unit_lod_ranges(mi, is_mythic)
+			# Upgrade Amaterasu Wolf solar flame meshes to live animated spirit_fire shader!
+			if kind == 9 and _spirit_fire_shader != null and "solarflames" in mi.name.to_lower():
+				var sf := ShaderMaterial.new()
+				sf.shader = _spirit_fire_shader
+				sf.set_shader_parameter("core_color", Color(1.0, 0.98, 0.85))
+				sf.set_shader_parameter("mid_color", Color(1.0, 0.68, 0.16))
+				sf.set_shader_parameter("outer_color", Color(0.95, 0.22, 0.05))
+				sf.set_shader_parameter("emission_strength", 3.2)
+				sf.set_shader_parameter("flame_speed", 3.8)
+				sf.set_shader_parameter("wobble_amp", 0.032)
+				mi.material_override = sf
 		elif c is SpringBoneSimulator3D:
 			(c as SpringBoneSimulator3D).active = false
 			sp_sims.append(c)
+		elif c is AnimationPlayer and aap == null:
+			aap = c as AnimationPlayer
 		elif c is AnimationTree and atree == null:
 			atree = c as AnimationTree
 			atree.active = false
+		elif c is Skeleton3D and skel == null:
+			skel = c as Skeleton3D
 		for ch in c.get_children():
 			astack.append(ch)
 	_entities_root.add_child(node)
+
+	# Attach living burning Foxfire / Solar / Oni elemental VFX directly to mythic yokai rigs!
+	if kind == 12: # Yokai Kitsune — 5 live burning cyan-gold Kitsunebi orbs + dancing spirit light!
+		var attached_any := false
+		if skel != null:
+			for oi in range(5):
+				var bname := "Orb%d" % oi
+				var bidx := skel.find_bone(bname)
+				if bidx >= 0:
+					var ba := BoneAttachment3D.new()
+					ba.name = "FoxfireAttach_%d" % oi
+					ba.bone_name = bname
+					skel.add_child(ba)
+					var orb_gp := _make_living_flame_emitter(
+						_foxfire_particle_mesh, 18, 0.95, 0.13, 0.65, 1.35,
+						Color(0.88, 0.99, 1.0, 0.95), Color(0.18, 0.72, 1.0, 0.0), 0.55, 1.25
+					)
+					ba.add_child(orb_gp)
+					if oi == 2:
+						var klight := OmniLight3D.new()
+						klight.light_color = Color(0.36, 0.92, 1.0)
+						klight.omni_range = 8.5
+						klight.omni_attenuation = 1.4
+						klight.shadow_enabled = false
+						ba.add_child(klight)
+						_living_lights.append({ "light": klight, "base": 2.4, "amp": 0.65, "speed": 6.4, "phase": float(aid) })
+					attached_any = true
+		if not attached_any:
+			var fb_gp := _make_living_flame_emitter(
+				_foxfire_particle_mesh, 36, 1.1, 0.9, 0.7, 1.4,
+				Color(0.88, 0.99, 1.0, 0.95), Color(0.18, 0.72, 1.0, 0.0), 0.6, 1.3
+			)
+			fb_gp.position = Vector3(0.0, 1.6, -0.3)
+			node.add_child(fb_gp)
+	elif kind == 9: # Amaterasu Wolf — living golden solar flame sparks + warm sun aura light!
+		var w_gp := _make_living_flame_emitter(
+			_solar_particle_mesh, 26, 1.25, 0.65, 0.65, 1.35,
+			Color(1.0, 0.96, 0.72, 0.95), Color(1.0, 0.42, 0.06, 0.0), 0.50, 1.15
+		)
+		w_gp.position = Vector3(0.0, 1.05, 0.0)
+		node.add_child(w_gp)
+		var wlight := OmniLight3D.new()
+		wlight.position = Vector3(0.0, 1.25, 0.0)
+		wlight.light_color = Color(1.0, 0.78, 0.34)
+		wlight.omni_range = 7.5
+		wlight.omni_attenuation = 1.4
+		wlight.shadow_enabled = false
+		node.add_child(wlight)
+		_living_lights.append({ "light": wlight, "base": 2.0, "amp": 0.48, "speed": 5.2, "phase": float(aid) * 1.3 })
+	elif kind == 10: # Yokai Oni — rising crimson forge embers
+		var o_gp := _make_living_flame_emitter(
+			_ember_particle_mesh, 22, 1.35, 0.70, 0.65, 1.35,
+			Color(1.0, 0.62, 0.22, 0.92), Color(0.88, 0.14, 0.04, 0.0), 0.52, 1.15
+		)
+		o_gp.position = Vector3(0.0, 1.35, 0.0)
+		node.add_child(o_gp)
+	elif kind == 11: # Yokai Tengu — swirling sky-spirit wisps
+		var t_gp := _make_living_flame_emitter(
+			_foxfire_particle_mesh, 16, 1.3, 0.75, 0.55, 1.15,
+			Color(0.85, 0.96, 1.0, 0.75), Color(0.42, 0.78, 0.95, 0.0), 0.42, 0.92
+		)
+		t_gp.position = Vector3(0.0, 1.4, 0.0)
+		node.add_child(t_gp)
+
+	# Configure looping animations & play immediately with individual phase offset so every creature breathes!
+	if aap != null:
+		_configure_anim_loops(aap)
+		var init_clip := _resolve_anim_clip(aap, int(rec.get("anim", 0)), 0.0)
+		if not init_clip.is_empty():
+			aap.play(init_clip)
+			var anim_res := aap.get_animation(init_clip)
+			if anim_res != null and anim_res.length > 0.15:
+				aap.seek(fmod(float(aid) * 0.53, anim_res.length), true)
+			aap.speed_scale = 0.92 + fmod(float(aid) * 0.051, 0.16)
+			rec["last_clip"] = init_clip
+
 	rec["node"] = node
 	rec["spring_sims"] = sp_sims
 	rec["anim_tree"] = atree
+	rec["anim_player"] = aap
+	rec["skeleton"] = skel
 
 
 func _sync_resources(snap: Dictionary) -> void:
@@ -2297,6 +3168,8 @@ func _sync_resources(snap: Dictionary) -> void:
 
 	var half := world_size * 0.5
 	var inv_w := 1.0 / maxf(1.0, world_size)
+	var gs := get_node_or_null("/root/GameSettings")
+	var reveal_all: bool = bool(gs.reveal_map) if gs != null else false
 	var cursors: Dictionary = {}
 	for k in _res_multimeshes.keys():
 		var entry: Variant = _res_multimeshes[k]
@@ -2313,6 +3186,9 @@ func _sync_resources(snap: Dictionary) -> void:
 		if not _res_multimeshes.has(k):
 			continue
 		var pos := positions[i]
+		# Never let unexplored trees, mines, or berry bushes float over unexplored FoW parchment!
+		if not reveal_all and not _is_world_pos_explored_fog(pos.x, pos.z):
+			continue
 		var sc := maxf(0.4, scales[i])
 		var b := Basis(Vector3.UP, rots[i])
 		var fall := falls[i]
@@ -2389,6 +3265,8 @@ func _sync_projectiles(snap: Dictionary) -> void:
 
 func _sync_treasures(snap: Dictionary) -> void:
 	var treas: Array = snap.get("treasures", [])
+	var gs := get_node_or_null("/root/GameSettings")
+	var reveal_all: bool = bool(gs.reveal_map) if gs != null else false
 	var seen: Dictionary = {}
 	for t in treas:
 		var tid: int = int(t.get("id", -1))
@@ -2396,16 +3274,19 @@ func _sync_treasures(snap: Dictionary) -> void:
 		if claimed:
 			continue
 		seen[tid] = true
+		var pos: Vector3 = t.get("pos", Vector3.ZERO)
 		if not _treasure_pool.has(tid):
 			var chest := MeshInstance3D.new()
 			var bm := BoxMesh.new(); bm.size = Vector3(1.1, 0.75, 0.8)
 			chest.mesh = bm
 			chest.material_override = _factory.make_comic_material(Color(0.98, 0.78, 0.20), false, Color.WHITE, false, 0.28, 0.78, Color(1.0, 0.82, 0.26), 1.4)
-			var pos: Vector3 = t.get("pos", Vector3.ZERO)
 			chest.position = pos + Vector3(0, 0.38, 0)
 			chest.rotation.y = float(t.get("rotation", 0.0))
 			_entities_root.add_child(chest)
 			_treasure_pool[tid] = chest
+		var tnode: Node3D = _treasure_pool[tid]
+		if tnode != null and is_instance_valid(tnode):
+			tnode.visible = reveal_all or _is_world_pos_explored_fog(pos.x, pos.z)
 
 	for tid in _treasure_pool.keys():
 		if not seen.has(tid):
@@ -2416,7 +3297,10 @@ func _sync_treasures(snap: Dictionary) -> void:
 
 
 func _interpolate_entities(delta: float) -> void:
-	var alpha := 1.0 - exp(-18.0 * delta)
+	# Silky tick-to-tick interpolation (0 -> 1 across each 50ms C# sim tick, zero stair-stepping!)
+	var interp_t := clampf(_tick_elapsed / maxf(0.025, _sim_tick_dt), 0.0, 1.05)
+	var smooth_alpha := 1.0 - exp(-26.0 * delta)
+	var rot_alpha := 1.0 - exp(-18.0 * delta)
 
 	for rec in _unit_pool.values():
 		var node: Node3D = rec["node"]
@@ -2425,28 +3309,132 @@ func _interpolate_entities(delta: float) -> void:
 		var kind: int = int(rec["kind"])
 		var fl: int = int(rec["flags"])
 		var anim_id: int = int(rec["anim"])
-		var tgt_pos: Vector3 = rec["target_pos"]
+		var base_sc: float = float(rec["base_scale"])
+		var possessing_id: int = int(rec.get("possessing_target_id", -1))
+		var being_possessed_by: int = int(rec.get("being_possessed_by", -1))
+		var is_akuryo_diving: bool = (kind == 18 and possessing_id >= 0)
+		var is_victim_possessed: bool = (being_possessed_by >= 0)
 
-		# Runtime vertical elevation & motion hooks
+		var p0: Vector3 = rec.get("prev_sim_pos", rec["target_pos"])
+		var p1: Vector3 = rec["target_pos"]
+		var tgt_pos: Vector3 = p1 if p0.distance_squared_to(p1) > 36.0 else p0.lerp(p1, interp_t)
+
+		# Runtime vertical elevation & motion hooks (applied on tgt_pos.y so lerp never accumulates drift)
 		if (fl & FLAG_FLYING) != 0:
 			tgt_pos.y += 2.6 + 0.35 * sin(_sim_time * 3.8 + float(rec["id"]))
+		elif is_akuryo_diving:
+			var p := clampf(float(rec.get("possess_progress", 0.0)), 0.0, 1.0)
+			if p < 0.28:
+				var rear := p / 0.28
+				tgt_pos.y += 0.45 * rear
+			else:
+				var dive := clampf((p - 0.28) / 0.72, 0.0, 1.0)
+				tgt_pos.y += sin(dive * PI) * 0.85 + dive * 0.95
 		elif kind == 18: # Akuryo floating bob
 			tgt_pos.y += 0.55 + 0.25 * sin(_sim_time * 4.5 + float(rec["id"]))
+		elif is_victim_possessed: # Terrified victim levitation during Akuryo possession
+			tgt_pos.y += 0.38
 		elif kind == 23 and anim_id == 16: # Terracotta Emerge rise
 			tgt_pos.y -= 0.45
 
-		node.position = node.position.lerp(tgt_pos, alpha)
-		node.rotation.y = lerp_angle(node.rotation.y, float(rec["target_rot"]), alpha)
+		node.position = node.position.lerp(tgt_pos, smooth_alpha)
+		var r0: float = float(rec.get("prev_sim_rot", rec["target_rot"]))
+		var r1: float = float(rec["target_rot"])
+		var expected_rot := lerp_angle(r0, r1, interp_t)
+		node.rotation.y = lerp_angle(node.rotation.y, expected_rot, rot_alpha)
 
-		# Banking roll for flying Shiro/Kansai & Akuryo
-		if (fl & FLAG_FLYING) != 0 or kind == 18:
-			var rot_diff := angle_difference(node.rotation.y, float(rec["target_rot"]))
-			node.rotation.z = lerpf(node.rotation.z, clampf(-rot_diff * 0.6, -0.45, 0.45), alpha)
+		# Akuryo 0.72s two-phase cinematic possession dive, normal Akuryo float/bank, victim shudder, or flying bank
+		if is_akuryo_diving:
+			var target_pos := p1
+			if _unit_pool.has(possessing_id):
+				var trec: Dictionary = _unit_pool[possessing_id]
+				var tnode: Node3D = trec["node"]
+				target_pos = tnode.position if (tnode != null and tnode.visible) else (trec["target_pos"] as Vector3)
+			var dx := target_pos.x - node.position.x
+			var dz := target_pos.z - node.position.z
+			if dx * dx + dz * dz > 0.0025:
+				node.rotation.y = atan2(dx, dz)
+
+			var p := clampf(float(rec.get("possess_progress", 0.0)), 0.0, 1.0)
+			if p < 0.28:
+				var rear := p / 0.28
+				node.rotation.x = -0.35
+				node.rotation.z = lerpf(node.rotation.z, 0.0, rot_alpha)
+				node.scale = Vector3.ONE * (base_sc * (1.0 + 0.18 * rear))
+				var bcd := float(rec.get("possess_beam_cd", 0.0)) - delta
+				if bcd <= 0.0:
+					bcd = 0.11
+					if vfx_manager != null:
+						vfx_manager.spawn_possess_beam(
+							node.position + Vector3(0.0, 0.9, 0.0),
+							target_pos + Vector3(0.0, 1.0, 0.0)
+						)
+				rec["possess_beam_cd"] = bcd
+			else:
+				var dive := clampf((p - 0.28) / 0.72, 0.0, 1.0)
+				node.scale = Vector3(
+					base_sc * (1.0 - dive * 0.55),
+					base_sc * (1.0 - dive * 0.45),
+					base_sc * (1.0 + dive * 1.45)
+				)
+				node.rotation.x = 0.42 * dive
+				node.rotation.z = dive * PI * 3.0
+		elif kind == 18:
+			rec["possess_beam_cd"] = 0.0
+			node.scale = Vector3.ONE * base_sc
+			node.rotation.x = lerpf(node.rotation.x, 0.0, rot_alpha)
+			var rot_diff := angle_difference(node.rotation.y, r1)
+			node.rotation.z = lerpf(node.rotation.z, clampf(-rot_diff * 0.6, -0.45, 0.45), rot_alpha)
+		elif is_victim_possessed:
+			node.rotation.x = -0.32
+			node.rotation.z = sin(_sim_time * 42.0 + float(rec["id"])) * 0.18
 		else:
-			node.rotation.z = lerpf(node.rotation.z, 0.0, alpha)
+			node.rotation.x = lerpf(node.rotation.x, 0.0, rot_alpha)
+			if (fl & FLAG_FLYING) != 0:
+				var rot_diff := angle_difference(node.rotation.y, r1)
+				node.rotation.z = lerpf(node.rotation.z, clampf(-rot_diff * 0.6, -0.45, 0.45), rot_alpha)
+			else:
+				node.rotation.z = lerpf(node.rotation.z, 0.0, rot_alpha)
+
+		var hooks: Dictionary = rec["hooks"]
+
+		# Demon Jorogumo smooth progressive maiden <-> giant spider metamorphosis (60+ FPS)
+		if kind == 19:
+			var target_morph := 1.0 if (fl & FLAG_JOROGUMO_MUTATED) != 0 else 0.0
+			var cur_morph := float(rec.get("joro_morph", target_morph))
+			var next_morph := cur_morph + (target_morph - cur_morph) * minf(1.0, delta * 3.8)
+			rec["joro_morph"] = next_morph
+			var show_maiden := next_morph < 0.35
+			var show_spider := next_morph >= 0.20
+			_set_hook_array_visible(hooks, "Jorogumo_MaidenSkirt", show_maiden)
+			if hooks.has("Jorogumo_SpiderParts"):
+				var spider_sc := clampf((next_morph - 0.20) / 0.80, 0.15, 1.0)
+				var sp_entry: Variant = hooks["Jorogumo_SpiderParts"]
+				if sp_entry is Array:
+					for sn_var in sp_entry:
+						if sn_var is Node3D:
+							var sn := sn_var as Node3D
+							sn.visible = show_spider
+							sn.scale = Vector3.ONE * spider_sc
+				elif sp_entry is Node3D:
+					var sn := sp_entry as Node3D
+					sn.visible = show_spider
+					sn.scale = Vector3.ONE * spider_sc
+			node.scale = Vector3.ONE * (base_sc * (1.0 + 0.52 * next_morph))
+
+		# Possessed Host haunting orbiting twin-ring phantom sigil
+		if (fl & FLAG_POSSESSED) != 0 and hooks.has("possess_halo"):
+			var phalo := hooks["possess_halo"] as Node3D
+			if phalo != null and phalo.visible:
+				var uid_f := float(rec["id"])
+				phalo.position = Vector3(0.0, 2.15 + sin(_sim_time * 4.2 + uid_f) * 0.12, -0.10)
+				phalo.rotation = Vector3(
+					0.36 + sin(_sim_time * 2.4 + uid_f) * 0.10,
+					_sim_time * 3.1 + uid_f,
+					_sim_time * 1.4
+				)
 
 		# Hero Dzumamoto SolarHalo & OrbRing continuous spin
-		var hooks: Dictionary = rec["hooks"]
 		if kind == 16:
 			if hooks.has("SolarHalo"):
 				(hooks["SolarHalo"] as Node3D).rotate_z(delta * 1.4)
@@ -2480,26 +3468,145 @@ func _interpolate_entities(delta: float) -> void:
 			if gr != null:
 				gr.rotation.y = -cur_ang
 
-	# Smooth Animal interpolation
+	# Smooth tick-to-tick Animal & Yokai interpolation
 	for rec in _animal_pool.values():
 		var node: Node3D = rec["node"]
 		if node == null or not node.visible:
 			continue
-		node.position = node.position.lerp(rec["target_pos"], alpha)
-		node.rotation.y = lerp_angle(node.rotation.y, float(rec["target_rot"]), alpha)
+		var ap0: Vector3 = rec.get("prev_sim_pos", rec["target_pos"])
+		var ap1: Vector3 = rec["target_pos"]
+		var atgt: Vector3 = ap1 if ap0.distance_squared_to(ap1) > 36.0 else ap0.lerp(ap1, interp_t)
+		node.position = node.position.lerp(atgt, smooth_alpha)
+		var ar0: float = float(rec.get("prev_sim_rot", rec["target_rot"]))
+		var ar1: float = float(rec["target_rot"])
+		node.rotation.y = lerp_angle(node.rotation.y, lerp_angle(ar0, ar1, interp_t), rot_alpha)
+
+
+func _spawn_dust_puff(pos: Vector3, scale_mul: float = 0.85) -> void:
+	if _dust_puffs.size() >= 96:
+		return
+	_dust_puffs.append({
+		"pos": pos + Vector3(randf_range(-0.18, 0.18), 0.12, randf_range(-0.18, 0.18)),
+		"vel": Vector3(randf_range(-0.35, 0.35), randf_range(0.45, 0.85), randf_range(-0.35, 0.35)),
+		"age": 0.0,
+		"max_age": randf_range(0.45, 0.72),
+		"scale": scale_mul,
+	})
+
+
+func _update_living_world(delta: float) -> void:
+	# 1. Organic candle-flame flicker on Stone Lanterns
+	for i in range(_lantern_lights.size()):
+		var omni := _lantern_lights[i]
+		if not is_instance_valid(omni):
+			continue
+		var flk := 1.0 + 0.14 * sin(_sim_time * 7.2 + float(i) * 2.1) + 0.08 * sin(_sim_time * 13.7 + float(i) * 4.3)
+		var e := _lantern_base_energy * flk
+		omni.light_energy = e
+		omni.visible = _lantern_base_energy > 0.25
+	for i in range(_lantern_mats.size()):
+		var lmat := _lantern_mats[i]
+		if lmat != null:
+			var flk := 1.0 + 0.16 * sin(_sim_time * 8.4 + float(i) * 1.9)
+			lmat.set_shader_parameter("emission_strength", (1.2 + _lantern_base_energy * 0.75) * flk)
+
+	# 2. Living spirit lights (Kitsune cyan-gold Foxfire & Amaterasu golden Sun aura)
+	var alive_lights: Array[Dictionary] = []
+	for ld in _living_lights:
+		var lt: OmniLight3D = ld["light"]
+		if not is_instance_valid(lt):
+			continue
+		alive_lights.append(ld)
+		var ph: float = float(ld["phase"])
+		var sp: float = float(ld["speed"])
+		var flick := sin(_sim_time * sp + ph) * 0.65 + sin(_sim_time * (sp * 1.83) + ph * 2.1) * 0.35
+		lt.light_energy = maxf(0.4, float(ld["base"]) + float(ld["amp"]) * flick)
+	_living_lights = alive_lights
+
+	# 3. Soaring white Japanese Cranes circling high across the valley
+	for cr in _cranes:
+		var cnode: Node3D = cr["node"]
+		if not is_instance_valid(cnode):
+			continue
+		var ang: float = float(cr["phase"]) + _sim_time * float(cr["speed"])
+		var rad: float = float(cr["radius"])
+		var ctr: Vector3 = cr["center"]
+		var cx := ctr.x + cos(ang) * rad
+		var cz := ctr.z + sin(ang) * rad
+		var cy := ctr.y + sin(ang * 2.0 + float(cr["phase"])) * 1.4
+		cnode.position = Vector3(cx, cy, cz)
+		var tangent := Vector3(-sin(ang), 0.0, cos(ang)) * signf(float(cr["speed"]))
+		cnode.rotation.y = atan2(tangent.x, tangent.z)
+		cnode.rotation.z = -0.18 * signf(float(cr["speed"]))
+		# Natural flap-glide cycle
+		var flap_wave := sin(_sim_time * float(cr["flap_speed"]) + float(cr["phase"]))
+		var glide_env := clampf(0.35 + 0.65 * sin(_sim_time * 0.75 + float(cr["phase"])), 0.15, 1.0)
+		var wing_ang := flap_wave * 0.48 * glide_env
+		(cr["wl"] as Node3D).rotation.z = wing_ang
+		(cr["wr"] as Node3D).rotation.z = -wing_ang
+
+	# 4. Pooled footstep / hoof dust puffs
+	if _dust_mm != null and _dust_mm.multimesh != null:
+		var mm := _dust_mm.multimesh
+		var keep: Array[Dictionary] = []
+		var idx := 0
+		for pf in _dust_puffs:
+			var age: float = float(pf["age"]) + delta
+			var max_a: float = float(pf["max_age"])
+			if age >= max_a:
+				continue
+			pf["age"] = age
+			var pos: Vector3 = (pf["pos"] as Vector3) + (pf["vel"] as Vector3) * delta
+			pf["pos"] = pos
+			var t := age / max_a
+			var sc := float(pf["scale"]) * lerpf(0.45, 1.65, t)
+			if idx < mm.instance_count:
+				mm.set_instance_transform(idx, Transform3D(Basis.IDENTITY.scaled(Vector3(sc, sc * 0.7, sc)), pos))
+				mm.set_instance_color(idx, Color(0.86, 0.80, 0.68, (1.0 - t) * 0.42))
+				idx += 1
+			keep.append(pf)
+		_dust_puffs = keep
+		mm.visible_instance_count = idx
+
+
+func find_animal_position_by_kind(target_kind: int) -> Vector3:
+	for arec in _animal_pool.values():
+		if int(arec.get("kind", -1)) == target_kind:
+			return arec.get("target_pos", Vector3.ZERO) as Vector3
+	return Vector3(99999.0, 0.0, 0.0)
+
+
+func find_local_unit_cluster_center() -> Vector3:
+	var sum := Vector3.ZERO
+	var cnt := 0
+	for urec in _unit_pool.values():
+		if int(urec.get("team", -1)) == local_team and not bool(urec.get("garrisoned", false)):
+			sum += urec.get("target_pos", Vector3.ZERO) as Vector3
+			cnt += 1
+	if cnt > 0:
+		return sum / float(cnt)
+	return Vector3(99999.0, 0.0, 0.0)
 
 
 func _update_selection_and_hp_overlays() -> void:
 	if _sel_ring_mm == null or _hp_bar_mm == null:
 		return
 	var rmm := _sel_ring_mm.multimesh
+	var tmm: MultiMesh = _team_ring_mm.multimesh if _team_ring_mm != null else null
+	var csmm: MultiMesh = _contact_shadow_mm.multimesh if _contact_shadow_mm != null else null
 	var hmm := _hp_bar_mm.multimesh
+	var bgmm: MultiMesh = _hp_bg_mm.multimesh if _hp_bg_mm != null else null
 	var r_idx := 0
+	var t_idx := 0
+	var cs_idx := 0
 	var h_idx := 0
+	var bg_idx := 0
 
 	var cam := get_viewport().get_camera_3d()
 	var cam_yaw := cam.global_rotation.y if cam != null else 0.0
 	var hp_basis := Basis(Vector3.UP, cam_yaw)
+	var shadow_col := Color(0.08, 0.09, 0.18, 0.42)
+	var hp_bg_col := Color(0.06, 0.05, 0.10, 0.86)
 
 	for uid_var in _unit_pool.keys():
 		var uid: int = int(uid_var)
@@ -2512,22 +3619,69 @@ func _update_selection_and_hp_overlays() -> void:
 		var hp: float = float(rec["hp"])
 		var max_hp: float = float(rec["max_hp"])
 		var ratio := clampf(hp / maxf(1.0, max_hp), 0.0, 1.0)
-		var rad: float = maxf(0.55, float(rec["radius"]) * 1.25)
+		var base_rad: float = float(rec["radius"])
+		var rad: float = maxf(0.55, base_rad * 1.25)
+		var team: int = int(rec["team"])
+		var kind: int = int(rec["kind"])
+		var anim_id: int = int(rec.get("anim", 0))
+		var is_attacking: bool = anim_id in [4, 5, 13, 14, 15, 20, 21, 22]
+		var ground_y: float = float((rec["target_pos"] as Vector3).y)
 
+		# 1. Soft indigo contact AO shadow disc directly beneath every visible unit
+		if csmm != null and cs_idx < csmm.instance_count:
+			var cs_rad := maxf(0.45, base_rad * 1.05)
+			var cs_pos := Vector3(node.position.x, ground_y + 0.05, node.position.z)
+			csmm.set_instance_transform(cs_idx, Transform3D(Basis.IDENTITY.scaled(Vector3(cs_rad, 1.0, cs_rad)), cs_pos))
+			csmm.set_instance_color(cs_idx, shadow_col)
+			cs_idx += 1
+
+		# 2. Permanent subtle team-colored ground ring under ALL visible combat units
+		if tmm != null and kind != 0 and t_idx < tmm.instance_count:
+			var tpos := Vector3(node.position.x, ground_y + 0.09, node.position.z)
+			var trad := maxf(0.52, base_rad * 1.18)
+			tmm.set_instance_transform(t_idx, Transform3D(Basis.IDENTITY.scaled(Vector3(trad, 0.22, trad)), tpos))
+			if is_sel:
+				var sel_c := Color(1.0, 0.88, 0.34, 0.92) if team == local_team else Color(1.0, 0.24, 0.18, 0.92)
+				tmm.set_instance_color(t_idx, sel_c)
+			else:
+				var tcol := get_team_color(team)
+				tmm.set_instance_color(t_idx, Color(tcol.r, tcol.g, tcol.b, 0.52))
+			t_idx += 1
+
+		# 3. Crisp bright selection / hover outer ring
 		if (is_sel or is_hov) and r_idx < rmm.instance_count:
-			var pos := node.position + Vector3(0, 0.14, 0)
+			var pos := Vector3(node.position.x, ground_y + 0.14, node.position.z)
 			rmm.set_instance_transform(r_idx, Transform3D(Basis.IDENTITY.scaled(Vector3(rad, 1.0, rad)), pos))
-			var is_ally := int(rec["team"]) == local_team
+			var is_ally := team == local_team
 			var rcol := Color(1.0, 0.86, 0.28) if (is_sel and is_ally) else (Color(1.0, 0.24, 0.18) if is_sel else Color(1.0, 0.96, 0.72))
 			rmm.set_instance_color(r_idx, rcol)
 			r_idx += 1
 
-		if (is_sel or ratio < 0.99) and h_idx < hmm.instance_count:
-			var hpos := node.position + Vector3(0, 2.55 * float(rec["base_scale"]), 0)
-			hmm.set_instance_transform(h_idx, Transform3D(hp_basis.scaled(Vector3(maxf(0.08, ratio), 1.0, 1.0)), hpos))
+		# 4. Floating HP bar + dark backing plate for damaged, selected, OR actively attacking units
+		if (is_sel or ratio < 0.99 or is_attacking) and h_idx < hmm.instance_count:
+			var fill_r := maxf(0.08, ratio)
+			var hpos := node.position + Vector3(0.0, 2.55 * float(rec["base_scale"]), 0.0)
+			var fill_pos := hpos - hp_basis.x * (0.575 * (1.0 - fill_r))
+			hmm.set_instance_transform(h_idx, Transform3D(hp_basis.scaled(Vector3(fill_r, 1.0, 1.0)), fill_pos))
 			var hcol := Color(0.24, 0.92, 0.36) if ratio > 0.5 else (Color(0.98, 0.76, 0.16) if ratio > 0.25 else Color(0.95, 0.18, 0.16))
 			hmm.set_instance_color(h_idx, hcol)
 			h_idx += 1
+			if bgmm != null and bg_idx < bgmm.instance_count:
+				var bg_pos := hpos - hp_basis.z * 0.05
+				bgmm.set_instance_transform(bg_idx, Transform3D(hp_basis, bg_pos))
+				bgmm.set_instance_color(bg_idx, hp_bg_col)
+				bg_idx += 1
+
+	# Contact AO shadows under every visible animal / yokai
+	if csmm != null:
+		for arec in _animal_pool.values():
+			var anode: Node3D = arec["node"]
+			if anode == null or not anode.visible or cs_idx >= csmm.instance_count:
+				continue
+			var apos := Vector3(anode.position.x, anode.position.y + 0.05, anode.position.z)
+			csmm.set_instance_transform(cs_idx, Transform3D(Basis.IDENTITY.scaled(Vector3(0.85, 1.0, 0.85)), apos))
+			csmm.set_instance_color(cs_idx, shadow_col)
+			cs_idx += 1
 
 	for bid_var in _bldg_pool.keys():
 		var bid: int = int(bid_var)
@@ -2540,8 +3694,16 @@ func _update_selection_and_hp_overlays() -> void:
 		var hp: float = float(rec["hp"])
 		var max_hp: float = float(rec["max_hp"])
 		var ratio := clampf(hp / maxf(1.0, max_hp), 0.0, 1.0)
-		var rad: float = maxf(1.5, float(rec["radius"]) * 1.15)
+		var base_rad: float = float(rec["radius"])
+		var rad: float = maxf(1.5, base_rad * 1.15)
 		var bpos: Vector3 = rec["pos"]
+
+		# Grounding contact AO disc beneath every visible building
+		if csmm != null and cs_idx < csmm.instance_count:
+			var bcs_rad := maxf(1.5, base_rad * 1.08)
+			csmm.set_instance_transform(cs_idx, Transform3D(Basis.IDENTITY.scaled(Vector3(bcs_rad, 1.0, bcs_rad)), bpos + Vector3(0.0, 0.05, 0.0)))
+			csmm.set_instance_color(cs_idx, shadow_col)
+			cs_idx += 1
 
 		if (is_sel or is_hov) and r_idx < rmm.instance_count:
 			rmm.set_instance_transform(r_idx, Transform3D(Basis.IDENTITY.scaled(Vector3(rad, 1.0, rad)), bpos + Vector3(0, 0.18, 0)))
@@ -2550,13 +3712,27 @@ func _update_selection_and_hp_overlays() -> void:
 			r_idx += 1
 
 		if (is_sel or ratio < 0.99) and h_idx < hmm.instance_count:
-			hmm.set_instance_transform(h_idx, Transform3D(hp_basis.scaled(Vector3(maxf(0.12, ratio * 2.4), 1.4, 1.0)), bpos + Vector3(0, 5.2, 0)))
+			var fill_r := maxf(0.06, ratio)
+			var bhpos := bpos + Vector3(0.0, 5.2, 0.0)
+			var bfill_pos := bhpos - hp_basis.x * (1.38 * (1.0 - fill_r))
+			hmm.set_instance_transform(h_idx, Transform3D(hp_basis.scaled(Vector3(fill_r * 2.4, 1.4, 1.0)), bfill_pos))
 			var hcol := Color(0.24, 0.92, 0.36) if ratio > 0.5 else Color(0.95, 0.24, 0.18)
 			hmm.set_instance_color(h_idx, hcol)
 			h_idx += 1
+			if bgmm != null and bg_idx < bgmm.instance_count:
+				var bbg_pos := bhpos - hp_basis.z * 0.05
+				bgmm.set_instance_transform(bg_idx, Transform3D(hp_basis.scaled(Vector3(2.4, 1.4, 1.0)), bbg_pos))
+				bgmm.set_instance_color(bg_idx, hp_bg_col)
+				bg_idx += 1
 
 	rmm.visible_instance_count = r_idx
 	hmm.visible_instance_count = h_idx
+	if tmm != null:
+		tmm.visible_instance_count = t_idx
+	if csmm != null:
+		csmm.visible_instance_count = cs_idx
+	if bgmm != null:
+		bgmm.visible_instance_count = bg_idx
 
 
 func set_selection(unit_ids: PackedInt32Array, building_id: int) -> void:

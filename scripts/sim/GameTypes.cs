@@ -716,6 +716,11 @@ namespace KamisOfSengoku.Sim
         public float ShumonStuckTimer;
         public float ShumonLastX;
         public float ShumonLastZ;
+
+        // Guard & Auto-Acquire Leashing
+        public Vec2 GuardPos;
+        public bool HasGuardPos;
+        public bool IsAutoAcquireOrder;
     }
 
     public sealed class BuildingEntity
@@ -1041,6 +1046,9 @@ namespace KamisOfSengoku.Sim
         public readonly float SkillCd1;
         public readonly float SkillCd2;
         public readonly float SkillCd3;
+        public readonly int PossessingTargetId;
+        public readonly float PossessProgress;
+        public readonly int BeingPossessedById;
         public readonly uint StatusFlags; // bitmask for visual shaders/overlays
 
         // StatusFlag bits
@@ -1091,6 +1099,9 @@ namespace KamisOfSengoku.Sim
             SkillCd1 = u.HeroSkillCooldowns[1];
             SkillCd2 = u.HeroSkillCooldowns[2];
             SkillCd3 = u.HeroSkillCooldowns[3];
+            PossessingTargetId = u.PossessingTargetId;
+            PossessProgress = u.PossessProgress;
+            BeingPossessedById = u.BeingPossessedById;
 
             uint flags = 0;
             if (u.GarrisonedInId >= 0) flags |= FlagGarrisoned;
@@ -1409,6 +1420,7 @@ namespace KamisOfSengoku.Sim
         public float ElapsedSeconds;
         public bool Paused;
         public float GameSpeed;
+        public bool AiEnabled;
         public int Winner = -1;
         public int PlayerCount;
         public int FogVersion;

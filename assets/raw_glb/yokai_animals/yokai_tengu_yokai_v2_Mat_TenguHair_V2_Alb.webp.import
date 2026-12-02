@@ -1,0 +1,44 @@
+[remap]
+
+importer="texture"
+type="CompressedTexture2D"
+uid="uid://c7k1dbsnll1mf"
+path.s3tc="res://.godot/imported/yokai_tengu_yokai_v2_Mat_TenguHair_V2_Alb.webp-8835edca86eb4296370609b83b76e387.s3tc.ctex"
+metadata={
+"imported_formats": ["s3tc_bptc"],
+"vram_texture": true
+}
+generator_parameters={
+"md5": "b51444c7788a0d5f7a25605c188e04ba"
+}
+
+[deps]
+
+source_file="res://assets/raw_glb/yokai_animals/yokai_tengu_yokai_v2_Mat_TenguHair_V2_Alb.webp"
+dest_files=["res://.godot/imported/yokai_tengu_yokai_v2_Mat_TenguHair_V2_Alb.webp-8835edca86eb4296370609b83b76e387.s3tc.ctex"]
+
+[params]
+
+compress/mode=2
+compress/high_quality=false
+compress/lossy_quality=0.7
+compress/uastc_level=0
+compress/rdo_quality_loss=0.0
+compress/hdr_compression=1
+compress/normal_map=0
+compress/channel_pack=0
+mipmaps/generate=true
+mipmaps/limit=-1
+roughness/mode=0
+roughness/src_normal=""
+process/channel_remap/red=0
+process/channel_remap/green=1
+process/channel_remap/blue=2
+process/channel_remap/alpha=3
+process/fix_alpha_border=true
+process/premult_alpha=false
+process/normal_map_invert_y=false
+process/hdr_as_srgb=false
+process/hdr_clamp_exposure=false
+process/size_limit=0
+detect_3d/compress_to=1

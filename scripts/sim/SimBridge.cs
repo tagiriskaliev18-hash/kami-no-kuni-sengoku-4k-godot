@@ -247,6 +247,7 @@ namespace KamisOfSengoku.Sim
             result["elapsed"] = snap.ElapsedSeconds;
             result["paused"] = snap.Paused;
             result["game_speed"] = snap.GameSpeed;
+            result["ai_enabled"] = snap.AiEnabled;
             result["winner"] = snap.Winner;
             result["player_count"] = snap.PlayerCount;
             result["fog_version"] = snap.FogVersion;
@@ -270,6 +271,12 @@ namespace KamisOfSengoku.Sim
             var uHeroLvl = new int[uLen];
             var uHeroMana = new float[uLen];
             var uHeroMaxMana = new float[uLen];
+            var uPossessingIds = new int[uLen];
+            var uPossessProg = new float[uLen];
+            var uBeingPossessedBy = new int[uLen];
+            var uStances = new int[uLen];
+            var uFormations = new int[uLen];
+            var uOrders = new int[uLen];
             for (int i = 0; i < uLen; i++)
             {
                 ref readonly var u = ref snap.Units[i];
@@ -286,6 +293,12 @@ namespace KamisOfSengoku.Sim
                 uHeroLvl[i] = u.HeroLevel;
                 uHeroMana[i] = u.HeroMana;
                 uHeroMaxMana[i] = u.HeroMaxMana;
+                uPossessingIds[i] = u.PossessingTargetId;
+                uPossessProg[i] = u.PossessProgress;
+                uBeingPossessedBy[i] = u.BeingPossessedById;
+                uStances[i] = (int)u.Stance;
+                uFormations[i] = (int)u.Formation;
+                uOrders[i] = (int)u.OrderKind;
             }
             result["unit_count"] = uLen;
             result["unit_ids"] = uIds;
@@ -301,6 +314,12 @@ namespace KamisOfSengoku.Sim
             result["unit_hero_levels"] = uHeroLvl;
             result["unit_hero_mana"] = uHeroMana;
             result["unit_hero_max_mana"] = uHeroMaxMana;
+            result["unit_possessing_ids"] = uPossessingIds;
+            result["unit_possess_progress"] = uPossessProg;
+            result["unit_being_possessed_by"] = uBeingPossessedBy;
+            result["unit_stances"] = uStances;
+            result["unit_formations"] = uFormations;
+            result["unit_orders"] = uOrders;
 
             // Buildings packed arrays
             int bLen = snap.Buildings.Length;
@@ -696,6 +715,66 @@ namespace KamisOfSengoku.Sim
         public void CmdSetRevealMap(bool reveal)
         {
             _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.SetRevealMap, Flag = reveal });
+        }
+
+        public void CmdSandboxSpawnUnit(string unitKey, float x, float z, int team = 0)
+        {
+            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.SandboxSpawnUnit, Text = unitKey, X = x, Z = z, Team = team });
+        }
+
+        public void CmdSandboxAddResources(int amount = 5000)
+        {
+            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.SandboxAddResources, EntityId = amount });
+        }
+
+        public void CmdSandboxSetAge(int age = 4)
+        {
+            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.SandboxSetAge, EntityId = age });
+        }
+
+        public void CmdSandboxAdjustKarma(float delta)
+        {
+            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.SandboxAdjustKarma, X = delta });
+        }
+
+        public void CmdSandboxRefillSpirit()
+        {
+            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.SandboxRefillSpirit });
+        }
+
+        public void CmdSandboxSetAiEnabled(bool enabled)
+        {
+            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.SandboxSetAiEnabled, Flag = enabled });
+        }
+
+        public void CmdSandboxDeleteSelected(int team, int[] unitIds)
+        {
+            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.SandboxDeleteSelected, Team = team, Ids = unitIds });
+        }
+
+        public void CmdSandboxResetKarma(int team = 0)
+        {
+            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.SandboxResetKarma, Team = team });
+        }
+
+        public void CmdSandboxResetCooldowns(int team = 0)
+        {
+            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.SandboxResetCooldowns, Team = team });
+        }
+
+        public void CmdStop(int[] ids)
+        {
+            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.Stop, Ids = ids });
+        }
+
+        public void CmdPatrol(int[] ids, float x, float z)
+        {
+            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.Patrol, Ids = ids, X = x, Z = z });
+        }
+
+        public void CmdSetRallyPoint(int buildingId, float x, float z)
+        {
+            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.SetRallyPoint, Team = _localTeam, EntityId = buildingId, X = x, Z = z });
         }
 
         // =========================================================================

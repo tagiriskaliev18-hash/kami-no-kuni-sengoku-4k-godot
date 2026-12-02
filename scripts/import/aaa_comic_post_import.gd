@@ -5,10 +5,10 @@ extends EditorScenePostImport
 # Kami no Kuni: Sengoku Legends 4K — AAA Comic EditorScenePostImport Pipeline
 # Automatically transforms Blender 5.3 GLB exports (LOD0..LOD3) into production
 # Godot 4.7.2 Forward+ .tscn prefabs with:
-#   - okami_comic_master.gdshader + external 4K texture auto-binding
-#   - Selective hero_hull_outline.gdshader next_pass on Heroes/Demons/Yokai
-#   - LOD0..LOD3 visibility_range dithering
-#   - AnimationTree (AnimationNodeStateMachine)
+#   - okami_comic_master.gdshader preserving embedded PBR textures & smooth normals
+#   - Universal hero_hull_outline.gdshader next_pass on ALL opaque 3D models (skipping foliage canopies & glow/FX)
+#   - Optional LOD0..LOD3 visibility_range only on explicit *_LOD0..3 meshes
+#   - AnimationTree (AnimationNodeStateMachine, inactive so AnimationPlayer drives)
 #   - SpringBoneSimulator3D secondary cloth/banner/hair/whisker/tail physics
 #   - PickCollider (RTS layer 2) & BoxOccluder3D on monumental buildings
 #   - Strict preservation of gameplay node/mesh/bone names
@@ -16,6 +16,18 @@ extends EditorScenePostImport
 
 const MASTER_SHADER_PATH := "res://shaders/okami_comic_master.gdshader"
 const HULL_OUTLINE_SHADER_PATH := "res://shaders/hero_hull_outline.gdshader"
+const SPIRIT_FIRE_SHADER_PATH := "res://shaders/spirit_fire.gdshader"
+
+const LOOPING_ANIM_CLIPS := [
+	"Idle", "Walk", "Run", "Fly", "Attack", "Attack2",
+	"Chop", "Mine", "Farm", "Forage", "Butcher", "Build", "Carry",
+	"Eat", "DanceSpin", "Leap"
+]
+
+# Legacy procedural textures_4k/ override is disabled for all clean restored GLBs
+# so every asset preserves its exact embedded albedo/normal/roughness/metallic/emission
+# maps and smooth surface shading.
+const ENABLE_LEGACY_4K_TEXTURE_OVERRIDE := false
 
 const OCCLUDER_BUILDING_KEYWORDS := [
 	"castle", "wall", "gate", "tc", "dojo", "shrine", "tower",
@@ -28,7 +40,7 @@ const CANOPY_KEYWORDS := [
 ]
 
 const TRANSLUCENT_FX_KEYWORDS := [
-	"shide", "flame", "glow", "aura", "portal", "beam", "spark", "smoke"
+	"shide", "flame", "glow", "aura", "portal", "beam", "spark", "smoke", "chochin_glow", "orb"
 ]
 
 
@@ -47,6 +59,7 @@ static func process_imported_scene(scene: Node, source_path: String) -> Node:
 	var is_yokai := file_name.begins_with("yokai_")
 	var is_animal := file_name.begins_with("animal_")
 	var is_building := file_name.begins_with("bldg_") or file_name.begins_with("era")
+	var is_prop := file_name.begins_with("prop_")
 	var is_foliage := file_name.begins_with("tree_") or file_name == "res_berry_bush"
 
 	# Matching WorldRenderer.ts: Heroes, Demons, Terracotta, Yokai, Animals keep bespoke palettes
@@ -58,12 +71,17 @@ static func process_imported_scene(scene: Node, source_path: String) -> Node:
 		and file_name != "unit_terracotta_warrior" \
 		and not is_foliage
 
-	# Selective inverted-hull calligraphic outline for focal hero/boss/mythic silhouettes
-	var attach_hull_outline := is_hero \
-		or is_demon \
-		or is_yokai \
-		or file_name == "animal_amaterasu_wolf" \
-		or file_name == "unit_daimyo"
+	# Signature Okami inverted-hull calligraphic Sumi-e ink outline on ALL opaque 3D models
+	var attach_hull_outline := true
+	var hull_outline_scale := 0.88
+	if is_hero or is_demon or is_yokai or file_name == "animal_amaterasu_wolf" or file_name == "unit_daimyo":
+		hull_outline_scale = 1.14
+	elif is_unit or is_animal:
+		hull_outline_scale = 1.04
+	elif is_building or is_prop:
+		hull_outline_scale = 0.96
+	else:
+		hull_outline_scale = 0.88
 
 	var bounds := _compute_combined_aabb(scene)
 
@@ -75,7 +93,8 @@ static func process_imported_scene(scene: Node, source_path: String) -> Node:
 		hull_shader,
 		allow_player_color,
 		is_foliage,
-		attach_hull_outline
+		attach_hull_outline,
+		hull_outline_scale
 	)
 
 	# 2. Auto-build AnimationTree StateMachine preserving all NLA clip names
@@ -108,7 +127,8 @@ static func _process_node(
 	hull_shader: Shader,
 	allow_player_color: bool,
 	is_foliage: bool,
-	attach_hull_outline: bool
+	attach_hull_outline: bool,
+	hull_outline_scale: float
 ) -> void:
 	if node is MeshInstance3D:
 		var mi := node as MeshInstance3D
@@ -121,6 +141,37 @@ static func _process_node(
 
 		for s in range(mat_count):
 			var orig_mat := mi.get_active_material(s)
+			var orig_name := orig_mat.resource_name.to_lower() if orig_mat != null else ""
+
+			# Living animated spirit-fire shader for Kitsunebi foxfire orbs, solar flames & hero orb flares
+			var lower_mname := mname.to_lower()
+			var is_solar_flame := lower_mname.contains("solarflame") or orig_name.contains("orbflare")
+			if orig_name.contains("kitsunebi") or is_solar_flame:
+				var fire_sh := load(SPIRIT_FIRE_SHADER_PATH) as Shader
+				if fire_sh != null:
+					var fmat := ShaderMaterial.new()
+					fmat.shader = fire_sh
+					var is_core_part := orig_name.contains("core")
+					fmat.set_shader_parameter("is_core", is_core_part)
+					if is_solar_flame:
+						fmat.set_shader_parameter("core_color", Color(1.0, 0.98, 0.80))
+						fmat.set_shader_parameter("mid_color", Color(1.0, 0.68, 0.18))
+						fmat.set_shader_parameter("outer_color", Color(0.95, 0.28, 0.08))
+						fmat.set_shader_parameter("emission_strength", 3.4)
+					else:
+						fmat.set_shader_parameter("core_color", Color(1.0, 0.98, 0.84))
+						fmat.set_shader_parameter("mid_color", Color(0.30, 0.94, 1.0))
+						fmat.set_shader_parameter("outer_color", Color(0.14, 0.54, 0.98))
+						fmat.set_shader_parameter("emission_strength", 3.6 if is_core_part else 2.8)
+					fmat.set_shader_parameter("flame_speed", 4.8 if not is_core_part else 3.4)
+					fmat.set_shader_parameter("wobble_amp", 0.018 if is_core_part else 0.048)
+					if mi.mesh != null:
+						mi.mesh.surface_set_material(s, fmat)
+						mi.set_surface_override_material(s, null)
+					else:
+						mi.set_surface_override_material(s, fmat)
+					continue
+
 			if orig_mat is ShaderMaterial and orig_mat.shader == master_shader:
 				if mi.mesh != null:
 					mi.mesh.surface_set_material(s, orig_mat)
@@ -131,14 +182,17 @@ static func _process_node(
 			comic_mat.shader = master_shader
 
 			var has_alpha_cutout := is_canopy
+			var is_translucent_glow := _is_fx_name(orig_name)
+			var orig_has_albedo_tex := false
 			if orig_mat is BaseMaterial3D:
 				var bm := orig_mat as BaseMaterial3D
 				comic_mat.set_shader_parameter("albedo_tint", bm.albedo_color)
-				comic_mat.set_shader_parameter("roughness_default", clampf(bm.roughness, 0.08, 0.98))
+				comic_mat.set_shader_parameter("roughness_default", clampf(bm.roughness, 0.12, 0.96))
 				comic_mat.set_shader_parameter("metallic_default", clampf(bm.metallic, 0.0, 1.0))
 
 				if bm.albedo_texture != null:
 					comic_mat.set_shader_parameter("tex_albedo", bm.albedo_texture)
+					orig_has_albedo_tex = true
 				if bm.normal_texture != null:
 					comic_mat.set_shader_parameter("tex_normal", bm.normal_texture)
 					comic_mat.set_shader_parameter("normal_scale", bm.normal_scale)
@@ -147,14 +201,23 @@ static func _process_node(
 					comic_mat.set_shader_parameter("emission_strength", maxf(bm.emission_energy_multiplier, 1.0))
 					if bm.emission_texture != null:
 						comic_mat.set_shader_parameter("tex_emission", bm.emission_texture)
+					else:
+						var white_img := Image.create(2, 2, false, Image.FORMAT_RGBA8)
+						white_img.fill(Color.WHITE)
+						comic_mat.set_shader_parameter("tex_emission", ImageTexture.create_from_image(white_img))
 				if bm.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR or bm.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA_HASH:
 					has_alpha_cutout = true
 					comic_mat.set_shader_parameter("alpha_scissor_threshold", bm.alpha_scissor_threshold)
+				if bm.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA or bm.blend_mode == BaseMaterial3D.BLEND_MODE_ADD:
+					is_translucent_glow = true
 
-			# Auto-bind external 4K baked maps from res://assets/textures_4k/<asset_name>/
-			_bind_4k_textures_if_exist(comic_mat, asset_name)
+			# Preserve embedded PBR textures & smooth normals for ALL clean restored assets
+			if ENABLE_LEGACY_4K_TEXTURE_OVERRIDE:
+				_bind_4k_textures_if_exist(comic_mat, asset_name)
 
-			comic_mat.set_shader_parameter("use_player_color", allow_player_color and not is_canopy and not has_alpha_cutout)
+			# Preserve clean 0 A.D. team-color alpha masking (only if albedo texture is present on unit/building)
+			var use_pc := allow_player_color and not is_canopy and not has_alpha_cutout and orig_has_albedo_tex
+			comic_mat.set_shader_parameter("use_player_color", use_pc)
 			comic_mat.set_shader_parameter("use_alpha_scissor", has_alpha_cutout)
 			comic_mat.set_shader_parameter("wind_sway", is_canopy)
 
@@ -164,20 +227,22 @@ static func _process_node(
 				comic_mat.set_shader_parameter("canopy_glow_strength", glow_spec["strength"])
 				comic_mat.set_shader_parameter("sss_color", glow_spec["color"])
 				comic_mat.set_shader_parameter("sss_strength", 0.55)
-				comic_mat.set_shader_parameter("cavity_ink_strength", 0.35)
-				comic_mat.set_shader_parameter("hatch_strength", 0.24)
+				comic_mat.set_shader_parameter("cavity_ink_strength", 0.20)
+				comic_mat.set_shader_parameter("hatch_strength", 0.10)
+				comic_mat.set_shader_parameter("halftone_strength", 0.0)
 			else:
-				var lower_m := mname.to_lower()
-				var is_wing := lower_m.contains("wing") or lower_m.contains("hagoromo") or lower_m.contains("lantern") or lower_m.contains("chochin")
+				var is_wing := lower_mname.contains("wing") or lower_mname.contains("hagoromo") or lower_mname.contains("lantern") or lower_mname.contains("chochin")
 				comic_mat.set_shader_parameter("sss_strength", 0.42 if is_wing else 0.0)
-				comic_mat.set_shader_parameter("cavity_ink_strength", 0.80)
+				comic_mat.set_shader_parameter("cavity_ink_strength", 0.42)
+				comic_mat.set_shader_parameter("hatch_strength", 0.22)
+				comic_mat.set_shader_parameter("halftone_strength", 0.12)
 
-			# Selective Inverted-Hull next_pass on Heroes, Dragon Kansai, Demons, Yokai
-			if attach_hull_outline and not has_alpha_cutout and not is_fx_card and hull_shader != null:
+			# Calligraphic Inverted-Hull next_pass on ALL opaque 3D models (skipping canopies, FX cards & translucent/glow surfaces)
+			if attach_hull_outline and not has_alpha_cutout and not is_fx_card and not is_translucent_glow and hull_shader != null:
 				var hull_mat := ShaderMaterial.new()
 				hull_mat.shader = hull_shader
 				hull_mat.set_shader_parameter("highlight_mode", 0)
-				hull_mat.set_shader_parameter("outline_scale", 1.12 if asset_name.begins_with("unit_hero_") else 1.05)
+				hull_mat.set_shader_parameter("outline_scale", hull_outline_scale)
 				comic_mat.next_pass = hull_mat
 
 			# Replace mesh surface material directly so GLB embedded BaseMaterial3D &
@@ -196,35 +261,36 @@ static func _process_node(
 			hull_shader,
 			allow_player_color,
 			is_foliage,
-			attach_hull_outline
+			attach_hull_outline,
+			hull_outline_scale
 		)
 
 
 static func _apply_lod_range(mi: MeshInstance3D, mname: String) -> void:
 	if mname.ends_with("_LOD0"):
 		mi.visibility_range_begin = 0.0
-		mi.visibility_range_end = 28.0
+		mi.visibility_range_end = 45.0
 		mi.visibility_range_begin_margin = 0.0
-		mi.visibility_range_end_margin = 1.5
-		mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+		mi.visibility_range_end_margin = 0.0
+		mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 	elif mname.ends_with("_LOD1"):
-		mi.visibility_range_begin = 28.0
-		mi.visibility_range_end = 65.0
-		mi.visibility_range_begin_margin = 1.5
-		mi.visibility_range_end_margin = 2.0
-		mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+		mi.visibility_range_begin = 45.0
+		mi.visibility_range_end = 110.0
+		mi.visibility_range_begin_margin = 0.0
+		mi.visibility_range_end_margin = 0.0
+		mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 	elif mname.ends_with("_LOD2"):
-		mi.visibility_range_begin = 65.0
-		mi.visibility_range_end = 140.0
-		mi.visibility_range_begin_margin = 2.0
-		mi.visibility_range_end_margin = 4.0
-		mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+		mi.visibility_range_begin = 110.0
+		mi.visibility_range_end = 210.0
+		mi.visibility_range_begin_margin = 0.0
+		mi.visibility_range_end_margin = 0.0
+		mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 	elif mname.ends_with("_LOD3"):
-		mi.visibility_range_begin = 140.0
-		mi.visibility_range_end = 360.0
-		mi.visibility_range_begin_margin = 4.0
-		mi.visibility_range_end_margin = 10.0
-		mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+		mi.visibility_range_begin = 210.0
+		mi.visibility_range_end = 420.0
+		mi.visibility_range_begin_margin = 0.0
+		mi.visibility_range_end_margin = 0.0
+		mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 
 
 static func _bind_4k_textures_if_exist(mat: ShaderMaterial, asset_name: String) -> void:
@@ -278,6 +344,9 @@ static func _setup_animation_tree(root: Node, anim_player: AnimationPlayer) -> v
 	for anim_name in anim_player.get_animation_list():
 		if anim_name == "RESET":
 			continue
+		var anim_res := anim_player.get_animation(anim_name)
+		if anim_res != null and LOOPING_ANIM_CLIPS.has(anim_name):
+			anim_res.loop_mode = Animation.LOOP_LINEAR
 		if first_clip.is_empty():
 			first_clip = anim_name
 		var clip_node := AnimationNodeAnimation.new()
@@ -295,7 +364,9 @@ static func _setup_animation_tree(root: Node, anim_player: AnimationPlayer) -> v
 		sm.add_transition("Start", entry_clip, start_tr)
 
 	tree.tree_root = sm
-	tree.active = true
+	# Keep AnimationTree inactive by default so WorldController's AnimationPlayer
+	# crossfades & speed scaling are NEVER hijacked by a static Idle state machine!
+	tree.active = false
 
 
 static func _setup_spring_bones(root: Node, skeleton: Skeleton3D) -> void:

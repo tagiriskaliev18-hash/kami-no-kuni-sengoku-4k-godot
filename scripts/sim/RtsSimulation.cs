@@ -32,6 +32,18 @@ namespace KamisOfSengoku.Sim
         Ungarrison,
         AdjustKarma,
         SetRevealMap,
+        SandboxSpawnUnit,
+        SandboxAddResources,
+        SandboxSetAge,
+        SandboxAdjustKarma,
+        SandboxRefillSpirit,
+        SandboxSetAiEnabled,
+        SandboxDeleteSelected,
+        SandboxResetKarma,
+        SandboxResetCooldowns,
+        Stop,
+        Patrol,
+        SetRallyPoint,
     }
 
     public struct SimCommand
@@ -52,6 +64,7 @@ namespace KamisOfSengoku.Sim
         public ResourceKind ResourceKind;
         public Stance Stance;
         public FormationKind Formation;
+        public string? Text;
     }
 
     public sealed partial class RtsSimulation : ISimCommandHost
@@ -97,12 +110,14 @@ namespace KamisOfSengoku.Sim
         // O(1) spatial hash & reusable scratch buffers
         private readonly UnitSpatialHash _spatial = new();
         private readonly List<int> _spatialScratch = new(64);
+        private readonly List<int> _auraScratch = new(32);
         private readonly List<Vec2> _sharedPathBuf = new(64);
 
         private readonly List<StrategicAi> _ais = new(5);
         private readonly HashSet<int> _humanTeams = new();
         private readonly int[] _activeTeams;
-        private readonly bool _aiEnabled;
+        private volatile bool _aiEnabled;
+        public bool AiEnabled => _aiEnabled;
         private Mulberry32 _rng;
 
         private int _nextId = 1;
@@ -217,9 +232,12 @@ namespace KamisOfSengoku.Sim
 
         private PlayerState CreatePlayerState(int team, CivId civ, string name)
         {
-            Resources res = Config.StartingResources ?? (Config.Mode == GameMode.Training || Config.Mode == GameMode.StressTest400
-                ? new Resources(5000, 5000, 5000, 5000)
-                : GetDefaultStartingResources(Config.StartingAge));
+            Resources res = Config.StartingResources ?? (Config.Mode == GameMode.Training
+                ? new Resources(2500, 2500, 2500, 2500)
+                : Config.Mode == GameMode.StressTest400
+                    ? new Resources(5000, 5000, 5000, 5000)
+                    : GetDefaultStartingResources(Config.StartingAge));
+            const float maxSpirit = 150f;
             return new PlayerState
             {
                 Team = team,
@@ -227,8 +245,8 @@ namespace KamisOfSengoku.Sim
                 Name = name,
                 Age = Config.StartingAge,
                 Resources = res,
-                Spirit = (Config.Mode == GameMode.Training && team == 0) ? 150f : 60f,
-                MaxSpirit = 150f,
+                Spirit = (Config.Mode == GameMode.Training && team == 0) ? maxSpirit : 60f,
+                MaxSpirit = maxSpirit,
                 MaxPopCap = Config.PopulationLimit,
             };
         }
@@ -441,8 +459,13 @@ namespace KamisOfSengoku.Sim
 
         public void Step(float dt = FixedTimestep)
         {
-            DrainCommands();
-            if (Paused || Winner >= 0) return;
+            bool hadCommands = DrainCommands();
+            if (Paused || Winner >= 0)
+            {
+                if (hadCommands)
+                    Volatile.Write(ref _latestSnapshot, BuildRenderSnapshot());
+                return;
+            }
 
             float effDt = dt * GameSpeed;
             Tick++;
@@ -496,10 +519,12 @@ namespace KamisOfSengoku.Sim
             Volatile.Write(ref _latestSnapshot, BuildRenderSnapshot());
         }
 
-        private void DrainCommands()
+        private bool DrainCommands()
         {
+            bool any = false;
             while (_cmdQueue.TryDequeue(out var cmd))
             {
+                any = true;
                 switch (cmd.Kind)
                 {
                     case SimCommandKind.Move:
@@ -581,8 +606,46 @@ namespace KamisOfSengoku.Sim
                     case SimCommandKind.SetRevealMap:
                         Fog.SetRevealMap(cmd.Flag);
                         break;
+                    case SimCommandKind.SandboxSpawnUnit:
+                        if (!string.IsNullOrWhiteSpace(cmd.Text))
+                            SandboxSpawnUnit(cmd.Text, cmd.X, cmd.Z, cmd.Team);
+                        break;
+                    case SimCommandKind.SandboxAddResources:
+                        SandboxAddResources(cmd.EntityId);
+                        break;
+                    case SimCommandKind.SandboxSetAge:
+                        SandboxSetAge(cmd.EntityId);
+                        break;
+                    case SimCommandKind.SandboxAdjustKarma:
+                        SandboxAdjustKarma(cmd.X);
+                        break;
+                    case SimCommandKind.SandboxRefillSpirit:
+                        SandboxRefillSpirit();
+                        break;
+                    case SimCommandKind.SandboxSetAiEnabled:
+                        SandboxSetAiEnabled(cmd.Flag);
+                        break;
+                    case SimCommandKind.SandboxDeleteSelected:
+                        if (cmd.Ids != null) SandboxDeleteSelected(cmd.Team, cmd.Ids);
+                        break;
+                    case SimCommandKind.SandboxResetKarma:
+                        SandboxResetKarma(cmd.Team);
+                        break;
+                    case SimCommandKind.SandboxResetCooldowns:
+                        SandboxResetCooldowns(cmd.Team);
+                        break;
+                    case SimCommandKind.Stop:
+                        if (cmd.Ids != null) IssueStop(cmd.Ids);
+                        break;
+                    case SimCommandKind.Patrol:
+                        if (cmd.Ids != null) IssuePatrol(cmd.Ids, cmd.X, cmd.Z);
+                        break;
+                    case SimCommandKind.SetRallyPoint:
+                        SetBuildingRallyPoint(cmd.Team, cmd.EntityId, cmd.X, cmd.Z);
+                        break;
                 }
             }
+            return any;
         }
 
         private RenderSnapshot BuildRenderSnapshot()
@@ -593,6 +656,7 @@ namespace KamisOfSengoku.Sim
                 ElapsedSeconds = ElapsedSeconds,
                 Paused = Paused,
                 GameSpeed = GameSpeed,
+                AiEnabled = _aiEnabled,
                 Winner = Winner,
                 PlayerCount = Config.PlayerCount,
                 FogVersion = Fog.FogVersion,
@@ -653,6 +717,8 @@ namespace KamisOfSengoku.Sim
                 Formation = FormationKind.Line,
                 AnimState = UnitAnimState.Idle,
                 IdleVariant = _rng.NextInt(3),
+                GuardPos = new Vec2(x, z),
+                HasGuardPos = true,
             };
 
             if (stats.IsAltarHero)
@@ -800,14 +866,15 @@ namespace KamisOfSengoku.Sim
             if (!TeamConstants.IsPlayableTeam(team)) { reason = "Недопустимый клан"; return false; }
             var player = Players[team];
             var stats = GameData.GetBuilding(kind);
+            bool isTrainingSandbox = Config.Mode == GameMode.Training && team == 0;
 
-            if (player.Age < stats.AgeReq) { reason = $"Требуется эпоха {stats.AgeReq}"; return false; }
-            if (stats.RequiredOniKarma > 0f && MathF.Max(0f, -player.Alignment) < stats.RequiredOniKarma && Config.Mode != GameMode.Training)
+            if (!isTrainingSandbox && player.Age < stats.AgeReq) { reason = $"Требуется эпоха {stats.AgeReq}"; return false; }
+            if (!isTrainingSandbox && stats.RequiredOniKarma > 0f && MathF.Max(0f, -player.Alignment) < stats.RequiredOniKarma)
             {
                 reason = $"Требуется карма Демона Они >= {stats.RequiredOniKarma}";
                 return false;
             }
-            if (kind == BuildingKind.Shrine && HasDemonBarracks(team))
+            if (!isTrainingSandbox && kind == BuildingKind.Shrine && HasDemonBarracks(team))
             {
                 reason = "Казармы Демонов запрещают святилища";
                 return false;
@@ -894,7 +961,7 @@ namespace KamisOfSengoku.Sim
                 AssignUnitPath(u, x, z, true);
             }
 
-            if (kind == BuildingKind.DemonBarracks)
+            if (kind == BuildingKind.DemonBarracks && !(Config.Mode == GameMode.Training && team == 0))
                 EnforceDemonBarracksCovenant(team);
 
             return bldg;
@@ -966,6 +1033,9 @@ namespace KamisOfSengoku.Sim
                 float tx = Math.Clamp(gx + rightX * colOff + fwdX * rowOff, -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
                 float tz = Math.Clamp(gz + rightZ * colOff + fwdZ * rowOff, -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
 
+                u.IsAutoAcquireOrder = false;
+                u.GuardPos = new Vec2(tx, tz);
+                u.HasGuardPos = true;
                 u.Order = new UnitOrder
                 {
                     Kind = attackMove ? OrderKind.AttackMove : OrderKind.Move,
@@ -1002,6 +1072,8 @@ namespace KamisOfSengoku.Sim
             {
                 if (!_unitById.TryGetValue(unitIds[i], out var u) || u.Hp <= 0f || u.Id == targetId || u.GarrisonedInId >= 0) continue;
                 if (!AreTeamsHostile(u.Team, target.Team)) continue;
+                u.IsAutoAcquireOrder = false;
+                u.HasGuardPos = false;
                 u.Order = new UnitOrder { Kind = OrderKind.AttackUnit, TargetId = targetId, HasTargetPos = true, TargetPos = new Vec2(target.X, target.Z) };
                 AssignUnitPath(u, target.X, target.Z, false);
             }
@@ -1014,6 +1086,8 @@ namespace KamisOfSengoku.Sim
             {
                 if (!_unitById.TryGetValue(unitIds[i], out var u) || u.Hp <= 0f || u.GarrisonedInId >= 0) continue;
                 if (!AreTeamsHostile(u.Team, b.Team)) continue;
+                u.IsAutoAcquireOrder = false;
+                u.HasGuardPos = false;
                 u.Order = new UnitOrder { Kind = OrderKind.AttackBuilding, TargetId = targetId, HasTargetPos = true, TargetPos = new Vec2(b.X, b.Z) };
                 AssignUnitPath(u, b.X, b.Z, false);
             }
@@ -1025,6 +1099,8 @@ namespace KamisOfSengoku.Sim
             for (int i = 0; i < unitIds.Count; i++)
             {
                 if (!_unitById.TryGetValue(unitIds[i], out var u) || u.Hp <= 0f || u.GarrisonedInId >= 0) continue;
+                u.IsAutoAcquireOrder = false;
+                u.HasGuardPos = false;
                 u.Order = new UnitOrder { Kind = OrderKind.AttackAnimal, TargetId = animalId, HasTargetPos = true, TargetPos = new Vec2(a.X, a.Z) };
                 AssignUnitPath(u, a.X, a.Z, false);
             }
@@ -1120,6 +1196,63 @@ namespace KamisOfSengoku.Sim
                 if (_unitById.TryGetValue(unitIds[i], out var u)) u.Formation = form;
         }
 
+        public void IssueStop(IReadOnlyList<int> unitIds)
+        {
+            for (int i = 0; i < unitIds.Count; i++)
+            {
+                if (!_unitById.TryGetValue(unitIds[i], out var u) || u.Hp <= 0f || u.GarrisonedInId >= 0) continue;
+                CancelPendingAttack(u);
+                u.Waypoints.Clear();
+                u.Vx = 0f;
+                u.Vz = 0f;
+                u.IsAutoAcquireOrder = false;
+                u.DevourTargetUnitId = -1;
+                u.GuardPos = new Vec2(u.X, u.Z);
+                u.HasGuardPos = true;
+                u.Order = new UnitOrder { Kind = OrderKind.Idle };
+                if (!IsUnitFlying(u)) u.AnimState = UnitAnimState.Idle;
+            }
+        }
+
+        public void IssuePatrol(IReadOnlyList<int> unitIds, float x, float z)
+        {
+            float gx = Math.Clamp(x, -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
+            float gz = Math.Clamp(z, -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
+            for (int i = 0; i < unitIds.Count; i++)
+            {
+                if (!_unitById.TryGetValue(unitIds[i], out var u) || u.Hp <= 0f || u.GarrisonedInId >= 0) continue;
+                u.IsAutoAcquireOrder = false;
+                u.DevourTargetUnitId = -1;
+                var startPos = new Vec2(u.X, u.Z);
+                var endPos = new Vec2(gx, gz);
+                u.GuardPos = endPos;
+                u.HasGuardPos = true;
+                u.Order = new UnitOrder
+                {
+                    Kind = OrderKind.Patrol,
+                    HasTargetPos = true,
+                    TargetPos = endPos,
+                    TargetId = -1,
+                    HasPatrol = true,
+                    PatrolStart = startPos,
+                    PatrolEnd = endPos,
+                    PatrolForward = true,
+                };
+                AssignUnitPath(u, gx, gz, true);
+            }
+        }
+
+        public bool SetBuildingRallyPoint(int team, int buildingId, float x, float z)
+        {
+            if (!_buildingById.TryGetValue(buildingId, out var b) || b.Team != team || b.Hp <= 0f)
+                return false;
+            float gx = Math.Clamp(x, -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
+            float gz = Math.Clamp(z, -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
+            b.HasRallyPoint = true;
+            b.RallyPoint = new Vec2(gx, gz);
+            return true;
+        }
+
         public bool ToggleGateLock(int team, int buildingId)
         {
             if (!_buildingById.TryGetValue(buildingId, out var b) || b.Team != team || b.Kind != BuildingKind.Gate || b.Hp <= 0f)
@@ -1138,20 +1271,22 @@ namespace KamisOfSengoku.Sim
             var uStats = GameData.GetUnit(unitKind);
             var bStats = GameData.GetBuilding(b.Kind);
 
+            bool isTrainingSandbox = Config.Mode == GameMode.Training && b.Team == 0;
+
             bool trainable = false;
             for (int i = 0; i < bStats.TrainableUnits.Length; i++)
                 if (bStats.TrainableUnits[i] == unitKind) { trainable = true; break; }
             if (!trainable) return false;
-            if (uStats.CivOnly.HasValue && uStats.CivOnly.Value != player.Civ) return false;
-            if (player.Age < uStats.AgeReq) return false;
+            if (!isTrainingSandbox && uStats.CivOnly.HasValue && uStats.CivOnly.Value != player.Civ) return false;
+            if (!isTrainingSandbox && player.Age < uStats.AgeReq) return false;
             if (player.Population + uStats.PopCost > player.PopCap) return false;
 
-            if (HasDemonBarracks(b.Team) && (unitKind == UnitKind.Sohei || unitKind == UnitKind.UesugiYamabushi ||
+            if (!isTrainingSandbox && HasDemonBarracks(b.Team) && (unitKind == UnitKind.Sohei || unitKind == UnitKind.UesugiYamabushi ||
                 unitKind == UnitKind.HeroDzumamoto || unitKind == UnitKind.HeroShiro))
                 return false;
 
-            if (uStats.IsAltarHero && HasActiveOrQueuedAltarHero(b.Team)) return false;
-            if (uStats.MaxCount > 0 && CountUnitsOfKind(b.Team, unitKind, true) >= uStats.MaxCount) return false;
+            if (!isTrainingSandbox && uStats.IsAltarHero && HasActiveOrQueuedAltarHero(b.Team)) return false;
+            if (!isTrainingSandbox && uStats.MaxCount > 0 && CountUnitsOfKind(b.Team, unitKind, true) >= uStats.MaxCount) return false;
 
             var cost = uStats.Cost;
             var mods = GameData.GetCiv(player.Civ).Modifiers;
@@ -1185,8 +1320,9 @@ namespace KamisOfSengoku.Sim
             var player = Players[b.Team];
             if (player.ResearchedTechs.Contains(techId) || player.TechsInProgress.Contains(techId)) return false;
             var def = GameData.GetTech(techId);
-            if (def.ResearchedAt != b.Kind || player.Age < def.AgeReq) return false;
-            if (def.Prereq.HasValue && !player.ResearchedTechs.Contains(def.Prereq.Value)) return false;
+            bool isTrainingSandbox = Config.Mode == GameMode.Training && b.Team == 0;
+            if (def.ResearchedAt != b.Kind || (!isTrainingSandbox && player.Age < def.AgeReq)) return false;
+            if (!isTrainingSandbox && def.Prereq.HasValue && !player.ResearchedTechs.Contains(def.Prereq.Value)) return false;
             if (!player.Resources.CanAfford(def.Cost)) return false;
 
             player.Resources.Deduct(def.Cost);
@@ -1439,6 +1575,9 @@ namespace KamisOfSengoku.Sim
                 EmitEvent(SimEventType.UnitTrained, b.Team, sx, spawned.Y, sz, spawned.Id, EnumCodec.ToKey(uk));
                 if (b.HasRallyPoint)
                 {
+                    spawned.IsAutoAcquireOrder = false;
+                    spawned.GuardPos = b.RallyPoint;
+                    spawned.HasGuardPos = true;
                     spawned.Order = new UnitOrder { Kind = OrderKind.Move, HasTargetPos = true, TargetPos = b.RallyPoint };
                     AssignUnitPath(spawned, b.RallyPoint.X, b.RallyPoint.Z, false);
                 }
@@ -1543,6 +1682,313 @@ namespace KamisOfSengoku.Sim
         }
 
         // =========================================================================
+        // TRAINING SANDBOX COMMANDS
+        // =========================================================================
+
+        private bool IsSandboxSpawnSpotClear(float cx, float cz, float uRadius, bool checkUnits)
+        {
+            const float margin = 2.5f;
+            if (MathF.Abs(cx) > MapData.MapHalf - margin || MathF.Abs(cz) > MapData.MapHalf - margin)
+                return false;
+            if (!Nav.IsWorldWalkable(cx, cz))
+                return false;
+
+            for (int i = 0; i < Buildings.Count; i++)
+            {
+                var b = Buildings[i];
+                if (b.Hp <= 0f) continue;
+                float minD = b.Radius + uRadius + 1.1f;
+                float dx = b.X - cx, dz = b.Z - cz;
+                if (dx * dx + dz * dz <= minD * minD)
+                    return false;
+            }
+
+            for (int i = 0; i < Resources.Count; i++)
+            {
+                var res = Resources[i];
+                if (res.Depleted || res.Amount <= 0f) continue;
+                float minD = res.Radius + uRadius + 0.95f;
+                float dx = res.X - cx, dz = res.Z - cz;
+                if (dx * dx + dz * dz <= minD * minD)
+                    return false;
+            }
+
+            if (checkUnits)
+            {
+                for (int i = 0; i < Units.Count; i++)
+                {
+                    var other = Units[i];
+                    if (other.Hp <= 0f || other.GarrisonedInId >= 0 || IsUnitFlying(other)) continue;
+                    float minD = other.Radius + uRadius + 0.45f;
+                    float dx = other.X - cx, dz = other.Z - cz;
+                    if (dx * dx + dz * dz < minD * minD)
+                        return false;
+                }
+            }
+            return true;
+        }
+
+        private bool TryFindClearSandboxSpawn(float originX, float originZ, float uRadius, out float outX, out float outZ)
+        {
+            const float margin = 2.5f;
+            float ox = Math.Clamp(originX, -MapData.MapHalf + margin, MapData.MapHalf - margin);
+            float oz = Math.Clamp(originZ, -MapData.MapHalf + margin, MapData.MapHalf - margin);
+            float angOffset = _rng.NextFloat() * MathF.PI * 2f;
+
+            // Pass 1: clean spiral r = 0..14m (16 angles/ring) avoiding buildings, rocks/trees AND unit stacking
+            // Pass 2: relax unit-overlap check if crowd is dense, still strictly enforcing NavMesh + building + resource clearance
+            for (int pass = 0; pass < 2; pass++)
+            {
+                bool checkUnits = pass == 0;
+                if (IsSandboxSpawnSpotClear(ox, oz, uRadius, checkUnits))
+                {
+                    outX = ox;
+                    outZ = oz;
+                    return true;
+                }
+
+                for (float r = 1.25f; r <= 14.0f + 0.01f; r += 1.25f)
+                {
+                    for (int s = 0; s < 16; s++)
+                    {
+                        float ang = angOffset + (s / 16f) * MathF.PI * 2f;
+                        float cx = ox + MathF.Cos(ang) * r;
+                        float cz = oz + MathF.Sin(ang) * r;
+                        if (IsSandboxSpawnSpotClear(cx, cz, uRadius, checkUnits))
+                        {
+                            outX = cx;
+                            outZ = cz;
+                            return true;
+                        }
+                    }
+                }
+            }
+
+            // Extreme fallback (e.g., focus directly over wide water body >14m)
+            var cell = Map.WorldToCell(ox, oz);
+            if (Nav.TryFindNearestWalkableCell(cell.cx, cell.cz, out int wcx, out int wcz, 24))
+            {
+                var w = Map.CellToWorld(wcx, wcz);
+                outX = Math.Clamp(w.X, -MapData.MapHalf + margin, MapData.MapHalf - margin);
+                outZ = Math.Clamp(w.Z, -MapData.MapHalf + margin, MapData.MapHalf - margin);
+                return true;
+            }
+
+            outX = ox;
+            outZ = oz;
+            return false;
+        }
+
+        public int SandboxSpawnUnit(string unitKey, float x, float z, int team = 0)
+        {
+            if (!GameData.TryParseUnitKind(unitKey, out var uk)) return -1;
+            if (!TeamConstants.IsPlayableTeam(team)) team = 0;
+
+            var uStats = GameData.GetUnit(uk);
+            const float margin = 2.5f;
+            float sx, sz;
+
+            if (uk == UnitKind.KansaiDragon)
+            {
+                sx = Math.Clamp(x + (_rng.NextFloat() - 0.5f) * 2.2f, -MapData.MapHalf + margin, MapData.MapHalf - margin);
+                sz = Math.Clamp(z + (_rng.NextFloat() - 0.5f) * 2.2f, -MapData.MapHalf + margin, MapData.MapHalf - margin);
+            }
+            else
+            {
+                TryFindClearSandboxSpawn(x, z, uStats.Radius, out sx, out sz);
+            }
+
+            float yaw = team == 0 ? 0.75f : -2.35f;
+            var spawned = SpawnUnitEntity(team, uk, sx, sz, yaw);
+            spawned.Hp = spawned.MaxHp;
+            if (uStats.IsAltarHero)
+                spawned.HeroMana = spawned.HeroMaxMana;
+            if (uk == UnitKind.KansaiDragon)
+            {
+                spawned.FlyingTimer = 9999f;
+                spawned.FireImmune = true;
+                spawned.AnimState = UnitAnimState.Fly;
+                spawned.Y = Map.SampleHeight(spawned.X, spawned.Z) + 3.2f;
+            }
+            else if (uk == UnitKind.TerracottaWarrior)
+            {
+                spawned.EyesAwakened = true;
+            }
+            spawned.GuardPos = new Vec2(spawned.X, spawned.Z);
+            spawned.HasGuardPos = true;
+            spawned.IsAutoAcquireOrder = false;
+
+            Players[team].Stats.UnitsTrained++;
+            RecomputePopulation(team);
+            Fog.Update(0f, Units, Buildings, true);
+            EmitEvent(SimEventType.UnitTrained, team, spawned.X, spawned.Y, spawned.Z, spawned.Id, EnumCodec.ToKey(uk));
+            return spawned.Id;
+        }
+
+        public void SandboxAddResources(int amount = 5000)
+        {
+            var player = Players[0];
+            player.Resources.Wood += amount;
+            player.Resources.Food += amount;
+            player.Resources.Gold += amount;
+            player.Resources.Stone += amount;
+            player.Spirit = player.MaxSpirit;
+        }
+
+        public void SandboxSetAge(int age = 4)
+        {
+            age = Math.Clamp(age, 1, 4);
+            var player = Players[0];
+            player.Age = age;
+            player.AgeUpInProgress = 0;
+
+            for (int i = 0; i < Buildings.Count; i++)
+            {
+                var b = Buildings[i];
+                if (b.Team != 0 || b.Hp <= 0f) continue;
+                if (b.Kind == BuildingKind.TownCenter && b.Queue.Count > 0)
+                {
+                    for (int q = b.Queue.Count - 1; q >= 0; q--)
+                        if (b.Queue[q].Kind == ProductionKind.Age) b.Queue.RemoveAt(q);
+                }
+                float newMax = ComputeBuildingMaxHp(0, b.Kind);
+                float ratio = b.MaxHp > 0f ? (b.Hp / b.MaxHp) : 1f;
+                b.MaxHp = newMax;
+                b.Hp = Math.Clamp(MathF.Round(newMax * ratio), 1f, newMax);
+            }
+
+            Vec2 pos = Map.HasPlayerBase[0] ? Map.PlayerBases[0] : Map.PlayerBase;
+            for (int i = 0; i < Buildings.Count; i++)
+            {
+                if (Buildings[i].Team == 0 && Buildings[i].Kind == BuildingKind.TownCenter && Buildings[i].Hp > 0f)
+                {
+                    pos = new Vec2(Buildings[i].X, Buildings[i].Z);
+                    break;
+                }
+            }
+            EmitEvent(SimEventType.AgeUp, 0, pos.X, Map.SampleHeight(pos.X, pos.Z) + 2f, pos.Z, -1, age.ToString());
+        }
+
+        public void SandboxAdjustKarma(float delta)
+        {
+            string reason = delta >= 0f
+                ? $"Дар Кицунэ (+{MathF.Round(delta)})"
+                : $"Гнев Они (+{MathF.Round(MathF.Abs(delta))})";
+            AdjustAlignment(0, delta, reason);
+        }
+
+        public void SandboxRefillSpirit()
+        {
+            var player = Players[0];
+            player.Spirit = player.MaxSpirit;
+            player.BrushCooldowns[0] = 0f;
+            player.BrushCooldowns[1] = 0f;
+            player.BrushCooldowns[2] = 0f;
+            player.AltarPrayerCooldown = 0f;
+            player.SunmoGiftCooldown = 0f;
+            player.TownGuardCooldown = 0f;
+
+            for (int i = 0; i < Units.Count; i++)
+            {
+                var u = Units[i];
+                if (u.Team != 0 || u.Hp <= 0f) continue;
+                if (GameData.GetUnit(u.Kind).IsAltarHero)
+                {
+                    u.HeroMana = u.HeroMaxMana;
+                    u.HeroSkillCooldowns[0] = 0f;
+                    u.HeroSkillCooldowns[1] = 0f;
+                    u.HeroSkillCooldowns[2] = 0f;
+                    u.HeroSkillCooldowns[3] = 0f;
+                }
+            }
+        }
+
+        public void SandboxSetAiEnabled(bool enabled)
+        {
+            _aiEnabled = enabled;
+        }
+
+        public int SandboxDeleteSelected(int team, IReadOnlyList<int> unitIds)
+        {
+            if (Config.Mode != GameMode.Training || unitIds == null || unitIds.Count == 0) return 0;
+            int removed = 0;
+            var touchedTeams = new HashSet<int>();
+            for (int i = 0; i < unitIds.Count; i++)
+            {
+                if (!_unitById.TryGetValue(unitIds[i], out var u)) continue;
+                if (!TeamConstants.IsPlayableTeam(u.Team)) continue;
+                if (team >= 0 && TeamConstants.IsPlayableTeam(team) && u.Team != team && Config.Mode != GameMode.Training)
+                    continue;
+
+                if (u.GarrisonedInId >= 0 && _buildingById.TryGetValue(u.GarrisonedInId, out var gb))
+                    gb.GarrisonedUnitIds.Remove(u.Id);
+                if (u.DevourVictimId >= 0 && _unitById.TryGetValue(u.DevourVictimId, out var vic))
+                    vic.DevouredByHeroId = -1;
+                if (u.PossessingTargetId >= 0 && _unitById.TryGetValue(u.PossessingTargetId, out var pTgt) && pTgt.BeingPossessedById == u.Id)
+                    pTgt.BeingPossessedById = -1;
+
+                int uTeam = u.Team;
+                _unitById.Remove(u.Id);
+                Units.Remove(u);
+                touchedTeams.Add(uTeam);
+                removed++;
+            }
+
+            if (removed > 0)
+            {
+                foreach (int t in touchedTeams) RecomputePopulation(t);
+                Fog.Update(0f, Units, Buildings, true);
+            }
+            return removed;
+        }
+
+        public void SandboxResetKarma(int team = 0)
+        {
+            if (Config.Mode != GameMode.Training) return;
+            if (!TeamConstants.IsPlayableTeam(team)) team = 0;
+            var player = Players[team];
+            player.Alignment = 0f;
+            player.KitsuneGrantedTiers.Clear();
+            player.OniGrantedTiers.Clear();
+            player.KitsuneBonusUnitIds.Clear();
+            player.OniBonusUnitIds.Clear();
+            Vec2 basePos = Map.HasPlayerBase[team] ? Map.PlayerBases[team] : Map.PlayerBase;
+            EmitEvent(SimEventType.KarmaShift, team, basePos.X, Map.SampleHeight(basePos.X, basePos.Z) + 1.2f, basePos.Z, -1, "reset:0:Карма сброшена (0 / 0)");
+        }
+
+        public void SandboxResetCooldowns(int team = 0)
+        {
+            if (Config.Mode != GameMode.Training) return;
+            if (!TeamConstants.IsPlayableTeam(team)) team = 0;
+            var player = Players[team];
+            player.Spirit = player.MaxSpirit;
+            player.BrushCooldowns[0] = 0f;
+            player.BrushCooldowns[1] = 0f;
+            player.BrushCooldowns[2] = 0f;
+            player.AltarPrayerCooldown = 0f;
+            player.SunmoGiftCooldown = 0f;
+            player.TownGuardCooldown = 0f;
+
+            for (int i = 0; i < Units.Count; i++)
+            {
+                var u = Units[i];
+                if (u.Team != team || u.Hp <= 0f) continue;
+                u.SmokeDashCooldown = 0f;
+                u.WarCryCooldown = 0f;
+                u.StealthCooldown = 0f;
+                u.SuuibaLeapCooldown = 0f;
+                if (GameData.GetUnit(u.Kind).IsAltarHero)
+                {
+                    u.HeroMana = u.HeroMaxMana;
+                    u.HeroSkillCooldowns[0] = 0f;
+                    u.HeroSkillCooldowns[1] = 0f;
+                    u.HeroSkillCooldowns[2] = 0f;
+                    u.HeroSkillCooldowns[3] = 0f;
+                }
+            }
+        }
+
+        // =========================================================================
         // HELPERS
         // =========================================================================
 
@@ -1623,7 +2069,12 @@ namespace KamisOfSengoku.Sim
         {
             int count = 0;
             for (int i = 0; i < Units.Count; i++)
-                if (Units[i].Team == team && Units[i].Kind == kind && Units[i].Hp > 0f && !Units[i].IsDemonCopy) count++;
+            {
+                var u = Units[i];
+                if (u.Hp <= 0f || u.IsDemonCopy) continue;
+                if (u.Team == team && u.Kind == kind) count++;
+                else if (kind == UnitKind.DemonAkuryo && u.PossessedByTeam == team) count++;
+            }
             if (includeQueue)
             {
                 for (int i = 0; i < Buildings.Count; i++)

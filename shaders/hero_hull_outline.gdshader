@@ -13,12 +13,12 @@ render_mode cull_front, unshaded, fog_disabled;
 // =============================================================================
 
 uniform int highlight_mode : hint_range(0, 5) = 0;
-uniform float outline_scale : hint_range(0.2, 3.0) = 1.05;
-uniform float min_extrude : hint_range(0.002, 0.05) = 0.012;
-uniform float max_extrude : hint_range(0.02, 0.30) = 0.145;
+uniform float outline_scale : hint_range(0.2, 3.0) = 1.0;
+uniform float min_extrude : hint_range(0.002, 0.05) = 0.011;
+uniform float max_extrude : hint_range(0.02, 0.30) = 0.115;
 
 uniform bool use_custom_color = false;
-uniform vec3 custom_outline_color : source_color = vec3(0.051, 0.031, 0.078); // #0d0814
+uniform vec3 custom_outline_color : source_color = vec3(0.045, 0.028, 0.068); // Authentic bold sumi-e ink
 uniform vec3 custom_pulse_color : source_color = vec3(1.0, 0.96, 0.76);
 uniform float custom_pulse_amount : hint_range(0.0, 1.0) = 0.0;
 uniform float custom_glow_boost : hint_range(0.5, 2.5) = 1.0;
@@ -77,10 +77,10 @@ void get_mode_spec(
 		breath_amp = 0.025;
 		glow_boost = 1.08;
 	} else {
-		// Base sumi-e calligraphy dark ink: 0x0d0814
-		base_col = vec3(0.051, 0.031, 0.078);
+		// Authentic bold Japanese comic sumi-e ink silhouette
+		base_col = vec3(0.045, 0.028, 0.068);
 		pulse_col = base_col;
-		mode_scale = 1.00;
+		mode_scale = 1.0;
 		pulse_amt = 0.0;
 		breath_amp = 0.0;
 		glow_boost = 1.00;
@@ -107,9 +107,9 @@ void vertex() {
 	float _glow;
 	get_mode_spec(highlight_mode, _b_col, _p_col, mode_scale, _p_amt, breath_amp, _glow);
 
-	// Distance-compensated extrusion clamped to keep silhouettes crisp from 4m portrait to 90m tactical zoom
+	// Distance-compensated extrusion matching AssetManager.ts (crisp from 5m close-up to 95m tactical zoom)
 	vec4 mv_pos = MODELVIEW_MATRIX * vec4(VERTEX, 1.0);
-	float cam_dist = max(4.5, -mv_pos.z);
+	float cam_dist = max(5.0, -mv_pos.z);
 	float dist_thick = cam_dist <= 55.0
 		? cam_dist * 0.00142
 		: 55.0 * 0.00142 + (cam_dist - 55.0) * 0.00102;
@@ -118,18 +118,28 @@ void vertex() {
 
 	// Expressive calligraphic fude brush-pressure taper (low-frequency world wave, zero shimmer)
 	float brush_pressure = clamp(
-		0.74 + 0.34 * sin(wp.x * 0.95 + wp.y * 1.45 + wp.z * 0.85) * cos(wp.y * 1.10 - wp.x * 0.72),
-		0.38,
+		0.78 + 0.32 * sin(wp.x * 0.95 + wp.y * 1.45 + wp.z * 0.85) * cos(wp.y * 1.10 - wp.x * 0.72),
+		0.52,
 		1.18
 	);
 
-	// Compensate uniform model scale so world thickness stays consistent across scaled heroes/bosses
-	float scale_x = length(MODEL_MATRIX[0].xyz);
-	float scale_y = length(MODEL_MATRIX[1].xyz);
-	float scale_z = length(MODEL_MATRIX[2].xyz);
-	float avg_scale = max(0.001, (scale_x + scale_y + scale_z) / 3.0);
+	// Per-axis model scale compensation so thin limbs, pillars & scaled heroes get uniform world-space ink lines
+	float sx = max(0.001, length(MODEL_MATRIX[0].xyz));
+	float sy = max(0.001, length(MODEL_MATRIX[1].xyz));
+	float sz = max(0.001, length(MODEL_MATRIX[2].xyz));
+	vec3 inv_scale = vec3(1.0 / sx, 1.0 / sy, 1.0 / sz);
+	vec3 n_safe = length(NORMAL) > 0.0001 ? NORMAL : vec3(0.0, 1.0, 0.0);
+	vec3 world_n = normalize(mat3(MODEL_MATRIX) * (n_safe * inv_scale * inv_scale));
+	vec3 x_hat = MODEL_MATRIX[0].xyz * inv_scale.x;
+	vec3 y_hat = MODEL_MATRIX[1].xyz * inv_scale.y;
+	vec3 z_hat = MODEL_MATRIX[2].xyz * inv_scale.z;
+	vec3 local_dir = vec3(
+		dot(world_n, x_hat) * inv_scale.x,
+		dot(world_n, y_hat) * inv_scale.y,
+		dot(world_n, z_hat) * inv_scale.z
+	);
 
-	VERTEX += normalize(NORMAL) * (px_scale * brush_pressure / avg_scale);
+	VERTEX += local_dir * (px_scale * brush_pressure);
 }
 
 void fragment() {
