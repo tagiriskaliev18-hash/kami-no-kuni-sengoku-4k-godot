@@ -81,8 +81,15 @@ func play_sim_event(ev_type: String) -> void:
 			play("ozutsu_cannon", 1.0, 0.06, 120)
 		"melee_hit", "parry_clash":
 			play("katana_clash", -7.0, 0.14, 90)
-		"iaido_crit", "charge_impact":
+		"iaido_crit":
 			play("iaido_crit", -1.5, 0.07, 110)
+			play("blood_slash", -4.5, 0.10, 120)
+		"charge_impact":
+			play("iaido_crit", -1.5, 0.07, 110)
+		"unit_died":
+			play("blood_slash", -8.0, 0.14, 160)
+		"demon_feast_kill", "demon_jorogumo_eat":
+			play("demon_feast_crunch", -1.5, 0.09, 140)
 		"wood_chop", "build_hammer":
 			play("wood_chop", -10.0, 0.12, 130)
 		"mine_hit":
@@ -102,7 +109,10 @@ func play_sim_event(ev_type: String) -> void:
 			play("brush_gale", -1.5, 0.05, 150)
 		"hero_dragon_flight", "hero_dragon_fireball", "hero_dragon_split":
 			play("dragon_roar", 0.5, 0.05, 220)
-		"hero_lava_fissure", "hero_demon_legion", "hero_devour", "demon_possess", "demon_jorogumo_morph", "demon_ondeko_dance", "demon_suuiba_blood_nova":
+		"demon_suuiba_blood_nova":
+			play("blood_slash", -2.5, 0.08, 150)
+			play("demon_summon", -1.0, 0.06, 180)
+		"hero_lava_fissure", "hero_demon_legion", "hero_devour", "demon_possess", "demon_jorogumo_morph", "demon_ondeko_dance":
 			play("demon_summon", 0.0, 0.06, 180)
 		"under_attack":
 			play("taiko_boom", -3.0, 0.04, 2200)
@@ -129,6 +139,12 @@ func _bake_all_cues() -> void:
 	_streams["demon_summon"] = _synth_demon_summon(0.90)
 	_streams["wood_chop"] = _synth_perc_knock(0.14, 190.0)
 	_streams["mine_hit"] = _synth_perc_knock(0.18, 1280.0)
+	_streams["footstep_earth"] = _synth_footstep_earth(0.11)
+	_streams["footstep_water"] = _synth_footstep_water(0.19)
+	_streams["hoof_gallop"] = _synth_hoof_gallop(0.15)
+	_streams["blood_slash"] = _synth_blood_slash(0.30)
+	_streams["demon_feast_crunch"] = _synth_demon_feast_crunch(0.50)
+	_streams["fire_crackle"] = _synth_fire_crackle(0.34)
 
 
 func _make_wav(samples: PackedFloat32Array) -> AudioStreamWAV:
@@ -335,4 +351,128 @@ func _synth_perc_knock(dur: float, base_freq: float) -> AudioStreamWAV:
 		var s := sin(TAU * base_freq * t) * exp(-t * 28.0) * 0.55
 		s += rng.randf_range(-1.0, 1.0) * exp(-t * 48.0) * 0.35
 		out[i] = clampf(s * minf(1.0, t * 320.0), -1.0, 1.0)
+	return _make_wav(out)
+
+
+func _synth_footstep_earth(dur: float) -> AudioStreamWAV:
+	var n := int(dur * SAMPLE_RATE)
+	var out := PackedFloat32Array()
+	out.resize(n)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4101
+	var lp := 0.0
+	for i in range(n):
+		var t := float(i) / float(SAMPLE_RATE)
+		var white := rng.randf_range(-1.0, 1.0)
+		lp = lerpf(lp, white, 0.24)
+		var thud := sin(TAU * (95.0 - t * 240.0) * t) * exp(-t * 44.0) * 0.42
+		var grit := (white - lp * 0.5) * exp(-t * 32.0) * 0.32
+		var env := minf(1.0, t * 380.0) * (1.0 - smoothstep(dur * 0.65, dur, t))
+		out[i] = clampf((thud + grit) * env, -1.0, 1.0)
+	return _make_wav(out)
+
+
+func _synth_footstep_water(dur: float) -> AudioStreamWAV:
+	var n := int(dur * SAMPLE_RATE)
+	var out := PackedFloat32Array()
+	out.resize(n)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4102
+	var bp := 0.0
+	var lp := 0.0
+	for i in range(n):
+		var t := float(i) / float(SAMPLE_RATE)
+		var white := rng.randf_range(-1.0, 1.0)
+		lp = lerpf(lp, white, 0.14)
+		bp = lerpf(bp, white - lp, 0.32)
+		var splash := bp * exp(-t * 14.0) * 0.72
+		var bubble := sin(TAU * (560.0 + 420.0 * t / maxf(0.01, dur)) * t) * exp(-t * 22.0) * 0.18
+		var env := minf(1.0, t * 260.0) * (1.0 - smoothstep(dur * 0.72, dur, t))
+		out[i] = clampf((splash + bubble) * env, -1.0, 1.0)
+	return _make_wav(out)
+
+
+func _synth_hoof_gallop(dur: float) -> AudioStreamWAV:
+	var n := int(dur * SAMPLE_RATE)
+	var out := PackedFloat32Array()
+	out.resize(n)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4103
+	for i in range(n):
+		var t := float(i) / float(SAMPLE_RATE)
+		var strike1 := (sin(TAU * 245.0 * t) * 0.45 + sin(TAU * 112.0 * t) * 0.50 + rng.randf_range(-1.0, 1.0) * 0.28) * exp(-t * 48.0)
+		var t2 := maxf(0.0, t - 0.052)
+		var strike2 := 0.0
+		if t >= 0.052:
+			strike2 = (sin(TAU * 280.0 * t2) * 0.35 + sin(TAU * 124.0 * t2) * 0.40 + rng.randf_range(-1.0, 1.0) * 0.22) * exp(-t2 * 52.0)
+		var env := minf(1.0, t * 420.0)
+		out[i] = clampf((strike1 + strike2) * env * 0.85, -1.0, 1.0)
+	return _make_wav(out)
+
+
+func _synth_blood_slash(dur: float) -> AudioStreamWAV:
+	var n := int(dur * SAMPLE_RATE)
+	var out := PackedFloat32Array()
+	out.resize(n)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4104
+	var lp := 0.0
+	var hp := 0.0
+	for i in range(n):
+		var t := float(i) / float(SAMPLE_RATE)
+		var white := rng.randf_range(-1.0, 1.0)
+		lp = lerpf(lp, white, 0.16)
+		hp = white - lp
+		# Razor blade whoosh + visceral wet crimson impact + resonant low cut
+		var whoosh := hp * exp(-t * 16.0) * 0.58
+		var wet := lp * (0.65 + 0.35 * sin(t * 95.0)) * exp(-t * 12.0) * 0.62
+		var steel := sin(TAU * (2420.0 - t * 1800.0) * t) * exp(-t * 24.0) * 0.24
+		var punch := sin(TAU * (128.0 - t * 140.0) * t) * exp(-t * 22.0) * 0.40
+		var env := minf(1.0, t * 480.0)
+		out[i] = clampf((whoosh + wet + steel + punch) * env, -1.0, 1.0)
+	return _make_wav(out)
+
+
+func _synth_demon_feast_crunch(dur: float) -> AudioStreamWAV:
+	var n := int(dur * SAMPLE_RATE)
+	var out := PackedFloat32Array()
+	out.resize(n)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4105
+	var lp := 0.0
+	var phase := 0.0
+	for i in range(n):
+		var t := float(i) / float(SAMPLE_RATE)
+		var white := rng.randf_range(-1.0, 1.0)
+		lp = lerpf(lp, white, 0.22)
+		# Two jagged jaw crunches (0.04s & 0.22s) + dark resonant demonic soul inhale
+		var c1 := exp(-absf(t - 0.045) * 46.0) * (white * 0.72 + sin(TAU * 310.0 * t) * 0.35)
+		var c2 := exp(-absf(t - 0.215) * 38.0) * (white * 0.64 + sin(TAU * 260.0 * t) * 0.32)
+		var freq := 74.0 + 48.0 * sin(t * 14.0) * exp(-t * 2.5)
+		phase += TAU * freq / float(SAMPLE_RATE)
+		var gulp := (sin(phase) * 0.45 + sin(phase * 1.49) * 0.28 + lp * 0.35) * sin(minf(PI, t / maxf(0.01, dur) * PI))
+		var env := minf(1.0, t * 280.0) * exp(-t * 2.1)
+		out[i] = clampf((c1 + c2 + gulp * 0.78) * env, -1.0, 1.0)
+	return _make_wav(out)
+
+
+func _synth_fire_crackle(dur: float) -> AudioStreamWAV:
+	var n := int(dur * SAMPLE_RATE)
+	var out := PackedFloat32Array()
+	out.resize(n)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4106
+	var lp := 0.0
+	var pop_times := [0.03, 0.09, 0.14, 0.21, 0.27]
+	for i in range(n):
+		var t := float(i) / float(SAMPLE_RATE)
+		var white := rng.randf_range(-1.0, 1.0)
+		lp = lerpf(lp, white, 0.08)
+		var roar := lp * 0.35 * sin(minf(PI, t / maxf(0.01, dur) * PI))
+		var pops := 0.0
+		for pt in pop_times:
+			var dt_p := t - float(pt)
+			if dt_p >= 0.0 and dt_p < 0.016:
+				pops += white * exp(-dt_p * 260.0) * 0.75
+		out[i] = clampf(roar + pops, -1.0, 1.0)
 	return _make_wav(out)

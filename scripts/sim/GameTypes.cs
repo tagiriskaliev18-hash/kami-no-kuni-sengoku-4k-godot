@@ -456,6 +456,7 @@ namespace KamisOfSengoku.Sim
         DemonOndekoSpin = 75,
         DemonSuuibaLeap = 76,
         DemonSuuibaBloodNova = 77,
+        DemonFeastKill = 78,
     }
 
     public struct Vec2
@@ -624,6 +625,7 @@ namespace KamisOfSengoku.Sim
         public bool IsDemonCopy;
         public bool FireImmune;
         public float DemonFireAuraTick;
+        public float DemonFeastTimer;
 
         public bool HasCarryKind;
         public ResourceKind CarryKind;
@@ -825,6 +827,7 @@ namespace KamisOfSengoku.Sim
         public bool Hit;
         public bool IsFlaming;
         public float CurveOffset;
+        public int SourceUnitId = -1;
         public int SourceAnimalId = -1;
         public float EffectSlow;
         public float EffectBurn;
@@ -1563,6 +1566,13 @@ namespace KamisOfSengoku.Sim
             "Awaken", "Transform", "Eat", "DanceSpin", "Leap", "Death",
         };
 
+        private static readonly string[] ProjectileNames =
+        {
+            "none", "arrow", "shuriken", "boulder", "musket_ball", "spirit_bolt", "oni_magma_rock",
+            "tengu_wind_blade", "tengu_cyclone", "kitsune_foxfire", "kitsune_curse_orb",
+            "kappa_water_orb", "solar_orb", "dragon_fireball", "shiro_arrow", "hunting_spear",
+        };
+
         private static readonly string[] EventNames =
         {
             "arrow_fired", "fire_arrow_fired", "musket_fired", "shuriken_fired", "ozutsu_fired",
@@ -1581,7 +1591,7 @@ namespace KamisOfSengoku.Sim
             "farm_occupied", "karma_shift", "peasant_plunder", "demon_possess_start", "demon_possess",
             "demon_possess_emerge", "demon_jorogumo_morph", "demon_jorogumo_impale", "demon_jorogumo_eat",
             "demon_poison_tick", "demon_ondeko_dance", "demon_ondeko_spin", "demon_suuiba_leap",
-            "demon_suuiba_blood_nova",
+            "demon_suuiba_blood_nova", "demon_feast_kill",
         };
 
         static EnumCodec()
@@ -1666,6 +1676,7 @@ namespace KamisOfSengoku.Sim
         }
 
         public static string ToKey(UnitAnimState a) => AnimNames[(int)a];
+        public static string ToKey(ProjectileKind p) => ProjectileNames[(int)p];
         public static string ToKey(SimEventType e) => EventNames[(int)e];
     }
 }

@@ -1,0 +1,53 @@
+{
+  "mcpServers": {
+    "godot-mcp": {
+      "command": "node",
+      "args": [
+        "C:\\Tools\\godot-mcps\\coding-solo-godot-mcp\\build\\index.js"
+      ],
+      "env": {
+        "GODOT_PATH": "C:\\Tools\\Godot_4.7.2_mono\\Godot_v4.7.2-stable_mono_win64\\Godot_v4.7.2-stable_mono_win64_console.exe",
+        "GODOT_PROJECT_PATH": "C:\\Users\\tagir\\OneDrive\\Desktop\\AOE-like strategy game\\godot_remaster"
+      }
+    },
+    "godot-mcp-ultimate": {
+      "command": "node",
+      "args": [
+        "C:\\Tools\\godot-mcps\\tugcan-godot-mcp\\build\\index.js"
+      ],
+      "env": {
+        "GODOT_PATH": "C:\\Tools\\Godot_4.7.2_mono\\Godot_v4.7.2-stable_mono_win64\\Godot_v4.7.2-stable_mono_win64_console.exe",
+        "GODOT_PROJECT_PATH": "C:\\Users\\tagir\\OneDrive\\Desktop\\AOE-like strategy game\\godot_remaster"
+      }
+    },
+    "godot-gopeak": {
+      "command": "node",
+      "args": [
+        "C:\\Tools\\godot-mcps\\gopeak-godot-mcp\\build\\server-entry.js"
+      ],
+      "env": {
+        "GODOT_PATH": "C:\\Tools\\Godot_4.7.2_mono\\Godot_v4.7.2-stable_mono_win64\\Godot_v4.7.2-stable_mono_win64_console.exe",
+        "GODOT_PROJECT_PATH": "C:\\Users\\tagir\\OneDrive\\Desktop\\AOE-like strategy game\\godot_remaster",
+        "GOPEAK_TOOL_PROFILE": "full",
+        "GOPEAK_TOOLS_PAGE_SIZE": "200",
+        "GODOT_BRIDGE_PORT": "6505"
+      }
+    },
+    "godot-ai": {
+      "command": "C:\\Tools\\godot-mcps\\godot-ai\\.venv\\Scripts\\godot-ai.exe",
+      "args": [
+        "attach",
+        "--port",
+        "8000",
+        "--ws-port",
+        "9500",
+        "--disable-telemetry"
+      ],
+      "env": {
+        "GODOT_PATH": "C:\\Tools\\Godot_4.7.2_mono\\Godot_v4.7.2-stable_mono_win64\\Godot_v4.7.2-stable_mono_win64_console.exe",
+        "GODOT_PROJECT_PATH": "C:\\Users\\tagir\\OneDrive\\Desktop\\AOE-like strategy game\\godot_remaster",
+        "GODOT_AI_DISABLE_TELEMETRY": "true"
+      }
+    }
+  }
+}

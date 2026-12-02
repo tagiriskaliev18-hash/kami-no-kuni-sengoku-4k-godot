@@ -2,9 +2,10 @@ extends Control
 class_name MinimapView
 
 # =============================================================================
-# Kami no Kuni: Sengoku Legends 4K — GPU-Accelerated 200x200 Ukiyo-e Minimap
+# Kami no Kuni: Sengoku Legends 4K — GPU-Accelerated Ukiyo-e Compass Minimap
 # Zero per-pixel GDScript fog loop: uploads raw L8 fog bytes directly to a GPU
 # CanvasItem ShaderMaterial (< 0.05 ms per fog update!) behind unit/frustum draw.
+# Framed with gold cardinal Kanji compass medallions (北/南/東/西) & corner trim.
 # LMB/drag moves camera smoothly; RMB issues move order to selected units.
 # =============================================================================
 
@@ -39,10 +40,11 @@ var _redraw_accum: float = 0.0
 func setup(p_world: WorldController, p_cam: RtsCameraInput) -> void:
 	world = p_world
 	cam_input = p_cam
-	custom_minimum_size = Vector2(228.0, 228.0)
+	custom_minimum_size = Vector2(198.0, 198.0)
 
 	_build_base_terrain_image()
 	_build_gpu_fog_layer()
+	_build_compass_kanji_overlay()
 	_refresh_fog_texture()
 
 
@@ -107,7 +109,7 @@ func _draw() -> void:
 		var col := world.get_team_color(team)
 		draw_rect(Rect2(mp - Vector2(2.2, 2.2), Vector2(4.4, 4.4)), col, true)
 
-	# Draw Units (dots)
+	# Draw Units (dots; glowing gold halo on local Legendary Heroes!)
 	var u_count: int = int(snap.get("unit_count", 0))
 	var u_pos: PackedVector3Array = snap.get("unit_positions", PackedVector3Array())
 	var u_teams: PackedInt32Array = snap.get("unit_teams", PackedInt32Array())
@@ -119,7 +121,9 @@ func _draw() -> void:
 			continue
 		var mp := Vector2((p.x + half) * inv_w * size.x, (p.z + half) * inv_w * size.y)
 		var k := u_kinds[i]
-		var is_hero := k == 15 or k == 16 or k == 17
+		var is_hero := k == 15 or k == 16 or k == 17 or k == 22
+		if is_hero and team == world.local_team:
+			draw_arc(mp, 4.6, 0.0, TAU, 14, Color(1.0, 0.88, 0.34, 0.92), 1.4, true)
 		var col := Color(1.0, 0.90, 0.30) if (is_hero and team == world.local_team) else world.get_team_color(team)
 		var r := 2.8 if is_hero else 1.7
 		draw_rect(Rect2(mp - Vector2(r, r), Vector2(r * 2.0, r * 2.0)), col, true)
@@ -137,8 +141,62 @@ func _draw() -> void:
 			poly.append(poly[0])
 			draw_polyline(poly, Color(1.0, 0.96, 0.84, 0.92), 1.6, true)
 
-	# Gold lacquer border
-	draw_rect(rect, Color(0.86, 0.68, 0.28, 0.95), false, 2.0)
+	# Inner burnished-gold hairline bevel + lacquer corner ticks
+	var gold := Color(0.88, 0.72, 0.34, 0.92)
+	var gold_hi := Color(0.99, 0.88, 0.52, 0.95)
+	draw_rect(rect, gold, false, 1.5)
+	var cl := 10.0
+	var pad := 3.0
+	var w := size.x
+	var h := size.y
+	# 4 delicate gold lacquer L-ornaments inside the scroll frame corners
+	draw_line(Vector2(pad, pad), Vector2(pad + cl, pad), gold_hi, 1.6)
+	draw_line(Vector2(pad, pad), Vector2(pad, pad + cl), gold_hi, 1.6)
+	draw_line(Vector2(w - pad, pad), Vector2(w - pad - cl, pad), gold_hi, 1.6)
+	draw_line(Vector2(w - pad, pad), Vector2(w - pad, pad + cl), gold_hi, 1.6)
+	draw_line(Vector2(pad, h - pad), Vector2(pad + cl, h - pad), gold_hi, 1.6)
+	draw_line(Vector2(pad, h - pad), Vector2(pad, h - pad - cl), gold_hi, 1.6)
+	draw_line(Vector2(w - pad, h - pad), Vector2(w - pad - cl, h - pad), gold_hi, 1.6)
+	draw_line(Vector2(w - pad, h - pad), Vector2(w - pad, h - pad - cl), gold_hi, 1.6)
+
+
+func _build_compass_kanji_overlay() -> void:
+	# Crisp burnished-gold cardinal Kanji compass badges (北 N / 南 S / 東 E / 西 W)
+	var specs := [
+		{ "kanji": "北", "al": 0.5, "ar": 0.5, "at": 0.0, "ab": 0.0, "ox": -9.0,  "oy": 2.0,   "col": Color(1.0, 0.88, 0.44) },
+		{ "kanji": "南", "al": 0.5, "ar": 0.5, "at": 1.0, "ab": 1.0, "ox": -9.0,  "oy": -20.0, "col": Color(0.90, 0.80, 0.56) },
+		{ "kanji": "東", "al": 1.0, "ar": 1.0, "at": 0.5, "ab": 0.5, "ox": -20.0, "oy": -9.0,  "col": Color(0.90, 0.80, 0.56) },
+		{ "kanji": "西", "al": 0.0, "ar": 0.0, "at": 0.5, "ab": 0.5, "ox": 2.0,   "oy": -9.0,  "col": Color(0.90, 0.80, 0.56) },
+	]
+	for sp in specs:
+		var badge := PanelContainer.new()
+		badge.anchor_left = float(sp["al"])
+		badge.anchor_right = float(sp["ar"])
+		badge.anchor_top = float(sp["at"])
+		badge.anchor_bottom = float(sp["ab"])
+		badge.offset_left = float(sp["ox"])
+		badge.offset_top = float(sp["oy"])
+		badge.offset_right = float(sp["ox"]) + 18.0
+		badge.offset_bottom = float(sp["oy"]) + 18.0
+		badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+		var bst := StyleBoxFlat.new()
+		bst.bg_color = Color(0.055, 0.048, 0.068, 0.88)
+		bst.border_color = Color(0.88, 0.72, 0.34, 0.90)
+		bst.set_border_width_all(1)
+		bst.set_corner_radius_all(4)
+		bst.set_content_margin_all(0)
+		badge.add_theme_stylebox_override("panel", bst)
+
+		var lbl := Label.new()
+		lbl.text = str(sp["kanji"])
+		lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		lbl.add_theme_font_size_override("font_size", 10)
+		lbl.add_theme_color_override("font_color", sp["col"] as Color)
+		lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		badge.add_child(lbl)
+		add_child(badge)
 
 
 func _build_base_terrain_image() -> void:

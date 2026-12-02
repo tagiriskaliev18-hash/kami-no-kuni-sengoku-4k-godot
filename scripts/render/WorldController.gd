@@ -52,8 +52,43 @@ const ANIM_STATE_NAMES := [
 
 const LOOPING_ANIM_CLIPS := [
 	"Idle", "Walk", "Run", "Fly", "Attack", "Attack2", "Chop", "Mine", "Farm",
-	"Forage", "Butcher", "Build", "Carry", "Eat", "DanceSpin", "Leap"
+	"Forage", "Butcher", "Build", "Carry", "DanceSpin", "Eat"
 ]
+
+const ONESHOT_ANIM_CLIPS := [
+	"Death", "Emerge", "Awaken", "CastSlam", "CastSummon", "CastDevour",
+	"Transform", "Leap"
+]
+
+const UNIT_ANIM_FALLBACKS := {
+	"Idle": ["Idle"],
+	"Walk": ["Walk", "Run", "Idle"],
+	"Run": ["Run", "Walk", "Idle"],
+	"Fly": ["Fly", "Run", "Walk", "Idle"],
+	"Attack": ["Attack", "Attack2", "Chop", "Idle"],
+	"Attack2": ["Attack2", "Attack", "Chop", "Idle"],
+	"Chop": ["Chop", "Attack", "Build", "Idle"],
+	"Mine": ["Mine", "Chop", "Attack", "Idle"],
+	"Farm": ["Farm", "Build", "Chop", "Idle"],
+	"Forage": ["Forage", "Farm", "Chop", "Idle"],
+	"Butcher": ["Butcher", "Chop", "Attack", "Idle"],
+	"Build": ["Build", "Chop", "Attack", "Idle"],
+	"Carry": ["Carry", "Walk", "Run", "Idle"],
+	"CastSlam": ["CastSlam", "Attack", "Idle"],
+	"CastSummon": ["CastSummon", "Attack2", "Attack", "Idle"],
+	"CastDevour": ["CastDevour", "Attack", "Idle"],
+	"Emerge": ["Emerge", "Awaken", "Idle"],
+	"Statue": ["Statue", "Idle"],
+	"Awaken": ["Awaken", "Emerge", "Idle"],
+	"Transform": ["Transform", "CastSlam", "Attack", "Idle"],
+	"Eat": ["Eat", "CastDevour", "Attack2", "Attack", "Idle"],
+	"DanceSpin": ["DanceSpin", "Attack", "Run", "Idle"],
+	"Leap": ["Leap", "Run", "Attack", "Idle"],
+	"Death": ["Death"],
+}
+
+const MAX_DYING_CORPSES := 24
+const SPRING_ACTIVE_DIST := 44.0
 
 const CYCLE_DURATION := 180.0
 const MAX_GRASS_TOTAL := 96000
@@ -97,18 +132,30 @@ var _lantern_mats: Array[ShaderMaterial] = []
 var _lantern_base_energy: float = 0.45
 var _living_lights: Array[Dictionary] = []
 var _cranes: Array[Dictionary] = []
+var _mist_ribbons: Array[Dictionary] = []
+var _wind_ribbons: Array[Dictionary] = []
+var _wind_dir: Vector3 = Vector3(0.86, 0.0, 0.51)
+var _mist_alpha_target: float = 0.10
+var _chimney_smoke_cd: float = 0.0
+var _chimney_cursor: int = 0
+var _burn_sync_cd: float = 0.0
 var _fireflies: GPUParticles3D
 var _sakura_particles: GPUParticles3D
+var _maple_particles: GPUParticles3D
+var _bamboo_particles: GPUParticles3D
 var _grass_chunks: Array[MultiMeshInstance3D] = []
 var _grass_chunk_totals: Array[int] = []
 var _spirit_fire_shader: Shader
+var _hull_shader: Shader
 var _foxfire_particle_mesh: QuadMesh
 var _solar_particle_mesh: QuadMesh
 var _ember_particle_mesh: QuadMesh
+var _soul_smoke_mesh: QuadMesh
 var _dust_particle_mesh: QuadMesh
 var _dust_mm: MultiMeshInstance3D
 var _dust_puffs: Array[Dictionary] = []
 var _dust_spawn_cd: float = 0.0
+var _melee_slash_global_cd: float = 0.0
 
 # Day/Night state (0.0=Dawn, 0.25=Day, 0.55=Sunset, 0.80=Night)
 var day_cycle_time: float = 45.0 # Starts bright morning/day unless start_at_night
@@ -129,12 +176,15 @@ var hovered_entity_type: String = "" # "unit" | "building" | "resource" | "anima
 var hovered_entity_id: int = -1
 var local_team: int = 0
 var _local_player_age: int = 1
+var _team_ages: Dictionary = {} # team_id -> int age (1..4)
+var _initial_era_synced: bool = false
 
 # Visual pools (id -> Dictionary)
 var _unit_pool: Dictionary = {}
 var _bldg_pool: Dictionary = {}
 var _animal_pool: Dictionary = {}
 var _treasure_pool: Dictionary = {}
+var _dying_pool: Array[Dictionary] = [] # Cinematic 1.25s death dissolve queue (capped at MAX_DYING_CORPSES)
 
 # Batched MultiMeshes
 var _res_multimeshes: Dictionary = {} # nature_kind -> MultiMeshInstance3D
@@ -163,6 +213,8 @@ var _possess_wisp_violet_mat: StandardMaterial3D
 var _entities_root: Node3D
 var _env_root: Node3D
 var _last_sim_tick: int = -1
+var _last_net_snap_count: int = -1
+var _mp_host_broadcast_accum: float = 0.067
 var _tick_elapsed: float = 0.0
 var _sim_tick_dt: float = 0.05
 var _cull_frame_idx: int = 0
@@ -229,6 +281,12 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	var nm := get_node_or_null("/root/NetworkManager")
+	if nm != null and nm.has_method("is_in_game") and nm.is_in_game():
+		if nm.has_method("unbind_sim_bridge"):
+			nm.unbind_sim_bridge()
+		elif nm.has_method("bind_sim_bridge"):
+			nm.bind_sim_bridge(null)
 	if sim_bridge != null and sim_bridge.has_method("StopMatch"):
 		sim_bridge.StopMatch()
 
@@ -239,10 +297,21 @@ func _process(delta: float) -> void:
 	_tick_elapsed += dt
 	_ripple_cooldown = maxf(0.0, _ripple_cooldown - dt)
 	_dust_spawn_cd = maxf(0.0, _dust_spawn_cd - dt)
+	_melee_slash_global_cd = maxf(0.0, _melee_slash_global_cd - dt)
+	_chimney_smoke_cd = maxf(0.0, _chimney_smoke_cd - dt)
+	_burn_sync_cd = maxf(0.0, _burn_sync_cd - dt)
 
 	_update_day_night(dt)
-	# Lock-free zero-alloc tick check every frame: syncs the exact frame C# publishes a new 20Hz tick!
-	if sim_bridge != null:
+	var nm := get_node_or_null("/root/NetworkManager")
+	if nm != null and nm.has_method("is_net_client") and nm.is_net_client():
+		var rx_cnt: int = int(nm.snapshots_received)
+		var rx_fog_ver: int = int(nm.latest_remote_fog_version)
+		var has_ev: bool = not (nm._pending_remote_events as Array).is_empty()
+		if rx_cnt != _last_net_snap_count or rx_fog_ver != _last_fog_version or has_ev:
+			_last_net_snap_count = rx_cnt
+			_poll_and_sync_snapshot(dt)
+	elif sim_bridge != null:
+		# Lock-free zero-alloc tick check every frame: syncs the exact frame C# publishes a new 20Hz tick!
 		var cur_tick: int = int(sim_bridge.GetSimTick())
 		if cur_tick != _last_sim_tick or _last_sim_tick < 0:
 			_poll_and_sync_snapshot(dt)
@@ -308,14 +377,47 @@ func _init_sim_bridge() -> void:
 	add_child(sim_bridge)
 
 	var gs := get_node_or_null("/root/GameSettings")
-	var civ := str(gs.player_civ) if gs != null else "oda"
-	var pcount := int(gs.player_count) if gs != null else 2
-	var diff := str(gs.difficulty) if gs != null else "normal"
-	var gmode := str(gs.mode) if gs != null else "skirmish"
-	var mseed := int(gs.seed) if gs != null else 1337
-	var rev := bool(gs.reveal_map) if gs != null else false
+	var nm := get_node_or_null("/root/NetworkManager")
+	if nm != null and nm.has_method("is_in_game") and nm.is_in_game():
+		var init: Dictionary = nm.get_pending_match_init()
+		var slot_civs: PackedStringArray = init.get("slot_civs", PackedStringArray(["oda", "takeda", "tokugawa", "iga", "uesugi"]))
+		var human_teams: PackedInt32Array = init.get("human_teams", PackedInt32Array([0, 1]))
+		var active_teams: PackedInt32Array = init.get("active_teams", PackedInt32Array([0, 1]))
+		var player_names: PackedStringArray = init.get("player_names", PackedStringArray(["Хост", "Игрок 2", "", "", ""]))
+		var map_pcount: int = int(init.get("map_player_count", maxi(2, active_teams.size())))
+		var mp_diff: String = str(init.get("difficulty", "normal"))
+		var mp_seed: int = int(init.get("seed", 1337))
+		var mp_rev: bool = bool(init.get("reveal_map", false))
+		local_team = clampi(int(init.get("your_team", 0)), 0, 4)
 
-	sim_bridge.StartMatch(civ, pcount, diff, gmode, mseed, rev)
+		if gs != null:
+			gs.mode = "skirmish"
+			gs.difficulty = mp_diff
+			gs.seed = mp_seed
+			gs.player_count = map_pcount
+			gs.reveal_map = mp_rev
+
+		if nm.is_net_host():
+			sim_bridge.StartMultiplayerMatch(
+				slot_civs, human_teams, active_teams, player_names,
+				local_team, mp_diff, mp_seed, mp_rev
+			)
+		else:
+			sim_bridge.InitClientDeterministicMap(
+				slot_civs, map_pcount, local_team, mp_seed, mp_rev
+			)
+		if nm.has_method("bind_sim_bridge"):
+			nm.bind_sim_bridge(sim_bridge)
+	else:
+		local_team = 0
+		var civ := str(gs.player_civ) if gs != null else "oda"
+		var pcount := int(gs.player_count) if gs != null else 2
+		var diff := str(gs.difficulty) if gs != null else "normal"
+		var gmode := str(gs.mode) if gs != null else "skirmish"
+		var mseed := int(gs.seed) if gs != null else 1337
+		var rev := bool(gs.reveal_map) if gs != null else false
+
+		sim_bridge.StartMatch(civ, pcount, diff, gmode, mseed, rev)
 
 	units_meta = sim_bridge.GetAllUnitsMeta()
 	buildings_meta = sim_bridge.GetAllBuildingsMeta()
@@ -382,9 +484,14 @@ func _apply_graphics_preset() -> void:
 		if mm != null:
 			mm.visible_instance_count = int(round(float(_grass_chunk_totals[i]) * grass_ratio))
 
+	var sakura_count: int = gs.get_sakura_count()
+	var foliage_ratio := clampf(float(sakura_count) / 10000.0, 0.05, 1.0)
 	if _sakura_particles != null:
-		var count: int = gs.get_sakura_count()
-		_sakura_particles.amount_ratio = clampf(float(count) / 10000.0, 0.05, 1.0)
+		_sakura_particles.amount_ratio = foliage_ratio
+	if _maple_particles != null:
+		_maple_particles.amount_ratio = foliage_ratio
+	if _bamboo_particles != null:
+		_bamboo_particles.amount_ratio = foliage_ratio
 
 
 func cycle_time_of_day() -> void:
@@ -564,6 +671,15 @@ func _update_day_night(delta: float) -> void:
 		water_mat.set_shader_parameter("sky_reflect_color", water_ref)
 
 	_lantern_base_energy = lantern_e
+	# Drifting Hokusai river mist blooms softly at Dawn / Sunset / Night, stays wispy whisper at Day
+	if t < 0.18:
+		_mist_alpha_target = lerpf(0.42, 0.10, smoothstep(0.0, 0.18, t))
+	elif t < 0.48:
+		_mist_alpha_target = lerpf(0.08, 0.24, smoothstep(0.28, 0.48, t))
+	elif t < 0.72:
+		_mist_alpha_target = lerpf(0.32, 0.48, smoothstep(0.48, 0.72, t))
+	else:
+		_mist_alpha_target = lerpf(0.48, 0.42, smoothstep(0.72, 1.0, t))
 	if _fireflies != null:
 		_fireflies.emitting = lantern_e > 1.6
 		_fireflies.visible = lantern_e > 1.3
@@ -1207,55 +1323,228 @@ func _build_ambient_valley_details() -> void:
 		rmmi.visibility_range_end = 98.0
 		details_root.add_child(rmmi)
 
-	# 3. Soaring white Japanese Cranes (Tsuru) gracefully circling high over the valley!
+	# 3. Soaring Japanese Red-Crowned Cranes (Tsuru, 7 birds) gliding gracefully high across y = 24..34m!
 	var crane_mat := StandardMaterial3D.new()
-	crane_mat.albedo_color = Color(0.96, 0.95, 0.92)
-	crane_mat.roughness = 0.72
+	crane_mat.albedo_color = Color(0.98, 0.96, 0.93)
+	crane_mat.roughness = 0.68
 	var tip_mat := StandardMaterial3D.new()
-	tip_mat.albedo_color = Color(0.14, 0.14, 0.18)
-	tip_mat.roughness = 0.8
+	tip_mat.albedo_color = Color(0.10, 0.10, 0.14)
+	tip_mat.roughness = 0.78
+	var crown_mat := StandardMaterial3D.new()
+	crown_mat.albedo_color = Color(0.92, 0.14, 0.12)
+	crown_mat.roughness = 0.52
+
+	# Sculpted origami/ukiyo-e crane body (torso + outstretched slender neck + trailing legs)
+	var body_st := SurfaceTool.new()
+	body_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var bcap := CapsuleMesh.new(); bcap.radius = 0.13; bcap.height = 0.92; bcap.radial_segments = 6; bcap.rings = 3
+	body_st.append_from(bcap, 0, Transform3D(Basis(Vector3.RIGHT, deg_to_rad(90.0)), Vector3.ZERO))
+	var neck := CylinderMesh.new(); neck.top_radius = 0.045; neck.bottom_radius = 0.08; neck.height = 0.68; neck.radial_segments = 6
+	body_st.append_from(neck, 0, Transform3D(Basis(Vector3.RIGHT, deg_to_rad(84.0)), Vector3(0.0, 0.04, 0.72)))
+	var legs := CylinderMesh.new(); legs.top_radius = 0.028; legs.bottom_radius = 0.022; legs.height = 0.72; legs.radial_segments = 5
+	body_st.append_from(legs, 0, Transform3D(Basis(Vector3.RIGHT, deg_to_rad(92.0)), Vector3(0.0, -0.02, -0.74)))
+	body_st.generate_normals()
+	var crane_body_mesh := body_st.commit()
+	crane_body_mesh.surface_set_material(0, crane_mat)
+
+	var crown_st := SurfaceTool.new()
+	crown_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var cr_sph := SphereMesh.new(); cr_sph.radius = 0.075; cr_sph.height = 0.11; cr_sph.radial_segments = 6; cr_sph.rings = 4
+	crown_st.append_from(cr_sph, 0, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.10, 1.04)))
+	crown_st.generate_normals()
+	crown_st.commit(crane_body_mesh)
+	crane_body_mesh.surface_set_material(1, crown_mat)
+
+	# Unified swept origami wing mesh (white inner wing + charcoal primary feathers on surface 1)
+	var make_wing_mesh := func(side_sign: float) -> ArrayMesh:
+		var wst := SurfaceTool.new()
+		wst.begin(Mesh.PRIMITIVE_TRIANGLES)
+		var iw := BoxMesh.new(); iw.size = Vector3(1.18, 0.04, 0.44)
+		wst.append_from(iw, 0, Transform3D(Basis(Vector3.UP, side_sign * -0.14), Vector3(side_sign * 0.58, 0.0, -0.04)))
+		wst.generate_normals()
+		var wm := wst.commit()
+		wm.surface_set_material(0, crane_mat)
+		var tst := SurfaceTool.new()
+		tst.begin(Mesh.PRIMITIVE_TRIANGLES)
+		var ow := BoxMesh.new(); ow.size = Vector3(0.46, 0.036, 0.34)
+		tst.append_from(ow, 0, Transform3D(Basis(Vector3.UP, side_sign * -0.26), Vector3(side_sign * 1.32, 0.0, -0.16)))
+		tst.generate_normals()
+		tst.commit(wm)
+		wm.surface_set_material(1, tip_mat)
+		return wm
+
+	var wing_l_mesh: ArrayMesh = make_wing_mesh.call(-1.0)
+	var wing_r_mesh: ArrayMesh = make_wing_mesh.call(1.0)
 
 	for ci in range(7):
 		var croot := Node3D.new()
 		croot.name = "ValleyCrane_%d" % ci
 		var body := MeshInstance3D.new()
-		var bm := CapsuleMesh.new(); bm.radius = 0.12; bm.height = 0.95; bm.radial_segments = 6; bm.rings = 3
-		body.mesh = bm; body.material_override = crane_mat; body.rotation_degrees = Vector3(90.0, 0.0, 0.0)
+		body.mesh = crane_body_mesh
 		body.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		croot.add_child(body)
 
 		var wl := Node3D.new(); wl.position = Vector3(-0.08, 0.02, 0.0)
 		var wl_mi := MeshInstance3D.new()
-		var wm := BoxMesh.new(); wm.size = Vector3(1.15, 0.04, 0.42)
-		wl_mi.mesh = wm; wl_mi.material_override = crane_mat; wl_mi.position = Vector3(-0.56, 0.0, 0.0)
+		wl_mi.mesh = wing_l_mesh
 		wl_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		wl.add_child(wl_mi)
-		var wlt := MeshInstance3D.new()
-		var wtm := BoxMesh.new(); wtm.size = Vector3(0.32, 0.042, 0.36)
-		wlt.mesh = wtm; wlt.material_override = tip_mat; wlt.position = Vector3(-1.12, 0.0, 0.03)
-		wlt.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		wl.add_child(wlt)
 		croot.add_child(wl)
 
 		var wr := Node3D.new(); wr.position = Vector3(0.08, 0.02, 0.0)
 		var wr_mi := MeshInstance3D.new()
-		wr_mi.mesh = wm; wr_mi.material_override = crane_mat; wr_mi.position = Vector3(0.56, 0.0, 0.0)
+		wr_mi.mesh = wing_r_mesh
 		wr_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		wr.add_child(wr_mi)
-		var wrt := MeshInstance3D.new()
-		wrt.mesh = wtm; wrt.material_override = tip_mat; wrt.position = Vector3(1.12, 0.0, 0.03)
-		wrt.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		wr.add_child(wrt)
 		croot.add_child(wr)
 
 		details_root.add_child(croot)
 		_cranes.append({
 			"node": croot, "wl": wl, "wr": wr,
-			"center": Vector3(rng.randf_range(-65.0, 65.0), rng.randf_range(16.0, 25.0), rng.randf_range(-65.0, 65.0)),
-			"radius": rng.randf_range(26.0, 58.0),
-			"speed": rng.randf_range(0.14, 0.24) * (1.0 if ci % 2 == 0 else -1.0),
+			"center": Vector3(rng.randf_range(-72.0, 72.0), rng.randf_range(24.0, 34.0), rng.randf_range(-72.0, 72.0)),
+			"radius": rng.randf_range(28.0, 62.0),
+			"speed": rng.randf_range(0.13, 0.22) * (1.0 if ci % 2 == 0 else -1.0),
 			"phase": rng.randf_range(0.0, TAU),
-			"flap_speed": rng.randf_range(4.2, 5.4),
+			"flap_speed": rng.randf_range(3.8, 5.1),
+		})
+
+	# 3b. Drifting Hokusai River Mist Ribbons (8 soft translucent mist planes hovering above rivers!)
+	var mist_w := 64
+	var mist_h := 32
+	var mist_img := Image.create(mist_w, mist_h, false, Image.FORMAT_RGBA8)
+	for py in range(mist_h):
+		var v := (float(py) + 0.5) / float(mist_h) * 2.0 - 1.0
+		for px in range(mist_w):
+			var u := (float(px) + 0.5) / float(mist_w) * 2.0 - 1.0
+			var ell := sqrt(u * u * 0.95 + v * v * 1.15)
+			var wisp := 0.78 + 0.22 * sin(u * 5.2 + v * 3.1) * cos(u * 3.4 - v * 4.5)
+			var a := pow(clampf(1.0 - ell, 0.0, 1.0), 1.8) * wisp
+			mist_img.set_pixel(px, py, Color(1.0, 1.0, 1.0, clampf(a, 0.0, 1.0)))
+	var mist_tex := ImageTexture.create_from_image(mist_img)
+
+	# Collect actual river water coordinates across the map
+	var river_pts: Array[Vector2] = []
+	for _ri in range(900):
+		var rx := rng.randf_range(-half + 18.0, half - 18.0)
+		var rz := rng.randf_range(-half + 18.0, half - 18.0)
+		if sample_terrain_height(rx, rz) <= 0.05:
+			var far_enough := true
+			for prev_r in river_pts:
+				if prev_r.distance_squared_to(Vector2(rx, rz)) < 484.0: # >= 22m apart
+					far_enough = false
+					break
+			if far_enough:
+				river_pts.append(Vector2(rx, rz))
+				if river_pts.size() >= 8:
+					break
+	while river_pts.size() < 8:
+		var t_r := float(river_pts.size()) / 8.0
+		var d_off := lerpf(-90.0, 90.0, t_r)
+		river_pts.append(Vector2(d_off, d_off * 0.65))
+
+	var mist_plane := PlaneMesh.new()
+	mist_plane.size = Vector2(22.0, 8.5)
+	for mi_idx in range(8):
+		var m_mat := StandardMaterial3D.new()
+		m_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		m_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		m_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		m_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		m_mat.albedo_texture = mist_tex
+		m_mat.albedo_color = Color(0.92, 0.94, 0.98, 0.12)
+		m_mat.render_priority = 2
+		var m_node := MeshInstance3D.new()
+		m_node.name = "RiverMistRibbon_%d" % mi_idx
+		m_node.mesh = mist_plane
+		m_node.material_override = m_mat
+		m_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		m_node.visibility_range_end = 195.0
+		var rpt := river_pts[mi_idx]
+		var base_pos := Vector3(rpt.x, rng.randf_range(0.55, 1.35), rpt.y)
+		m_node.position = base_pos
+		m_node.rotation.y = rng.randf_range(0.0, TAU)
+		var sc_x := rng.randf_range(0.85, 1.35)
+		var sc_z := rng.randf_range(0.85, 1.25)
+		m_node.scale = Vector3(sc_x, 1.0, sc_z)
+		details_root.add_child(m_node)
+		_mist_ribbons.append({
+			"node": m_node,
+			"mat": m_mat,
+			"base_pos": base_pos,
+			"drift_dir": Vector2(cos(m_node.rotation.y), sin(m_node.rotation.y)),
+			"drift_amp": rng.randf_range(4.5, 9.0),
+			"drift_speed": rng.randf_range(0.18, 0.34),
+			"phase": rng.randf_range(0.0, TAU),
+		})
+
+	# 3c. 4 Sweeping Translucent White Ghost-of-Tsushima Guiding-Wind Ribbons (only 4 draw calls!)
+	var wtex_w := 64
+	var wtex_h := 16
+	var wimg := Image.create(wtex_w, wtex_h, false, Image.FORMAT_RGBA8)
+	for py in range(wtex_h):
+		var v := (float(py) + 0.5) / float(wtex_h) * 2.0 - 1.0
+		var cross_a := pow(clampf(1.0 - absf(v), 0.0, 1.0), 1.65)
+		for px in range(wtex_w):
+			var u := (float(px) + 0.5) / float(wtex_w)
+			var along_a := smoothstep(0.0, 0.22, u) * (1.0 - smoothstep(0.58, 1.0, u))
+			var wisp := 0.80 + 0.20 * sin(u * 14.0)
+			wimg.set_pixel(px, py, Color(1.0, 1.0, 1.0, clampf(cross_a * along_a * wisp, 0.0, 1.0)))
+	var wind_ribbon_tex := ImageTexture.create_from_image(wimg)
+
+	var make_wind_ribbon_mesh := func(length: float, width: float, wave_amp: float) -> ArrayMesh:
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		var segs := 18
+		for si in range(segs):
+			var u0 := float(si) / float(segs)
+			var u1 := float(si + 1) / float(segs)
+			var z0 := (u0 - 0.5) * length
+			var z1 := (u1 - 0.5) * length
+			var x0 := sin(u0 * TAU * 1.15) * wave_amp
+			var x1 := sin(u1 * TAU * 1.15) * wave_amp
+			var y0 := sin(u0 * PI * 1.6) * (wave_amp * 0.42)
+			var y1 := sin(u1 * PI * 1.6) * (wave_amp * 0.42)
+			var hw0 := width * (0.35 + 0.65 * sin(u0 * PI))
+			var hw1 := width * (0.35 + 0.65 * sin(u1 * PI))
+			# Ribbon twists slightly so it reads cleanly from RTS isometric camera angle
+			var a0 := Vector3(x0 - hw0 * 0.72, y0 - hw0 * 0.38, z0)
+			var b0 := Vector3(x0 + hw0 * 0.72, y0 + hw0 * 0.38, z0)
+			var a1 := Vector3(x1 - hw1 * 0.72, y1 - hw1 * 0.38, z1)
+			var b1 := Vector3(x1 + hw1 * 0.72, y1 + hw1 * 0.38, z1)
+			st.set_uv(Vector2(u0, 0.0)); st.add_vertex(a0)
+			st.set_uv(Vector2(u0, 1.0)); st.add_vertex(b0)
+			st.set_uv(Vector2(u1, 1.0)); st.add_vertex(b1)
+			st.set_uv(Vector2(u0, 0.0)); st.add_vertex(a0)
+			st.set_uv(Vector2(u1, 1.0)); st.add_vertex(b1)
+			st.set_uv(Vector2(u1, 0.0)); st.add_vertex(a1)
+		return st.commit()
+
+	var ribbon_mesh_a: ArrayMesh = make_wind_ribbon_mesh.call(14.5, 0.24, 0.68)
+	var ribbon_mesh_b: ArrayMesh = make_wind_ribbon_mesh.call(11.5, 0.18, 0.52)
+	for wi in range(4):
+		var rmat := StandardMaterial3D.new()
+		rmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		rmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		rmat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		rmat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		rmat.albedo_texture = wind_ribbon_tex
+		rmat.albedo_color = Color(0.96, 0.98, 1.0, 0.34)
+		rmat.render_priority = 4
+		var rnode := MeshInstance3D.new()
+		rnode.name = "GuidingWindRibbon_%d" % wi
+		rnode.mesh = ribbon_mesh_a if (wi % 2 == 0) else ribbon_mesh_b
+		rnode.material_override = rmat
+		rnode.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		rnode.visibility_range_end = 165.0
+		details_root.add_child(rnode)
+		_wind_ribbons.append({
+			"node": rnode,
+			"mat": rmat,
+			"cycle_dur": rng.randf_range(5.4, 7.8),
+			"phase": float(wi) * 0.25,
+			"lateral": rng.randf_range(-24.0, 24.0),
+			"height_off": rng.randf_range(2.4, 6.2),
+			"span": rng.randf_range(46.0, 64.0),
 		})
 
 	# 4. Lightweight pooled footstep / hoof dust puffs MultiMesh (adds grounded motion weight!)
@@ -1325,12 +1614,172 @@ func _build_sakura_petals() -> void:
 	_sakura_particles.draw_pass_1 = quad
 	_env_root.add_child(_sakura_particles)
 
-	# Ground bounce collider for drifting sakura petals
+	# Ground bounce collider for drifting foliage leaves & petals
 	var col := GPUParticlesCollisionBox3D.new()
 	col.name = "SakuraFloorCollision"
 	col.size = Vector3(310.0, 1.0, 310.0)
 	col.position = Vector3(0.0, -0.2, 0.0)
 	_env_root.add_child(col)
+
+	# 2. Sibling Red Japanese Maple (Momiji) leaves (~18% of sakura count, 1 draw call!)
+	var maple_tex := _make_maple_leaf_tex(64)
+	_maple_particles = GPUParticles3D.new()
+	_maple_particles.name = "MomijiMapleLeaves"
+	_maple_particles.amount = 1800
+	_maple_particles.lifetime = 11.5
+	_maple_particles.preprocess = 3.0
+	_maple_particles.visibility_aabb = AABB(Vector3(-155, -2, -155), Vector3(310, 32, 310))
+	_maple_particles.position = Vector3(0.0, 14.5, 0.0)
+	_maple_particles.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+	var mpm := ParticleProcessMaterial.new()
+	mpm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	mpm.emission_box_extents = Vector3(135.0, 4.5, 135.0)
+	mpm.direction = Vector3(0.88, -0.36, 0.42)
+	mpm.spread = 34.0
+	mpm.initial_velocity_min = 1.5
+	mpm.initial_velocity_max = 3.6
+	mpm.gravity = Vector3(0.62, -1.15, 0.30)
+	mpm.turbulence_enabled = true
+	mpm.turbulence_noise_strength = 1.5
+	mpm.turbulence_noise_scale = 3.2
+	mpm.angular_velocity_min = -210.0
+	mpm.angular_velocity_max = 210.0
+	mpm.scale_min = 0.62
+	mpm.scale_max = 1.08
+	mpm.color = Color(0.95, 0.24, 0.14)
+	mpm.collision_mode = ParticleProcessMaterial.COLLISION_RIGID
+	mpm.collision_bounce = 0.22
+	_maple_particles.process_material = mpm
+
+	var mquad := QuadMesh.new()
+	mquad.size = Vector2(0.24, 0.24)
+	var mmat := StandardMaterial3D.new()
+	mmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mmat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	mmat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mmat.albedo_texture = maple_tex
+	mmat.vertex_color_use_as_albedo = true
+	mquad.material = mmat
+	_maple_particles.draw_pass_1 = mquad
+	_env_root.add_child(_maple_particles)
+
+	# 3. Sibling Jade Bamboo leaves (~14% of sakura count, 1 draw call!)
+	var bamboo_tex := _make_bamboo_leaf_tex(64)
+	_bamboo_particles = GPUParticles3D.new()
+	_bamboo_particles.name = "BambooLeaves"
+	_bamboo_particles.amount = 1400
+	_bamboo_particles.lifetime = 10.5
+	_bamboo_particles.preprocess = 3.0
+	_bamboo_particles.visibility_aabb = AABB(Vector3(-155, -2, -155), Vector3(310, 32, 310))
+	_bamboo_particles.position = Vector3(0.0, 13.5, 0.0)
+	_bamboo_particles.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+	var bpm := ParticleProcessMaterial.new()
+	bpm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	bpm.emission_box_extents = Vector3(135.0, 4.2, 135.0)
+	bpm.direction = Vector3(0.92, -0.32, 0.46)
+	bpm.spread = 28.0
+	bpm.initial_velocity_min = 1.9
+	bpm.initial_velocity_max = 4.2
+	bpm.gravity = Vector3(0.75, -0.92, 0.35)
+	bpm.turbulence_enabled = true
+	bpm.turbulence_noise_strength = 1.25
+	bpm.turbulence_noise_scale = 3.6
+	bpm.angular_velocity_min = -140.0
+	bpm.angular_velocity_max = 140.0
+	bpm.scale_min = 0.60
+	bpm.scale_max = 1.05
+	bpm.color = Color(0.28, 0.78, 0.36)
+	bpm.collision_mode = ParticleProcessMaterial.COLLISION_RIGID
+	bpm.collision_bounce = 0.18
+	_bamboo_particles.process_material = bpm
+
+	var bquad := QuadMesh.new()
+	bquad.size = Vector2(0.12, 0.32)
+	var bmat := StandardMaterial3D.new()
+	bmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	bmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	bmat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	bmat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	bmat.albedo_texture = bamboo_tex
+	bmat.vertex_color_use_as_albedo = true
+	bquad.material = bmat
+	_bamboo_particles.draw_pass_1 = bquad
+	_env_root.add_child(_bamboo_particles)
+
+
+func _make_maple_leaf_tex(res: int) -> ImageTexture:
+	# Procedurally painted symmetric 5-lobed Japanese Momiji autumn maple leaf (SDF star + stem)
+	var img := Image.create(res, res, false, Image.FORMAT_RGBA8)
+	var half := float(res) * 0.5
+	var origin := Vector2(0.0, 0.24)
+	# 5 radiating maple fingers: center crown, 2 upper-side lobes, 2 lower-side lobes
+	var lobes := [
+		[Vector2(0.0, -1.0), 0.96, 0.21],
+		[Vector2(-0.62, -0.78).normalized(), 0.86, 0.18],
+		[Vector2(0.62, -0.78).normalized(), 0.86, 0.18],
+		[Vector2(-0.96, -0.24).normalized(), 0.66, 0.14],
+		[Vector2(0.96, -0.24).normalized(), 0.66, 0.14],
+	]
+	for py in range(res):
+		var ny := (float(py) + 0.5 - half) / half
+		for px in range(res):
+			var nx := (float(px) + 0.5 - half) / half
+			var p := Vector2(nx, ny) - origin
+			var min_d := p.length() - 0.16 # palm core
+			for lb in lobes:
+				var dir: Vector2 = lb[0]
+				var llen: float = float(lb[1])
+				var lwid: float = float(lb[2])
+				var proj := clampf(p.dot(dir), 0.0, llen)
+				var u := proj / llen
+				var perp := (p - dir * proj).length()
+				var half_w := lwid * sin(pow(u, 0.72) * PI) * (1.0 - 0.22 * u)
+				var dl := perp - half_w
+				if u <= 0.01 or u >= 0.99:
+					dl = maxf(dl, (p - dir * proj).length() - 0.025)
+				min_d = minf(min_d, dl)
+			# Delicate bottom stem
+			if ny >= 0.22 and ny <= 0.78 and absf(nx) < 0.055:
+				min_d = minf(min_d, absf(nx) - 0.032)
+			if min_d > 0.035:
+				continue
+			var a := 1.0 - smoothstep(-0.02, 0.035, min_d)
+			var rim := smoothstep(-0.055, -0.005, min_d)
+			var tip_t := clampf(p.length() / 0.92, 0.0, 1.0)
+			var cr := lerpf(lerpf(1.0, 0.86, tip_t), 0.22, rim * 0.45)
+			var cg := lerpf(lerpf(0.42, 0.14, tip_t), 0.05, rim * 0.45)
+			var cb := lerpf(lerpf(0.12, 0.08, tip_t), 0.05, rim * 0.45)
+			img.set_pixel(px, py, Color(cr, cg, cb, a))
+	img.generate_mipmaps()
+	return ImageTexture.create_from_image(img)
+
+
+func _make_bamboo_leaf_tex(res: int) -> ImageTexture:
+	# Procedurally painted slender jade-emerald Japanese bamboo blade leaf
+	var img := Image.create(res, res, false, Image.FORMAT_RGBA8)
+	var half := float(res) * 0.5
+	for py in range(res):
+		var ny := (float(py) + 0.5 - half) / half
+		var t := clampf((ny + 0.92) / 1.84, 0.0, 1.0)
+		var width := sin(pow(t, 0.85) * PI) * 0.44
+		for px in range(res):
+			var nx := (float(px) + 0.5 - half) / half
+			var bend := sin(t * PI) * 0.08
+			var d := absf(nx - bend) - width
+			if d > 0.04 or absf(ny) > 0.94:
+				continue
+			var a := 1.0 - smoothstep(-0.02, 0.04, d)
+			var vein := exp(-absf(nx - bend) * 14.0) * 0.14
+			var rim := smoothstep(-0.06, 0.0, d)
+			var cr := lerpf(0.24 + vein, 0.08, rim * 0.5)
+			var cg := lerpf(0.76 + vein, 0.24, rim * 0.5)
+			var cb := lerpf(0.32 + vein * 0.5, 0.12, rim * 0.5)
+			img.set_pixel(px, py, Color(cr, cg, cb, a))
+	img.generate_mipmaps()
+	return ImageTexture.create_from_image(img)
 
 
 func _build_night_fireflies() -> void:
@@ -1502,14 +1951,24 @@ func _extract_prefab_mesh_or_fallback(prefab_name: String, shape: String, col: C
 			for mi_var in chosen:
 				var mi: MeshInstance3D = mi_var
 				var src_mesh: Mesh = mi.mesh
+				var strip_bamboo_mound := (prefab_name == "tree_bamboo" and mi.name == "Bamboo_Culms")
 				for s in range(src_mesh.get_surface_count()):
 					var arrs := src_mesh.surface_get_arrays(s)
 					if arrs.is_empty():
 						continue
+					# Clean up Bamboo Base Ring Artifact: filter out the 30 flat green mound ring tris (max_y <= 0.24)
+					# and root stalks cleanly -0.09m into the valley earth!
+					if strip_bamboo_mound:
+						arrs = _strip_bamboo_base_ring(arrs)
 					var surf_idx := combined.get_surface_count()
 					combined.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrs)
 					var mat := mi.get_active_material(s)
 					if mat != null:
+						# Strip redundant inverted-hull next_pass on MultiMesh resources (cuts ~60+ draw calls; Sobel + grazing ink rim handles outlines cleanly!)
+						if mat is ShaderMaterial and mat.next_pass != null:
+							var clean_mat := mat.duplicate() as ShaderMaterial
+							clean_mat.next_pass = null
+							mat = clean_mat
 						combined.surface_set_material(surf_idx, mat)
 			inst.free()
 			if combined.get_surface_count() > 0:
@@ -1553,6 +2012,34 @@ func _extract_prefab_mesh_or_fallback(prefab_name: String, shape: String, col: C
 	var m := st.commit()
 	m.surface_set_material(0, mat)
 	return m
+
+
+func _strip_bamboo_base_ring(src_arrs: Array) -> Array:
+	var arrs := src_arrs.duplicate()
+	var verts: PackedVector3Array = arrs[Mesh.ARRAY_VERTEX]
+	if verts.is_empty():
+		return arrs
+	var indices: Variant = arrs[Mesh.ARRAY_INDEX]
+	if indices is PackedInt32Array and (indices as PackedInt32Array).size() >= 3:
+		var idx_arr: PackedInt32Array = indices as PackedInt32Array
+		var kept := PackedInt32Array()
+		for ti in range(0, idx_arr.size() - 2, 3):
+			var a := idx_arr[ti]
+			var b := idx_arr[ti + 1]
+			var c := idx_arr[ti + 2]
+			var max_y := maxf(verts[a].y, maxf(verts[b].y, verts[c].y))
+			if max_y <= 0.24:
+				continue
+			kept.append(a)
+			kept.append(b)
+			kept.append(c)
+		if kept.size() >= 3:
+			arrs[Mesh.ARRAY_INDEX] = kept
+	var shifted := verts.duplicate()
+	for vi in range(shifted.size()):
+		shifted[vi] = Vector3(shifted[vi].x, shifted[vi].y - 0.09, shifted[vi].z)
+	arrs[Mesh.ARRAY_VERTEX] = shifted
+	return arrs
 
 
 func _build_batched_overlays_and_projectiles() -> void:
@@ -1798,6 +2285,7 @@ func _build_shared_aura_assets() -> void:
 
 func _build_shared_living_vfx_assets() -> void:
 	_spirit_fire_shader = load(SHADER_SPIRIT_FIRE) as Shader
+	_hull_shader = load(SHADER_HULL) as Shader
 
 	# Build a soft radial glow texture in memory for crisp flame/ember/mote particles
 	var sz := 32
@@ -1862,6 +2350,23 @@ func _build_shared_living_vfx_assets() -> void:
 	emat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
 	_ember_particle_mesh.material = emat
 
+	# 4. Akuryo dark crimson-black soul smoke wisp quad
+	_soul_smoke_mesh = QuadMesh.new()
+	_soul_smoke_mesh.size = Vector2(0.32, 0.38)
+	var ssmat := StandardMaterial3D.new()
+	ssmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	ssmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	ssmat.blend_mode = BaseMaterial3D.BLEND_MODE_MIX
+	ssmat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	ssmat.vertex_color_use_as_albedo = true
+	ssmat.albedo_texture = glow_tex
+	ssmat.albedo_color = Color(0.28, 0.04, 0.14, 0.85)
+	ssmat.emission_enabled = true
+	ssmat.emission = Color(0.55, 0.06, 0.18)
+	ssmat.emission_energy_multiplier = 1.4
+	ssmat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	_soul_smoke_mesh.material = ssmat
+
 
 func _make_living_flame_emitter(
 	quad_mesh: QuadMesh,
@@ -1919,6 +2424,8 @@ func _configure_anim_loops(ap: AnimationPlayer) -> void:
 		var short_name := String(aname).get_slice("/", String(aname).get_slice_count("/") - 1)
 		if LOOPING_ANIM_CLIPS.has(short_name):
 			anim.loop_mode = Animation.LOOP_LINEAR
+		elif ONESHOT_ANIM_CLIPS.has(short_name):
+			anim.loop_mode = Animation.LOOP_NONE
 
 
 func _compute_locomotion_speed_scale(ap: AnimationPlayer, clip: String, move_speed: float) -> float:
@@ -1926,10 +2433,11 @@ func _compute_locomotion_speed_scale(ap: AnimationPlayer, clip: String, move_spe
 		return 1.0
 	var anim_res := ap.get_animation(clip)
 	var clip_len: float = anim_res.length if (anim_res != null and anim_res.length > 0.05) else 1.0
-	var base_cycle: float = 0.72 if clip == "Run" else 1.05
-	var speed_ratio: float = clampf(move_speed / 3.8, 0.65, 1.45) if move_speed > 0.2 else 1.0
-	var ideal_cycle: float = clampf(base_cycle / speed_ratio, 0.58, 1.25)
-	return clampf(clip_len / ideal_cycle, 0.70, 1.35)
+	var ref_speed: float = 5.4 if (clip == "Run" or clip == "Fly") else 3.2
+	var base_cycle: float = 0.72 if (clip == "Run" or clip == "Fly") else 1.02
+	var vel_ratio: float = clampf(move_speed / ref_speed, 0.68, 1.65) if move_speed > 0.15 else 1.0
+	var ideal_cycle: float = clampf(base_cycle / vel_ratio, 0.48, 1.18)
+	return clampf(clip_len / ideal_cycle, 0.85, 1.55)
 
 
 func _resolve_anim_clip(ap: AnimationPlayer, anim_id: int, move_speed: float) -> String:
@@ -1939,26 +2447,22 @@ func _resolve_anim_clip(ap: AnimationPlayer, anim_id: int, move_speed: float) ->
 	# If simulation reports Idle while entity is visibly moving, drive Walk/Run cleanly!
 	if anim_id == 0 and move_speed > 0.35:
 		desired = "Run" if move_speed > 3.8 else "Walk"
-	# Villager Forage & Butcher can bend horizontal; map cleanly to upright Build/Farm so ZERO villagers lie sideways!
+	# Preserve Sprint 2 upright villager safeguard: Villager Forage/Butcher clips pitch 90deg horizontal on Blender root;
+	# remap cleanly to upright Build/Farm so ZERO villagers lie face-down while foraging berries!
 	if desired == "Forage" or desired == "Butcher":
 		if ap.has_animation("Build"):
-			desired = "Build"
-		elif ap.has_animation("Farm"):
-			desired = "Farm"
+			return "Build"
+		if ap.has_animation("Farm"):
+			return "Farm"
 	if ap.has_animation(desired):
 		return desired
-	# Sensible clip fallbacks across diverse unit/animal rigs
-	if desired == "Run" and ap.has_animation("Walk"):
-		return "Walk"
-	if desired == "Walk" and ap.has_animation("Run"):
-		return "Run"
-	if desired == "Attack2" and ap.has_animation("Attack"):
-		return "Attack"
-	if desired in ["Chop", "Mine", "Build", "Farm", "Forage", "Butcher", "CastSlam", "CastSummon", "CastDevour", "Leap"]:
-		if ap.has_animation("Attack"):
-			return "Attack"
-	if desired == "Carry" and ap.has_animation("Walk"):
-		return "Walk"
+	# Exact UNIT_ANIM_FALLBACKS resolution across diverse unit/hero/demon/animal rigs
+	if UNIT_ANIM_FALLBACKS.has(desired):
+		var chain: Array = UNIT_ANIM_FALLBACKS[desired]
+		for cand_var in chain:
+			var cand: String = str(cand_var)
+			if ap.has_animation(cand):
+				return cand
 	if ap.has_animation("Idle"):
 		return "Idle"
 	var list := ap.get_animation_list()
@@ -1973,21 +2477,63 @@ func _poll_and_sync_snapshot(delta: float) -> void:
 	if sim_bridge == null:
 		return
 
-	var snap: Dictionary = sim_bridge.PollSnapshot()
-	if snap.is_empty():
-		return
+	var nm := get_node_or_null("/root/NetworkManager")
+	var is_mp_client: bool = nm != null and nm.has_method("is_net_client") and nm.is_net_client()
+	var is_mp_host: bool = nm != null and nm.has_method("is_net_host") and nm.is_net_host() and nm.is_in_game()
+
+	var snap: Dictionary
+	var events: Array
+	if is_mp_client:
+		snap = nm.latest_remote_snapshot
+		events = nm.pop_remote_events()
+		# Even before the very first snapshot arrives, process any reliable events or FoW updates cleanly
+		if snap.is_empty():
+			if not events.is_empty() and vfx_manager != null:
+				var sm0 := get_node_or_null("/root/SoundManager")
+				vfx_manager.process_events(events, sm0, Callable(self, "_lookup_unit_event_info"))
+			var early_fog_ver: int = int(nm.latest_remote_fog_version)
+			if early_fog_ver != _last_fog_version and early_fog_ver >= 0:
+				var early_fog: PackedByteArray = nm.latest_remote_fog
+				if early_fog.size() == grid_size * grid_size:
+					_last_fog_version = early_fog_ver
+					fog_bytes = early_fog
+					_fog_img.set_data(grid_size, grid_size, false, Image.FORMAT_R8, fog_bytes)
+					_fog_tex.update(_fog_img)
+			return
+	else:
+		snap = sim_bridge.PollSnapshot()
+		if snap.is_empty():
+			return
+		events = sim_bridge.GetEvents()
+		if is_mp_host:
+			var cur_tk: int = int(snap.get("tick", -1))
+			var is_new_tk: bool = cur_tk != _last_sim_tick
+			if is_new_tk:
+				var tk_step: int = maxi(1, cur_tk - _last_sim_tick) if _last_sim_tick >= 0 else 1
+				_mp_host_broadcast_accum = minf(0.134, _mp_host_broadcast_accum + 0.05 * float(tk_step))
+			if _mp_host_broadcast_accum >= (1.0 / 15.0):
+				_mp_host_broadcast_accum = maxf(0.0, _mp_host_broadcast_accum - (1.0 / 15.0))
+				nm.host_broadcast_snapshot(snap, events, sim_bridge, true)
+			else:
+				nm.host_broadcast_snapshot(snap, events, sim_bridge, false)
+
 	latest_snapshot = snap
 
-	# Update local player Era for Villager Era1..4_Gear hook
+	# Update per-team Era map for Villager Era1..4_Gear & Building Era III/IV Architectural Crowns
+	var players_arr: Array = snap.get("players", [])
+	for p in players_arr:
+		if p is Dictionary:
+			var pt: int = int(p.get("team", -1))
+			if pt >= 0:
+				_team_ages[pt] = int(p.get("age", 1))
 	var lp := get_local_player_dict()
 	if not lp.is_empty():
 		_local_player_age = int(lp.get("age", 1))
 
-	# Drain simulation events -> VFX & Japanese procedural Audio
-	var events: Array = sim_bridge.GetEvents()
+	# Drain simulation events -> VFX & Japanese procedural Audio (enriched with live attacker class & yaw!)
 	if not events.is_empty() and vfx_manager != null:
 		var sm := get_node_or_null("/root/SoundManager")
-		vfx_manager.process_events(events, sm)
+		vfx_manager.process_events(events, sm, Callable(self, "_lookup_unit_event_info"))
 
 	# Sync persistent hero VFX (Lava Fissures & Descending Solar Suns)
 	if vfx_manager != null:
@@ -2000,15 +2546,28 @@ func _poll_and_sync_snapshot(delta: float) -> void:
 
 	# Update Fog-of-War GPU texture ONLY when fog_version changes
 	var fog_changed := false
-	var fog_ver: int = int(snap.get("fog_version", -1))
-	if fog_ver != _last_fog_version:
-		_last_fog_version = fog_ver
-		var new_fog: PackedByteArray = sim_bridge.GetFogBytes(local_team)
-		if new_fog.size() == grid_size * grid_size:
-			fog_bytes = new_fog
-			_fog_img.set_data(grid_size, grid_size, false, Image.FORMAT_R8, fog_bytes)
-			_fog_tex.update(_fog_img)
-			fog_changed = true
+	if is_mp_client:
+		var fog_ver: int = int(nm.latest_remote_fog_version)
+		if fog_ver != _last_fog_version and fog_ver >= 0:
+			var new_fog: PackedByteArray = nm.latest_remote_fog
+			if new_fog.size() != grid_size * grid_size:
+				new_fog = sim_bridge.GetFogBytes(local_team)
+			if new_fog.size() == grid_size * grid_size:
+				_last_fog_version = fog_ver
+				fog_bytes = new_fog
+				_fog_img.set_data(grid_size, grid_size, false, Image.FORMAT_R8, fog_bytes)
+				_fog_tex.update(_fog_img)
+				fog_changed = true
+	else:
+		var fog_ver: int = int(snap.get("fog_version", -1))
+		if fog_ver != _last_fog_version:
+			_last_fog_version = fog_ver
+			var new_fog: PackedByteArray = sim_bridge.GetFogBytes(local_team)
+			if new_fog.size() == grid_size * grid_size:
+				fog_bytes = new_fog
+				_fog_img.set_data(grid_size, grid_size, false, Image.FORMAT_R8, fog_bytes)
+				_fog_tex.update(_fog_img)
+				fog_changed = true
 
 	# Only rebuild visual pools when a new C# tick arrives (20 Hz), while interpolation runs at 60-144 FPS
 	var sim_tick: int = int(snap.get("tick", -1))
@@ -2047,6 +2606,41 @@ func _dist_xz(a: Vector3, b: Vector3) -> float:
 	var dx := a.x - b.x
 	var dz := a.z - b.z
 	return sqrt(dx * dx + dz * dz)
+
+
+func _get_unit_kind_key(kind: int) -> String:
+	if kind >= 0 and kind < units_meta.size():
+		return str((units_meta[kind] as Dictionary).get("key", ""))
+	return ""
+
+
+func _lookup_unit_event_info(entity_id: int) -> Dictionary:
+	if not _unit_pool.has(entity_id):
+		return {}
+	var rec: Dictionary = _unit_pool[entity_id]
+	var node: Node3D = rec["node"]
+	var pos: Vector3 = node.position if (node != null and is_instance_valid(node)) else (rec["target_pos"] as Vector3)
+	var yaw: float = node.rotation.y if (node != null and is_instance_valid(node)) else float(rec["target_rot"])
+	return {
+		"kind": int(rec["kind"]),
+		"kind_key": _get_unit_kind_key(int(rec["kind"])),
+		"pos": pos,
+		"yaw": yaw,
+	}
+
+
+func _is_inside_paved_building_footprint(pos: Vector3) -> bool:
+	for brec in _bldg_pool.values():
+		var bkind: int = int(brec["kind"])
+		if bkind != 0 and bkind != 15 and bkind != 9 and bkind != 11: # TC, Castle, Forge, Market stone plazas
+			continue
+		var bpos: Vector3 = brec["pos"]
+		var brad: float = float(brec["radius"]) + 0.85
+		var dx := pos.x - bpos.x
+		var dz := pos.z - bpos.z
+		if dx * dx + dz * dz <= brad * brad:
+			return true
+	return false
 
 
 func _sync_units(snap: Dictionary) -> void:
@@ -2097,6 +2691,7 @@ func _sync_units(snap: Dictionary) -> void:
 
 		var prev_pos: Vector3 = rec["target_pos"]
 		var prev_rot: float = float(rec["target_rot"])
+		var prev_hp: float = float(rec.get("prev_hp", hp))
 		rec["prev_sim_pos"] = prev_pos
 		rec["prev_sim_rot"] = prev_rot
 		rec["target_pos"] = pos
@@ -2106,6 +2701,7 @@ func _sync_units(snap: Dictionary) -> void:
 		rec["move_speed"] = lerpf(float(rec.get("move_speed", 0.0)), inst_speed, 0.55)
 		rec["hp"] = hp
 		rec["max_hp"] = max_hp
+		rec["prev_hp"] = hp
 		rec["anim"] = anim_id
 		rec["flags"] = fl
 		rec["team"] = team
@@ -2122,6 +2718,13 @@ func _sync_units(snap: Dictionary) -> void:
 		if garrisoned and unode != null:
 			unode.visible = false
 
+		# Tactile Hit-Flash (0.92 -> 0 over 0.18s) & 0.18m Knockback Recoil on damage!
+		if not garrisoned and unode != null and unode.visible and hp < prev_hp - 0.01:
+			rec["hit_flash"] = 0.92
+			rec["hit_flash_dirty"] = true
+			var recoil_dir := Vector3(-sin(rot), 0.0, -cos(rot))
+			rec["recoil_vec"] = recoil_dir * 0.18
+
 		# Spawn water wading ripple when moving across river fords / shallows
 		if not garrisoned and unode != null and unode.visible and _ripple_cooldown <= 0.0 and pos.y <= 0.28 and pos.distance_squared_to(prev_pos) > 0.02:
 			_spawn_water_ripple(pos.x, pos.z, 0.72)
@@ -2136,14 +2739,55 @@ func _sync_units(snap: Dictionary) -> void:
 		if unode != null:
 			_apply_unit_runtime_hooks(rec, kind, anim_id, fl, team)
 
-	# Despawn dead/removed units
+	# Despawn dead/removed units -> Cinematic 1.25s Death Queue + Sumi-e ink puff (capped at 24 corpses)
 	for uid in _unit_pool.keys():
 		if not seen.has(uid):
 			var dead_rec: Dictionary = _unit_pool[uid]
 			var n: Node3D = dead_rec["node"]
 			if n != null and is_instance_valid(n):
-				n.queue_free()
+				var was_garrisoned := bool(dead_rec.get("garrisoned", false))
+				if n.visible and not was_garrisoned and _dying_pool.size() < MAX_DYING_CORPSES:
+					_enqueue_dying_unit(dead_rec)
+				else:
+					n.queue_free()
 			_unit_pool.erase(uid)
+
+
+func _enqueue_dying_unit(dead_rec: Dictionary) -> void:
+	var n: Node3D = dead_rec["node"]
+	if n == null or not is_instance_valid(n):
+		return
+	# Disable clicking & spring physics on dying corpse immediately
+	var pc := n.get_node_or_null("PickCollider")
+	if pc is CollisionObject3D:
+		(pc as CollisionObject3D).collision_layer = 0
+		if pc is Area3D:
+			(pc as Area3D).monitorable = false
+	for sb_var in dead_rec.get("spring_sims", []):
+		if is_instance_valid(sb_var):
+			(sb_var as SpringBoneSimulator3D).active = false
+	var atree: AnimationTree = dead_rec.get("anim_tree", null)
+	if atree != null and is_instance_valid(atree):
+		atree.active = false
+	var ap: AnimationPlayer = dead_rec.get("anim_player", null)
+	if ap != null and is_instance_valid(ap):
+		if ap.has_animation("Death"):
+			var danim := ap.get_animation("Death")
+			if danim != null:
+				danim.loop_mode = Animation.LOOP_NONE
+			ap.speed_scale = 1.0
+			ap.play("Death", 0.08)
+		else:
+			ap.pause()
+	if vfx_manager != null:
+		vfx_manager.spawn_death_ink_puff(n.position, bool(dead_rec.get("is_focal_star", false)))
+	_dying_pool.append({
+		"node": n,
+		"base_y": n.position.y,
+		"base_scale": n.scale,
+		"age": 0.0,
+		"max_age": 1.25,
+	})
 
 
 func _is_world_pos_visible_fog(wx: float, wz: float) -> bool:
@@ -2173,6 +2817,7 @@ func _cull_units_staggered() -> void:
 	var cam_pos := cam.global_position
 	var gs := get_node_or_null("/root/GameSettings")
 	var reveal_all: bool = bool(gs.reveal_map) if gs != null else false
+	var is_stress: bool = gs != null and str(gs.mode) == "StressTest400"
 
 	var do_all := not _initial_cull_done
 	_initial_cull_done = true
@@ -2180,14 +2825,19 @@ func _cull_units_staggered() -> void:
 
 	# Evaluate visibility for ALL units, buildings, and animals every frame (ZERO staggered zoom pop-in/out!)
 	for rec in _unit_pool.values():
-		spawns_left = _evaluate_unit_cull(rec, cam, cam_pos, reveal_all, spawns_left)
+		spawns_left = _evaluate_unit_cull(rec, cam, cam_pos, reveal_all, spawns_left, is_stress)
 
 	for brec in _bldg_pool.values():
 		var bpos: Vector3 = brec["pos"]
 		var bteam: int = int(brec["team"])
 		var b_fog_ok := (bteam == local_team) or reveal_all or _is_world_pos_explored_fog(bpos.x, bpos.z)
 		var bd := cam_pos.distance_to(bpos)
-		var b_in_view := b_fog_ok and (bd < 250.0) and (bd < 135.0 or cam.is_position_in_frustum(bpos + Vector3(0.0, 2.5, 0.0)))
+		var max_bd := 210.0 if is_stress else 245.0
+		var b_in_view := b_fog_ok and (bd < max_bd) and (
+			bd < 36.0
+			or cam.is_position_in_frustum(bpos + Vector3(0.0, 2.8, 0.0))
+			or cam.is_position_in_frustum(bpos)
+		)
 		var bnode: Node3D = brec["node"]
 		if bnode == null:
 			if b_in_view and spawns_left > 0:
@@ -2201,7 +2851,7 @@ func _cull_units_staggered() -> void:
 		var apos: Vector3 = arec["target_pos"]
 		var a_fog_ok := reveal_all or _is_world_pos_visible_fog(apos.x, apos.z)
 		var ad := cam_pos.distance_to(apos)
-		var avis := a_fog_ok and (ad < 205.0) and (ad < 105.0 or cam.is_position_in_frustum(apos + Vector3(0.0, 1.0, 0.0)))
+		var avis := a_fog_ok and (ad < 195.0) and (ad < 26.0 or cam.is_position_in_frustum(apos + Vector3(0.0, 1.0, 0.0)))
 		var anode: Node3D = arec["node"]
 		if anode == null:
 			if avis and spawns_left > 0:
@@ -2211,13 +2861,13 @@ func _cull_units_staggered() -> void:
 		if anode == null:
 			continue
 		anode.visible = avis
-		var sp_on := avis and ad < 55.0
+		var sp_on := avis and ad < SPRING_ACTIVE_DIST
 		if sp_on != bool(arec["springs_active"]):
 			arec["springs_active"] = sp_on
 			for sb_var in arec["spring_sims"]:
 				if is_instance_valid(sb_var):
 					(sb_var as SpringBoneSimulator3D).active = sp_on
-		# Keep AnimationTree DISABLED so AnimationPlayer drives real Walk/Run/Idle/Attack clips!
+		# Keep AnimationTree STRICTLY DISABLED so AnimationPlayer drives real Walk/Run/Idle/Attack clips!
 		var at: AnimationTree = arec["anim_tree"]
 		if at != null and at.active:
 			at.active = false
@@ -2235,14 +2885,20 @@ func _cull_units_staggered() -> void:
 						aap.play(aclip, 0.14)
 
 
-func _evaluate_unit_cull(rec: Dictionary, cam: Camera3D, cam_pos: Vector3, reveal_all: bool, spawns_left: int = 14) -> int:
+func _evaluate_unit_cull(rec: Dictionary, cam: Camera3D, cam_pos: Vector3, reveal_all: bool, spawns_left: int = 14, is_stress: bool = false) -> int:
 	var garrisoned: bool = bool(rec["garrisoned"])
 	var pos: Vector3 = rec["target_pos"]
 	var team: int = int(rec["team"])
+	var is_focal: bool = bool(rec.get("is_focal_star", false))
 
 	var fog_vis := (team == local_team) or reveal_all or _is_world_pos_visible_fog(pos.x, pos.z)
 	var d := cam_pos.distance_to(pos)
-	var in_view := (not garrisoned) and fog_vis and (d < 215.0) and (d < 110.0 or cam.is_position_in_frustum(pos + Vector3(0.0, 1.2, 0.0)))
+	var max_d := (190.0 if is_focal else 165.0) if is_stress else 210.0
+	var guard_d := 32.0 if is_focal else 26.0
+	var in_view := (not garrisoned) and fog_vis and (d < max_d) and (
+		d < guard_d
+		or cam.is_position_in_frustum(pos + Vector3(0.0, 1.2, 0.0))
+	)
 
 	var node: Node3D = rec["node"]
 	if node == null:
@@ -2260,8 +2916,20 @@ func _evaluate_unit_cull(rec: Dictionary, cam: Camera3D, cam_pos: Vector3, revea
 	if in_view and not was_vis:
 		node.position = pos
 		node.rotation.y = float(rec["target_rot"])
+		rec["prev_world_pos"] = pos
 
-	var spring_on := in_view and d < 55.0
+	# Distance-gated shadows on distant regular soldiers in StressTest400 (> 68m) to keep DrawCalls <= 1050
+	if is_stress and not is_focal:
+		var want_shadow := in_view and d < 68.0
+		if want_shadow != bool(rec.get("shadow_on", true)):
+			rec["shadow_on"] = want_shadow
+			var sh_mode := GeometryInstance3D.SHADOW_CASTING_SETTING_ON if want_shadow else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			for entry in rec["mesh_surfaces"]:
+				var mi: MeshInstance3D = entry[0]
+				if is_instance_valid(mi):
+					mi.cast_shadow = sh_mode
+
+	var spring_on := in_view and d < SPRING_ACTIVE_DIST
 	if spring_on != bool(rec["springs_active"]):
 		rec["springs_active"] = spring_on
 		for sb_var in rec["spring_sims"]:
@@ -2366,6 +3034,7 @@ func _create_unit_stub(uid: int, kind: int, team: int, pos: Vector3, rot: float)
 	var rad: float = float(meta.get("radius", 0.5))
 	var sc: float = float(meta.get("scale", 1.0))
 	var is_focal_star: bool = kind in [8, 15, 16, 17, 18, 19, 20, 21, 22]
+	var init_hp: float = float(meta.get("hp", 100.0))
 	return {
 		"id": uid,
 		"node": null,
@@ -2377,15 +3046,32 @@ func _create_unit_stub(uid: int, kind: int, team: int, pos: Vector3, rot: float)
 		"springs_active": false,
 		"tree_active": false,
 		"anim_paused": false,
+		"shadow_on": true,
 		"base_scale": sc,
 		"radius": rad,
 		"prev_sim_pos": pos,
 		"prev_sim_rot": rot,
+		"prev_world_pos": pos,
 		"target_pos": pos,
 		"target_rot": rot,
 		"move_speed": 0.0,
-		"hp": float(meta.get("hp", 100.0)),
-		"max_hp": float(meta.get("hp", 100.0)),
+		"vel_horiz": 0.0,
+		"hp": init_hp,
+		"prev_hp": init_hp,
+		"max_hp": init_hp,
+		"hit_flash": 0.0,
+		"hit_flash_dirty": false,
+		"flash_mats": [],
+		"recoil_vec": Vector3.ZERO,
+		"lunge_t": 0.0,
+		"lunge_mag": 0.14,
+		"lunge_speed": 4.5,
+		"lunge_pitch": 0.0,
+		"attack_fx_cd": 0.0,
+		"attack_combo_parity": uid & 1,
+		"stride_acc": fmod(float(uid) * 0.19, 0.36),
+		"feast_pulse_cd": 0.0,
+		"ondeko_pulse_cd": 0.0,
 		"anim": 0,
 		"last_anim": -1,
 		"last_clip": "",
@@ -2396,12 +3082,14 @@ func _create_unit_stub(uid: int, kind: int, team: int, pos: Vector3, rot: float)
 		"stance": 0,
 		"formation": 0,
 		"joro_morph": 0.0,
+		"last_joro_mutated": -1,
 		"possess_beam_cd": 0.0,
 		"mesh_surfaces": [],
 		"spring_sims": [],
 		"anim_player": null,
 		"anim_tree": null,
 		"skeleton": null,
+		"bone_hooks": {},
 		"hooks": {},
 		"demon_copy_applied": false,
 		"last_hull_mode": 0,
@@ -2426,7 +3114,11 @@ func _materialize_unit_visual(rec: Dictionary) -> void:
 	var mname: String = str(meta.get("model_name", "unit_samurai"))
 	var tcol := get_team_color(team)
 	var gs := get_node_or_null("/root/GameSettings")
-	var drop_lod0: bool = (not is_focal_star) and gs != null and str(gs.mode) == "StressTest400"
+	var is_stress: bool = gs != null and str(gs.mode) == "StressTest400"
+	var drop_lod0: bool = (not is_focal_star) and is_stress
+	# In 400+ unit StressTest, regular soldiers rely on Sobel + Okami grazing ink rim (cuts ~450 draw calls);
+	# Heroes, Demons, Daimyo & Selected/Hovered entities ALWAYS keep bold inverted-hull next_pass!
+	var strip_hull: bool = (not is_focal_star) and is_stress
 
 	var node := _factory.instantiate_unit(mname, kind, tcol, rad, sc)
 	node.name = "Unit_%d" % uid
@@ -2494,7 +3186,7 @@ func _materialize_unit_visual(rec: Dictionary) -> void:
 				var mat := mi.get_active_material(s)
 				if mat is ShaderMaterial:
 					var smat := mat as ShaderMaterial
-					var shared_mat := _get_shared_team_material(smat, team, tcol)
+					var shared_mat := _get_shared_team_material(smat, team, tcol, strip_hull)
 					if shared_mat != smat:
 						mi.set_surface_override_material(s, shared_mat)
 					mesh_surfaces.append([mi, s, shared_mat])
@@ -2519,6 +3211,21 @@ func _materialize_unit_visual(rec: Dictionary) -> void:
 		if is_instance_valid(fn):
 			fn.free()
 
+	# Attach runtime SpringBoneSimulator3D wind physics for capes, cloaks, hagoromo, whiskers, ribbons & tails
+	if skeleton != null and spring_sims.is_empty():
+		_attach_runtime_spring_bones(skeleton, spring_sims, is_focal_star or (not is_stress))
+
+	# Resolve real Skeleton3D bone hooks (SolarHalo, OrbRing, Jaw, ForearmL, SoulOrbit, MonRing)
+	var bone_hooks: Dictionary = {}
+	if skeleton != null:
+		for bname in ["SolarHalo", "OrbRing", "Jaw", "ForearmL", "SoulOrbit", "MonRing", "Head"]:
+			var bidx := skeleton.find_bone(bname)
+			if bidx >= 0:
+				bone_hooks[bname] = {
+					"idx": bidx,
+					"rest_rot": skeleton.get_bone_rest(bidx).basis.get_rotation_quaternion(),
+				}
+
 	# Immediately initialize Villager gear, tools, carry props & Jorogumo spider parts on spawn
 	# so villagers NEVER draw 5 overlapping tools + 4 overlapping Era hats!
 	if kind == 0 or kind == 29 or kind == 25:
@@ -2529,6 +3236,7 @@ func _materialize_unit_visual(rec: Dictionary) -> void:
 		var jm := float(rec.get("joro_morph", 0.0))
 		_set_hook_array_visible(hooks, "Jorogumo_MaidenSkirt", jm < 0.35)
 		_set_hook_array_visible(hooks, "Jorogumo_SpiderParts", jm >= 0.20)
+		rec["last_joro_mutated"] = 1 if jm >= 0.5 else 0
 
 	# Hero Dzumamoto golden sanctuary mandala & dome attachment
 	if kind == 16:
@@ -2550,22 +3258,53 @@ func _materialize_unit_visual(rec: Dictionary) -> void:
 		node.add_child(dome)
 		hooks["dome"] = dome
 
-	# Hero & Demon living elemental aura VFX (volcanic embers, golden sacred motes, dragon fire)
-	if kind == 15: # Hero Onijutsu — smoldering volcano embers
-		var onij_gp := _make_living_flame_emitter(_ember_particle_mesh, 20, 1.35, 0.72, 0.75, 1.55, Color(1.0, 0.72, 0.25, 0.92), Color(0.92, 0.16, 0.04, 0.0), 0.55, 1.15)
-		onij_gp.position = Vector3(0.0, 1.1, 0.0)
+	# Hero & Demon signature living elemental aura VFX + shadowless OmniLight3D accents (zero extra shadow passes!)
+	if kind == 15: # Hero Onijutsu — volcanic embers + warm firelight OmniLight3D
+		var onij_gp := _make_living_flame_emitter(_ember_particle_mesh, 24, 1.45, 0.78, 0.85, 1.75, Color(1.0, 0.76, 0.28, 0.94), Color(0.92, 0.14, 0.04, 0.0), 0.58, 1.25)
+		onij_gp.position = Vector3(0.0, 1.15, 0.0)
 		node.add_child(onij_gp)
-	elif kind == 16: # Hero Dzumamoto — rising golden sunlight motes
-		var dzu_gp := _make_living_flame_emitter(_solar_particle_mesh, 18, 1.6, 0.85, 0.55, 1.25, Color(1.0, 0.96, 0.72, 0.88), Color(1.0, 0.74, 0.18, 0.0), 0.50, 1.05)
-		dzu_gp.position = Vector3(0.0, 1.3, 0.0)
+		var olight := OmniLight3D.new()
+		olight.name = "OnijutsuVolcanicGlow"
+		olight.position = Vector3(0.0, 1.55, 0.20)
+		olight.light_color = Color(1.0, 0.42, 0.12)
+		olight.omni_range = 8.5
+		olight.omni_attenuation = 1.45
+		olight.shadow_enabled = false
+		node.add_child(olight)
+		_living_lights.append({ "light": olight, "base": 2.1, "amp": 0.65, "speed": 5.8, "phase": float(uid) * 0.7 })
+	elif kind == 16: # Hero Dzumamoto — rising golden sunlight motes + soft golden OmniLight3D
+		var dzu_gp := _make_living_flame_emitter(_solar_particle_mesh, 20, 1.65, 0.88, 0.58, 1.30, Color(1.0, 0.97, 0.76, 0.90), Color(1.0, 0.76, 0.20, 0.0), 0.52, 1.10)
+		dzu_gp.position = Vector3(0.0, 1.35, 0.0)
 		node.add_child(dzu_gp)
-	elif kind == 17 or kind == 22: # Hero Shiro / Kansai Dragon — crimson-gold dragon embers
-		var shi_gp := _make_living_flame_emitter(_ember_particle_mesh, 20, 1.25, 0.95, 0.65, 1.50, Color(1.0, 0.84, 0.36, 0.90), Color(0.95, 0.24, 0.05, 0.0), 0.55, 1.2)
-		shi_gp.position = Vector3(0.0, 1.2, 0.0)
-		node.add_child(shi_gp)
-	elif kind >= 18 and kind <= 21: # Demons — eerie crimson/violet spirit embers
-		var dem_col := Color(0.88, 0.28, 0.98, 0.85) if kind == 18 else Color(1.0, 0.26, 0.16, 0.88)
-		var dem_gp := _make_living_flame_emitter(_ember_particle_mesh, 14, 1.3, 0.55, 0.55, 1.15, dem_col, Color(0.32, 0.04, 0.12, 0.0), 0.45, 0.95)
+		var dlight := OmniLight3D.new()
+		dlight.name = "DzumamotoSolarGlow"
+		dlight.position = Vector3(0.0, 1.95, 0.0)
+		dlight.light_color = Color(1.0, 0.86, 0.36)
+		dlight.omni_range = 9.0
+		dlight.omni_attenuation = 1.4
+		dlight.shadow_enabled = false
+		node.add_child(dlight)
+		_living_lights.append({ "light": dlight, "base": 2.2, "amp": 0.42, "speed": 3.4, "phase": float(uid) * 1.1 })
+	elif kind == 17 or kind == 22: # Hero Shiro / Kansai Dragon — glowing embers trailing from Dragon Kansai's jaws!
+		var jaw_parent: Node3D = node
+		var jaw_off := Vector3(0.0, 1.35, 0.95)
+		if skeleton != null and (bone_hooks.has("Jaw") or bone_hooks.has("Head")):
+			var ba := BoneAttachment3D.new()
+			ba.name = "KansaiJawEmberAttach"
+			ba.bone_name = "Jaw" if bone_hooks.has("Jaw") else "Head"
+			skeleton.add_child(ba)
+			jaw_parent = ba
+			jaw_off = Vector3(0.0, 0.0, 0.18)
+		var shi_gp := _make_living_flame_emitter(_ember_particle_mesh, 24, 1.30, 0.42, 0.65, 1.55, Color(1.0, 0.86, 0.38, 0.94), Color(0.95, 0.22, 0.05, 0.0), 0.52, 1.25)
+		shi_gp.position = jaw_off
+		jaw_parent.add_child(shi_gp)
+	elif kind == 18: # Demon Akuryo — continuous dark crimson-black soul smoke wisp trail!
+		var ak_smoke := _make_living_flame_emitter(_soul_smoke_mesh, 18, 1.35, 0.48, 0.35, 0.95, Color(0.58, 0.06, 0.20, 0.86), Color(0.06, 0.02, 0.08, 0.0), 0.65, 1.45)
+		ak_smoke.position = Vector3(0.0, 0.95, -0.15)
+		node.add_child(ak_smoke)
+	elif kind >= 19 and kind <= 21: # Demons — eerie crimson/violet spirit embers
+		var dem_col := Color(0.76, 0.26, 0.98, 0.88) if kind == 19 else Color(1.0, 0.28, 0.16, 0.90)
+		var dem_gp := _make_living_flame_emitter(_ember_particle_mesh, 16, 1.3, 0.55, 0.55, 1.15, dem_col, Color(0.32, 0.04, 0.12, 0.0), 0.45, 0.98)
 		dem_gp.position = Vector3(0.0, 1.0, 0.0)
 		node.add_child(dem_gp)
 	elif kind in [11, 12, 14]: # Elite clan spirit accents (Akazonae fire / Hatamoto gold / Yamabushi aura)
@@ -2575,15 +3314,15 @@ func _materialize_unit_visual(rec: Dictionary) -> void:
 		cl_gp.position = Vector3(0.0, 1.05, 0.0)
 		node.add_child(cl_gp)
 
-	# Ensure every looping clip loops seamlessly and start immediately with per-unit phase offset!
+	# Ensure every cyclic clip loops seamlessly, one-shots do NOT loop, and desync Idle phase per unit!
 	if anim_player != null:
 		_configure_anim_loops(anim_player)
 		var init_clip := _resolve_anim_clip(anim_player, int(rec["anim"]), 0.0)
 		if not init_clip.is_empty():
 			anim_player.play(init_clip)
 			var anim_res := anim_player.get_animation(init_clip)
-			if anim_res != null and anim_res.length > 0.15:
-				anim_player.seek(fmod(float(uid) * 0.41, anim_res.length), true)
+			if anim_res != null and anim_res.length > 0.12:
+				anim_player.seek(fmod(float(uid) * 0.37, anim_res.length), true)
 			anim_player.speed_scale = 0.94 + fmod(float(uid) * 0.037, 0.12)
 			rec["last_clip"] = init_clip
 
@@ -2593,6 +3332,7 @@ func _materialize_unit_visual(rec: Dictionary) -> void:
 	rec["anim_player"] = anim_player
 	rec["anim_tree"] = anim_tree
 	rec["skeleton"] = skeleton
+	rec["bone_hooks"] = bone_hooks
 	rec["hooks"] = hooks
 	rec["last_anim"] = -1
 	rec["last_era"] = -1
@@ -2600,8 +3340,64 @@ func _materialize_unit_visual(rec: Dictionary) -> void:
 	rec["last_eyes"] = -1
 	rec["demon_copy_applied"] = false
 	rec["last_hull_mode"] = 0
+	rec["prev_world_pos"] = pos
 
 	_apply_unit_runtime_hooks(rec, kind, int(rec["anim"]), int(rec["flags"]), team)
+
+
+func _attach_runtime_spring_bones(skeleton: Skeleton3D, spring_sims: Array, allow_attach: bool) -> void:
+	if not allow_attach or skeleton == null:
+		return
+	var specs := [
+		["cape1", "cape3", 1.25, 0.28, 0.42, 0.05],
+		["Cloak1", "Cloak2", 1.20, 0.26, 0.40, 0.05],
+		["Hagoromo_L", "Hagoromo_L", 0.95, 0.22, 0.16, 0.03],
+		["Hagoromo_R", "Hagoromo_R", 0.95, 0.22, 0.16, 0.03],
+		["WhiskerL", "WhiskerL", 0.90, 0.18, 0.12, 0.03],
+		["WhiskerR", "WhiskerR", 0.90, 0.18, 0.12, 0.03],
+		["Tail1", "Tail4", 1.45, 0.28, 0.18, 0.06],
+		["Tail_1", "Tail_3", 1.30, 0.26, 0.20, 0.05],
+		["RibbonL", "RibbonL", 1.00, 0.22, 0.26, 0.03],
+		["RibbonR", "RibbonR", 1.00, 0.22, 0.26, 0.03],
+		["HairBack", "HairBack", 1.15, 0.24, 0.34, 0.03],
+		["HairL", "HairL", 1.15, 0.24, 0.34, 0.03],
+		["HairR", "HairR", 1.15, 0.24, 0.34, 0.03],
+		["SkirtBack", "SkirtBack", 1.20, 0.26, 0.40, 0.04],
+		["SkirtFront", "SkirtFront", 1.20, 0.26, 0.40, 0.04],
+	]
+	var valid_chains: Array = []
+	for sp in specs:
+		var rname: String = str(sp[0])
+		var ename: String = str(sp[1])
+		var ridx := skeleton.find_bone(rname)
+		if ridx < 0:
+			continue
+		var eidx := skeleton.find_bone(ename)
+		if eidx < 0:
+			ename = rname
+		valid_chains.append([rname, ename, float(sp[2]), float(sp[3]), float(sp[4]), float(sp[5])])
+	if valid_chains.is_empty():
+		return
+	var sim := SpringBoneSimulator3D.new()
+	sim.name = "SecondaryWindPhysics"
+	skeleton.add_child(sim)
+	sim.setting_count = valid_chains.size()
+	for ci in range(valid_chains.size()):
+		var ch: Array = valid_chains[ci]
+		var rname: String = str(ch[0])
+		var ename: String = str(ch[1])
+		sim.set_root_bone_name(ci, rname)
+		sim.set_end_bone_name(ci, ename)
+		sim.set_stiffness(ci, float(ch[2]))
+		sim.set_drag(ci, float(ch[3]))
+		sim.set_gravity(ci, float(ch[4]))
+		sim.set_gravity_direction(ci, Vector3(0.0, -1.0, 0.0))
+		sim.set_radius(ci, float(ch[5]))
+		if rname == ename:
+			sim.set_extend_end_bone(ci, true)
+			sim.set_end_bone_length(ci, 0.24)
+	sim.active = false
+	spring_sims.append(sim)
 
 
 func _set_hook_array_visible(hooks: Dictionary, key: String, vis: bool) -> void:
@@ -2616,15 +3412,20 @@ func _set_hook_array_visible(hooks: Dictionary, key: String, vis: bool) -> void:
 		(entry as Node3D).visible = vis
 
 
-func _get_shared_team_material(base_mat: ShaderMaterial, team: int, tcol: Color) -> ShaderMaterial:
+func _get_shared_team_material(base_mat: ShaderMaterial, team: int, tcol: Color, strip_hull: bool = false) -> ShaderMaterial:
 	var upc: Variant = base_mat.get_shader_parameter("use_player_color")
-	if not (upc is bool and upc):
+	var uses_team: bool = (upc is bool) and bool(upc)
+	var needs_strip: bool = strip_hull and base_mat.next_pass != null
+	if not uses_team and not needs_strip:
 		return base_mat
-	var key := "%d_%d" % [base_mat.get_instance_id(), team]
+	var key := "%d_%d_%d" % [base_mat.get_instance_id(), team if uses_team else -1, 1 if needs_strip else 0]
 	if _team_mat_cache.has(key):
 		return _team_mat_cache[key] as ShaderMaterial
 	var dup := base_mat.duplicate() as ShaderMaterial
-	dup.set_shader_parameter("u_player_color", tcol)
+	if uses_team:
+		dup.set_shader_parameter("u_player_color", tcol)
+	if needs_strip:
+		dup.next_pass = null
 	_team_mat_cache[key] = dup
 	return dup
 
@@ -2646,11 +3447,45 @@ func _apply_unit_material_override(rec: Dictionary, is_demon_copy: bool, hull_mo
 		var dup := base_m.duplicate() as ShaderMaterial
 		if is_demon_copy:
 			dup.set_shader_parameter("crimson_demon_copy", true)
-		if dup.next_pass is ShaderMaterial:
-			var dh := dup.next_pass.duplicate() as ShaderMaterial
-			dh.set_shader_parameter("highlight_mode", hull_mode)
-			dup.next_pass = dh
+		if hull_mode != 0:
+			var dh: ShaderMaterial = null
+			if dup.next_pass is ShaderMaterial:
+				dh = dup.next_pass.duplicate() as ShaderMaterial
+			elif _hull_shader != null:
+				dh = ShaderMaterial.new()
+				dh.shader = _hull_shader
+				dh.set_shader_parameter("outline_scale", 1.06)
+			if dh != null:
+				dh.set_shader_parameter("highlight_mode", hull_mode)
+				dup.next_pass = dh
 		mi.set_surface_override_material(sidx, dup)
+
+
+func _update_unit_hit_flash_mats(rec: Dictionary, hf: float) -> void:
+	var surfaces: Array = rec["mesh_surfaces"]
+	if surfaces.is_empty():
+		return
+	var flash_mats: Array = rec["flash_mats"]
+	if hf <= 0.01:
+		if not flash_mats.is_empty():
+			flash_mats.clear()
+			_apply_unit_material_override(rec, bool(rec.get("demon_copy_applied", false)), int(rec.get("last_hull_mode", 0)))
+		return
+	if flash_mats.is_empty():
+		for entry in surfaces:
+			var mi: MeshInstance3D = entry[0]
+			var sidx: int = int(entry[1])
+			var cur_m := mi.get_active_material(sidx)
+			var base_m: ShaderMaterial = cur_m as ShaderMaterial if (cur_m is ShaderMaterial) else (entry[2] as ShaderMaterial)
+			var dup := base_m.duplicate() as ShaderMaterial
+			dup.set_shader_parameter("hit_flash", hf)
+			mi.set_surface_override_material(sidx, dup)
+			flash_mats.append(dup)
+	else:
+		for m_var in flash_mats:
+			var sm: ShaderMaterial = m_var
+			if sm != null:
+				sm.set_shader_parameter("hit_flash", hf)
 
 
 func _apply_unit_runtime_hooks(rec: Dictionary, kind: int, anim_id: int, fl: int, team: int) -> void:
@@ -2659,18 +3494,34 @@ func _apply_unit_runtime_hooks(rec: Dictionary, kind: int, anim_id: int, fl: int
 		return
 	var hooks: Dictionary = rec["hooks"]
 
-	# 1. Play NLA animation state via AnimationPlayer (smooth crossfade + stride speed sync!)
+	# 1. Play NLA animation state via AnimationPlayer (smooth crossfade + alternating Attack/Attack2 & class juice!)
 	var ap: AnimationPlayer = rec["anim_player"]
 	if ap != null and not bool(rec["anim_paused"]):
-		var move_speed: float = float(rec.get("move_speed", 0.0))
-		var clip := _resolve_anim_clip(ap, anim_id, move_speed)
+		var move_speed: float = maxf(float(rec.get("vel_horiz", 0.0)), float(rec.get("move_speed", 0.0)))
+		var eff_anim_id := anim_id
+		var prev_anim_id := int(rec.get("last_anim", -1))
+		var is_multi_attack: bool = kind in [2, 8, 12, 15, 17] # Samurai, Daimyo, Hatamoto, Onijutsu, Shiro
+		if anim_id == 4 and is_multi_attack and ap.has_animation("Attack2"):
+			var attack_cycle_reset: bool = (prev_anim_id != 4 and prev_anim_id != 5) or (float(rec.get("attack_fx_cd", 0.0)) <= 0.0)
+			if attack_cycle_reset:
+				var next_p: int = 1 - int(rec.get("attack_combo_parity", 0))
+				rec["attack_combo_parity"] = next_p
+			if int(rec.get("attack_combo_parity", 0)) == 1:
+				eff_anim_id = 5
+		var clip := _resolve_anim_clip(ap, eff_anim_id, move_speed)
 		if not clip.is_empty():
-			if clip != str(rec.get("last_clip", "")) or not ap.is_playing():
+			var prev_clip := str(rec.get("last_clip", ""))
+			if clip != prev_clip or not ap.is_playing():
 				rec["last_clip"] = clip
 				rec["last_anim"] = anim_id
-				ap.play(clip, 0.16)
-			# Normalize walk/run stride playback speed using actual clip length so every rig marches naturally!
-			if clip == "Walk" or clip == "Run":
+				ap.play(clip, 0.14)
+				# Attack / Attack2 onset -> class-specific forward lunge / recoil + weapon strike VFX!
+				if (clip == "Attack" or clip == "Attack2") and prev_anim_id != anim_id:
+					_trigger_melee_attack_juice(rec, kind, clip == "Attack2")
+			elif (clip == "Attack" or clip == "Attack2") and float(rec.get("attack_fx_cd", 0.0)) <= 0.0:
+				_trigger_melee_attack_juice(rec, kind, clip == "Attack2")
+
+			if clip == "Walk" or clip == "Run" or clip == "Fly":
 				ap.speed_scale = _compute_locomotion_speed_scale(ap, clip, move_speed)
 			elif clip == "Idle":
 				ap.speed_scale = 0.94 + fmod(float(int(rec["id"])) * 0.037, 0.12)
@@ -2688,7 +3539,8 @@ func _apply_unit_runtime_hooks(rec: Dictionary, kind: int, anim_id: int, fl: int
 	if is_demon_copy != bool(rec["demon_copy_applied"]) or hull_mode != int(rec["last_hull_mode"]):
 		rec["demon_copy_applied"] = is_demon_copy
 		rec["last_hull_mode"] = hull_mode
-		_apply_unit_material_override(rec, is_demon_copy, hull_mode)
+		if (rec["flash_mats"] as Array).is_empty():
+			_apply_unit_material_override(rec, is_demon_copy, hull_mode)
 
 	# 3. Hero Shiro & Kansai Dragon split (multi-LOD arrays)
 	if kind == 17 or kind == 22:
@@ -2707,11 +3559,17 @@ func _apply_unit_runtime_hooks(rec: Dictionary, kind: int, anim_id: int, fl: int
 		if hooks.has("dome"):
 			(hooks["dome"] as Node3D).visible = invuln
 
-	# 5. Demon Jorogumo smooth progressive maiden <-> spider morph is driven per-frame in _interpolate_entities()
+	# 5. Demon Jorogumo metamorphosis burst VFX on Maiden <-> Spider toggle!
+	if kind == 19:
+		var mut_now := 1 if (fl & FLAG_JOROGUMO_MUTATED) != 0 else 0
+		var prev_mut := int(rec.get("last_joro_mutated", -1))
+		if prev_mut >= 0 and mut_now != prev_mut and node.visible and vfx_manager != null:
+			vfx_manager.spawn_jorogumo_morph_burst(node.position, mut_now == 1)
+		rec["last_joro_mutated"] = mut_now
 
-	# 6. Villager Era1..4_Gear + ricehat (Era 2) + Tool_* + Carry_* across ALL LOD0..LOD3 meshes
+	# 6. Villager Era1..4_Gear + ricehat (Era 2) + Tool_* + Carry_* across ALL teams' real Era
 	if kind == 0 or kind == 29 or kind == 25:
-		var era := _local_player_age if team == local_team else 1
+		var era := int(_team_ages.get(team, _local_player_age if team == local_team else 1))
 		if era != int(rec["last_era"]):
 			rec["last_era"] = era
 			for ei in range(1, 5):
@@ -2788,6 +3646,52 @@ func _apply_unit_runtime_hooks(rec: Dictionary, kind: int, anim_id: int, fl: int
 		(hooks["possess_halo"] as Node3D).visible = possessed
 
 
+func _trigger_melee_attack_juice(rec: Dictionary, kind: int, is_heavy: bool) -> void:
+	# Class-specific attack lunge / recoil timing & silhouette kick!
+	rec["lunge_t"] = 1.0
+	rec["attack_fx_cd"] = 0.66
+	if kind == 1: # Ashigaru sharp spear thrust lunge
+		rec["lunge_mag"] = 0.22
+		rec["lunge_speed"] = 5.8
+		rec["lunge_pitch"] = 0.04
+	elif kind in [4, 11, 28]: # Cavalry / Takeda Akazonae rear/charge lunge
+		rec["lunge_mag"] = 0.26
+		rec["lunge_speed"] = 4.2
+		rec["lunge_pitch"] = -0.10
+	elif kind == 9: # Ozutsu heavy siege cannon backward recoil kick
+		rec["lunge_mag"] = -0.24
+		rec["lunge_speed"] = 3.4
+		rec["lunge_pitch"] = -0.08
+	elif kind in [7, 10]: # Teppo / Oda Tanegashima matchlock shoulder recoil kick
+		rec["lunge_mag"] = -0.11
+		rec["lunge_speed"] = 5.4
+		rec["lunge_pitch"] = -0.05
+	elif kind == 3: # Yumi archer subtle draw settle
+		rec["lunge_mag"] = -0.05
+		rec["lunge_speed"] = 5.0
+		rec["lunge_pitch"] = 0.0
+	else: # Samurai, Hatamoto, Daimyo, Shinobi, Sohei, Heroes, Demons
+		rec["lunge_mag"] = 0.18 if is_heavy else 0.14
+		rec["lunge_speed"] = 4.6
+		rec["lunge_pitch"] = 0.03
+
+	# Skip ranged bow / musket / cannon kinds for melee slash arcs (their VFX fires from projectile events)
+	if kind in [3, 7, 9, 10]:
+		return
+	var node: Node3D = rec["node"]
+	if node == null or not node.visible or vfx_manager == null:
+		return
+	var is_focal := bool(rec.get("is_focal_star", false))
+	if not is_focal and _melee_slash_global_cd > 0.0:
+		return
+	_melee_slash_global_cd = 0.045
+	var kkey := _get_unit_kind_key(kind)
+	if not kkey.is_empty():
+		vfx_manager.spawn_class_strike(node.position, node.rotation.y, kkey, is_heavy)
+		return
+	vfx_manager.spawn_melee_slash(node.position, node.rotation.y, Color(1.0, 0.96, 0.78), 2.15 if not is_heavy else 2.65)
+
+
 func _sync_buildings(snap: Dictionary) -> void:
 	var count: int = int(snap.get("building_count", 0))
 	var ids: PackedInt32Array = snap.get("bldg_ids", PackedInt32Array())
@@ -2841,11 +3745,16 @@ func _sync_buildings(snap: Dictionary) -> void:
 			continue
 
 		var constructed := (fl & 1) != 0
+		var was_constructed := bool(rec.get("was_constructed", constructed))
 		# Smooth construction rise-from-earth visual
 		var y_scale := 1.0 if constructed else clampf(0.18 + prog * 0.82, 0.18, 1.0)
 		node.scale = Vector3(1.0, y_scale, 1.0)
 		node.position = pos
 		node.rotation.y = rot
+
+		# Construction Bamboo Scaffolding & Era III/IV Architectural Crowns!
+		_sync_building_scaffolding_and_era(rec, constructed, was_constructed, y_scale, pos, team, kind)
+		rec["was_constructed"] = constructed
 
 		# Highlight hull outline on selected/hovered building (lazy override!)
 		var hull_mode := 0
@@ -2856,6 +3765,8 @@ func _sync_buildings(snap: Dictionary) -> void:
 		if hull_mode != int(rec["last_hull_mode"]):
 			rec["last_hull_mode"] = hull_mode
 			_apply_unit_material_override(rec, false, hull_mode)
+
+	_initial_era_synced = true
 
 	for bid in _bldg_pool.keys():
 		if not seen.has(bid):
@@ -2881,6 +3792,10 @@ func _create_building_stub(bid: int, kind: int, team: int, pos: Vector3, rot: fl
 		"max_hp": float(meta.get("hp", 1000.0)),
 		"progress": 1.0,
 		"flags": 1,
+		"was_constructed": true,
+		"scaffold_node": null,
+		"era_crown_node": null,
+		"era_crown_stage": 0,
 		"gate_l": null,
 		"gate_r": null,
 		"gate_open": false,
@@ -2934,7 +3849,9 @@ func _materialize_building_visual(rec: Dictionary) -> void:
 				var mat := mi.get_active_material(s)
 				if mat is ShaderMaterial:
 					var smat := mat as ShaderMaterial
-					var shared_mat := _get_shared_team_material(smat, team, tcol)
+					# Strip redundant inverted-hull next_pass on unselected buildings (Sobel + Sumi-e rim outlines crisply;
+					# glowing highlight hull re-attaches automatically on hover/selection!)
+					var shared_mat := _get_shared_team_material(smat, team, tcol, true)
 					if shared_mat != smat:
 						mi.set_surface_override_material(s, shared_mat)
 					mesh_surfaces.append([mi, s, shared_mat])
@@ -2949,6 +3866,126 @@ func _materialize_building_visual(rec: Dictionary) -> void:
 	rec["gate_r"] = gate_r
 	rec["mesh_surfaces"] = mesh_surfaces
 	rec["last_hull_mode"] = 0
+	rec["was_constructed"] = constructed
+	rec["scaffold_node"] = null
+	rec["era_crown_node"] = null
+	rec["era_crown_stage"] = 0
+
+	_sync_building_scaffolding_and_era(rec, constructed, constructed, y_scale, pos, team, kind)
+
+
+func _strip_attachment_colliders_and_hull(root: Node, team: int, tcol: Color) -> void:
+	var stack: Array[Node] = [root]
+	var to_free: Array[Node] = []
+	while not stack.is_empty():
+		var cur: Node = stack.pop_back()
+		if cur is CollisionObject3D:
+			to_free.append(cur)
+			continue
+		if cur is MeshInstance3D:
+			var mi := cur as MeshInstance3D
+			_apply_unit_lod_ranges(mi, true, false)
+			var scount := mi.mesh.get_surface_count() if mi.mesh != null else mi.get_surface_override_material_count()
+			for s in range(scount):
+				var mat := mi.get_active_material(s)
+				if mat is ShaderMaterial:
+					var shared_mat := _get_shared_team_material(mat as ShaderMaterial, team, tcol, true)
+					if shared_mat != mat:
+						mi.set_surface_override_material(s, shared_mat)
+		for ch in cur.get_children():
+			stack.append(ch)
+	for fn in to_free:
+		if is_instance_valid(fn):
+			fn.free()
+
+
+func _sync_building_scaffolding_and_era(
+	rec: Dictionary,
+	constructed: bool,
+	was_constructed: bool,
+	y_scale: float,
+	pos: Vector3,
+	team: int,
+	kind: int
+) -> void:
+	var node: Node3D = rec["node"]
+	if node == null or not is_instance_valid(node):
+		return
+	var tcol := get_team_color(team)
+	var rad: float = float(rec["radius"])
+
+	# 1. Bamboo Construction Scaffolding while building is under construction (buildProgress < 1.0)
+	var scaf: Node3D = rec.get("scaffold_node", null)
+	if not constructed:
+		if scaf == null or not is_instance_valid(scaf):
+			var scaf_pref := _factory.find_prefab("bldg_scaffolding")
+			if scaf_pref != null:
+				scaf = scaf_pref.instantiate() as Node3D
+				if scaf != null:
+					scaf.name = "ConstructionScaffolding"
+					_strip_attachment_colliders_and_hull(scaf, team, tcol)
+					node.add_child(scaf)
+					rec["scaffold_node"] = scaf
+		if scaf != null and is_instance_valid(scaf):
+			var horiz_sc := clampf(rad / 2.25, 0.55, 2.05)
+			var vert_sc := clampf(rad / 2.6, 0.65, 1.45) / maxf(0.18, y_scale)
+			scaf.scale = Vector3(horiz_sc, vert_sc, horiz_sc)
+			# bldg_scaffolding AABB bottom is -3.627 -> offset so poles rest firmly on earth
+			scaf.position = Vector3(0.0, 3.45 * vert_sc, 0.0)
+	else:
+		if scaf != null and is_instance_valid(scaf):
+			scaf.queue_free()
+			rec["scaffold_node"] = null
+			if not was_constructed and vfx_manager != null and node.visible:
+				vfx_manager.spawn_construction_complete_burst(pos)
+
+	# 2. Era III (Kamakura) & Era IV (Sengoku) Architectural Crowns on constructed TC, Castles & Forges!
+	if not constructed:
+		return
+	var team_age := int(_team_ages.get(team, _local_player_age if team == local_team else 1))
+	var want_stage := 0
+	var crown_prefab_name := ""
+	var crown_pos := Vector3.ZERO
+	var crown_scale := Vector3.ONE
+
+	if kind == 0 or kind == 15: # Town Center (0) or Castle (15)
+		if team_age >= 4:
+			want_stage = 4
+			crown_prefab_name = "era4_tenshu_crown"
+			crown_pos = Vector3(0.0, 5.10 if kind == 0 else 6.35, 0.0)
+			crown_scale = Vector3.ONE * (1.06 if kind == 0 else 1.16)
+		elif team_age == 3:
+			want_stage = 3
+			crown_prefab_name = "era3_pagoda_tier"
+			crown_pos = Vector3(0.0, 5.18 if kind == 0 else 6.30, 0.0)
+			crown_scale = Vector3.ONE * (1.05 if kind == 0 else 1.12)
+	elif kind == 9: # Forge (9) -> Tatara Blast Furnace at Era III+
+		if team_age >= 3:
+			want_stage = 3
+			crown_prefab_name = "era_forge_tatara"
+			crown_pos = Vector3(-2.15, 0.0, 1.45)
+			crown_scale = Vector3.ONE * 1.12
+
+	var cur_stage: int = int(rec.get("era_crown_stage", 0))
+	if want_stage != cur_stage:
+		var old_crown: Node3D = rec.get("era_crown_node", null)
+		if old_crown != null and is_instance_valid(old_crown):
+			old_crown.queue_free()
+		rec["era_crown_node"] = null
+		rec["era_crown_stage"] = want_stage
+		if want_stage > 0 and not crown_prefab_name.is_empty():
+			var cpref := _factory.find_prefab(crown_prefab_name)
+			if cpref != null:
+				var cinst := cpref.instantiate() as Node3D
+				if cinst != null:
+					cinst.name = "EraCrown_%d" % want_stage
+					cinst.position = crown_pos
+					cinst.scale = crown_scale
+					_strip_attachment_colliders_and_hull(cinst, team, tcol)
+					node.add_child(cinst)
+					rec["era_crown_node"] = cinst
+					if _initial_era_synced and cur_stage < want_stage and vfx_manager != null and node.visible:
+						vfx_manager.spawn_era_upgrade_burst(pos)
 
 
 func _sync_animals(snap: Dictionary) -> void:
@@ -3146,8 +4183,8 @@ func _materialize_animal_visual(rec: Dictionary) -> void:
 		if not init_clip.is_empty():
 			aap.play(init_clip)
 			var anim_res := aap.get_animation(init_clip)
-			if anim_res != null and anim_res.length > 0.15:
-				aap.seek(fmod(float(aid) * 0.53, anim_res.length), true)
+			if anim_res != null and anim_res.length > 0.12:
+				aap.seek(fmod(float(aid) * 0.37, anim_res.length), true)
 			aap.speed_scale = 0.92 + fmod(float(aid) * 0.051, 0.16)
 			rec["last_clip"] = init_clip
 
@@ -3301,6 +4338,11 @@ func _interpolate_entities(delta: float) -> void:
 	var interp_t := clampf(_tick_elapsed / maxf(0.025, _sim_tick_dt), 0.0, 1.05)
 	var smooth_alpha := 1.0 - exp(-26.0 * delta)
 	var rot_alpha := 1.0 - exp(-18.0 * delta)
+	var inv_dt := 1.0 / maxf(delta, 0.004)
+	var cam := get_viewport().get_camera_3d()
+	var cam_pos := cam.global_position if cam != null else _get_focus_world_pos()
+	var focus_pos := _get_focus_world_pos()
+	var sm := get_node_or_null("/root/SoundManager")
 
 	for rec in _unit_pool.values():
 		var node: Node3D = rec["node"]
@@ -3310,6 +4352,7 @@ func _interpolate_entities(delta: float) -> void:
 		var fl: int = int(rec["flags"])
 		var anim_id: int = int(rec["anim"])
 		var base_sc: float = float(rec["base_scale"])
+		var uid_f := float(int(rec["id"]))
 		var possessing_id: int = int(rec.get("possessing_target_id", -1))
 		var being_possessed_by: int = int(rec.get("being_possessed_by", -1))
 		var is_akuryo_diving: bool = (kind == 18 and possessing_id >= 0)
@@ -3319,9 +4362,47 @@ func _interpolate_entities(delta: float) -> void:
 		var p1: Vector3 = rec["target_pos"]
 		var tgt_pos: Vector3 = p1 if p0.distance_squared_to(p1) > 36.0 else p0.lerp(p1, interp_t)
 
-		# Runtime vertical elevation & motion hooks (applied on tgt_pos.y so lerp never accumulates drift)
-		if (fl & FLAG_FLYING) != 0:
-			tgt_pos.y += 2.6 + 0.35 * sin(_sim_time * 3.8 + float(rec["id"]))
+		# Tactile knockback recoil & class-specific attack lunge / cannon recoil!
+		var recoil: Vector3 = rec.get("recoil_vec", Vector3.ZERO)
+		if recoil.length_squared() > 0.0001:
+			recoil = recoil.lerp(Vector3.ZERO, 1.0 - exp(-14.0 * delta))
+			rec["recoil_vec"] = recoil
+			tgt_pos += recoil
+
+		var lunge_t: float = float(rec.get("lunge_t", 0.0))
+		var lunge_pitch_add: float = 0.0
+		if lunge_t > 0.0:
+			var lspd: float = float(rec.get("lunge_speed", 4.5))
+			lunge_t = maxf(0.0, lunge_t - delta * lspd)
+			rec["lunge_t"] = lunge_t
+			var sin_l := sin(lunge_t * PI)
+			var lunge_env := sin_l * float(rec.get("lunge_mag", 0.14))
+			lunge_pitch_add = sin_l * float(rec.get("lunge_pitch", 0.0))
+			var fwd_lunge := Vector3(sin(node.rotation.y), 0.0, cos(node.rotation.y))
+			tgt_pos += fwd_lunge * lunge_env
+
+		var afx_cd: float = float(rec.get("attack_fx_cd", 0.0))
+		if afx_cd > 0.0:
+			rec["attack_fx_cd"] = maxf(0.0, afx_cd - delta)
+
+		# Hit-flash decay (0.92 -> 0 over 0.18s)
+		var hf: float = float(rec.get("hit_flash", 0.0))
+		if hf > 0.0 or bool(rec.get("hit_flash_dirty", false)):
+			hf = maxf(0.0, hf - delta * (0.92 / 0.18))
+			rec["hit_flash"] = hf
+			rec["hit_flash_dirty"] = hf > 0.0
+			_update_unit_hit_flash_mats(rec, hf)
+
+		# Runtime vertical elevation & signature Hero/Demon motion hooks
+		var is_flying := (fl & FLAG_FLYING) != 0
+		if is_flying:
+			var wing_bob := 0.34 * sin(_sim_time * 4.8 + uid_f)
+			tgt_pos.y += 2.6 + wing_bob
+		elif (kind == 17 and (fl & FLAG_SHIRO_DISMOUNTED) == 0) or kind == 22:
+			# Mounted Shiro / Dragon Kansai rhythmic wingbeat hover bob
+			tgt_pos.y += 0.24 + 0.18 * sin(_sim_time * 5.2 + uid_f)
+		elif kind == 16: # Hero Dzumamoto graceful sinusoidal levitation
+			tgt_pos.y += 0.32 + 0.14 * sin(_sim_time * 2.4 + uid_f)
 		elif is_akuryo_diving:
 			var p := clampf(float(rec.get("possess_progress", 0.0)), 0.0, 1.0)
 			if p < 0.28:
@@ -3330,14 +4411,62 @@ func _interpolate_entities(delta: float) -> void:
 			else:
 				var dive := clampf((p - 0.28) / 0.72, 0.0, 1.0)
 				tgt_pos.y += sin(dive * PI) * 0.85 + dive * 0.95
-		elif kind == 18: # Akuryo floating bob
-			tgt_pos.y += 0.55 + 0.25 * sin(_sim_time * 4.5 + float(rec["id"]))
+		elif kind == 18: # Demon Akuryo eerie Shadow Fiend hover
+			tgt_pos.y += 0.26 + 0.14 * sin(_sim_time * 3.2 + uid_f)
 		elif is_victim_possessed: # Terrified victim levitation during Akuryo possession
 			tgt_pos.y += 0.38
 		elif kind == 23 and anim_id == 16: # Terracotta Emerge rise
 			tgt_pos.y -= 0.45
 
+		var prev_wpos: Vector3 = rec.get("prev_world_pos", node.position)
 		node.position = node.position.lerp(tgt_pos, smooth_alpha)
+		# Measure live horizontal velocity v_horiz & smoothly match Walk/Run/Fly speed_scale (0.85..1.55)
+		var v_horiz_inst := Vector2(node.position.x - prev_wpos.x, node.position.z - prev_wpos.z).length() * inv_dt
+		var v_horiz := lerpf(float(rec.get("vel_horiz", 0.0)), clampf(v_horiz_inst, 0.0, 14.0), 1.0 - exp(-10.0 * delta))
+		rec["vel_horiz"] = v_horiz
+		rec["prev_world_pos"] = node.position
+
+		# Sprint 3B: Terrain-aware Footprints/Hoofprints/Clawprints, River Ford Splashes & Footstep Audio (< 46m)
+		if (not is_flying) and v_horiz > 0.35 and kind != 16 and kind != 18 and vfx_manager != null:
+			var dfx := node.position.x - focus_pos.x
+			var dfz := node.position.z - focus_pos.z
+			if dfx * dfx + dfz * dfz <= 2116.0: # 46m radius
+				var is_cav_stride: bool = kind in [4, 11, 28]
+				var is_heavy_stride: bool = kind in [9, 15, 19, 20, 21, 23]
+				var stride_int: float = 0.30 if is_cav_stride else (0.48 if is_heavy_stride else 0.42)
+				var sacc: float = float(rec.get("stride_acc", 0.0)) + delta
+				if sacc >= stride_int:
+					sacc -= stride_int
+					var gh := sample_terrain_height(node.position.x, node.position.z)
+					var cam_d2 := cam_pos.distance_squared_to(node.position)
+					if gh <= 0.28:
+						vfx_manager.spawn_water_footstep(Vector3(node.position.x, maxf(0.02, gh), node.position.z), 1.25 if is_cav_stride else 0.92)
+						if _ripple_cooldown <= 0.0:
+							_spawn_water_ripple(node.position.x, node.position.z, 0.78 if is_cav_stride else 0.62)
+							_ripple_cooldown = 0.16
+						if sm != null and cam_d2 < 900.0 and sm.has_method("play"): # < 30m
+							sm.play("footstep_water", -13.0, 0.14, 150)
+					else:
+						if not _is_inside_paved_building_footprint(node.position):
+							var ptype := "hoof" if is_cav_stride else ("claw" if (kind in [15, 19, 20, 21]) else "sandal")
+							vfx_manager.spawn_footprint_decal(Vector3(node.position.x, gh, node.position.z), node.rotation.y, ptype)
+							if (is_cav_stride or v_horiz > 3.2) and _dust_spawn_cd <= 0.0:
+								_spawn_dust_puff(Vector3(node.position.x, gh, node.position.z), 1.32 if is_cav_stride else 0.68)
+								_dust_spawn_cd = 0.08 if is_cav_stride else 0.14
+						if sm != null and cam_d2 < 784.0 and sm.has_method("play"): # < 28m
+							if is_cav_stride:
+								sm.play("hoof_gallop", -14.0, 0.14, 150)
+							else:
+								sm.play("footstep_earth", -17.5, 0.16, 180)
+				rec["stride_acc"] = sacc
+
+		var ap: AnimationPlayer = rec["anim_player"]
+		if ap != null and not bool(rec["anim_paused"]):
+			var cur_clip: String = str(rec.get("last_clip", ""))
+			if cur_clip == "Walk" or cur_clip == "Run" or cur_clip == "Fly":
+				var target_spd := _compute_locomotion_speed_scale(ap, cur_clip, maxf(v_horiz, float(rec.get("move_speed", 0.0))))
+				ap.speed_scale = lerpf(ap.speed_scale, target_spd, 1.0 - exp(-9.0 * delta))
+
 		var r0: float = float(rec.get("prev_sim_rot", rec["target_rot"]))
 		var r1: float = float(rec["target_rot"])
 		var expected_rot := lerp_angle(r0, r1, interp_t)
@@ -3384,19 +4513,29 @@ func _interpolate_entities(delta: float) -> void:
 			node.scale = Vector3.ONE * base_sc
 			node.rotation.x = lerpf(node.rotation.x, 0.0, rot_alpha)
 			var rot_diff := angle_difference(node.rotation.y, r1)
-			node.rotation.z = lerpf(node.rotation.z, clampf(-rot_diff * 0.6, -0.45, 0.45), rot_alpha)
+			node.rotation.z = lerpf(node.rotation.z, clampf(-rot_diff * 0.65, -0.45, 0.45), rot_alpha)
 		elif is_victim_possessed:
 			node.rotation.x = -0.32
-			node.rotation.z = sin(_sim_time * 42.0 + float(rec["id"])) * 0.18
+			node.rotation.z = sin(_sim_time * 42.0 + uid_f) * 0.18
 		else:
-			node.rotation.x = lerpf(node.rotation.x, 0.0, rot_alpha)
-			if (fl & FLAG_FLYING) != 0:
+			node.rotation.x = lerpf(node.rotation.x, lunge_pitch_add, rot_alpha)
+			if is_flying or kind == 17 or kind == 22:
 				var rot_diff := angle_difference(node.rotation.y, r1)
-				node.rotation.z = lerpf(node.rotation.z, clampf(-rot_diff * 0.6, -0.45, 0.45), rot_alpha)
+				var bank_gain := 0.70 if is_flying else 0.40
+				node.rotation.z = lerpf(node.rotation.z, clampf(-rot_diff * bank_gain, -0.45, 0.45), rot_alpha)
 			else:
 				node.rotation.z = lerpf(node.rotation.z, 0.0, rot_alpha)
+			# Hero Onijutsu dramatic scale-pulse on CastSlam (anim_id == 13)
+			if kind == 15:
+				if anim_id == 13:
+					var slam_sc := 1.0 + 0.16 * absf(sin(_sim_time * 13.0))
+					node.scale = Vector3.ONE * (base_sc * slam_sc)
+				else:
+					node.scale = node.scale.lerp(Vector3.ONE * base_sc, smooth_alpha)
 
 		var hooks: Dictionary = rec["hooks"]
+		var bone_hooks: Dictionary = rec.get("bone_hooks", {})
+		var skel: Skeleton3D = rec["skeleton"]
 
 		# Demon Jorogumo smooth progressive maiden <-> giant spider metamorphosis (60+ FPS)
 		if kind == 19:
@@ -3426,7 +4565,6 @@ func _interpolate_entities(delta: float) -> void:
 		if (fl & FLAG_POSSESSED) != 0 and hooks.has("possess_halo"):
 			var phalo := hooks["possess_halo"] as Node3D
 			if phalo != null and phalo.visible:
-				var uid_f := float(rec["id"])
 				phalo.position = Vector3(0.0, 2.15 + sin(_sim_time * 4.2 + uid_f) * 0.12, -0.10)
 				phalo.rotation = Vector3(
 					0.36 + sin(_sim_time * 2.4 + uid_f) * 0.10,
@@ -3434,26 +4572,82 @@ func _interpolate_entities(delta: float) -> void:
 					_sim_time * 1.4
 				)
 
-		# Hero Dzumamoto SolarHalo & OrbRing continuous spin
+		# Hero Dzumamoto SolarHalo & OrbRing continuous spin (supports BOTH Skeleton3D bones & Node3D!)
 		if kind == 16:
 			if hooks.has("SolarHalo"):
-				(hooks["SolarHalo"] as Node3D).rotate_z(delta * 1.4)
+				(hooks["SolarHalo"] as Node3D).rotate_z(delta * 1.5)
+			elif skel != null and bone_hooks.has("SolarHalo"):
+				var sh_info: Dictionary = bone_hooks["SolarHalo"]
+				var sh_q: Quaternion = (sh_info["rest_rot"] as Quaternion) * Quaternion(Vector3.FORWARD, _sim_time * 1.5 + uid_f)
+				skel.set_bone_pose_rotation(int(sh_info["idx"]), sh_q)
 			if hooks.has("OrbRing"):
-				(hooks["OrbRing"] as Node3D).rotate_y(delta * 2.2)
+				(hooks["OrbRing"] as Node3D).rotate_y(delta * 2.4)
+			elif skel != null and bone_hooks.has("OrbRing"):
+				var or_info: Dictionary = bone_hooks["OrbRing"]
+				var or_q: Quaternion = (or_info["rest_rot"] as Quaternion) * Quaternion(Vector3.UP, _sim_time * 2.4 + uid_f)
+				skel.set_bone_pose_rotation(int(or_info["idx"]), or_q)
 			if hooks.has("mandala") and (hooks["mandala"] as Node3D).visible:
-				(hooks["mandala"] as Node3D).rotate_y(delta * 0.8)
+				(hooks["mandala"] as Node3D).rotate_y(delta * 0.9)
 
-		# Hero Onijutsu ForearmL & Jaw devour animation hook
+		# Hero Onijutsu ForearmL & Jaw devour animation hook (supports BOTH Skeleton3D bones & Node3D!)
 		if kind == 15 and anim_id == 15: # CastDevour
 			var chomp := 0.5 + 0.5 * sin(_sim_time * 14.0)
 			if hooks.has("Jaw"):
 				(hooks["Jaw"] as Node3D).rotation.x = chomp * 0.55
+			elif skel != null and bone_hooks.has("Jaw"):
+				var j_info: Dictionary = bone_hooks["Jaw"]
+				skel.set_bone_pose_rotation(int(j_info["idx"]), (j_info["rest_rot"] as Quaternion) * Quaternion(Vector3.RIGHT, chomp * 0.55))
 			if hooks.has("ForearmL"):
 				(hooks["ForearmL"] as Node3D).rotation.x = -0.65 - chomp * 0.35
+			elif skel != null and bone_hooks.has("ForearmL"):
+				var f_info: Dictionary = bone_hooks["ForearmL"]
+				skel.set_bone_pose_rotation(int(f_info["idx"]), (f_info["rest_rot"] as Quaternion) * Quaternion(Vector3.RIGHT, -0.65 - chomp * 0.35))
 
-		# Demon Ondeko dance spin
-		if kind == 20 and (fl & FLAG_ONDEKO_SPINNING) != 0:
-			node.rotate_y(delta * 9.5)
+		# Sprint 3B: 0.5s Demon Feast pulsing crimson jaw-feast aura on ALL Demons (anim_id == 20 Eat)
+		if anim_id == 20 and (kind == 15 or (kind >= 18 and kind <= 21)):
+			var feast_chomp := 0.5 + 0.5 * sin(_sim_time * 22.0 + uid_f)
+			var feast_sc := 1.0 + 0.13 * feast_chomp
+			if kind == 19:
+				var jm_f := float(rec.get("joro_morph", 1.0))
+				node.scale = Vector3.ONE * (base_sc * (1.0 + 0.52 * jm_f) * feast_sc)
+			else:
+				node.scale = Vector3.ONE * (base_sc * feast_sc)
+			if hooks.has("Jaw"):
+				(hooks["Jaw"] as Node3D).rotation.x = feast_chomp * 0.62
+			elif skel != null and bone_hooks.has("Jaw"):
+				var fj_info: Dictionary = bone_hooks["Jaw"]
+				skel.set_bone_pose_rotation(int(fj_info["idx"]), (fj_info["rest_rot"] as Quaternion) * Quaternion(Vector3.RIGHT, feast_chomp * 0.62))
+			var fp_cd: float = float(rec.get("feast_pulse_cd", 0.0)) - delta
+			if fp_cd <= 0.0 and vfx_manager != null:
+				fp_cd = 0.24
+				var jaw_fwd := Vector3(sin(node.rotation.y), 0.0, cos(node.rotation.y))
+				vfx_manager.spawn_blood_spray(node.position + jaw_fwd * 0.45 + Vector3(0.0, 1.15, 0.0), jaw_fwd, 0.85)
+			rec["feast_pulse_cd"] = fp_cd
+
+		# Demon Akuryo orbiting SoulOrbit bone
+		if kind == 18 and skel != null and bone_hooks.has("SoulOrbit"):
+			var so_info: Dictionary = bone_hooks["SoulOrbit"]
+			skel.set_bone_pose_rotation(int(so_info["idx"]), (so_info["rest_rot"] as Quaternion) * Quaternion(Vector3.UP, _sim_time * 2.8 + uid_f))
+
+		# Demon Ondeko rapid spinning drum pulse + expanding gold soundwave ripples during DanceSpin!
+		if kind == 20:
+			var is_spinning := (fl & FLAG_ONDEKO_SPINNING) != 0 or anim_id == 21
+			if skel != null and bone_hooks.has("MonRing"):
+				var mr_info: Dictionary = bone_hooks["MonRing"]
+				var spin_spd := 7.5 if is_spinning else 1.8
+				skel.set_bone_pose_rotation(int(mr_info["idx"]), (mr_info["rest_rot"] as Quaternion) * Quaternion(Vector3.FORWARD, _sim_time * spin_spd + uid_f))
+			if is_spinning:
+				node.rotate_y(delta * 9.5)
+				var drum_beat := 1.0 + 0.12 * absf(sin(_sim_time * 16.0 + uid_f))
+				node.scale = Vector3.ONE * (base_sc * drum_beat)
+				var ocd := float(rec.get("ondeko_pulse_cd", 0.0)) - delta
+				if ocd <= 0.0:
+					ocd = 0.42
+					if vfx_manager != null:
+						vfx_manager.spawn_ondeko_pulse(node.position)
+				rec["ondeko_pulse_cd"] = ocd
+			else:
+				node.scale = node.scale.lerp(Vector3.ONE * base_sc, smooth_alpha)
 
 	# Smooth Castle Gate door opening (GateDoor_L / GateDoor_R ±1.32 rad)
 	for rec in _bldg_pool.values():
@@ -3510,7 +4704,7 @@ func _update_living_world(delta: float) -> void:
 			var flk := 1.0 + 0.16 * sin(_sim_time * 8.4 + float(i) * 1.9)
 			lmat.set_shader_parameter("emission_strength", (1.2 + _lantern_base_energy * 0.75) * flk)
 
-	# 2. Living spirit lights (Kitsune cyan-gold Foxfire & Amaterasu golden Sun aura)
+	# 2. Living spirit lights (Kitsune, Amaterasu, Onijutsu Volcanic Glow, Dzumamoto Solar Glow)
 	var alive_lights: Array[Dictionary] = []
 	for ld in _living_lights:
 		var lt: OmniLight3D = ld["light"]
@@ -3523,7 +4717,78 @@ func _update_living_world(delta: float) -> void:
 		lt.light_energy = maxf(0.4, float(ld["base"]) + float(ld["amp"]) * flick)
 	_living_lights = alive_lights
 
-	# 3. Soaring white Japanese Cranes circling high across the valley
+	# 3. Live Global Guiding-Wind Vector synchronized across SpringBones, Guiding-Wind Ribbons & Falling Leaves!
+	var wind_angle := 0.52 + 0.34 * sin(_sim_time * 0.16) + 0.14 * cos(_sim_time * 0.41)
+	var wind_gust := 0.85 + 0.35 * sin(_sim_time * 1.15)
+	_wind_dir = Vector3(cos(wind_angle), 0.0, sin(wind_angle)).normalized()
+	var spring_wind := Vector3(
+		_wind_dir.x * 0.28 * wind_gust + sin(_sim_time * 1.7) * 0.12,
+		-1.0,
+		_wind_dir.z * 0.28 * wind_gust + cos(_sim_time * 1.3) * 0.12
+	).normalized()
+	for rec in _unit_pool.values():
+		if not bool(rec["springs_active"]):
+			continue
+		for sb_var in rec["spring_sims"]:
+			if is_instance_valid(sb_var):
+				var sb := sb_var as SpringBoneSimulator3D
+				var scnt := sb.setting_count
+				for si in range(scnt):
+					sb.set_gravity_direction(si, spring_wind)
+
+	# 3b. 4 Sweeping Translucent White Ghost-of-Tsushima Guiding-Wind Ribbons aligned to live _wind_dir
+	var focus_w := _get_focus_world_pos()
+	var wind_right := Vector3(-_wind_dir.z, 0.0, _wind_dir.x)
+	var wind_yaw := atan2(_wind_dir.x, _wind_dir.z)
+	for wr in _wind_ribbons:
+		var rnode: MeshInstance3D = wr["node"]
+		var rmat: StandardMaterial3D = wr["mat"]
+		if not is_instance_valid(rnode) or rmat == null:
+			continue
+		var dur: float = float(wr["cycle_dur"])
+		var u: float = fposmod((_sim_time / dur) + float(wr["phase"]), 1.0)
+		var span: float = float(wr["span"])
+		var along: float = lerpf(-span * 0.5, span * 0.5, u)
+		var lat: float = float(wr["lateral"]) + sin(u * TAU + float(wr["phase"]) * 6.0) * 2.4
+		var p_xz := focus_w + _wind_dir * along + wind_right * lat
+		var gy := maxf(0.0, sample_terrain_height(p_xz.x, p_xz.z))
+		var wy := gy + float(wr["height_off"]) + sin(u * PI * 2.0) * 0.85
+		rnode.position = Vector3(p_xz.x, wy, p_xz.z)
+		rnode.rotation = Vector3(0.0, wind_yaw, sin(u * TAU) * 0.10)
+		var env_a := smoothstep(0.0, 0.18, u) * (1.0 - smoothstep(0.76, 1.0, u))
+		rmat.albedo_color = Color(0.96, 0.98, 1.0, 0.34 * env_a)
+
+	# 3c. Gently steer drifting Sakura / Momiji Maple / Bamboo leaf emitters with live _wind_dir
+	if _sakura_particles != null and _sakura_particles.process_material is ParticleProcessMaterial:
+		(_sakura_particles.process_material as ParticleProcessMaterial).gravity = Vector3(_wind_dir.x * 0.65 * wind_gust, -1.05, _wind_dir.z * 0.65 * wind_gust)
+	if _maple_particles != null and _maple_particles.process_material is ParticleProcessMaterial:
+		(_maple_particles.process_material as ParticleProcessMaterial).gravity = Vector3(_wind_dir.x * 0.72 * wind_gust, -1.15, _wind_dir.z * 0.72 * wind_gust)
+	if _bamboo_particles != null and _bamboo_particles.process_material is ParticleProcessMaterial:
+		(_bamboo_particles.process_material as ParticleProcessMaterial).gravity = Vector3(_wind_dir.x * 0.84 * wind_gust, -0.92, _wind_dir.z * 0.84 * wind_gust)
+
+	# 4. Cinematic 1.25s Death Queue (gentle sink into Sumi-e ink + clean free)
+	if not _dying_pool.is_empty():
+		var still_dying: Array[Dictionary] = []
+		for drec in _dying_pool:
+			var dnode: Node3D = drec["node"]
+			if not is_instance_valid(dnode):
+				continue
+			var age: float = float(drec["age"]) + delta
+			var max_a: float = float(drec["max_age"])
+			if age >= max_a:
+				dnode.queue_free()
+				continue
+			drec["age"] = age
+			var t := age / max_a
+			if t > 0.52:
+				var sink_t := clampf((t - 0.52) / 0.48, 0.0, 1.0)
+				var ease_s := sink_t * sink_t
+				dnode.position.y = float(drec["base_y"]) - 0.68 * ease_s
+				dnode.scale = (drec["base_scale"] as Vector3) * lerpf(1.0, 0.72, ease_s)
+			still_dying.append(drec)
+		_dying_pool = still_dying
+
+	# 5. Soaring Japanese Red-Crowned Cranes (Tsuru) gliding high across y = 24..34m
 	for cr in _cranes:
 		var cnode: Node3D = cr["node"]
 		if not is_instance_valid(cnode):
@@ -3533,19 +4798,118 @@ func _update_living_world(delta: float) -> void:
 		var ctr: Vector3 = cr["center"]
 		var cx := ctr.x + cos(ang) * rad
 		var cz := ctr.z + sin(ang) * rad
-		var cy := ctr.y + sin(ang * 2.0 + float(cr["phase"])) * 1.4
+		var cy := ctr.y + sin(ang * 2.0 + float(cr["phase"])) * 1.5
 		cnode.position = Vector3(cx, cy, cz)
 		var tangent := Vector3(-sin(ang), 0.0, cos(ang)) * signf(float(cr["speed"]))
 		cnode.rotation.y = atan2(tangent.x, tangent.z)
 		cnode.rotation.z = -0.18 * signf(float(cr["speed"]))
-		# Natural flap-glide cycle
 		var flap_wave := sin(_sim_time * float(cr["flap_speed"]) + float(cr["phase"]))
-		var glide_env := clampf(0.35 + 0.65 * sin(_sim_time * 0.75 + float(cr["phase"])), 0.15, 1.0)
-		var wing_ang := flap_wave * 0.48 * glide_env
+		var glide_env := clampf(0.30 + 0.70 * sin(_sim_time * 0.72 + float(cr["phase"])), 0.12, 1.0)
+		var wing_ang := flap_wave * 0.50 * glide_env
 		(cr["wl"] as Node3D).rotation.z = wing_ang
 		(cr["wr"] as Node3D).rotation.z = -wing_ang
 
-	# 4. Pooled footstep / hoof dust puffs
+	# 6. Drifting Hokusai River Mist Ribbons (gliding above river water, peaking at Dawn/Sunset/Night!)
+	for mr in _mist_ribbons:
+		var mnode: MeshInstance3D = mr["node"]
+		var mmat: StandardMaterial3D = mr["mat"]
+		if not is_instance_valid(mnode) or mmat == null:
+			continue
+		var ph: float = float(mr["phase"])
+		var ddir: Vector2 = mr["drift_dir"]
+		var damp: float = float(mr["drift_amp"])
+		var dspd: float = float(mr["drift_speed"])
+		var bpos: Vector3 = mr["base_pos"]
+		var offset_s := sin(_sim_time * dspd + ph) * damp
+		mnode.position = Vector3(
+			bpos.x + ddir.x * offset_s,
+			bpos.y + sin(_sim_time * 0.65 + ph) * 0.22,
+			bpos.z + ddir.y * offset_s
+		)
+		var pulse_a := _mist_alpha_target * (0.82 + 0.18 * sin(_sim_time * 0.55 + ph * 1.4))
+		mmat.albedo_color = Color(0.92, 0.94, 0.98, clampf(pulse_a, 0.04, 0.55))
+
+	# 7. Rich Chimney, Hearth, Forge & Cursed Demon Brazier Smoke Wisps (pooled & capped!)
+	if _chimney_smoke_cd <= 0.0 and vfx_manager != null and not _bldg_pool.is_empty():
+		_chimney_smoke_cd = 0.56
+		var cam := get_viewport().get_camera_3d()
+		var cam_pos := cam.global_position if cam != null else _get_focus_world_pos()
+		var bvals := _bldg_pool.values()
+		var btotal := bvals.size()
+		var emitted := 0
+		for step_i in range(mini(btotal, 20)):
+			var idx := (_chimney_cursor + step_i) % btotal
+			var brec: Dictionary = bvals[idx]
+			var bnode: Node3D = brec["node"]
+			if bnode == null or not bnode.visible:
+				continue
+			if (int(brec["flags"]) & 1) == 0: # skip unconstructed
+				continue
+			var bkind: int = int(brec["kind"])
+			if bkind != 9 and bkind != 0 and bkind != 1 and bkind != 17: # Forge(9), TC(0), House(1), DemonBarracks(17)
+				continue
+			var bpos: Vector3 = brec["pos"]
+			if cam_pos.distance_squared_to(bpos) > 8100.0: # 90m radius
+				continue
+			var smoke_off := Vector3(0.8, 6.6, -0.6)
+			if bkind == 9:
+				smoke_off = Vector3(-1.8, 4.4, 1.2)
+			elif bkind == 1:
+				smoke_off = Vector3(0.45, 3.65, -0.35)
+			elif bkind == 17:
+				smoke_off = Vector3(0.0, 5.1, 0.0)
+			vfx_manager.spawn_chimney_smoke(bpos + smoke_off, bkind != 17)
+			if bkind == 9:
+				vfx_manager.spawn_forge_sparks(bpos + smoke_off - Vector3(0.0, 0.35, 0.0))
+			emitted += 1
+			if emitted >= 2:
+				break
+		_chimney_cursor = (_chimney_cursor + 3) % maxi(1, btotal)
+
+	# 7b. Live Burning / Ignition VFX Sync (FLAG_BURNING units + damaged/demon-burning buildings, max 32 pooled!)
+	if _burn_sync_cd <= 0.0 and vfx_manager != null:
+		_burn_sync_cd = 0.14
+		var b_cam := get_viewport().get_camera_3d()
+		var b_cam_pos := b_cam.global_position if b_cam != null else _get_focus_world_pos()
+		var burn_targets: Array = []
+		for urec in _unit_pool.values():
+			if burn_targets.size() >= 32:
+				break
+			var un: Node3D = urec["node"]
+			if un == null or not un.visible:
+				continue
+			if (int(urec["flags"]) & FLAG_BURNING) != 0:
+				if b_cam_pos.distance_squared_to(un.position) <= 9216.0: # 96m
+					burn_targets.append({
+						"id": "u_%d" % int(urec["id"]),
+						"pos": un.position + Vector3(0.0, 0.85, 0.0),
+						"scale": clampf(float(urec["base_scale"]) * 0.92, 0.72, 1.65),
+						"is_building": false,
+					})
+		for brec in _bldg_pool.values():
+			if burn_targets.size() >= 32:
+				break
+			var bn: Node3D = brec["node"]
+			if bn == null or not bn.visible:
+				continue
+			var bfl: int = int(brec["flags"])
+			var is_const := (bfl & 1) != 0
+			var demon_burn := (bfl & 2) != 0
+			var bhp: float = float(brec["hp"])
+			var bmax: float = maxf(1.0, float(brec["max_hp"]))
+			if is_const and (demon_burn or bhp < bmax * 0.55):
+				var bp: Vector3 = brec["pos"]
+				if b_cam_pos.distance_squared_to(bp) <= 11664.0: # 108m
+					burn_targets.append({
+						"id": "b_%d" % int(brec["id"]),
+						"pos": bp + Vector3(0.0, 2.2, 0.0),
+						"scale": clampf(float(brec["radius"]) * 0.52, 1.15, 2.25),
+						"is_building": true,
+					})
+		var sm := get_node_or_null("/root/SoundManager")
+		vfx_manager.sync_burning_targets(burn_targets, sm, b_cam_pos)
+
+	# 8. Pooled footstep / hoof dust puffs
 	if _dust_mm != null and _dust_mm.multimesh != null:
 		var mm := _dust_mm.multimesh
 		var keep: Array[Dictionary] = []

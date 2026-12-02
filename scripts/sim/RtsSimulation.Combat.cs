@@ -142,7 +142,10 @@ namespace KamisOfSengoku.Sim
                         {
                             var enemy = Units[_spatialScratch[k]];
                             if (AreTeamsHostile(u.Team, enemy.Team) && enemy.Hp > 0f && !enemy.FireImmune)
-                                ApplyDamageToUnit(enemy, 5f, DamageType.Spirit, u.Team, 0.14f, true);
+                            {
+                                ApplyDamageToUnit(enemy, 5f, DamageType.Spirit, u.Team, 0.14f, true, u.Id);
+                                IgniteUnit(enemy, 4.0f);
+                            }
                         }
                     }
                 }
@@ -249,7 +252,7 @@ namespace KamisOfSengoku.Sim
                         u.Hp = MathF.Min(u.MaxHp, u.Hp + heal);
                         vic.DevouredByHeroId = -1;
                         vic.InvulnerableTimer = 0f;
-                        ApplyDamageToUnit(vic, vic.Hp + 9999f, DamageType.Spirit, u.Team, 0.25f);
+                        ApplyDamageToUnit(vic, vic.Hp + 9999f, DamageType.Spirit, u.Team, 0.25f, false, u.Id);
                         vic.DeathTimer = DeathDespawnSeconds + 0.5f;
                         GrantHeroXpNear(u.Team, u.X, u.Z, 22f);
                         EmitEvent(SimEventType.HeroDevour, u.Team, u.X + MathF.Sin(u.Rotation) * 0.55f, u.Y + 2.55f, u.Z + MathF.Cos(u.Rotation) * 0.55f, u.Id, $"+{heal}");
@@ -275,6 +278,18 @@ namespace KamisOfSengoku.Sim
                 if (u.PossessingTargetId >= 0)
                 {
                     UpdateAkuryoPossessionDive(u, dt);
+                    continue;
+                }
+
+                // 0.5-second Demon Feast after every mortal kill (ALL Demons)
+                if (u.DemonFeastTimer > 0f)
+                {
+                    u.DemonFeastTimer = MathF.Max(0f, u.DemonFeastTimer - dt);
+                    CancelPendingAttack(u);
+                    u.Vx = 0f;
+                    u.Vz = 0f;
+                    u.AnimState = UnitAnimState.Eat;
+                    u.Y = Map.SampleHeight(u.X, u.Z);
                     continue;
                 }
 
@@ -306,6 +321,12 @@ namespace KamisOfSengoku.Sim
                 if (u.Kind == UnitKind.DemonOndeko)
                 {
                     UpdateOndekoState(u, dt);
+                    if (u.DemonFeastTimer > 0f)
+                    {
+                        u.AnimState = UnitAnimState.Eat;
+                        u.Y = Map.SampleHeight(u.X, u.Z);
+                        continue;
+                    }
                 }
 
                 // Dancing trance victim (held by Ondeko)
@@ -400,12 +421,12 @@ namespace KamisOfSengoku.Sim
                 // Update ground/flight altitude
                 float groundH = Map.SampleHeight(u.X, u.Z);
                 u.Y = IsUnitFlying(u) ? groundH + 3.2f : groundH;
-                if (u.Kind == UnitKind.DemonJorogumo && u.JorogumoMorphTimer > 0f &&
+                if (u.Kind == UnitKind.DemonJorogumo && u.JorogumoMorphTimer > 0f && u.DemonFeastTimer <= 0f &&
                     u.AnimState != UnitAnimState.Attack && u.AnimState != UnitAnimState.Attack2)
                 {
                     u.AnimState = UnitAnimState.Transform;
                 }
-                if (u.Kind == UnitKind.DemonOndeko && u.OndekoSpinning)
+                if (u.Kind == UnitKind.DemonOndeko && u.OndekoSpinning && u.DemonFeastTimer <= 0f)
                     u.AnimState = UnitAnimState.DanceSpin;
             }
         }
@@ -540,6 +561,8 @@ namespace KamisOfSengoku.Sim
             {
                 u.IsAutoAcquireOrder = false;
                 u.Order = new UnitOrder { Kind = OrderKind.Idle };
+                if (SunmoPeaceTimer <= 0f && u.Kind != UnitKind.Villager && stats.Attack > 0f)
+                    TryAutoAcquireTarget(u, stats);
                 return;
             }
             if (IsAirborneUnit(target) && IsMeleeOnlyAttacker(u.Kind))
@@ -1136,13 +1159,15 @@ namespace KamisOfSengoku.Sim
                     SpawnProjectile(stats.ProjectileKind, u.Team, dmg, stats.DamageType, 0f, stats.SplashRadius,
                         new Vec3(u.X, u.Y + 1.4f, u.Z), new Vec3(bldg.X, bldg.Y + 1.2f, bldg.Z),
                         bldg.Id, PendingTargetType.Building, stats.ProjectileSpeed > 0f ? stats.ProjectileSpeed : 24f,
-                        GetProjectileArcHeight(stats.ProjectileKind), u.Kind == UnitKind.Yumi && Players[u.Team].Age >= 3);
+                        GetProjectileArcHeight(stats.ProjectileKind),
+                        (u.Kind == UnitKind.Yumi && Players[u.Team].Age >= 3) || u.IsDemonCopy,
+                        sourceUnitId: u.Id);
                     EmitEvent(GetFireEventType(stats.ProjectileKind), u.Team, u.X, u.Y + 1.4f, u.Z, u.Id);
                 }
                 else
                 {
                     ApplyDamageToBuilding(bldg, dmg, stats.DamageType, u.Team);
-                    EmitEvent(SimEventType.MeleeHit, u.Team, bldg.X, bldg.Y + 1f, bldg.Z, u.Id);
+                    EmitEvent(SimEventType.MeleeHit, u.Team, bldg.X, bldg.Y + 1f, bldg.Z, u.Id, EnumCodec.ToKey(u.Kind));
                 }
                 return;
             }
@@ -1165,8 +1190,9 @@ namespace KamisOfSengoku.Sim
             if (stats.ProjectileKind != ProjectileKind.None)
             {
                 int burst = Math.Max(1, stats.BurstCount);
-                bool isFlaming = u.Kind == UnitKind.Yumi &&
-                    (Players[u.Team].Age >= 3 || Players[u.Team].ResearchedTechs.Contains(TechId.YumiArchery));
+                bool isFlaming = (u.Kind == UnitKind.Yumi &&
+                    (Players[u.Team].Age >= 3 || Players[u.Team].ResearchedTechs.Contains(TechId.YumiArchery))) ||
+                    u.IsDemonCopy;
                 float pDmg = isFlaming ? damage + 2f : damage;
                 float pBldg = isFlaming ? outU.bonusVsBuilding + 5f : outU.bonusVsBuilding;
                 float rX = MathF.Cos(u.Rotation), rZ = -MathF.Sin(u.Rotation);
@@ -1182,7 +1208,8 @@ namespace KamisOfSengoku.Sim
                         target.Id, PendingTargetType.Unit, stats.ProjectileSpeed > 0f ? stats.ProjectileSpeed : 24f,
                         GetProjectileArcHeight(stats.ProjectileKind), isFlaming,
                         effectSlow: u.Kind == UnitKind.IgaJonin ? 2.2f : 0f,
-                        effectBurn: u.Kind == UnitKind.IgaJonin ? 2.6f : (u.Kind == UnitKind.KansaiDragon ? 3.0f : 0f));
+                        effectBurn: u.Kind == UnitKind.IgaJonin ? 2.6f : (u.Kind == UnitKind.KansaiDragon ? 4.0f : (isFlaming ? 4.0f : 0f)),
+                        sourceUnitId: u.Id);
                 }
                 EmitEvent(isFlaming ? SimEventType.FireArrowFired : GetFireEventType(stats.ProjectileKind), u.Team, u.X, u.Y + 1.4f, u.Z, u.Id);
 
@@ -1194,7 +1221,7 @@ namespace KamisOfSengoku.Sim
                     if (biteTarget != null && biteTarget.Hp > 0f)
                     {
                         float biteDmg = 10f + MathF.Floor(Math.Max(0, u.HeroLevel - 1) * 1.5f);
-                        ApplyDamageToUnit(biteTarget, biteDmg, DamageType.Melee, u.Team, 0.2f);
+                        ApplyDamageToUnit(biteTarget, biteDmg, DamageType.Melee, u.Team, 0.2f, false, u.Id);
                         EmitEvent(SimEventType.MeleeHit, u.Team, biteTarget.X, biteTarget.Y + 1f, biteTarget.Z, u.Id, "dragon_claw");
                     }
                 }
@@ -1209,9 +1236,10 @@ namespace KamisOfSengoku.Sim
                 bool isAka = u.Kind == UnitKind.TakedaAkazonae;
                 if (target.Kind == UnitKind.Ashigaru && !isAka)
                 {
-                    ApplyDamageToUnit(target, damage + 4f, stats.DamageType, u.Team, 0.25f);
+                    ApplyDamageToUnit(target, damage + 4f, stats.DamageType, u.Team, 0.25f, false, u.Id);
+                    if (u.IsDemonCopy) IgniteUnit(target, 4.0f);
                     ApplyKnockback(target, u.X, u.Z, 1.5f);
-                    ApplyDamageToUnit(u, 11f, DamageType.Melee, target.Team, 0.28f);
+                    ApplyDamageToUnit(u, 11f, DamageType.Melee, target.Team, 0.28f, false, target.Id);
                     ApplyKnockback(u, target.X, target.Z, 2.5f);
                     EmitEvent(SimEventType.ParryClash, target.Team, (u.X + target.X) * 0.5f, MathF.Max(u.Y, target.Y) + 0.9f, (u.Z + target.Z) * 0.5f, target.Id, "spear_brace");
                 }
@@ -1219,9 +1247,10 @@ namespace KamisOfSengoku.Sim
                 {
                     float chargeDmg = damage + (isAka ? 24f : 16f);
                     float splashRad = isAka ? 2.4f : 1.8f;
-                    ApplyDamageToUnit(target, chargeDmg, stats.DamageType, u.Team, 0.32f);
+                    ApplyDamageToUnit(target, chargeDmg, stats.DamageType, u.Team, 0.32f, false, u.Id);
                     ApplyKnockback(target, u.X, u.Z, isAka ? 8.4f : 7.2f);
-                    if (isAka) { target.StunTimer = MathF.Max(target.StunTimer, 1.05f); target.BurnTimer = MathF.Max(target.BurnTimer, 2.8f); }
+                    if (isAka) { target.StunTimer = MathF.Max(target.StunTimer, 1.05f); IgniteUnit(target, 4.0f); }
+                    else if (u.IsDemonCopy) { IgniteUnit(target, 4.0f); }
 
                     float splashDmg = MathF.Max(1f, MathF.Round(chargeDmg * (isAka ? 0.45f : 0.35f)));
                     _spatial.QueryRadius(target.X, target.Z, splashRad, Units, _spatialScratch);
@@ -1229,9 +1258,10 @@ namespace KamisOfSengoku.Sim
                     {
                         var o = Units[_spatialScratch[k]];
                         if (o.Id == target.Id || !AreTeamsHostile(u.Team, o.Team) || IsAirborneUnit(o)) continue;
-                        ApplyDamageToUnit(o, splashDmg, stats.DamageType, u.Team, 0.24f);
+                        ApplyDamageToUnit(o, splashDmg, stats.DamageType, u.Team, 0.24f, false, u.Id);
                         ApplyKnockback(o, u.X, u.Z, isAka ? 5.6f : 4.5f);
-                        if (isAka) { o.StunTimer = MathF.Max(o.StunTimer, 0.85f); o.BurnTimer = MathF.Max(o.BurnTimer, 2.4f); }
+                        if (isAka) { o.StunTimer = MathF.Max(o.StunTimer, 0.85f); IgniteUnit(o, 4.0f); }
+                        else if (u.IsDemonCopy) { IgniteUnit(o, 4.0f); }
                     }
                     EmitEvent(SimEventType.ChargeImpact, u.Team, target.X, target.Y + 0.9f, target.Z, u.Id, target.Id.ToString());
                 }
@@ -1245,8 +1275,8 @@ namespace KamisOfSengoku.Sim
                 bool isSlam = u.ComboCount % 3 == 0;
                 float mainDmg = isSlam ? MathF.Round(damage * 1.45f) : damage;
                 float cleaveRad = isSlam ? 3.2f : 2.1f;
-                ApplyDamageToUnit(target, mainDmg, stats.DamageType, u.Team, 0.32f);
-                target.BurnTimer = MathF.Max(target.BurnTimer, 3.2f);
+                ApplyDamageToUnit(target, mainDmg, stats.DamageType, u.Team, 0.32f, false, u.Id);
+                IgniteUnit(target, 4.0f);
                 ApplyKnockback(target, u.X, u.Z, isSlam ? 6.8f : 3.2f);
 
                 _spatial.QueryRadius(target.X, target.Z, cleaveRad, Units, _spatialScratch);
@@ -1254,8 +1284,8 @@ namespace KamisOfSengoku.Sim
                 {
                     var o = Units[_spatialScratch[k]];
                     if (o.Id == target.Id || !AreTeamsHostile(u.Team, o.Team) || IsAirborneUnit(o)) continue;
-                    ApplyDamageToUnit(o, MathF.Round(mainDmg * 0.48f), stats.DamageType, u.Team, 0.24f);
-                    o.BurnTimer = MathF.Max(o.BurnTimer, 2.6f);
+                    ApplyDamageToUnit(o, MathF.Round(mainDmg * 0.48f), stats.DamageType, u.Team, 0.24f, false, u.Id);
+                    IgniteUnit(o, 4.0f);
                     if (isSlam) ApplyKnockback(o, u.X, u.Z, 4.8f);
                 }
                 EmitEvent(isSlam ? SimEventType.YokaiOniSlam : SimEventType.IaidoCrit, u.Team, target.X, target.Y + 1f, target.Z, u.Id, isSlam ? "quake" : "onijutsu");
@@ -1268,7 +1298,8 @@ namespace KamisOfSengoku.Sim
                 u.ComboCount++;
                 if (u.ComboCount % 3 == 0)
                 {
-                    ApplyDamageToUnit(target, MathF.Round(damage * 1.75f), stats.DamageType, u.Team, 0.32f);
+                    ApplyDamageToUnit(target, MathF.Round(damage * 1.75f), stats.DamageType, u.Team, 0.32f, false, u.Id);
+                    if (u.IsDemonCopy) IgniteUnit(target, 4.0f);
                     ApplyKnockback(target, u.X, u.Z, 4.6f);
                     _spatial.QueryRadius(target.X, target.Z, 2.1f, Units, _spatialScratch);
                     float cleaveDmg = MathF.Round(damage * 0.55f);
@@ -1277,7 +1308,8 @@ namespace KamisOfSengoku.Sim
                     {
                         var o = Units[_spatialScratch[k]];
                         if (o.Id == target.Id || !AreTeamsHostile(u.Team, o.Team) || IsAirborneUnit(o)) continue;
-                        ApplyDamageToUnit(o, cleaveDmg, stats.DamageType, u.Team, 0.24f);
+                        ApplyDamageToUnit(o, cleaveDmg, stats.DamageType, u.Team, 0.24f, false, u.Id);
+                        if (u.IsDemonCopy) IgniteUnit(o, 4.0f);
                         ApplyKnockback(o, u.X, u.Z, 3.0f);
                         cleaved++;
                     }
@@ -1304,7 +1336,7 @@ namespace KamisOfSengoku.Sim
 
                 void Impale(UnitEntity imp, float dmg)
                 {
-                    ApplyDamageToUnit(imp, dmg, stats.DamageType, u.Team, 0.28f);
+                    ApplyDamageToUnit(imp, dmg, stats.DamageType, u.Team, 0.28f, false, u.Id);
                     if (imp.Hp > 0f && imp.InvulnerableTimer <= 0f)
                     {
                         imp.PoisonTimer = 6.0f;
@@ -1328,7 +1360,7 @@ namespace KamisOfSengoku.Sim
             {
                 float totalDealt = 0f;
                 float prevHp = target.Hp;
-                ApplyDamageToUnit(target, damage, stats.DamageType, u.Team, 0.28f);
+                ApplyDamageToUnit(target, damage, stats.DamageType, u.Team, 0.28f, false, u.Id);
                 totalDealt += MathF.Max(0f, prevHp - target.Hp);
 
                 _spatial.QueryRadius(target.X, target.Z, 3.2f, Units, _spatialScratch);
@@ -1339,7 +1371,7 @@ namespace KamisOfSengoku.Sim
                     if (Hypot(o.X - target.X, o.Z - target.Z) <= 2.9f + o.Radius * 0.35f)
                     {
                         float pH = o.Hp;
-                        ApplyDamageToUnit(o, MathF.Max(1f, MathF.Round(ComputeUnitAttackOutput(u, o).damage * 0.75f)), stats.DamageType, u.Team, 0.24f);
+                        ApplyDamageToUnit(o, MathF.Max(1f, MathF.Round(ComputeUnitAttackOutput(u, o).damage * 0.75f)), stats.DamageType, u.Team, 0.24f, false, u.Id);
                         totalDealt += MathF.Max(0f, pH - o.Hp);
                     }
                 }
@@ -1349,8 +1381,9 @@ namespace KamisOfSengoku.Sim
             }
 
             // Standard melee hit
-            ApplyDamageToUnit(target, damage, stats.DamageType, u.Team, 0.22f);
-            EmitEvent(SimEventType.MeleeHit, u.Team, target.X, target.Y + 0.9f, target.Z, u.Id);
+            ApplyDamageToUnit(target, damage, stats.DamageType, u.Team, 0.22f, false, u.Id);
+            if (u.IsDemonCopy) IgniteUnit(target, 4.0f);
+            EmitEvent(SimEventType.MeleeHit, u.Team, target.X, target.Y + 0.9f, target.Z, u.Id, EnumCodec.ToKey(u.Kind));
         }
 
         private bool IsDemonUnit(UnitEntity u) => GameData.GetUnit(u.Kind).HasClass(ArmorClass.Demon) || u.IsDemonCopy;
@@ -1431,7 +1464,14 @@ namespace KamisOfSengoku.Sim
             return (totalDmg, bonusVsBuilding);
         }
 
-        private void ApplyDamageToUnit(UnitEntity target, float rawDamage, DamageType damageType, int attackerTeam, float flashDuration = 0.22f, bool isFire = false)
+        private static void IgniteUnit(UnitEntity target, float duration = 4.0f)
+        {
+            if (target.Hp <= 0f || target.FireImmune || target.IsDemonCopy || target.InvulnerableTimer > 0f) return;
+            target.BurnTimer = MathF.Max(target.BurnTimer, duration);
+            if (target.BurnTickTimer <= 0f) target.BurnTickTimer = 0.5f;
+        }
+
+        private void ApplyDamageToUnit(UnitEntity target, float rawDamage, DamageType damageType, int attackerTeam, float flashDuration = 0.22f, bool isFire = false, int killerUnitId = -1)
         {
             if (target.Hp <= 0f) return;
             if (target.Team == TeamConstants.NeutralEdoia || target.Team == TeamConstants.NeutralQuest || SunmoPeaceTimer > 0f) return;
@@ -1488,7 +1528,7 @@ namespace KamisOfSengoku.Sim
 
             if (target.Hp <= 0f)
             {
-                HandleUnitDeath(target, attackerTeam);
+                HandleUnitDeath(target, attackerTeam, killerUnitId);
                 return;
             }
 
@@ -1545,7 +1585,7 @@ namespace KamisOfSengoku.Sim
             }
         }
 
-        private void HandleUnitDeath(UnitEntity target, int attackerTeam)
+        private void HandleUnitDeath(UnitEntity target, int attackerTeam, int killerUnitId = -1)
         {
             int creditTeam = target.PossessedOriginalTeam >= 0 ? target.PossessedOriginalTeam : target.Team;
             var creditPlayer = Players[creditTeam];
@@ -1609,33 +1649,45 @@ namespace KamisOfSengoku.Sim
                 }
             }
 
-            // 3. Jorogumo corpse eat
+            // 3. 0.5-second Demon Feast after EVERY mortal kill (ALL Demons: Jorogumo, Akuryo, Ondeko, Suuiba, Onijutsu, Demon Copies)
             if (!IsDemonUnit(target))
             {
-                _spatial.QueryRadius(target.X, target.Z, 6.5f, Units, _auraScratch);
-                UnitEntity? bestJoro = null;
-                float bestD = 6.5f;
-                for (int k = 0; k < _auraScratch.Count; k++)
+                UnitEntity? demonKiller = null;
+                if (killerUnitId >= 0 && _unitById.TryGetValue(killerUnitId, out var k) &&
+                    k.Hp > 0f && k.GarrisonedInId < 0 && IsDemonUnit(k))
                 {
-                    var j = Units[_auraScratch[k]];
-                    if (j.Kind != UnitKind.DemonJorogumo || j.Hp <= 0f || j.JorogumoEatTimer > 0f || !AreTeamsHostile(j.Team, target.Team)) continue;
-                    float d = Hypot(j.X - target.X, j.Z - target.Z);
-                    if (d <= bestD) { bestD = d; bestJoro = j; }
+                    demonKiller = k;
                 }
-                if (bestJoro != null)
+                else
                 {
-                    bestJoro.Rotation = MathF.Atan2(target.X - bestJoro.X, target.Z - bestJoro.Z);
-                    CancelPendingAttack(bestJoro);
-                    bestJoro.Order = new UnitOrder { Kind = OrderKind.Idle };
-                    bestJoro.IsAutoAcquireOrder = false;
-                    bestJoro.Waypoints.Clear();
-                    bestJoro.JorogumoMutated = true;
-                    bestJoro.JorogumoEatTimer = 2.1f;
-                    bestJoro.JorogumoEatVfxTick = 0.55f;
-                    bestJoro.JorogumoCombatCooldown = 7.0f;
-                    bestJoro.AnimState = UnitAnimState.Eat;
-                    bestJoro.AnimTime = 0f;
-                    EmitEvent(SimEventType.DemonJorogumoEat, bestJoro.Team, bestJoro.X, bestJoro.Y + 0.6f, bestJoro.Z, bestJoro.Id);
+                    _spatial.QueryRadius(target.X, target.Z, 3.8f, Units, _auraScratch);
+                    float bestD = 3.8f;
+                    for (int idx = 0; idx < _auraScratch.Count; idx++)
+                    {
+                        var d = Units[_auraScratch[idx]];
+                        if (d.Hp <= 0f || d.GarrisonedInId >= 0 || d.Team != attackerTeam || !IsDemonUnit(d) || !AreTeamsHostile(d.Team, target.Team))
+                            continue;
+                        float dist = Hypot(d.X - target.X, d.Z - target.Z);
+                        if (dist <= bestD) { bestD = dist; demonKiller = d; }
+                    }
+                }
+
+                if (demonKiller != null && demonKiller.DevourVictimId < 0 && demonKiller.PossessingTargetId < 0 && demonKiller.DemonFeastTimer <= 0f)
+                {
+                    demonKiller.Rotation = MathF.Atan2(target.X - demonKiller.X, target.Z - demonKiller.Z);
+                    demonKiller.DemonFeastTimer = 0.5f;
+                    demonKiller.Hp = MathF.Min(demonKiller.MaxHp, demonKiller.Hp + 22f);
+                    CancelPendingAttack(demonKiller);
+                    demonKiller.Vx = 0f;
+                    demonKiller.Vz = 0f;
+                    demonKiller.AnimState = UnitAnimState.Eat;
+                    demonKiller.AnimTime = 0f;
+                    if (demonKiller.Kind == UnitKind.DemonJorogumo)
+                    {
+                        demonKiller.JorogumoMutated = true;
+                        demonKiller.JorogumoCombatCooldown = 7.0f;
+                    }
+                    EmitEvent(SimEventType.DemonFeastKill, demonKiller.Team, target.X, target.Y + 0.65f, target.Z, demonKiller.Id, EnumCodec.ToKey(demonKiller.Kind));
                 }
             }
 
@@ -1997,7 +2049,7 @@ namespace KamisOfSengoku.Sim
                         var v = _sortScratch[k].unit;
                         if (v.Hp <= 0f) continue;
                         float pHp = v.Hp;
-                        ApplyDamageToUnit(v, drainDmg, DamageType.Spirit, u.Team, 0.14f);
+                        ApplyDamageToUnit(v, drainDmg, DamageType.Spirit, u.Team, 0.14f, false, u.Id);
                         totalDrained += MathF.Max(0f, pHp - v.Hp);
                     }
                     if (totalDrained > 0f && u.Hp > 0f)
@@ -2028,7 +2080,7 @@ namespace KamisOfSengoku.Sim
                         var e = Units[_spatialScratch[k]];
                         if (AreTeamsHostile(u.Team, e.Team) && e.Team != TeamConstants.NeutralPeasants &&
                             (attackingShumon || e.Team != TeamConstants.NeutralShumon) && !IsAirborneUnit(e))
-                            ApplyDamageToUnit(e, spinDmg, DamageType.Spirit, u.Team, 0.16f);
+                            ApplyDamageToUnit(e, spinDmg, DamageType.Spirit, u.Team, 0.16f, false, u.Id);
                     }
                     EmitEvent(SimEventType.DemonOndekoSpin, u.Team, u.X, u.Y + 0.8f, u.Z, u.Id);
                 }
@@ -2069,7 +2121,7 @@ namespace KamisOfSengoku.Sim
                             if (!AreTeamsHostile(u.Team, e.Team) || e.Team == TeamConstants.NeutralPeasants || IsAirborneUnit(e)) continue;
                             float pHp = e.Hp;
                             float slamDmg = MathF.Max(1f, MathF.Round(ComputeUnitAttackOutput(u, e).damage * 1.25f));
-                            ApplyDamageToUnit(e, slamDmg, DamageType.Melee, u.Team, 0.28f);
+                            ApplyDamageToUnit(e, slamDmg, DamageType.Melee, u.Team, 0.28f, false, u.Id);
                             ApplyKnockback(e, u.X, u.Z, 3.6f);
                             totalDealt += MathF.Max(0f, pHp - e.Hp);
                         }
@@ -2123,15 +2175,17 @@ namespace KamisOfSengoku.Sim
             ProjectileKind kind, int team, float damage, DamageType dmgType, float bonusVsBldg, float splashRadius,
             Vec3 startPos, Vec3 targetPos, int targetId, PendingTargetType targetType, float speed, float arcHeight,
             bool isFlaming = false, float curveOffset = 0f, int sourceAnimalId = -1,
-            float effectSlow = 0f, float effectBurn = 0f, float effectStun = 0f, float knockback = 0f)
+            float effectSlow = 0f, float effectBurn = 0f, float effectStun = 0f, float knockback = 0f,
+            int sourceUnitId = -1)
         {
+            bool flaming = isFlaming || kind == ProjectileKind.DragonFireball || kind == ProjectileKind.OniMagmaRock;
             Projectiles.Add(new ProjectileEntity
             {
                 Id = _nextId++, Kind = kind, Team = team, Damage = damage, DamageType = dmgType,
                 BonusVsBuilding = bonusVsBldg, SplashRadius = splashRadius, StartPos = startPos, Pos = startPos,
                 TargetPos = targetPos, TargetId = targetId, TargetType = targetType, Speed = speed,
-                ArcHeight = arcHeight, Progress = 0f, IsFlaming = isFlaming, CurveOffset = curveOffset,
-                SourceAnimalId = sourceAnimalId, EffectSlow = effectSlow, EffectBurn = effectBurn,
+                ArcHeight = arcHeight, Progress = 0f, IsFlaming = flaming, CurveOffset = curveOffset,
+                SourceUnitId = sourceUnitId, SourceAnimalId = sourceAnimalId, EffectSlow = effectSlow, EffectBurn = effectBurn,
                 EffectStun = effectStun, KnockbackForce = knockback
             });
         }
@@ -2175,6 +2229,7 @@ namespace KamisOfSengoku.Sim
 
         private void ResolveProjectileImpact(ProjectileEntity p)
         {
+            bool isFireProj = p.IsFlaming || p.Kind == ProjectileKind.DragonFireball || p.Kind == ProjectileKind.OniMagmaRock;
             if (p.SplashRadius > 0.1f)
             {
                 _spatial.QueryRadius(p.TargetPos.X, p.TargetPos.Z, p.SplashRadius + 1.0f, Units, _spatialScratch);
@@ -2186,9 +2241,10 @@ namespace KamisOfSengoku.Sim
                     if (d <= p.SplashRadius + u.Radius)
                     {
                         float falloff = 1f - (d / (p.SplashRadius + u.Radius)) * 0.45f;
-                        ApplyDamageToUnit(u, MathF.Max(1f, MathF.Round(p.Damage * falloff)), p.DamageType, p.Team, 0.22f, p.IsFlaming);
+                        ApplyDamageToUnit(u, MathF.Max(1f, MathF.Round(p.Damage * falloff)), p.DamageType, p.Team, 0.22f, isFireProj, p.SourceUnitId);
                         if (p.EffectSlow > 0f) u.SlowTimer = MathF.Max(u.SlowTimer, p.EffectSlow);
-                        if (p.EffectBurn > 0f) u.BurnTimer = MathF.Max(u.BurnTimer, p.EffectBurn);
+                        if (isFireProj) IgniteUnit(u, MathF.Max(4.0f, p.EffectBurn));
+                        else if (p.EffectBurn > 0f) IgniteUnit(u, p.EffectBurn);
                         if (p.EffectStun > 0f) u.StunTimer = MathF.Max(u.StunTimer, p.EffectStun);
                         if (p.KnockbackForce > 0f) ApplyKnockback(u, p.TargetPos.X, p.TargetPos.Z, p.KnockbackForce);
                     }
@@ -2203,9 +2259,10 @@ namespace KamisOfSengoku.Sim
             }
             else if (p.TargetType == PendingTargetType.Unit && _unitById.TryGetValue(p.TargetId, out var u) && u.Hp > 0f)
             {
-                ApplyDamageToUnit(u, p.Damage, p.DamageType, p.Team, 0.22f, p.IsFlaming);
+                ApplyDamageToUnit(u, p.Damage, p.DamageType, p.Team, 0.22f, isFireProj, p.SourceUnitId);
                 if (p.EffectSlow > 0f) u.SlowTimer = MathF.Max(u.SlowTimer, p.EffectSlow);
-                if (p.EffectBurn > 0f) u.BurnTimer = MathF.Max(u.BurnTimer, p.EffectBurn);
+                if (isFireProj) IgniteUnit(u, MathF.Max(4.0f, p.EffectBurn));
+                else if (p.EffectBurn > 0f) IgniteUnit(u, p.EffectBurn);
                 if (p.EffectStun > 0f) u.StunTimer = MathF.Max(u.StunTimer, p.EffectStun);
                 if (p.KnockbackForce > 0f) ApplyKnockback(u, p.StartPos.X, p.StartPos.Z, p.KnockbackForce);
             }
@@ -2213,7 +2270,8 @@ namespace KamisOfSengoku.Sim
             {
                 ApplyDamageToBuilding(b, p.Damage + p.BonusVsBuilding, p.DamageType, p.Team);
             }
-            EmitEvent(SimEventType.ProjectileHit, Math.Max(0, p.Team), p.TargetPos.X, p.TargetPos.Y, p.TargetPos.Z, p.Id, p.Kind.ToString());
+            string projDetail = isFireProj ? "fire:" + EnumCodec.ToKey(p.Kind) : EnumCodec.ToKey(p.Kind);
+            EmitEvent(SimEventType.ProjectileHit, Math.Max(0, p.Team), p.TargetPos.X, p.TargetPos.Y, p.TargetPos.Z, p.Id, projDetail);
         }
 
         private static float GetProjectileArcHeight(ProjectileKind k) => k switch

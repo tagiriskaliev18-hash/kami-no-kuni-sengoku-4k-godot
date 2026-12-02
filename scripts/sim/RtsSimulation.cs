@@ -65,6 +65,7 @@ namespace KamisOfSengoku.Sim
         public Stance Stance;
         public FormationKind Formation;
         public string? Text;
+        public bool EnforceTeamOwnership;
     }
 
     public sealed partial class RtsSimulation : ISimCommandHost
@@ -112,12 +113,19 @@ namespace KamisOfSengoku.Sim
         private readonly List<int> _spatialScratch = new(64);
         private readonly List<int> _auraScratch = new(32);
         private readonly List<Vec2> _sharedPathBuf = new(64);
+        private readonly List<int> _cmdIdScratch = new(64);
 
         private readonly List<StrategicAi> _ais = new(5);
         private readonly HashSet<int> _humanTeams = new();
         private readonly int[] _activeTeams;
+        private readonly long[] _commandsExecutedByTeam = new long[TeamConstants.TotalTeams];
+        private long _rejectedTeamCommands;
         private volatile bool _aiEnabled;
         public bool AiEnabled => _aiEnabled;
+        public int AiCount => _ais.Count;
+        public long GetCommandsExecutedForTeam(int team) =>
+            (team >= 0 && team < _commandsExecutedByTeam.Length) ? Interlocked.Read(ref _commandsExecutedByTeam[team]) : 0;
+        public long RejectedTeamCommands => Interlocked.Read(ref _rejectedTeamCommands);
         private Mulberry32 _rng;
 
         private int _nextId = 1;
@@ -168,6 +176,14 @@ namespace KamisOfSengoku.Sim
             if (Config.ActiveTeams != null && Config.ActiveTeams.Length > 0)
             {
                 _activeTeams = Config.ActiveTeams;
+                int maxActive = 1;
+                for (int i = 0; i < _activeTeams.Length; i++)
+                {
+                    if (_activeTeams[i] > maxActive && _activeTeams[i] <= 4)
+                        maxActive = _activeTeams[i];
+                }
+                if (maxActive + 1 > Config.PlayerCount)
+                    Config.PlayerCount = Math.Clamp(maxActive + 1, 2, 5);
             }
             else
             {
@@ -212,6 +228,7 @@ namespace KamisOfSengoku.Sim
                 if (!_humanTeams.Contains(t))
                     _ais.Add(new StrategicAi(t, Config.Difficulty));
             }
+            _aiEnabled = Config.Mode != GameMode.Training && _ais.Count > 0;
 
             SpawnInitialWorld(activeSet);
             SpawnQuestSettlements();
@@ -519,86 +536,190 @@ namespace KamisOfSengoku.Sim
             Volatile.Write(ref _latestSnapshot, BuildRenderSnapshot());
         }
 
+        private IReadOnlyList<int>? ResolveAuthorizedUnits(in SimCommand cmd)
+        {
+            if (cmd.Ids == null || cmd.Ids.Length == 0) return null;
+            if (!cmd.EnforceTeamOwnership) return cmd.Ids;
+            _cmdIdScratch.Clear();
+            int team = cmd.Team;
+            for (int i = 0; i < cmd.Ids.Length; i++)
+            {
+                int id = cmd.Ids[i];
+                if (_unitById.TryGetValue(id, out var u) && u.Team == team && u.Hp > 0f)
+                    _cmdIdScratch.Add(id);
+            }
+            if (_cmdIdScratch.Count == 0)
+            {
+                Interlocked.Increment(ref _rejectedTeamCommands);
+                return null;
+            }
+            return _cmdIdScratch;
+        }
+
+        private bool IsAuthorizedBuilding(in SimCommand cmd, int buildingId)
+        {
+            if (!cmd.EnforceTeamOwnership) return true;
+            if (_buildingById.TryGetValue(buildingId, out var b) && b.Team == cmd.Team && b.Hp > 0f)
+                return true;
+            Interlocked.Increment(ref _rejectedTeamCommands);
+            return false;
+        }
+
+        private void RecordAuthorizedExec(in SimCommand cmd)
+        {
+            if (cmd.Team >= 0 && cmd.Team < _commandsExecutedByTeam.Length)
+                Interlocked.Increment(ref _commandsExecutedByTeam[cmd.Team]);
+        }
+
         private bool DrainCommands()
         {
             bool any = false;
             while (_cmdQueue.TryDequeue(out var cmd))
             {
                 any = true;
+                if (cmd.EnforceTeamOwnership && (!TeamConstants.IsPlayableTeam(cmd.Team) || Players[cmd.Team].Defeated))
+                {
+                    Interlocked.Increment(ref _rejectedTeamCommands);
+                    continue;
+                }
                 switch (cmd.Kind)
                 {
                     case SimCommandKind.Move:
-                        if (cmd.Ids != null) IssueMove(cmd.Ids, cmd.X, cmd.Z, cmd.Flag);
+                    {
+                        var ids = ResolveAuthorizedUnits(in cmd);
+                        if (ids != null) { IssueMove(ids, cmd.X, cmd.Z, cmd.Flag); RecordAuthorizedExec(in cmd); }
                         break;
+                    }
                     case SimCommandKind.AttackUnit:
-                        if (cmd.Ids != null) IssueAttackUnit(cmd.Ids, cmd.EntityId);
+                    {
+                        var ids = ResolveAuthorizedUnits(in cmd);
+                        if (ids != null) { IssueAttackUnit(ids, cmd.EntityId); RecordAuthorizedExec(in cmd); }
                         break;
+                    }
                     case SimCommandKind.AttackBuilding:
-                        if (cmd.Ids != null) IssueAttackBuilding(cmd.Ids, cmd.EntityId);
+                    {
+                        var ids = ResolveAuthorizedUnits(in cmd);
+                        if (ids != null) { IssueAttackBuilding(ids, cmd.EntityId); RecordAuthorizedExec(in cmd); }
                         break;
+                    }
                     case SimCommandKind.HuntAnimal:
-                        if (cmd.Ids != null) IssueHuntAnimal(cmd.Ids, cmd.EntityId);
+                    {
+                        var ids = ResolveAuthorizedUnits(in cmd);
+                        if (ids != null) { IssueHuntAnimal(ids, cmd.EntityId); RecordAuthorizedExec(in cmd); }
                         break;
+                    }
                     case SimCommandKind.Gather:
-                        if (cmd.Ids != null) IssueGather(cmd.Ids, cmd.EntityId);
+                    {
+                        var ids = ResolveAuthorizedUnits(in cmd);
+                        if (ids != null) { IssueGather(ids, cmd.EntityId); RecordAuthorizedExec(in cmd); }
                         break;
+                    }
                     case SimCommandKind.GatherFarm:
-                        if (cmd.Ids != null) IssueGatherFarm(cmd.Ids, cmd.EntityId);
+                    {
+                        if (!IsAuthorizedBuilding(in cmd, cmd.EntityId)) break;
+                        var ids = ResolveAuthorizedUnits(in cmd);
+                        if (ids != null) { IssueGatherFarm(ids, cmd.EntityId); RecordAuthorizedExec(in cmd); }
                         break;
+                    }
                     case SimCommandKind.Build:
-                        if (cmd.Ids != null) IssueBuild(cmd.Ids, cmd.BuildingKind, cmd.X, cmd.Z, cmd.Rotation);
+                    {
+                        var ids = ResolveAuthorizedUnits(in cmd);
+                        if (ids != null)
+                        {
+                            if (IssueBuild(ids, cmd.BuildingKind, cmd.X, cmd.Z, cmd.Rotation) != null)
+                                RecordAuthorizedExec(in cmd);
+                        }
                         break;
+                    }
                     case SimCommandKind.Repair:
-                        if (cmd.Ids != null) IssueRepair(cmd.Ids, cmd.EntityId);
+                    {
+                        if (!IsAuthorizedBuilding(in cmd, cmd.EntityId)) break;
+                        var ids = ResolveAuthorizedUnits(in cmd);
+                        if (ids != null) { IssueRepair(ids, cmd.EntityId); RecordAuthorizedExec(in cmd); }
                         break;
+                    }
                     case SimCommandKind.Train:
-                        QueueUnit(cmd.EntityId, cmd.UnitKind);
+                        if (IsAuthorizedBuilding(in cmd, cmd.EntityId) && QueueUnit(cmd.EntityId, cmd.UnitKind))
+                            RecordAuthorizedExec(in cmd);
                         break;
                     case SimCommandKind.Research:
-                        QueueTech(cmd.EntityId, cmd.TechId);
+                        if (IsAuthorizedBuilding(in cmd, cmd.EntityId) && QueueTech(cmd.EntityId, cmd.TechId))
+                            RecordAuthorizedExec(in cmd);
                         break;
                     case SimCommandKind.AgeUp:
-                        if (_buildingById.TryGetValue(cmd.EntityId, out var tcB))
+                        if (IsAuthorizedBuilding(in cmd, cmd.EntityId) && _buildingById.TryGetValue(cmd.EntityId, out var tcB))
                         {
                             var next = GameData.GetNextAgeTech(Players[tcB.Team].Age);
-                            if (next != null) QueueAgeUp(cmd.EntityId, next.Id);
+                            if (next != null && QueueAgeUp(cmd.EntityId, next.Id))
+                                RecordAuthorizedExec(in cmd);
                         }
                         break;
                     case SimCommandKind.CastBrush:
-                        CastBrushPower(cmd.Team, cmd.BrushPower, cmd.X, cmd.Z);
+                        if (CastBrushPower(cmd.Team, cmd.BrushPower, cmd.X, cmd.Z))
+                            RecordAuthorizedExec(in cmd);
                         break;
                     case SimCommandKind.CastHeroSkill:
-                        CastHeroSkill(cmd.Team, cmd.EntityId, cmd.SlotIndex, cmd.X, cmd.Z, cmd.Flag ? (int)cmd.Rotation : -1);
+                        if (cmd.EnforceTeamOwnership && (!_unitById.TryGetValue(cmd.EntityId, out var heroU) || heroU.Team != cmd.Team || heroU.Hp <= 0f))
+                        {
+                            Interlocked.Increment(ref _rejectedTeamCommands);
+                            break;
+                        }
+                        if (CastHeroSkill(cmd.Team, cmd.EntityId, cmd.SlotIndex, cmd.X, cmd.Z, cmd.Flag ? (int)cmd.Rotation : -1))
+                            RecordAuthorizedExec(in cmd);
                         break;
                     case SimCommandKind.PrayAltar:
-                        PrayAtAltar(cmd.Team, cmd.EntityId);
+                        if (IsAuthorizedBuilding(in cmd, cmd.EntityId) && PrayAtAltar(cmd.Team, cmd.EntityId))
+                            RecordAuthorizedExec(in cmd);
                         break;
                     case SimCommandKind.ToggleGateLock:
-                        ToggleGateLock(cmd.Team, cmd.EntityId);
+                        if (IsAuthorizedBuilding(in cmd, cmd.EntityId) && ToggleGateLock(cmd.Team, cmd.EntityId))
+                            RecordAuthorizedExec(in cmd);
                         break;
                     case SimCommandKind.SetStance:
-                        if (cmd.Ids != null) SetStance(cmd.Ids, cmd.Stance);
+                    {
+                        var ids = ResolveAuthorizedUnits(in cmd);
+                        if (ids != null) { SetStance(ids, cmd.Stance); RecordAuthorizedExec(in cmd); }
                         break;
+                    }
                     case SimCommandKind.SetFormation:
-                        if (cmd.Ids != null) SetFormation(cmd.Ids, cmd.Formation);
+                    {
+                        var ids = ResolveAuthorizedUnits(in cmd);
+                        if (ids != null) { SetFormation(ids, cmd.Formation); RecordAuthorizedExec(in cmd); }
                         break;
+                    }
                     case SimCommandKind.Trade:
-                        MarketTrade(cmd.Team, cmd.Flag, cmd.ResourceKind);
+                        if (MarketTrade(cmd.Team, cmd.Flag, cmd.ResourceKind))
+                            RecordAuthorizedExec(in cmd);
                         break;
                     case SimCommandKind.ActivateStealth:
-                        if (cmd.Ids != null) ActivateShinobiStealth(cmd.Team, cmd.Ids);
+                    {
+                        var ids = ResolveAuthorizedUnits(in cmd);
+                        if (ids != null && ActivateShinobiStealth(cmd.Team, ids) > 0)
+                            RecordAuthorizedExec(in cmd);
                         break;
+                    }
                     case SimCommandKind.CastSunmoGift:
-                        CastSunmoGift(cmd.Team);
+                        if (CastSunmoGift(cmd.Team))
+                            RecordAuthorizedExec(in cmd);
                         break;
                     case SimCommandKind.CallTownGuards:
-                        CallTownGuards(cmd.Team, cmd.EntityId);
+                        if (cmd.EntityId >= 0 && !IsAuthorizedBuilding(in cmd, cmd.EntityId)) break;
+                        if (CallTownGuards(cmd.Team, cmd.EntityId) > 0)
+                            RecordAuthorizedExec(in cmd);
                         break;
                     case SimCommandKind.Garrison:
-                        if (cmd.Ids != null) IssueGarrison(cmd.Ids, cmd.EntityId);
+                    {
+                        if (!IsAuthorizedBuilding(in cmd, cmd.EntityId)) break;
+                        var ids = ResolveAuthorizedUnits(in cmd);
+                        if (ids != null) { IssueGarrison(ids, cmd.EntityId); RecordAuthorizedExec(in cmd); }
                         break;
+                    }
                     case SimCommandKind.Ungarrison:
-                        UngarrisonAll(cmd.EntityId);
+                        if (IsAuthorizedBuilding(in cmd, cmd.EntityId))
+                        {
+                            UngarrisonAll(cmd.EntityId);
+                            RecordAuthorizedExec(in cmd);
+                        }
                         break;
                     case SimCommandKind.AdjustKarma:
                         AdjustAlignment(cmd.Team, cmd.X, "Изменение кармы");
@@ -635,13 +756,20 @@ namespace KamisOfSengoku.Sim
                         SandboxResetCooldowns(cmd.Team);
                         break;
                     case SimCommandKind.Stop:
-                        if (cmd.Ids != null) IssueStop(cmd.Ids);
+                    {
+                        var ids = ResolveAuthorizedUnits(in cmd);
+                        if (ids != null) { IssueStop(ids); RecordAuthorizedExec(in cmd); }
                         break;
+                    }
                     case SimCommandKind.Patrol:
-                        if (cmd.Ids != null) IssuePatrol(cmd.Ids, cmd.X, cmd.Z);
+                    {
+                        var ids = ResolveAuthorizedUnits(in cmd);
+                        if (ids != null) { IssuePatrol(ids, cmd.X, cmd.Z); RecordAuthorizedExec(in cmd); }
                         break;
+                    }
                     case SimCommandKind.SetRallyPoint:
-                        SetBuildingRallyPoint(cmd.Team, cmd.EntityId, cmd.X, cmd.Z);
+                        if (IsAuthorizedBuilding(in cmd, cmd.EntityId) && SetBuildingRallyPoint(cmd.Team, cmd.EntityId, cmd.X, cmd.Z))
+                            RecordAuthorizedExec(in cmd);
                         break;
                 }
             }

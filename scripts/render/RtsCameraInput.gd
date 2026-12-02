@@ -145,6 +145,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 
 	if event is InputEventKey and event.pressed and not event.echo:
+		if _is_text_input_focused():
+			return
 		var ke := event as InputEventKey
 		var k := ke.keycode
 		if k == KEY_ESCAPE:
@@ -286,7 +288,7 @@ func start_hero_skill(hero_id: int, slot_index: int) -> void:
 
 	if is_instant:
 		var pos: Vector3 = rec.get("target_pos", Vector3.ZERO)
-		world.sim_bridge.CmdCastHeroSkill(hero_id, slot_index, pos.x, pos.z, -1)
+		_cmd_cast_hero_skill(hero_id, slot_index, pos.x, pos.z, -1)
 		_play_ui_sound("order_ack")
 		cancel_mode()
 		return
@@ -336,7 +338,7 @@ func _on_left_press(screen_pos: Vector2, shift: bool) -> void:
 	match input_mode:
 		InputMode.ATTACK_MOVE:
 			if not world.selected_unit_ids.is_empty():
-				world.sim_bridge.CmdMove(world.selected_unit_ids, hit.x, hit.z, true)
+				_cmd_move(world.selected_unit_ids, hit.x, hit.z, true)
 				_spawn_order_marker(hit, Color(1.0, 0.28, 0.22))
 				_play_ui_sound("order_ack")
 			cancel_mode()
@@ -345,21 +347,21 @@ func _on_left_press(screen_pos: Vector2, shift: bool) -> void:
 			if _last_build_valid and not pending_build_key.is_empty():
 				var builders := _get_selected_villagers()
 				if not builders.is_empty():
-					world.sim_bridge.CmdBuild(builders, pending_build_key, hit.x, hit.z, pending_build_rot)
+					_cmd_build(builders, pending_build_key, hit.x, hit.z, pending_build_rot)
 					_spawn_order_marker(hit, Color(0.32, 0.96, 0.56))
 					_play_ui_sound("order_ack")
 			if not shift:
 				cancel_mode()
 			return
 		InputMode.BRUSH:
-			world.sim_bridge.CmdCastBrush(pending_brush_key, hit.x, hit.z)
+			_cmd_cast_brush(pending_brush_key, hit.x, hit.z)
 			_spawn_order_marker(hit, Color(1.0, 0.72, 0.88))
 			cancel_mode()
 			return
 		InputMode.HERO_SKILL:
 			var picked := _pick_entity_at(screen_pos)
 			var target_uid := int(picked["id"]) if picked["type"] == "unit" else -1
-			world.sim_bridge.CmdCastHeroSkill(pending_hero_id, pending_hero_slot, hit.x, hit.z, target_uid)
+			_cmd_cast_hero_skill(pending_hero_id, pending_hero_slot, hit.x, hit.z, target_uid)
 			_spawn_order_marker(hit, Color(1.0, 0.78, 0.24))
 			_play_ui_sound("order_ack")
 			cancel_mode()
@@ -461,7 +463,7 @@ func _issue_context_right_click(screen_pos: Vector2) -> void:
 		var tid: int = int(picked["id"])
 		var rec := world.get_unit_record(tid)
 		if int(rec.get("team", -1)) != world.local_team:
-			world.sim_bridge.CmdAttackUnit(world.selected_unit_ids, tid)
+			_cmd_attack_unit(world.selected_unit_ids, tid)
 			_spawn_order_marker(rec.get("target_pos", hit), Color(1.0, 0.24, 0.18))
 			_play_ui_sound("order_ack")
 			return
@@ -471,7 +473,7 @@ func _issue_context_right_click(screen_pos: Vector2) -> void:
 		var rec := world.get_building_record(bid)
 		var bpos: Vector3 = rec.get("pos", hit)
 		if int(rec.get("team", -1)) != world.local_team:
-			world.sim_bridge.CmdAttackBuilding(world.selected_unit_ids, bid)
+			_cmd_attack_building(world.selected_unit_ids, bid)
 			_spawn_order_marker(bpos, Color(1.0, 0.24, 0.18))
 			_play_ui_sound("order_ack")
 			return
@@ -481,23 +483,23 @@ func _issue_context_right_click(screen_pos: Vector2) -> void:
 			var max_hp: float = float(rec.get("max_hp", 1.0))
 			var constructed := (int(rec.get("flags", 0)) & 1) != 0
 			if not villagers.is_empty() and (not constructed or hp < max_hp * 0.99):
-				world.sim_bridge.CmdRepair(villagers, bid)
+				_cmd_repair(villagers, bid)
 				_spawn_order_marker(bpos, Color(0.35, 0.95, 0.55))
 				_play_ui_sound("order_ack")
 				return
 			elif kind == 5 and not villagers.is_empty(): # Rice Farm
-				world.sim_bridge.CmdGatherFarm(villagers, bid)
+				_cmd_gather_farm(villagers, bid)
 				_spawn_order_marker(bpos, Color(0.95, 0.85, 0.32))
 				_play_ui_sound("order_ack")
 				return
 			else:
-				world.sim_bridge.CmdGarrison(world.selected_unit_ids, bid)
+				_cmd_garrison(world.selected_unit_ids, bid)
 				_spawn_order_marker(bpos, Color(0.45, 0.85, 1.0))
 				_play_ui_sound("order_ack")
 				return
 
 	elif picked["type"] == "animal":
-		world.sim_bridge.CmdHuntAnimal(world.selected_unit_ids, int(picked["id"]))
+		_cmd_hunt_animal(world.selected_unit_ids, int(picked["id"]))
 		_spawn_order_marker(hit, Color(1.0, 0.56, 0.20))
 		_play_ui_sound("order_ack")
 		return
@@ -506,13 +508,13 @@ func _issue_context_right_click(screen_pos: Vector2) -> void:
 	if not villagers.is_empty():
 		var res_id := world.find_nearest_resource_id(hit, 3.8)
 		if res_id >= 0:
-			world.sim_bridge.CmdGather(villagers, res_id)
+			_cmd_gather(villagers, res_id)
 			_spawn_order_marker(hit, Color(0.42, 0.95, 0.56))
 			_play_ui_sound("order_ack")
 			return
 
 	# Default ground move
-	world.sim_bridge.CmdMove(world.selected_unit_ids, hit.x, hit.z, false)
+	_cmd_move(world.selected_unit_ids, hit.x, hit.z, false)
 	_spawn_order_marker(hit, Color(1.0, 0.88, 0.38))
 	_play_ui_sound("order_ack")
 
@@ -642,15 +644,17 @@ func _apply_qa_focus_if_needed() -> void:
 
 
 func _handle_keyboard_pan_orbit(delta: float) -> void:
+	var typing := _is_text_input_focused()
 	var move := Vector2.ZERO
-	if Input.is_action_pressed("cam_forward") or Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP):
-		move.y += 1.0
-	if Input.is_action_pressed("cam_back") or Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN):
-		move.y -= 1.0
-	if Input.is_action_pressed("cam_left") or Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT):
-		move.x -= 1.0
-	if Input.is_action_pressed("cam_right") or Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT):
-		move.x += 1.0
+	if not typing:
+		if Input.is_action_pressed("cam_forward") or Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP):
+			move.y += 1.0
+		if Input.is_action_pressed("cam_back") or Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN):
+			move.y -= 1.0
+		if Input.is_action_pressed("cam_left") or Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT):
+			move.x -= 1.0
+		if Input.is_action_pressed("cam_right") or Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT):
+			move.x += 1.0
 
 	var desired_vel := Vector3.ZERO
 	if move.length_squared() > 0.001:
@@ -670,10 +674,11 @@ func _handle_keyboard_pan_orbit(delta: float) -> void:
 		target_focus.z = clampf(target_focus.z, -lim, lim)
 		target_focus.y = maxf(0.0, world.sample_terrain_height(target_focus.x, target_focus.z))
 
-	if Input.is_key_pressed(KEY_Q):
-		target_yaw += 1.35 * delta
-	if Input.is_key_pressed(KEY_E):
-		target_yaw -= 1.35 * delta
+	if not typing:
+		if Input.is_key_pressed(KEY_Q):
+			target_yaw += 1.35 * delta
+		if Input.is_key_pressed(KEY_E):
+			target_yaw -= 1.35 * delta
 
 
 func _apply_camera_transform() -> void:
@@ -862,3 +867,103 @@ func _play_ui_sound(cue: String) -> void:
 	var sm := get_node_or_null("/root/SoundManager")
 	if sm != null and sm.has_method("play"):
 		sm.play(cue, -5.0, 0.04, 60)
+
+
+# =============================================================================
+# Authoritative Multiplayer Command Routing & Chat-Focus Guard
+# =============================================================================
+
+func _is_text_input_focused() -> bool:
+	var vp := get_viewport()
+	if vp == null:
+		return false
+	var focus_ctrl := vp.gui_get_focus_owner()
+	return focus_ctrl is LineEdit or focus_ctrl is TextEdit
+
+
+func _is_net_client() -> bool:
+	var nm := get_node_or_null("/root/NetworkManager")
+	return nm != null and nm.has_method("is_net_client") and nm.is_net_client()
+
+
+func _send_net_cmd(cmd_name: String, args: Array) -> void:
+	var nm := get_node_or_null("/root/NetworkManager")
+	if nm != null and nm.has_method("send_cmd"):
+		nm.send_cmd(cmd_name, args)
+
+
+func _cmd_move(unit_ids: PackedInt32Array, x: float, z: float, attack_move: bool) -> void:
+	if _is_net_client():
+		_send_net_cmd("move", [unit_ids, x, z, attack_move])
+	elif world.sim_bridge != null:
+		world.sim_bridge.CmdMove(unit_ids, x, z, attack_move)
+
+
+func _cmd_attack_unit(unit_ids: PackedInt32Array, target_uid: int) -> void:
+	if _is_net_client():
+		_send_net_cmd("attack_unit", [unit_ids, target_uid])
+	elif world.sim_bridge != null:
+		world.sim_bridge.CmdAttackUnit(unit_ids, target_uid)
+
+
+func _cmd_attack_building(unit_ids: PackedInt32Array, target_bid: int) -> void:
+	if _is_net_client():
+		_send_net_cmd("attack_building", [unit_ids, target_bid])
+	elif world.sim_bridge != null:
+		world.sim_bridge.CmdAttackBuilding(unit_ids, target_bid)
+
+
+func _cmd_hunt_animal(unit_ids: PackedInt32Array, animal_id: int) -> void:
+	if _is_net_client():
+		_send_net_cmd("hunt_animal", [unit_ids, animal_id])
+	elif world.sim_bridge != null:
+		world.sim_bridge.CmdHuntAnimal(unit_ids, animal_id)
+
+
+func _cmd_gather(unit_ids: PackedInt32Array, res_id: int) -> void:
+	if _is_net_client():
+		_send_net_cmd("gather", [unit_ids, res_id])
+	elif world.sim_bridge != null:
+		world.sim_bridge.CmdGather(unit_ids, res_id)
+
+
+func _cmd_gather_farm(unit_ids: PackedInt32Array, farm_bid: int) -> void:
+	if _is_net_client():
+		_send_net_cmd("gather_farm", [unit_ids, farm_bid])
+	elif world.sim_bridge != null:
+		world.sim_bridge.CmdGatherFarm(unit_ids, farm_bid)
+
+
+func _cmd_build(unit_ids: PackedInt32Array, bldg_key: String, x: float, z: float, rot: float) -> void:
+	if _is_net_client():
+		_send_net_cmd("build", [unit_ids, bldg_key, x, z, rot])
+	elif world.sim_bridge != null:
+		world.sim_bridge.CmdBuild(unit_ids, bldg_key, x, z, rot)
+
+
+func _cmd_repair(unit_ids: PackedInt32Array, bid: int) -> void:
+	if _is_net_client():
+		_send_net_cmd("repair", [unit_ids, bid])
+	elif world.sim_bridge != null:
+		world.sim_bridge.CmdRepair(unit_ids, bid)
+
+
+func _cmd_garrison(unit_ids: PackedInt32Array, bid: int) -> void:
+	if _is_net_client():
+		_send_net_cmd("garrison", [unit_ids, bid])
+	elif world.sim_bridge != null:
+		world.sim_bridge.CmdGarrison(unit_ids, bid)
+
+
+func _cmd_cast_brush(brush_key: String, x: float, z: float) -> void:
+	if _is_net_client():
+		_send_net_cmd("cast_brush", [brush_key, x, z])
+	elif world.sim_bridge != null:
+		world.sim_bridge.CmdCastBrush(brush_key, x, z)
+
+
+func _cmd_cast_hero_skill(hero_id: int, slot_index: int, x: float, z: float, target_uid: int) -> void:
+	if _is_net_client():
+		_send_net_cmd("cast_hero_skill", [hero_id, slot_index, x, z, target_uid])
+	elif world.sim_bridge != null:
+		world.sim_bridge.CmdCastHeroSkill(hero_id, slot_index, x, z, target_uid)

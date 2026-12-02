@@ -132,8 +132,21 @@ var _lbl_timer: Label
 var _btn_pause: Button
 var _btn_speed: Button
 var _btn_time: Button
+var _net_ping_pill: PanelContainer
+var _net_ping_lbl: Label
+var _net_ping_accum: float = 0.0
 var _speed_idx: int = 0
 var _user_paused: bool = false
+
+# In-Game Multiplayer [Enter] Chat Overlay (above Minimap)
+var _chat_root: VBoxContainer
+var _chat_log_panel: PanelContainer
+var _chat_log: RichTextLabel
+var _chat_input_panel: PanelContainer
+var _chat_input: LineEdit
+var _chat_fade_timer: float = 0.0
+var _chat_msg_count: int = 0
+var _nm_bound: Node = null
 
 # Left interactive Karma Card widgets
 var _karma_k_fill_mini: ColorRect
@@ -238,6 +251,24 @@ var _quest_lbl: Label
 var _victory_overlay: Control
 var _victory_title: Label
 var _victory_stats: Label
+var _calligraphy_banner: JapaneseUiTheme.CalligraphyBanner
+
+# Live Hero & Idle Villager Quick-Select Strip (above Command Dock)
+var _hero_quick_strip: HBoxContainer
+var _quick_idle_btn: Button
+var _quick_idle_badge: PanelContainer
+var _quick_idle_badge_lbl: Label
+var _quick_hero_host: HBoxContainer
+var _quick_hero_sig: String = ""
+var _quick_hero_cards: Dictionary = {}
+var _hero_cycle_cursor: int = 0
+
+# Calligraphic Event Banner Transition Trackers
+var _banner_initialized: bool = false
+var _prev_age: int = 1
+var _prev_brush_cds: Array[float] = [0.0, 0.0, 0.0]
+var _prev_kitsune_tier: int = 0
+var _prev_oni_tier: int = 0
 
 var _ui_accum: float = 0.0
 var _hud_visible: bool = true
@@ -261,10 +292,17 @@ func setup(p_world: WorldController, p_cam: RtsCameraInput) -> void:
 	_build_top_resource_pill_bar()
 	_build_left_karma_card()
 	_build_bottom_minimap()
+	_build_multiplayer_chat_overlay()
 	_build_bottom_center_dock()
+	_build_hero_and_clan_quick_strip()
 	_build_bottom_brush_card()
 	_build_telemetry_panel()
 	_build_mode_and_quest_banners()
+
+	_bind_network_manager()
+
+	_calligraphy_banner = JapaneseUiTheme.create_calligraphy_banner()
+	_root.add_child(_calligraphy_banner)
 
 	if _is_training_mode():
 		_build_training_sandbox_panel()
@@ -304,9 +342,30 @@ func setup(p_world: WorldController, p_cam: RtsCameraInput) -> void:
 		open_karma_modal()
 
 
+func _exit_tree() -> void:
+	_unbind_network_manager()
+
+
 func _process(delta: float) -> void:
 	if world == null:
 		return
+
+	# Smoothly fade multiplayer chat history when chat input is closed and idle
+	if _chat_log_panel != null and _chat_root != null and _chat_root.visible:
+		if is_chat_focused():
+			_chat_log_panel.modulate.a = 1.0
+		elif _chat_fade_timer > 0.0:
+			_chat_fade_timer = maxf(0.0, _chat_fade_timer - delta)
+			_chat_log_panel.modulate.a = 1.0 if _chat_fade_timer > 2.0 else clampf(_chat_fade_timer * 0.5, 0.0, 1.0)
+		elif _chat_msg_count == 0:
+			_chat_log_panel.modulate.a = 0.0
+
+	# 1 Hz live Ping Pill refresh in multiplayer matches
+	if _net_ping_pill != null and _net_ping_pill.visible:
+		_net_ping_accum += delta
+		if _net_ping_accum >= 1.0:
+			_net_ping_accum = 0.0
+			_refresh_network_ping_pill()
 
 	# EMA-smoothed FPS counter after 0.5s warmup (eliminates fake FPS: 1/10/14 startup spikes)
 	_fps_warmup += delta
@@ -336,14 +395,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			if mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT:
 				var hit: Vector3 = _raycast_world_ground(mb.position)
 				if _hud_target_mode == "patrol" and not world.selected_unit_ids.is_empty():
-					if world.sim_bridge != null and world.sim_bridge.has_method("CmdPatrol"):
-						world.sim_bridge.CmdPatrol(world.selected_unit_ids, hit.x, hit.z)
-					else:
-						world.sim_bridge.CmdMove(world.selected_unit_ids, hit.x, hit.z, true)
+					_cmd_patrol(world.selected_unit_ids, hit.x, hit.z)
 					_play_click()
 				elif _hud_target_mode == "rally" and _hud_target_bid >= 0:
-					if world.sim_bridge != null and world.sim_bridge.has_method("CmdSetRallyPoint"):
-						world.sim_bridge.CmdSetRallyPoint(_hud_target_bid, hit.x, hit.z)
+					_cmd_set_rally_point(_hud_target_bid, hit.x, hit.z)
 					_play_click()
 				_cancel_hud_target_mode()
 				get_viewport().set_input_as_handled()
@@ -367,6 +422,18 @@ func _unhandled_input(event: InputEvent) -> void:
 
 	var k: int = ke.keycode
 
+	# Multiplayer [Enter] Chat toggle / close-on-Esc (blocks ALL gameplay hotkeys while typing!)
+	if is_chat_focused():
+		if k == KEY_ESCAPE:
+			_close_chat_input()
+			get_viewport().set_input_as_handled()
+		return
+	if (k == KEY_ENTER or k == KEY_KP_ENTER) and _is_net_in_game():
+		if (_karma_modal == null or not _karma_modal.visible) and (_settings_modal == null or not _settings_modal.visible):
+			_open_chat_input()
+			get_viewport().set_input_as_handled()
+			return
+
 	# Training Sandbox collapse/expand on [F2] (consumed so it never cycles graphics preset in Training!)
 	if k == KEY_F2 and _is_training_mode():
 		_toggle_sandbox_panel()
@@ -388,6 +455,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	elif k == KEY_H:
 		_macro_jump_to_town_center()
+		get_viewport().set_input_as_handled()
+		return
+	elif k == KEY_F4:
+		_macro_jump_to_hero()
 		get_viewport().set_input_as_handled()
 		return
 
@@ -432,7 +503,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			elif k == KEY_4:
 				train_slot = 3
 			if train_slot >= 0 and train_slot < _active_train_keys.size() and _active_train_bid == world.selected_building_id:
-				world.sim_bridge.CmdTrain(_active_train_bid, _active_train_keys[train_slot])
+				_cmd_train(_active_train_bid, _active_train_keys[train_slot])
 				_play_click()
 				get_viewport().set_input_as_handled()
 				return
@@ -453,6 +524,9 @@ func _update_responsive_layout() -> void:
 		var half_w: float = round(dock_w * 0.5)
 		_center_dock.offset_left = -half_w
 		_center_dock.offset_right = half_w
+		if _hero_quick_strip != null:
+			_hero_quick_strip.offset_left = -half_w
+			_hero_quick_strip.offset_right = half_w
 
 	# Karma Scroll Modal responsive sizing
 	if _karma_scroll_card != null:
@@ -464,6 +538,12 @@ func _update_responsive_layout() -> void:
 	if _sandbox_panel != null:
 		var avail_h: float = clampf(sz.y - 352.0, 290.0, 480.0)
 		_sandbox_panel.offset_bottom = 98.0 + avail_h
+
+	# Keep multiplayer [Enter] Chat clear of Left Karma Card on compact 900p heights
+	if _chat_root != null:
+		var chat_x: float = 136.0 if sz.y < 960.0 else 14.0
+		_chat_root.offset_left = chat_x
+		_chat_root.offset_right = chat_x + 360.0
 
 	# Shift Quest Banner cleanly if Training Sandbox occupies top-right
 	if _quest_banner != null and _is_training_mode():
@@ -538,6 +618,7 @@ func _apply_button_styles(
 	b.add_theme_color_override("font_hover_color", COL_HEADING)
 	b.add_theme_color_override("font_pressed_color", COL_GOLD_BRIGHT)
 	b.add_theme_color_override("font_disabled_color", Color(0.50, 0.46, 0.41, 0.72))
+	JapaneseUiTheme.attach_button_juice(b, 1.025, 0.975)
 
 
 func _load_icon(icon_path: String) -> Texture2D:
@@ -817,13 +898,10 @@ func _build_top_resource_pill_bar() -> void:
 	bar.anchor_bottom = 0.0
 	bar.offset_left = 14.0
 	bar.offset_right = -14.0
-	bar.offset_top = 8.0
-	bar.offset_bottom = 54.0
+	bar.offset_top = 6.0
+	bar.offset_bottom = 56.0
 	bar.mouse_filter = Control.MOUSE_FILTER_STOP
-	var st := _make_lacquer_style(Color(0.062, 0.058, 0.066, 0.94), COL_GOLD_LINE, 10, 1, 14, 5)
-	st.shadow_color = Color(0.0, 0.0, 0.0, 0.44)
-	st.shadow_size = 10
-	bar.add_theme_stylebox_override("panel", st)
+	bar.add_theme_stylebox_override("panel", JapaneseUiTheme.make_urushi_panel(18, 6, Color(1.0, 1.0, 1.0, 0.96), false))
 	_root.add_child(bar)
 
 	var hbox := HBoxContainer.new()
@@ -840,6 +918,20 @@ func _build_top_resource_pill_bar() -> void:
 	var spacer := Control.new()
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hbox.add_child(spacer)
+
+	# Compact Live Multiplayer Ping Pill (visible when NetworkManager.is_in_game())
+	_net_ping_pill = PanelContainer.new()
+	_net_ping_pill.name = "MultiplayerPingPill"
+	_net_ping_pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_net_ping_pill.visible = _is_net_in_game()
+	_net_ping_pill.add_theme_stylebox_override("panel", _make_lacquer_style(COL_LACQUER_DEEP, COL_GOLD_LINE, 8, 1, 9, 3))
+	hbox.add_child(_net_ping_pill)
+
+	_net_ping_lbl = Label.new()
+	_net_ping_lbl.text = "● LAN · 0 ms · Отлично"
+	_net_ping_lbl.add_theme_font_size_override("font_size", 11)
+	_net_ping_lbl.add_theme_color_override("font_color", Color(0.30, 0.90, 0.56))
+	_net_ping_pill.add_child(_net_ping_lbl)
 
 	# Compact Age Pill
 	var age_pill := PanelContainer.new()
@@ -894,7 +986,8 @@ func _build_top_resource_pill_bar() -> void:
 	perf_btn.pressed.connect(_toggle_perf_visibility)
 	hbox.add_child(perf_btn)
 
-	var pause_btn := _make_compact_btn("Меню [Esc]", "", Vector2(96, 28), COL_VERMILION_BG, 12, false, false)
+	var pause_btn := _make_compact_btn("Меню [Esc]", "", Vector2(98, 28), COL_VERMILION_BG, 12, false, false)
+	JapaneseUiTheme.apply_hanko_button(pause_btn, 10, 4, Color.WHITE, true)
 	pause_btn.tooltip_text = "Настройки и пауза [Esc]"
 	pause_btn.pressed.connect(toggle_pause_modal)
 	hbox.add_child(pause_btn)
@@ -942,14 +1035,11 @@ func _build_left_karma_card() -> void:
 	card.name = "KarmaInteractiveCard"
 	card.set_anchors_preset(Control.PRESET_CENTER_LEFT)
 	card.offset_left = 14
-	card.offset_right = 120
-	card.offset_top = -170
-	card.offset_bottom = 170
+	card.offset_right = 128
+	card.offset_top = -176
+	card.offset_bottom = 176
 	card.mouse_filter = Control.MOUSE_FILTER_STOP
-	var cst := _make_lacquer_style(COL_LACQUER, COL_GOLD_LINE, 8, 1, 8, 8)
-	cst.shadow_color = Color(0.0, 0.0, 0.0, 0.42)
-	cst.shadow_size = 8
-	card.add_theme_stylebox_override("panel", cst)
+	card.add_theme_stylebox_override("panel", JapaneseUiTheme.make_urushi_panel(12, 12, Color(1.0, 1.0, 1.0, 0.96)))
 	_root.add_child(card)
 
 	var vb := VBoxContainer.new()
@@ -1146,18 +1236,72 @@ func _build_bottom_minimap() -> void:
 	frame.offset_top = -234
 	frame.offset_bottom = -14
 	frame.mouse_filter = Control.MOUSE_FILTER_STOP
-	var mst := _make_lacquer_style(COL_LACQUER_DEEP, COL_GOLD_LINE, 8, 1, 4, 4)
-	mst.shadow_color = Color(0.0, 0.0, 0.0, 0.46)
-	mst.shadow_size = 10
-	frame.add_theme_stylebox_override("panel", mst)
+	frame.add_theme_stylebox_override("panel", JapaneseUiTheme.make_minimap_frame(11))
 	_root.add_child(frame)
 
 	_minimap = MinimapView.new()
 	_minimap.setup(world, cam_input)
-	_minimap.custom_minimum_size = Vector2(212.0, 212.0)
+	_minimap.custom_minimum_size = Vector2(198.0, 198.0)
 	_minimap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_minimap.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	frame.add_child(_minimap)
+
+
+func _build_multiplayer_chat_overlay() -> void:
+	_chat_root = VBoxContainer.new()
+	_chat_root.name = "MultiplayerChatOverlay"
+	_chat_root.anchor_left = 0.0
+	_chat_root.anchor_right = 0.0
+	_chat_root.anchor_top = 1.0
+	_chat_root.anchor_bottom = 1.0
+	_chat_root.offset_left = 14.0
+	_chat_root.offset_right = 374.0
+	_chat_root.offset_top = -356.0
+	_chat_root.offset_bottom = -242.0
+	_chat_root.alignment = BoxContainer.ALIGNMENT_END
+	_chat_root.add_theme_constant_override("separation", 4)
+	_chat_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_chat_root.visible = _is_net_in_game()
+	_root.add_child(_chat_root)
+
+	_chat_log_panel = PanelContainer.new()
+	_chat_log_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_chat_log_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_chat_log_panel.modulate.a = 0.0
+	_chat_log_panel.add_theme_stylebox_override("panel", _make_lacquer_style(Color(0.05, 0.045, 0.065, 0.78), COL_GOLD_SOFT, 6, 1, 8, 5))
+	_chat_root.add_child(_chat_log_panel)
+
+	_chat_log = RichTextLabel.new()
+	_chat_log.bbcode_enabled = true
+	_chat_log.scroll_following = true
+	_chat_log.scroll_active = false
+	_chat_log.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_chat_log.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_chat_log.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_chat_log.add_theme_font_size_override("normal_font_size", 12)
+	_chat_log.add_theme_font_size_override("bold_font_size", 12)
+	_chat_log_panel.add_child(_chat_log)
+
+	_chat_input_panel = PanelContainer.new()
+	_chat_input_panel.visible = false
+	_chat_input_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	_chat_input_panel.add_theme_stylebox_override("panel", _make_lacquer_style(Color(0.06, 0.052, 0.08, 0.96), COL_GOLD_BRIGHT, 6, 1, 6, 4))
+	_chat_root.add_child(_chat_input_panel)
+
+	_chat_input = LineEdit.new()
+	_chat_input.placeholder_text = "Чат: введите сообщение... [Enter] · [Esc] отмена"
+	_chat_input.max_length = 240
+	_chat_input.add_theme_font_size_override("font_size", 12)
+	_chat_input.add_theme_color_override("font_color", COL_HEADING)
+	_chat_input.text_submitted.connect(_on_chat_text_submitted)
+	_chat_input.gui_input.connect(func(ev: InputEvent) -> void:
+		if ev is InputEventKey:
+			var ke := ev as InputEventKey
+			if ke.pressed and not ke.echo and ke.keycode == KEY_ESCAPE:
+				_close_chat_input()
+				get_viewport().set_input_as_handled()
+	)
+	_chat_input_panel.add_child(_chat_input)
 
 
 func _build_bottom_center_dock() -> void:
@@ -1172,10 +1316,7 @@ func _build_bottom_center_dock() -> void:
 	_center_dock.offset_top = -234
 	_center_dock.offset_bottom = -14
 	_center_dock.mouse_filter = Control.MOUSE_FILTER_STOP
-	var dock_st := _make_lacquer_style(COL_LACQUER, COL_GOLD_LINE, 8, 1, 10, 8)
-	dock_st.shadow_color = Color(0.0, 0.0, 0.0, 0.48)
-	dock_st.shadow_size = 12
-	_center_dock.add_theme_stylebox_override("panel", dock_st)
+	_center_dock.add_theme_stylebox_override("panel", JapaneseUiTheme.make_urushi_panel(14, 12, Color(1.0, 1.0, 1.0, 0.96)))
 	_root.add_child(_center_dock)
 
 	var main_row := HBoxContainer.new()
@@ -1339,6 +1480,83 @@ func _build_bottom_center_dock() -> void:
 	main_row.add_child(_cmd_host)
 
 
+func _build_hero_and_clan_quick_strip() -> void:
+	# Sleek non-blocking medallion strip docked cleanly above BottomCenterCommandDock
+	_hero_quick_strip = HBoxContainer.new()
+	_hero_quick_strip.name = "HeroAndClanQuickStrip"
+	_hero_quick_strip.anchor_left = 0.5
+	_hero_quick_strip.anchor_right = 0.5
+	_hero_quick_strip.anchor_top = 1.0
+	_hero_quick_strip.anchor_bottom = 1.0
+	_hero_quick_strip.offset_left = -460.0
+	_hero_quick_strip.offset_right = 460.0
+	_hero_quick_strip.offset_top = -294.0
+	_hero_quick_strip.offset_bottom = -240.0
+	_hero_quick_strip.add_theme_constant_override("separation", 8)
+	_hero_quick_strip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_root.add_child(_hero_quick_strip)
+
+	# 1. Idle Villager Quick Medallion (with live idle counter pill & [.] hotkey)
+	_quick_idle_btn = Button.new()
+	_quick_idle_btn.name = "IdleVillagerMedallion"
+	_quick_idle_btn.custom_minimum_size = Vector2(54.0, 52.0)
+	_quick_idle_btn.tooltip_text = "Свободные крестьяне [.]\nКлик — выбрать и перейти к свободному рабочему"
+	JapaneseUiTheme.apply_urushi_button(_quick_idle_btn, Color.WHITE, 4, 4, false, true)
+	_quick_idle_btn.pressed.connect(_macro_select_idle_villager)
+	_hero_quick_strip.add_child(_quick_idle_btn)
+
+	var v_ic := _make_icon_rect("icons/unit_villager.png", Vector2(34.0, 34.0))
+	v_ic.set_anchors_preset(Control.PRESET_CENTER)
+	v_ic.offset_left = -17.0
+	v_ic.offset_right = 17.0
+	v_ic.offset_top = -17.0
+	v_ic.offset_bottom = 17.0
+	_quick_idle_btn.add_child(v_ic)
+
+	_quick_idle_badge = PanelContainer.new()
+	_quick_idle_badge.anchor_left = 1.0
+	_quick_idle_badge.anchor_right = 1.0
+	_quick_idle_badge.anchor_top = 0.0
+	_quick_idle_badge.anchor_bottom = 0.0
+	_quick_idle_badge.offset_left = -22.0
+	_quick_idle_badge.offset_right = 2.0
+	_quick_idle_badge.offset_top = -3.0
+	_quick_idle_badge.offset_bottom = 14.0
+	_quick_idle_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_quick_idle_badge.add_theme_stylebox_override("panel", _make_lacquer_style(Color(0.76, 0.19, 0.14, 0.96), COL_GOLD_BRIGHT, 8, 1, 4, 0))
+	_quick_idle_btn.add_child(_quick_idle_badge)
+
+	_quick_idle_badge_lbl = Label.new()
+	_quick_idle_badge_lbl.text = "0"
+	_quick_idle_badge_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_quick_idle_badge_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_quick_idle_badge_lbl.add_theme_font_size_override("font_size", 10)
+	_quick_idle_badge_lbl.add_theme_color_override("font_color", Color(1.0, 0.96, 0.86))
+	_quick_idle_badge_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_quick_idle_badge.add_child(_quick_idle_badge_lbl)
+
+	var v_hk := Label.new()
+	v_hk.text = "[.]"
+	v_hk.anchor_left = 0.0
+	v_hk.anchor_top = 1.0
+	v_hk.anchor_bottom = 1.0
+	v_hk.offset_left = 4.0
+	v_hk.offset_top = -14.0
+	v_hk.offset_right = 22.0
+	v_hk.offset_bottom = -1.0
+	v_hk.add_theme_font_size_override("font_size", 9)
+	v_hk.add_theme_color_override("font_color", COL_GOLD_BRIGHT)
+	v_hk.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_quick_idle_btn.add_child(v_hk)
+
+	# 2. Live Legendary Hero Portrait Medallions Host ([F4] quick select & jump!)
+	_quick_hero_host = HBoxContainer.new()
+	_quick_hero_host.name = "LegendaryHeroMedallions"
+	_quick_hero_host.add_theme_constant_override("separation", 8)
+	_quick_hero_host.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hero_quick_strip.add_child(_quick_hero_host)
+
+
 func _build_bottom_brush_card() -> void:
 	var card := PanelContainer.new()
 	card.name = "BottomRightCelestialBrush"
@@ -1348,10 +1566,7 @@ func _build_bottom_brush_card() -> void:
 	card.offset_top = -234
 	card.offset_bottom = -14
 	card.mouse_filter = Control.MOUSE_FILTER_STOP
-	var bst := _make_lacquer_style(COL_LACQUER, COL_GOLD_LINE, 8, 1, 8, 8)
-	bst.shadow_color = Color(0.0, 0.0, 0.0, 0.46)
-	bst.shadow_size = 10
-	card.add_theme_stylebox_override("panel", bst)
+	card.add_theme_stylebox_override("panel", JapaneseUiTheme.make_urushi_panel(12, 12, Color(1.0, 1.0, 1.0, 0.96)))
 	_root.add_child(card)
 
 	var vb := VBoxContainer.new()
@@ -1374,6 +1589,8 @@ func _build_bottom_brush_card() -> void:
 	_brush_spirit_lbl.add_theme_font_size_override("font_size", 11)
 	_brush_spirit_lbl.add_theme_color_override("font_color", COL_SPIRIT)
 	hrow.add_child(_brush_spirit_lbl)
+
+	vb.add_child(JapaneseUiTheme.make_brush_divider(5.0, Color(0.98, 0.86, 0.48, 0.78)))
 
 	_brush_spirit_bar = _make_progress_bar(COL_SPIRIT, COL_LACQUER_DEEP, 8.0, false)
 	_brush_spirit_bar.max_value = 150.0
@@ -1482,22 +1699,20 @@ func _build_karma_scroll_modal() -> void:
 	_karma_scroll_card = PanelContainer.new()
 	_karma_scroll_card.custom_minimum_size = Vector2(1000.0, 650.0)
 	_karma_scroll_card.mouse_filter = Control.MOUSE_FILTER_STOP
-	var card_st := _make_lacquer_style(Color(0.062, 0.056, 0.064, 0.97), COL_GOLD_LINE, 10, 2, 18, 14)
-	card_st.shadow_color = Color(0.0, 0.0, 0.0, 0.68)
-	card_st.shadow_size = 24
-	_karma_scroll_card.add_theme_stylebox_override("panel", card_st)
+	_karma_scroll_card.add_theme_stylebox_override("panel", JapaneseUiTheme.make_washi_scroll(26, 20, Color.WHITE))
 	center.add_child(_karma_scroll_card)
 
 	var root_v := VBoxContainer.new()
 	root_v.add_theme_constant_override("separation", 10)
 	_karma_scroll_card.add_child(root_v)
 
-	# --- Modal Header ---
+	# --- Washi Scroll Modal Header flanked by Hanko Wax Seals & Kitsune/Oni Kanji ---
 	var head := HBoxContainer.new()
-	head.add_theme_constant_override("separation", 12)
+	head.add_theme_constant_override("separation", 10)
 	root_v.add_child(head)
 
-	head.add_child(_make_hanko_seal("狐", COL_KITSUNE, Color(0.24, 0.18, 0.06, 0.96)))
+	head.add_child(JapaneseUiTheme.make_hanko_stamp(Vector2(42.0, 42.0), -6.0))
+	head.add_child(_make_hanko_seal("狐", COL_KITSUNE, Color(0.22, 0.16, 0.06, 0.96)))
 
 	var title_v := VBoxContainer.new()
 	title_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1508,26 +1723,28 @@ func _build_karma_scroll_modal() -> void:
 	_karma_modal_title.text = "БОГИНЯ КИЦУНЭ (0/500)  ↔  ДЕМОН ОНИ (0/500)"
 	_karma_modal_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_karma_modal_title.add_theme_font_size_override("font_size", 19)
-	_karma_modal_title.add_theme_color_override("font_color", COL_GOLD_BRIGHT)
+	_karma_modal_title.add_theme_color_override("font_color", JapaneseUiTheme.COL_SUMI_INK)
 	title_v.add_child(_karma_modal_title)
 
 	var sub := Label.new()
 	sub.text = "Два противоположных пути: возвышая одну силу, вы ослабляете другую"
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	sub.add_theme_font_size_override("font_size", 12)
-	sub.add_theme_color_override("font_color", COL_MUTED)
+	sub.add_theme_color_override("font_color", JapaneseUiTheme.COL_SUMI_SUB)
 	title_v.add_child(sub)
 
 	head.add_child(_make_hanko_seal("鬼", COL_ONI, Color(0.26, 0.07, 0.08, 0.96)))
+	head.add_child(JapaneseUiTheme.make_hanko_stamp(Vector2(42.0, 42.0), 6.0))
 
-	var close_btn := _make_compact_btn("✕ Закрыть [Esc]", "", Vector2(132, 34), COL_VERMILION_BG, 12, false, false)
+	var close_btn := _make_compact_btn("✕ Закрыть [Esc]", "", Vector2(134, 34), COL_VERMILION_BG, 12, false, false)
+	JapaneseUiTheme.apply_hanko_button(close_btn, 12, 5, Color.WHITE, true)
 	close_btn.pressed.connect(func() -> void:
 		close_karma_modal()
 		_play_click()
 	)
 	head.add_child(close_btn)
 
-	root_v.add_child(_make_hairline_h(COL_GOLD_LINE))
+	root_v.add_child(JapaneseUiTheme.make_brush_divider(10.0, Color(0.74, 0.44, 0.18, 0.92)))
 
 	# --- 3-Column Triptych ---
 	var triptych := HBoxContainer.new()
@@ -1704,8 +1921,8 @@ func _make_modal_vertical_gauge(fill_col: Color, border_col: Color) -> Dictionar
 	var top_tag := Label.new()
 	top_tag.text = "500"
 	top_tag.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	top_tag.add_theme_font_size_override("font_size", 10)
-	top_tag.add_theme_color_override("font_color", fill_col)
+	top_tag.add_theme_font_size_override("font_size", 11)
+	top_tag.add_theme_color_override("font_color", JapaneseUiTheme.COL_SUMI_INK)
 	col.add_child(top_tag)
 
 	var track := Panel.new()
@@ -1747,8 +1964,8 @@ func _make_modal_vertical_gauge(fill_col: Color, border_col: Color) -> Dictionar
 	var bot_tag := Label.new()
 	bot_tag.text = "0"
 	bot_tag.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	bot_tag.add_theme_font_size_override("font_size", 10)
-	bot_tag.add_theme_color_override("font_color", COL_MUTED)
+	bot_tag.add_theme_font_size_override("font_size", 11)
+	bot_tag.add_theme_color_override("font_color", JapaneseUiTheme.COL_SUMI_SUB)
 	col.add_child(bot_tag)
 
 	return { "root": col, "fill": fill }
@@ -1760,10 +1977,10 @@ func _make_karma_milestone_plaque(tier: int, title: String, sub: String, is_kits
 	p.size_flags_vertical = Control.SIZE_EXPAND_FILL
 
 	var lit_bd: Color = COL_KITSUNE if is_kitsune else COL_ONI
-	var idle_st := _make_lacquer_style(Color(0.068, 0.064, 0.072, 0.88), Color(0.36, 0.33, 0.30, 0.42), 6, 1, 9, 5)
-	var next_bg: Color = Color(0.145, 0.120, 0.072, 0.94) if is_kitsune else Color(0.155, 0.075, 0.080, 0.94)
-	var next_bd: Color = Color(lit_bd.r, lit_bd.g, lit_bd.b, 0.72)
-	var next_st := _make_lacquer_style(next_bg, next_bd, 6, 1, 9, 5)
+	var idle_st := _make_lacquer_style(Color(0.145, 0.125, 0.132, 0.95), Color(0.46, 0.39, 0.31, 0.78), 6, 1, 9, 5)
+	var next_bg: Color = Color(0.165, 0.130, 0.068, 0.97) if is_kitsune else Color(0.185, 0.072, 0.078, 0.97)
+	var next_bd: Color = Color(lit_bd.r, lit_bd.g, lit_bd.b, 0.85)
+	var next_st := _make_lacquer_style(next_bg, next_bd, 6, 2, 9, 5)
 
 	var lit_bg: Color = Color(0.245, 0.185, 0.068, 0.96) if is_kitsune else Color(0.275, 0.075, 0.085, 0.96)
 	var lit_st := _make_lacquer_style(lit_bg, lit_bd, 6, 2, 9, 5)
@@ -1841,6 +2058,14 @@ func open_karma_modal() -> void:
 		return
 	_karma_modal.visible = true
 	_refresh_karma_modal_from_lp(world.get_local_player_dict() if world != null else {})
+	if _karma_scroll_card != null and is_inside_tree():
+		_karma_scroll_card.call_deferred("set", "pivot_offset", _karma_scroll_card.size * 0.5)
+		_karma_scroll_card.scale = Vector2(0.95, 0.95)
+		_karma_scroll_card.modulate.a = 0.0
+		var tw := create_tween()
+		tw.set_parallel(true)
+		tw.tween_property(_karma_scroll_card, "scale", Vector2.ONE, 0.20).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		tw.tween_property(_karma_scroll_card, "modulate:a", 1.0, 0.16).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 
 
 func close_karma_modal() -> void:
@@ -1931,10 +2156,10 @@ func _apply_karma_plaque_states(plaques: Array[Dictionary], score: float, is_kit
 			title_lbl.add_theme_color_override("font_color", COL_HEADING)
 		else:
 			panel.add_theme_stylebox_override("panel", pq["idle_st"] as StyleBoxFlat)
-			panel.modulate = Color(0.68, 0.65, 0.68, 0.72)
+			panel.modulate = Color(0.92, 0.90, 0.88, 0.94)
 			chk.visible = false
 			npill.visible = false
-			title_lbl.add_theme_color_override("font_color", COL_MUTED)
+			title_lbl.add_theme_color_override("font_color", Color(0.82, 0.78, 0.70))
 
 
 # =============================================================================
@@ -1943,11 +2168,12 @@ func _apply_karma_plaque_states(plaques: Array[Dictionary], score: float, is_kit
 
 func _build_training_sandbox_panel() -> void:
 	_sandbox_toggle_btn = _make_compact_btn("Песочница [F2] ▾", "icons/age_sengoku.png", Vector2(188, 32), Color(0.16, 0.13, 0.08, 0.95), 12, true, false)
+	JapaneseUiTheme.apply_urushi_button(_sandbox_toggle_btn, Color(1.06, 0.98, 0.84), 10, 4, true, true)
 	_sandbox_toggle_btn.set_anchors_preset(Control.PRESET_TOP_RIGHT)
 	_sandbox_toggle_btn.offset_left = -202
 	_sandbox_toggle_btn.offset_right = -14
-	_sandbox_toggle_btn.offset_top = 60
-	_sandbox_toggle_btn.offset_bottom = 92
+	_sandbox_toggle_btn.offset_top = 62
+	_sandbox_toggle_btn.offset_bottom = 94
 	_sandbox_toggle_btn.tooltip_text = "Свернуть / развернуть панель песочницы [F2]"
 	_sandbox_toggle_btn.pressed.connect(_toggle_sandbox_panel)
 	_root.add_child(_sandbox_toggle_btn)
@@ -1960,10 +2186,7 @@ func _build_training_sandbox_panel() -> void:
 	_sandbox_panel.offset_top = 98
 	_sandbox_panel.offset_bottom = 556
 	_sandbox_panel.mouse_filter = Control.MOUSE_FILTER_STOP
-	var sst := _make_lacquer_style(COL_LACQUER, COL_GOLD_LINE, 8, 1, 10, 8)
-	sst.shadow_color = Color(0.0, 0.0, 0.0, 0.48)
-	sst.shadow_size = 12
-	_sandbox_panel.add_theme_stylebox_override("panel", sst)
+	_sandbox_panel.add_theme_stylebox_override("panel", JapaneseUiTheme.make_urushi_panel(14, 12, Color(1.0, 1.0, 1.0, 0.96)))
 	_root.add_child(_sandbox_panel)
 
 	var vb := VBoxContainer.new()
@@ -2112,7 +2335,7 @@ func _build_training_sandbox_panel() -> void:
 	)
 	qa_grid.add_child(_sandbox_ai_btn)
 
-	vb.add_child(_make_hairline_h(COL_GOLD_SOFT))
+	vb.add_child(JapaneseUiTheme.make_brush_divider(6.0, Color(0.95, 0.82, 0.45, 0.78)))
 
 	# Categorized Unit Spawner Tabs
 	var tab_row := HBoxContainer.new()
@@ -2399,25 +2622,36 @@ func _build_victory_overlay() -> void:
 	_victory_overlay.add_child(center)
 
 	var card := PanelContainer.new()
-	card.custom_minimum_size = Vector2(540.0, 260.0)
-	card.add_theme_stylebox_override("panel", _make_lacquer_style(Color(0.062, 0.056, 0.064, 0.97), COL_GOLD_BRIGHT, 10, 2, 24, 20))
+	card.custom_minimum_size = Vector2(580.0, 290.0)
+	card.add_theme_stylebox_override("panel", JapaneseUiTheme.make_washi_scroll(32, 26, Color.WHITE))
 	center.add_child(card)
 
 	var vb := VBoxContainer.new()
 	vb.alignment = BoxContainer.ALIGNMENT_CENTER
-	vb.add_theme_constant_override("separation", 16)
+	vb.add_theme_constant_override("separation", 14)
 	card.add_child(vb)
+
+	var head := HBoxContainer.new()
+	head.alignment = BoxContainer.ALIGNMENT_CENTER
+	head.add_theme_constant_override("separation", 16)
+	vb.add_child(head)
+
+	head.add_child(JapaneseUiTheme.make_hanko_stamp(Vector2(50.0, 50.0), -7.0))
 
 	_victory_title = Label.new()
 	_victory_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_victory_title.add_theme_font_size_override("font_size", 32)
-	_victory_title.add_theme_color_override("font_color", COL_GOLD_BRIGHT)
-	vb.add_child(_victory_title)
+	_victory_title.add_theme_font_size_override("font_size", 30)
+	_victory_title.add_theme_color_override("font_color", JapaneseUiTheme.COL_VERMILION)
+	head.add_child(_victory_title)
+
+	head.add_child(JapaneseUiTheme.make_hanko_stamp(Vector2(50.0, 50.0), 7.0))
+
+	vb.add_child(JapaneseUiTheme.make_brush_divider(10.0, Color(0.76, 0.44, 0.18, 0.92)))
 
 	_victory_stats = Label.new()
 	_victory_stats.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_victory_stats.add_theme_font_size_override("font_size", 15)
-	_victory_stats.add_theme_color_override("font_color", COL_IVORY)
+	_victory_stats.add_theme_color_override("font_color", JapaneseUiTheme.COL_SUMI_INK)
 	vb.add_child(_victory_stats)
 
 	var row := HBoxContainer.new()
@@ -2425,11 +2659,13 @@ func _build_victory_overlay() -> void:
 	row.add_theme_constant_override("separation", 14)
 	vb.add_child(row)
 
-	var rematch := _make_compact_btn("Реванш", "", Vector2(156, 42), Color(0.14, 0.32, 0.20, 0.96), 14, false, false)
+	var rematch := _make_compact_btn("Реванш", "", Vector2(164, 44), Color(0.14, 0.32, 0.20, 0.96), 14, false, false)
+	JapaneseUiTheme.apply_urushi_button(rematch, Color(0.86, 1.08, 0.92), 14, 6, false, true)
 	rematch.pressed.connect(_on_restart_match)
 	row.add_child(rematch)
 
-	var back := _make_compact_btn("В Главное Меню", "", Vector2(174, 42), COL_VERMILION_BG, 14, false, false)
+	var back := _make_compact_btn("В Главное Меню", "", Vector2(182, 44), COL_VERMILION_BG, 14, false, false)
+	JapaneseUiTheme.apply_hanko_button(back, 14, 6, Color.WHITE, true)
 	back.pressed.connect(_on_return_to_menu)
 	row.add_child(back)
 
@@ -2498,9 +2734,25 @@ func _refresh_hud_live() -> void:
 			_victory_overlay.visible = true
 			var won: bool = (winner == world.local_team)
 			_victory_title.text = "ПОБЕДА КЛАНА · 勝利!" if won else "ПОРАЖЕНИЕ · 敗北"
+			_victory_title.add_theme_color_override("font_color", Color(0.68, 0.44, 0.08) if won else JapaneseUiTheme.COL_VERMILION)
 			_victory_stats.text = "Повержено врагов: %d  |  Потери: %d  |  Время: %s" % [
 				int(lp.get("kills", 0)), int(lp.get("losses", 0)), _lbl_timer.text
 			]
+			if _calligraphy_banner != null:
+				_calligraphy_banner.show_callout(
+					"勝利" if won else "敗北",
+					"ПОБЕДА КЛАНА!" if won else "ПОРАЖЕНИЕ",
+					"Слава векам Сэнгоку" if won else "Клан пал в битве",
+					COL_GOLD_BRIGHT if won else COL_ONI,
+					2.4,
+					true
+				)
+
+		# Dramatic Okami / Shogun 2 Calligraphic Event Banners (Match Start, Age Up, Brushes, Karma Tiers!)
+		_poll_calligraphy_banner_events(lp, age, cds)
+
+	# Refresh Live Hero & Idle Villager Quick-Select Medallion Strip
+	_refresh_hero_quick_strip()
 
 	var elapsed: float = float(snap.get("elapsed", 0.0))
 	var mins: int = int(elapsed) / 60
@@ -2748,7 +3000,7 @@ func _refresh_selection_and_commands(force_rebuild_cmds: bool) -> void:
 			_set_hp_bar_live(float(rec.get("hp", 0.0)), float(rec.get("max_hp", 1.0)))
 			_sel_mana_wrap.visible = false
 
-			var qinfo: Dictionary = world.sim_bridge.GetBuildingFrontQueue(bid)
+			var qinfo: Dictionary = world.sim_bridge.GetBuildingFrontQueue(bid) if (world.sim_bridge != null and not _is_net_client()) else {}
 			var gar: int = int(qinfo.get("garrison_count", 0))
 			var pop_prov: int = int(bmeta.get("pop_provide", 0))
 			var pills: Array = []
@@ -3121,7 +3373,7 @@ func _build_cmd_military_deck(lp: Dictionary, is_hero: bool, has_stealth: bool, 
 		var st_btn := _make_compact_btn("Скрытность", "", Vector2(92, 23), Color(0.20, 0.11, 0.28, 0.94), 10, false, false)
 		st_btn.tooltip_text = "Активировать скрытность Синоби / Дзёнина Ига"
 		st_btn.pressed.connect(func() -> void:
-			world.sim_bridge.CmdActivateStealth(world.selected_unit_ids)
+			_cmd_activate_stealth(world.selected_unit_ids)
 			_play_click()
 		)
 		top_hdr.add_child(st_btn)
@@ -3130,7 +3382,7 @@ func _build_cmd_military_deck(lp: Dictionary, is_hero: bool, has_stealth: bool, 
 		var sm_btn := _make_compact_btn("Дар Суньмо", "", Vector2(92, 23), Color(0.09, 0.22, 0.22, 0.94), 10, false, false)
 		sm_btn.tooltip_text = "Призвать Щит Суньмо: 30 секунд священного перемирия"
 		sm_btn.pressed.connect(func() -> void:
-			world.sim_bridge.CmdCastSunmoGift()
+			_cmd_cast_sunmo_gift()
 			_play_click()
 		)
 		top_hdr.add_child(sm_btn)
@@ -3209,7 +3461,7 @@ func _build_cmd_military_deck(lp: Dictionary, is_hero: bool, has_stealth: bool, 
 		var cap_sidx: int = sidx
 		var cap_skey: String = skey
 		b.pressed.connect(func() -> void:
-			world.sim_bridge.CmdSetStance(world.selected_unit_ids, cap_skey)
+			_cmd_set_stance(world.selected_unit_ids, cap_skey)
 			for u in world.selected_unit_ids:
 				_local_unit_stance[u] = cap_sidx
 			_apply_active_row_highlight(_stance_btns, cap_sidx)
@@ -3235,7 +3487,7 @@ func _build_cmd_military_deck(lp: Dictionary, is_hero: bool, has_stealth: bool, 
 			var cap_fidx: int = fidx
 			var cap_fkey: String = fkey
 			b.pressed.connect(func() -> void:
-				world.sim_bridge.CmdSetFormation(world.selected_unit_ids, cap_fkey)
+				_cmd_set_formation(world.selected_unit_ids, cap_fkey)
 				for u in world.selected_unit_ids:
 					_local_unit_formation[u] = cap_fidx
 				_apply_active_row_highlight(_formation_btns, cap_fidx)
@@ -3305,7 +3557,7 @@ func _update_hero_skill_bar_live(hero_id: int, meta: Dictionary) -> void:
 		_sel_mana_text.text = "Ур. %d · Мана %d / %d" % [lvl, int(mana), int(max_mana)]
 
 	# Update Hero Skill Buttons ([1]..[4]) with cooldown sweep & mana cost badges
-	var cds: PackedFloat32Array = world.sim_bridge.GetUnitHeroCooldowns(hero_id)
+	var cds: PackedFloat32Array = world.sim_bridge.GetUnitHeroCooldowns(hero_id) if (world.sim_bridge != null and not _is_net_client()) else PackedFloat32Array([0.0, 0.0, 0.0, 0.0])
 	var skills: Array = meta.get("skills", [])
 	for i in range(mini(4, mini(skills.size(), _hero_skill_btns.size()))):
 		var sk: Dictionary = skills[i]
@@ -3389,7 +3641,7 @@ func _build_cmd_building_deck(lp: Dictionary, rec: Dictionary) -> void:
 			var ug_btn := _make_compact_btn("Выпустить гарнизон", "", Vector2(132, 24), COL_LACQUER_CARD, 10, false, false)
 			ug_btn.tooltip_text = "Выпустить укрытые в постройке отряды"
 			ug_btn.pressed.connect(func() -> void:
-				world.sim_bridge.CmdUngarrison(bid)
+				_cmd_ungarrison(bid)
 				_play_click()
 			)
 			ctrl_bar.add_child(ug_btn)
@@ -3398,7 +3650,7 @@ func _build_cmd_building_deck(lp: Dictionary, rec: Dictionary) -> void:
 			var gd_btn := _make_compact_btn("Ополчение", "", Vector2(88, 24), COL_VERMILION_BG, 10, false, false)
 			gd_btn.tooltip_text = "Созвать экстренную стражу усадьбы для обороны!"
 			gd_btn.pressed.connect(func() -> void:
-				world.sim_bridge.CmdCallTownGuards(bid)
+				_cmd_call_town_guards(bid)
 				_play_click()
 			)
 			ctrl_bar.add_child(gd_btn)
@@ -3407,7 +3659,7 @@ func _build_cmd_building_deck(lp: Dictionary, rec: Dictionary) -> void:
 			var is_locked: bool = (int(rec.get("flags", 0)) & 4) != 0
 			var lk_btn := _make_compact_btn("Открыть ворота" if is_locked else "Запереть ворота", "", Vector2(128, 24), COL_VERMILION_BG if is_locked else COL_LACQUER_CARD, 10, is_locked, false)
 			lk_btn.pressed.connect(func() -> void:
-				world.sim_bridge.CmdToggleGateLock(bid)
+				_cmd_toggle_gate_lock(bid)
 				_play_click()
 			)
 			ctrl_bar.add_child(lk_btn)
@@ -3416,7 +3668,7 @@ func _build_cmd_building_deck(lp: Dictionary, rec: Dictionary) -> void:
 			var pr_btn := _make_compact_btn("Молитва (+Кицунэ)", "", Vector2(132, 24), Color(0.24, 0.18, 0.07, 0.95), 10, false, false)
 			pr_btn.tooltip_text = "Молитва Богине Кицунэ (+24..+30 Кармы Света и Дух Ками)"
 			pr_btn.pressed.connect(func() -> void:
-				world.sim_bridge.CmdPrayAltar(bid)
+				_cmd_pray_altar(bid)
 				_play_click()
 			)
 			ctrl_bar.add_child(pr_btn)
@@ -3465,7 +3717,7 @@ func _build_cmd_building_deck(lp: Dictionary, rec: Dictionary) -> void:
 			]
 			var cap_uk: String = ukey
 			ubtn.pressed.connect(func() -> void:
-				world.sim_bridge.CmdTrain(bid, cap_uk)
+				_cmd_train(bid, cap_uk)
 				_play_click()
 			)
 			u_grid.add_child(ubtn)
@@ -3502,7 +3754,7 @@ func _build_cmd_building_deck(lp: Dictionary, rec: Dictionary) -> void:
 			)
 			age_btn.tooltip_text = "Переход в эпоху %s (%s)" % [AGE_META[next_age]["name"], AGE_META[next_age]["kanji"]]
 			age_btn.pressed.connect(func() -> void:
-				world.sim_bridge.CmdAgeUp(bid)
+				_cmd_age_up(bid)
 				_play_click()
 			)
 			a_grid.add_child(age_btn)
@@ -3513,14 +3765,14 @@ func _build_cmd_building_deck(lp: Dictionary, rec: Dictionary) -> void:
 				var rl: String = str(res_spec[1])
 				var buy_b := _make_cmd_tile("Купить %s" % rl, "+100 за золото", "icons/tech_market_koban.png", Vector2(174, 54), Color(0.09, 0.19, 0.13, 0.95))
 				buy_b.pressed.connect(func() -> void:
-					world.sim_bridge.CmdTrade(rk, true)
+					_cmd_trade(rk, true)
 					_play_click()
 				)
 				a_grid.add_child(buy_b)
 
 				var sell_b := _make_cmd_tile("Продать %s" % rl, "−100 за золото", "icons/tech_market_koban.png", Vector2(174, 54), Color(0.22, 0.15, 0.08, 0.95))
 				sell_b.pressed.connect(func() -> void:
-					world.sim_bridge.CmdTrade(rk, false)
+					_cmd_trade(rk, false)
 					_play_click()
 				)
 				a_grid.add_child(sell_b)
@@ -3540,7 +3792,7 @@ func _build_cmd_building_deck(lp: Dictionary, rec: Dictionary) -> void:
 			]
 			var cap_tk: String = tkey
 			tbtn.pressed.connect(func() -> void:
-				world.sim_bridge.CmdResearch(bid, cap_tk)
+				_cmd_research(bid, cap_tk)
 				_play_click()
 			)
 			a_grid.add_child(tbtn)
@@ -3717,7 +3969,12 @@ func _raycast_world_ground(screen_pos: Vector2) -> Vector3:
 
 
 func _issue_stop_command() -> void:
-	if world == null or world.sim_bridge == null or world.selected_unit_ids.is_empty():
+	if world == null or world.selected_unit_ids.is_empty():
+		return
+	if _is_net_client():
+		_cmd_stop(world.selected_unit_ids)
+		return
+	if world.sim_bridge == null:
 		return
 	if world.sim_bridge.has_method("CmdStop"):
 		world.sim_bridge.CmdStop(world.selected_unit_ids)
@@ -3730,9 +3987,9 @@ func _issue_stop_command() -> void:
 
 
 func _issue_hold_position_command() -> void:
-	if world == null or world.sim_bridge == null or world.selected_unit_ids.is_empty():
+	if world == null or world.selected_unit_ids.is_empty():
 		return
-	world.sim_bridge.CmdSetStance(world.selected_unit_ids, "stand_ground")
+	_cmd_set_stance(world.selected_unit_ids, "stand_ground")
 	for u in world.selected_unit_ids:
 		_local_unit_stance[u] = 2
 	_apply_active_row_highlight(_stance_btns, 2)
@@ -3740,7 +3997,7 @@ func _issue_hold_position_command() -> void:
 
 
 func _issue_nearest_repair_command() -> void:
-	if world == null or world.sim_bridge == null or world.selected_unit_ids.is_empty():
+	if world == null or world.selected_unit_ids.is_empty():
 		return
 	var builders := PackedInt32Array()
 	var sum_pos := Vector3.ZERO
@@ -3770,7 +4027,7 @@ func _issue_nearest_repair_command() -> void:
 				best_d2 = d2
 				best_bid = bid
 	if best_bid >= 0:
-		world.sim_bridge.CmdRepair(builders, best_bid)
+		_cmd_repair(builders, best_bid)
 	else:
 		_mode_banner.visible = true
 		_mode_lbl.text = "Все постройки клана целы · ПКМ по повреждённому зданию для ремонта"
@@ -3877,6 +4134,295 @@ func _macro_jump_to_town_center() -> void:
 			return
 	cam_input.jump_to_world(world.get_local_base_position())
 	_play_click()
+
+
+func _get_local_hero_entries() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	if world == null:
+		return out
+	var snap: Dictionary = world.latest_snapshot
+	if snap.is_empty():
+		return out
+	var ids: PackedInt32Array = snap.get("unit_ids", PackedInt32Array())
+	var kinds: PackedInt32Array = snap.get("unit_kinds", PackedInt32Array())
+	var teams: PackedInt32Array = snap.get("unit_teams", PackedInt32Array())
+	var hps: PackedFloat32Array = snap.get("unit_hp", PackedFloat32Array())
+	var mhps: PackedFloat32Array = snap.get("unit_max_hp", PackedFloat32Array())
+	var lvls: PackedInt32Array = snap.get("unit_hero_levels", PackedInt32Array())
+	var manas: PackedFloat32Array = snap.get("unit_hero_mana", PackedFloat32Array())
+	var mmanas: PackedFloat32Array = snap.get("unit_hero_max_mana", PackedFloat32Array())
+	var pos_arr: PackedVector3Array = snap.get("unit_positions", PackedVector3Array())
+	for i in range(ids.size()):
+		if teams[i] != world.local_team or hps[i] <= 0.0:
+			continue
+		var k: int = kinds[i]
+		if k != 15 and k != 16 and k != 17 and k != 22:
+			continue
+		out.append({
+			"id": ids[i],
+			"kind": k,
+			"hp": hps[i],
+			"max_hp": maxf(1.0, mhps[i] if i < mhps.size() else 100.0),
+			"lvl": lvls[i] if i < lvls.size() else 1,
+			"mana": manas[i] if i < manas.size() else 0.0,
+			"max_mana": maxf(1.0, mmanas[i] if i < mmanas.size() else 100.0),
+			"pos": pos_arr[i] if i < pos_arr.size() else world.get_local_base_position(),
+		})
+	return out
+
+
+func _macro_jump_to_hero() -> void:
+	if world == null or cam_input == null:
+		return
+	var heroes := _get_local_hero_entries()
+	if not heroes.is_empty():
+		_hero_cycle_cursor = _hero_cycle_cursor % heroes.size()
+		var h: Dictionary = heroes[_hero_cycle_cursor]
+		_hero_cycle_cursor = (_hero_cycle_cursor + 1) % heroes.size()
+		var hid: int = int(h["id"])
+		world.set_selection(PackedInt32Array([hid]), -1)
+		cam_input.jump_to_world(h["pos"] as Vector3)
+		_play_click()
+		return
+	# Fallback: jump to local Hero Altar if built so player can summon a Hero!
+	var bldgs := world.get_all_building_records()
+	for bid_var in bldgs.keys():
+		var bid: int = int(bid_var)
+		var brec: Dictionary = bldgs[bid]
+		if int(brec.get("team", -1)) == world.local_team and int(brec.get("kind", -1)) == 16:
+			world.set_selection(PackedInt32Array(), bid)
+			cam_input.jump_to_world(brec.get("pos", world.get_local_base_position()) as Vector3)
+			_play_click()
+			return
+
+
+func _refresh_hero_quick_strip() -> void:
+	if _hero_quick_strip == null or world == null:
+		return
+
+	# 1. Live Idle Villager Counter Badge
+	var idle_vills := _get_local_idle_villager_ids()
+	var icount: int = idle_vills.size()
+	if _quick_idle_badge != null and _quick_idle_badge_lbl != null:
+		_quick_idle_badge.visible = icount > 0
+		_quick_idle_badge_lbl.text = str(icount)
+	if _quick_idle_btn != null:
+		_quick_idle_btn.modulate = Color(1.0, 1.0, 1.0, 1.0) if icount > 0 else Color(0.76, 0.74, 0.78, 0.84)
+
+	# 2. Live Legendary Hero Medallions ([F4])
+	if _quick_hero_host == null:
+		return
+	var heroes := _get_local_hero_entries()
+	var sig_parts := PackedStringArray()
+	for h in heroes:
+		sig_parts.append("%d:%d" % [int(h["id"]), int(h["kind"])])
+	var sig := ",".join(sig_parts)
+
+	if sig != _quick_hero_sig:
+		_quick_hero_sig = sig
+		_quick_hero_cards.clear()
+		for ch in _quick_hero_host.get_children():
+			ch.queue_free()
+
+		for h in heroes:
+			var hid: int = int(h["id"])
+			var kind: int = int(h["kind"])
+			var meta: Dictionary = world.units_meta[kind] if kind >= 0 and kind < world.units_meta.size() else {}
+			var hname: String = str(meta.get("name", "Герой")).split(" · ")[0]
+			var hicon: String = str(meta.get("icon_path", "icons/hero_shiro.png"))
+
+			var btn := Button.new()
+			btn.custom_minimum_size = Vector2(156.0, 52.0)
+			btn.tooltip_text = "%s (Ур. %d) [F4]\nКлик — выбрать и перейти к Герою" % [str(meta.get("name", "Герой")), int(h["lvl"])]
+			JapaneseUiTheme.apply_urushi_button(btn, Color(1.06, 0.98, 0.84), 6, 4, false, true)
+
+			var hb := HBoxContainer.new()
+			hb.set_anchors_preset(Control.PRESET_FULL_RECT)
+			hb.offset_left = 7
+			hb.offset_right = -7
+			hb.offset_top = 4
+			hb.offset_bottom = -4
+			hb.add_theme_constant_override("separation", 7)
+			hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			btn.add_child(hb)
+
+			var pbadge := _make_ink_icon_badge(hicon, 38.0, 30.0, COL_GOLD_BRIGHT, true)
+			hb.add_child(pbadge["frame"])
+
+			var vb := VBoxContainer.new()
+			vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			vb.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			vb.add_theme_constant_override("separation", 3)
+			vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			hb.add_child(vb)
+
+			var top_r := HBoxContainer.new()
+			top_r.add_theme_constant_override("separation", 4)
+			top_r.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			vb.add_child(top_r)
+
+			var nl := Label.new()
+			nl.text = hname
+			nl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			nl.clip_text = true
+			nl.add_theme_font_size_override("font_size", 11)
+			nl.add_theme_color_override("font_color", COL_GOLD_BRIGHT)
+			nl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			top_r.add_child(nl)
+
+			var lvl_lbl := Label.new()
+			lvl_lbl.text = "Ур.%d [F4]" % int(h["lvl"])
+			lvl_lbl.add_theme_font_size_override("font_size", 9)
+			lvl_lbl.add_theme_color_override("font_color", COL_HEADING)
+			lvl_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			top_r.add_child(lvl_lbl)
+
+			var hp_bar := _make_progress_bar(Color(0.22, 0.78, 0.38, 0.96), COL_LACQUER_DEEP, 6.0, false)
+			vb.add_child(hp_bar)
+			var hp_fill := hp_bar.get_theme_stylebox("fill") as StyleBoxFlat
+
+			var mp_bar := _make_progress_bar(COL_MANA, COL_LACQUER_DEEP, 5.0, false)
+			vb.add_child(mp_bar)
+
+			var cap_hid: int = hid
+			btn.pressed.connect(func() -> void:
+				world.set_selection(PackedInt32Array([cap_hid]), -1)
+				var urec := world.get_unit_record(cap_hid)
+				if not urec.is_empty():
+					cam_input.jump_to_world(urec.get("target_pos", world.get_local_base_position()) as Vector3)
+				_play_click()
+			)
+			_quick_hero_host.add_child(btn)
+			_quick_hero_cards[hid] = {
+				"btn": btn,
+				"hp_bar": hp_bar,
+				"hp_fill": hp_fill,
+				"mp_bar": mp_bar,
+				"lvl_lbl": lvl_lbl,
+			}
+
+	# Live-update HP, Mana, Level & active selection highlight
+	for h in heroes:
+		var hid: int = int(h["id"])
+		if not _quick_hero_cards.has(hid):
+			continue
+		var card: Dictionary = _quick_hero_cards[hid]
+		var hp_v: float = float(h["hp"])
+		var mhp_v: float = float(h["max_hp"])
+		var ratio: float = clampf(hp_v / mhp_v, 0.0, 1.0)
+		var hp_b: ProgressBar = card["hp_bar"]
+		hp_b.max_value = mhp_v
+		hp_b.value = hp_v
+		var hp_f: StyleBoxFlat = card["hp_fill"]
+		if hp_f != null:
+			hp_f.bg_color = Color(0.22, 0.78, 0.38) if ratio > 0.55 else (Color(0.88, 0.66, 0.20) if ratio > 0.28 else Color(0.88, 0.22, 0.20))
+		var mp_b: ProgressBar = card["mp_bar"]
+		mp_b.max_value = float(h["max_mana"])
+		mp_b.value = float(h["mana"])
+		(card["lvl_lbl"] as Label).text = "Ур.%d [F4]" % int(h["lvl"])
+		var is_sel: bool = world.selected_unit_ids.has(hid)
+		var hbtn: Button = card["btn"]
+		hbtn.modulate = Color(1.12, 1.06, 0.94) if is_sel else Color.WHITE
+
+
+func _poll_calligraphy_banner_events(lp: Dictionary, age: int, brush_cds: Array) -> void:
+	if _calligraphy_banner == null or lp.is_empty():
+		return
+	var align: float = clampf(float(lp.get("alignment", 0.0)), -500.0, 500.0)
+	var k_val: float = clampf(float(lp.get("kitsune_karma", maxf(0.0, align))), 0.0, 500.0)
+	var o_val: float = clampf(float(lp.get("oni_karma", maxf(0.0, -align))), 0.0, 500.0)
+	var k_tier: int = int(floor(k_val / 100.0))
+	var o_tier: int = int(floor(o_val / 100.0))
+
+	if not _banner_initialized:
+		_banner_initialized = true
+		_prev_age = age
+		_prev_kitsune_tier = k_tier
+		_prev_oni_tier = o_tier
+		for i in range(mini(3, brush_cds.size())):
+			_prev_brush_cds[i] = float(brush_cds[i])
+
+		var civ_key: String = str(lp.get("civ", "oda"))
+		var cmeta := _find_civ_meta_by_key(civ_key)
+		var cname: String = str(cmeta.get("name", "Клан Сэнгоку"))
+		var ckanji: String = str(cmeta.get("kanji", "戦国"))
+		if _is_training_mode():
+			_calligraphy_banner.show_callout(
+				"稽古",
+				"ТРЕНИРОВКА · ПЕСОЧНИЦА",
+				"%s (%s) · Испытайте отряды, героев и Кисть Аматэрасу" % [cname, ckanji],
+				COL_GOLD_BRIGHT,
+				1.35,
+				false
+			)
+		else:
+			_calligraphy_banner.show_callout(
+				"開戦",
+				"В БОЙ! · %s" % cname.to_upper(),
+				"%s · Да хранят Ками знамя вашего клана" % ckanji,
+				Color(1.0, 0.84, 0.42),
+				1.35,
+				false
+			)
+		return
+
+	# 1. Age Up Callout (平安 / 鎌倉 / 戦国)
+	if age > _prev_age:
+		_prev_age = age
+		var am: Dictionary = AGE_META[clampi(age, 1, 4)]
+		_calligraphy_banner.show_callout(
+			str(am["kanji"]),
+			"ЭПОХА %s (%s)" % [str(am["name"]).to_upper(), str(am["roman"])],
+			"Ваш клан вступил в новую эпоху Сэнгоку!",
+			COL_GOLD_BRIGHT,
+			2.1,
+			true
+		)
+	else:
+		_prev_age = age
+
+	# 2. Celestial Brush Casts (桜花 / 迅雷 / 疾風)
+	var brush_specs := [
+		{ "kanji": "桜花", "title": "ЦВЕТЕНИЕ САКУРЫ", "sub": "Лепестки Аматэрасу исцеляют союзников", "col": Color(1.0, 0.68, 0.82) },
+		{ "kanji": "迅雷", "title": "НЕБЕСНАЯ ГРОЗА",  "sub": "Молния Ками обрушивается на врагов",  "col": Color(1.0, 0.86, 0.36) },
+		{ "kanji": "疾風", "title": "ВИХРЬ АМАТЭРАСУ", "sub": "Поток ветра ускоряет воинов клана",   "col": COL_SPIRIT },
+	]
+	for i in range(mini(3, brush_cds.size())):
+		var cd_now: float = float(brush_cds[i])
+		if cd_now > 1.5 and _prev_brush_cds[i] <= 0.5:
+			var bs: Dictionary = brush_specs[i]
+			_calligraphy_banner.show_callout(
+				str(bs["kanji"]),
+				str(bs["title"]),
+				str(bs["sub"]),
+				bs["col"] as Color,
+				1.7,
+				false
+			)
+		_prev_brush_cds[i] = cd_now
+
+	# 3. Karma Tier Unlocks (Кицунэ 狐 / Они 鬼)
+	if k_tier > _prev_kitsune_tier:
+		_calligraphy_banner.show_callout(
+			"狐",
+			"БЛАГОДАТЬ КИЦУНЭ · %d" % (k_tier * 100),
+			"Богиня Света одаряет ваш клан новой силой",
+			COL_KITSUNE,
+			1.9,
+			false
+		)
+	_prev_kitsune_tier = k_tier
+
+	if o_tier > _prev_oni_tier:
+		_calligraphy_banner.show_callout(
+			"鬼",
+			"ПЕЧАТЬ ОНИ · %d" % (o_tier * 100),
+			"Тёмная мощь демонов пробуждается на поле боя",
+			COL_ONI,
+			1.9,
+			false
+		)
+	_prev_oni_tier = o_tier
 
 
 # =============================================================================
@@ -4019,6 +4565,8 @@ func _on_time_phase_changed(phase_name: String) -> void:
 
 
 func _toggle_sim_pause() -> void:
+	if _is_net_client():
+		return
 	_user_paused = not _user_paused
 	if world != null and world.sim_bridge != null:
 		world.sim_bridge.SetPaused(_user_paused)
@@ -4029,16 +4577,21 @@ func _toggle_sim_pause() -> void:
 
 
 func _cycle_speed() -> void:
+	if _is_net_client():
+		return
 	_speed_idx = (_speed_idx + 1) % SPEEDS.size()
 	var spd: float = SPEEDS[_speed_idx]
 	_btn_speed.text = "%.1fx" % spd
-	if world.sim_bridge != null:
+	if world != null and world.sim_bridge != null:
 		world.sim_bridge.SetGameSpeed(spd)
 	_play_click()
 
 
 func toggle_pause_modal() -> void:
-	# Cancel HUD sub-mode or close Karma scroll modal FIRST on [Esc] before Pause/Settings!
+	# Close [Enter] Chat, HUD sub-mode, or Karma scroll modal FIRST on [Esc] before Pause/Settings!
+	if is_chat_focused():
+		_close_chat_input()
+		return
 	if not _hud_target_mode.is_empty():
 		_cancel_hud_target_mode()
 		return
@@ -4048,24 +4601,27 @@ func toggle_pause_modal() -> void:
 	if _settings_modal.visible:
 		_settings_modal.close_modal()
 	else:
-		_paused_by_modal = true
-		if world.sim_bridge != null:
-			world.sim_bridge.SetPaused(true)
+		if not _is_net_in_game():
+			_paused_by_modal = true
+			if world != null and world.sim_bridge != null:
+				world.sim_bridge.SetPaused(true)
 		_settings_modal.open_modal()
 
 
 func _on_settings_closed() -> void:
 	if _paused_by_modal:
 		_paused_by_modal = false
-		if world.sim_bridge != null:
+		if world != null and world.sim_bridge != null and not _is_net_in_game():
 			world.sim_bridge.SetPaused(_user_paused)
 
 
 func _on_reveal_toggled(revealed: bool) -> void:
+	if _is_net_client():
+		return
 	var gs := get_node_or_null("/root/GameSettings")
 	if gs != null:
 		gs.reveal_map = revealed
-	if world.sim_bridge != null:
+	if world != null and world.sim_bridge != null:
 		world.sim_bridge.CmdSetRevealMap(revealed)
 
 
@@ -4074,7 +4630,10 @@ func _on_restart_match() -> void:
 
 
 func _on_return_to_menu() -> void:
-	if world.sim_bridge != null:
+	var nm := get_node_or_null("/root/NetworkManager")
+	if nm != null and nm.has_method("is_multiplayer_active") and nm.is_multiplayer_active():
+		nm.leave_room()
+	if world != null and world.sim_bridge != null:
 		world.sim_bridge.StopMatch()
 	get_tree().change_scene_to_file("res://scenes/main_menu.tscn")
 
@@ -4093,3 +4652,294 @@ func _play_click() -> void:
 	var sm := get_node_or_null("/root/SoundManager")
 	if sm != null and sm.has_method("play"):
 		sm.play("ui_click", -5.0, 0.04, 50)
+
+
+# =============================================================================
+# 13. Multiplayer Live Ping Pill, [Enter] Chat & Authoritative Command Routing
+# =============================================================================
+
+func is_chat_focused() -> bool:
+	return _chat_input != null and _chat_input_panel != null and _chat_input_panel.visible and _chat_input.has_focus()
+
+
+func _is_net_in_game() -> bool:
+	var nm := get_node_or_null("/root/NetworkManager")
+	return nm != null and nm.has_method("is_in_game") and nm.is_in_game()
+
+
+func _is_net_client() -> bool:
+	var nm := get_node_or_null("/root/NetworkManager")
+	return nm != null and nm.has_method("is_net_client") and nm.is_net_client()
+
+
+func _send_net_cmd(cmd_name: String, args: Array) -> void:
+	var nm := get_node_or_null("/root/NetworkManager")
+	if nm != null and nm.has_method("send_cmd"):
+		nm.send_cmd(cmd_name, args)
+
+
+func _bind_network_manager() -> void:
+	var nm := get_node_or_null("/root/NetworkManager")
+	if nm == null:
+		return
+	_nm_bound = nm
+	if nm.has_signal("chat_message_received") and not nm.chat_message_received.is_connected(_on_net_chat_received):
+		nm.chat_message_received.connect(_on_net_chat_received)
+	if nm.has_signal("telemetry_updated") and not nm.telemetry_updated.is_connected(_on_net_telemetry_updated):
+		nm.telemetry_updated.connect(_on_net_telemetry_updated)
+
+	var in_mp := _is_net_in_game()
+	if _net_ping_pill != null:
+		_net_ping_pill.visible = in_mp
+	if _chat_root != null:
+		_chat_root.visible = in_mp
+	if _is_net_client():
+		if _btn_pause != null:
+			_btn_pause.disabled = true
+			_btn_pause.tooltip_text = "Паузой управляет Хост комнаты"
+		if _btn_speed != null:
+			_btn_speed.disabled = true
+			_btn_speed.tooltip_text = "Скоростью управляет Хост комнаты"
+
+	if in_mp:
+		_refresh_network_ping_pill()
+		# Replay last few lobby chat entries cleanly into the match chat panel
+		var hist: Variant = nm.get("chat_history")
+		if hist is Array:
+			var arr: Array = hist
+			var start_i: int = maxi(0, arr.size() - 4)
+			for i in range(start_i, arr.size()):
+				var entry: Dictionary = arr[i]
+				_append_chat_line(
+					str(entry.get("sender", "Система")),
+					int(entry.get("team", -1)),
+					str(entry.get("text", "")),
+					str(entry.get("time", ""))
+				)
+
+
+func _unbind_network_manager() -> void:
+	if _nm_bound == null or not is_instance_valid(_nm_bound):
+		_nm_bound = null
+		return
+	if _nm_bound.has_signal("chat_message_received") and _nm_bound.chat_message_received.is_connected(_on_net_chat_received):
+		_nm_bound.chat_message_received.disconnect(_on_net_chat_received)
+	if _nm_bound.has_signal("telemetry_updated") and _nm_bound.telemetry_updated.is_connected(_on_net_telemetry_updated):
+		_nm_bound.telemetry_updated.disconnect(_on_net_telemetry_updated)
+	_nm_bound = null
+
+
+func _on_net_telemetry_updated(_stats: Dictionary) -> void:
+	_refresh_network_ping_pill()
+
+
+func _refresh_network_ping_pill() -> void:
+	if _net_ping_pill == null or _net_ping_lbl == null:
+		return
+	var nm := get_node_or_null("/root/NetworkManager")
+	if nm == null or not nm.has_method("is_in_game") or not nm.is_in_game():
+		_net_ping_pill.visible = false
+		return
+	_net_ping_pill.visible = true
+
+	var stats: Dictionary = nm.get_network_telemetry() if nm.has_method("get_network_telemetry") else {}
+	var rtt: float = float(stats.get("rtt_ms", 0.0))
+	var jitter: float = float(stats.get("jitter_ms", 0.0))
+	var rx_k: float = float(stats.get("rx_kbps", 0.0))
+	var tx_k: float = float(stats.get("tx_kbps", 0.0))
+	var qual: String = str(stats.get("quality_label", "Отлично"))
+
+	var net_label: String = str(stats.get("primary_label", ""))
+	if net_label.is_empty() and nm.has_method("get_primary_address_info"):
+		var ainfo: Dictionary = nm.get_primary_address_info()
+		net_label = str(ainfo.get("badge", "LAN"))
+	if net_label.is_empty():
+		net_label = "LAN"
+
+	var col: Color
+	if rtt < 45.0:
+		col = Color(0.30, 0.90, 0.56) # Emerald
+	elif rtt < 100.0:
+		col = Color(0.98, 0.84, 0.36) # Burnished Gold
+	else:
+		col = Color(0.94, 0.32, 0.28) # Imperial Vermilion
+
+	var is_host: bool = nm.has_method("is_net_host") and nm.is_net_host()
+	if is_host and rtt <= 0.1:
+		_net_ping_lbl.text = "● %s · ХОСТ · Отлично" % net_label
+	else:
+		_net_ping_lbl.text = "● %s · %d ms · %s" % [net_label, int(round(rtt)), qual]
+	_net_ping_lbl.add_theme_color_override("font_color", col)
+	_net_ping_pill.tooltip_text = "Сетевой бой (%s)\nПинг: %.1f ms | Джиттер: %.1f ms\nRX: %.1f KB/s | TX: %.1f KB/s\n[Enter] — открыть чат" % [
+		"Хост" if is_host else "Клиент", rtt, jitter, rx_k, tx_k
+	]
+
+
+func _open_chat_input() -> void:
+	if _chat_root == null or _chat_input_panel == null or _chat_input == null:
+		return
+	_chat_root.visible = true
+	_chat_input_panel.visible = true
+	if _chat_log_panel != null:
+		_chat_log_panel.modulate.a = 1.0
+	_chat_input.clear()
+	_chat_input.grab_focus()
+
+
+func _close_chat_input() -> void:
+	if _chat_input != null:
+		_chat_input.clear()
+		_chat_input.release_focus()
+	if _chat_input_panel != null:
+		_chat_input_panel.visible = false
+	_chat_fade_timer = 5.0 if _chat_msg_count > 0 else 0.0
+
+
+func _on_chat_text_submitted(raw_text: String) -> void:
+	var msg := raw_text.strip_edges()
+	if not msg.is_empty():
+		var nm := get_node_or_null("/root/NetworkManager")
+		if nm != null and nm.has_method("send_chat"):
+			nm.send_chat(msg)
+	_close_chat_input()
+
+
+func _on_net_chat_received(sender_name: String, sender_team: int, text: String, ts: String) -> void:
+	_append_chat_line(sender_name, sender_team, text, ts)
+
+
+func _append_chat_line(sender_name: String, sender_team: int, text: String, ts: String) -> void:
+	if _chat_log == null or _chat_log_panel == null:
+		return
+	var team_cols := [
+		Color(0.35, 0.68, 1.0),
+		Color(0.96, 0.36, 0.32),
+		Color(0.32, 0.88, 0.56),
+		Color(0.98, 0.78, 0.28),
+		Color(0.76, 0.50, 0.98),
+	]
+	var hex := "#9eb8d8"
+	if sender_team >= 0 and sender_team < team_cols.size():
+		hex = "#" + (team_cols[sender_team] as Color).to_html(false)
+	var safe_s := sender_name.replace("[", "(").replace("]", ")")
+	var safe_t := text.replace("[", "(").replace("]", ")")
+	var time_prefix := ("[color=#8c8678][%s][/color] " % ts.substr(0, 5)) if ts.length() >= 5 else ""
+	_chat_log.append_text("%s[color=%s][b]%s:[/b][/color] [color=#f2ead9]%s[/color]\n" % [time_prefix, hex, safe_s, safe_t])
+	_chat_msg_count += 1
+	_chat_fade_timer = 9.0
+	_chat_log_panel.modulate.a = 1.0
+
+
+func _cmd_patrol(unit_ids: PackedInt32Array, x: float, z: float) -> void:
+	if _is_net_client():
+		_send_net_cmd("patrol", [unit_ids, x, z])
+	elif world != null and world.sim_bridge != null:
+		if world.sim_bridge.has_method("CmdPatrol"):
+			world.sim_bridge.CmdPatrol(unit_ids, x, z)
+		else:
+			world.sim_bridge.CmdMove(unit_ids, x, z, true)
+
+
+func _cmd_set_rally_point(bid: int, x: float, z: float) -> void:
+	if _is_net_client():
+		_send_net_cmd("set_rally_point", [bid, x, z])
+	elif world != null and world.sim_bridge != null and world.sim_bridge.has_method("CmdSetRallyPoint"):
+		world.sim_bridge.CmdSetRallyPoint(bid, x, z)
+
+
+func _cmd_train(bid: int, ukey: String) -> void:
+	if _is_net_client():
+		_send_net_cmd("train", [bid, ukey])
+	elif world != null and world.sim_bridge != null:
+		world.sim_bridge.CmdTrain(bid, ukey)
+
+
+func _cmd_research(bid: int, tkey: String) -> void:
+	if _is_net_client():
+		_send_net_cmd("research", [bid, tkey])
+	elif world != null and world.sim_bridge != null:
+		world.sim_bridge.CmdResearch(bid, tkey)
+
+
+func _cmd_age_up(bid: int) -> void:
+	if _is_net_client():
+		_send_net_cmd("age_up", [bid])
+	elif world != null and world.sim_bridge != null:
+		world.sim_bridge.CmdAgeUp(bid)
+
+
+func _cmd_trade(res_key: String, is_buy: bool) -> void:
+	if _is_net_client():
+		_send_net_cmd("trade", [res_key, is_buy])
+	elif world != null and world.sim_bridge != null:
+		world.sim_bridge.CmdTrade(res_key, is_buy)
+
+
+func _cmd_set_stance(unit_ids: PackedInt32Array, stance_key: String) -> void:
+	if _is_net_client():
+		_send_net_cmd("set_stance", [unit_ids, stance_key])
+	elif world != null and world.sim_bridge != null:
+		world.sim_bridge.CmdSetStance(unit_ids, stance_key)
+
+
+func _cmd_set_formation(unit_ids: PackedInt32Array, form_key: String) -> void:
+	if _is_net_client():
+		_send_net_cmd("set_formation", [unit_ids, form_key])
+	elif world != null and world.sim_bridge != null:
+		world.sim_bridge.CmdSetFormation(unit_ids, form_key)
+
+
+func _cmd_activate_stealth(unit_ids: PackedInt32Array) -> void:
+	if _is_net_client():
+		_send_net_cmd("activate_stealth", [unit_ids])
+	elif world != null and world.sim_bridge != null:
+		world.sim_bridge.CmdActivateStealth(unit_ids)
+
+
+func _cmd_cast_sunmo_gift() -> void:
+	if _is_net_client():
+		_send_net_cmd("cast_sunmo_gift", [])
+	elif world != null and world.sim_bridge != null:
+		world.sim_bridge.CmdCastSunmoGift()
+
+
+func _cmd_ungarrison(bid: int) -> void:
+	if _is_net_client():
+		_send_net_cmd("ungarrison", [bid])
+	elif world != null and world.sim_bridge != null:
+		world.sim_bridge.CmdUngarrison(bid)
+
+
+func _cmd_call_town_guards(bid: int) -> void:
+	if _is_net_client():
+		_send_net_cmd("call_town_guards", [bid])
+	elif world != null and world.sim_bridge != null:
+		world.sim_bridge.CmdCallTownGuards(bid)
+
+
+func _cmd_toggle_gate_lock(bid: int) -> void:
+	if _is_net_client():
+		_send_net_cmd("toggle_gate_lock", [bid])
+	elif world != null and world.sim_bridge != null:
+		world.sim_bridge.CmdToggleGateLock(bid)
+
+
+func _cmd_pray_altar(bid: int) -> void:
+	if _is_net_client():
+		_send_net_cmd("pray_altar", [bid])
+	elif world != null and world.sim_bridge != null:
+		world.sim_bridge.CmdPrayAltar(bid)
+
+
+func _cmd_stop(unit_ids: PackedInt32Array) -> void:
+	if _is_net_client():
+		_send_net_cmd("stop", [unit_ids])
+	elif world != null and world.sim_bridge != null and world.sim_bridge.has_method("CmdStop"):
+		world.sim_bridge.CmdStop(unit_ids)
+
+
+func _cmd_repair(builders: PackedInt32Array, bid: int) -> void:
+	if _is_net_client():
+		_send_net_cmd("repair", [builders, bid])
+	elif world != null and world.sim_bridge != null:
+		world.sim_bridge.CmdRepair(builders, bid)

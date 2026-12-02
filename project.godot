@@ -19,6 +19,7 @@ config/features=PackedStringArray("4.7", "C#", "Forward Plus")
 
 GameSettings="*res://scripts/render/GameSettings.gd"
 SoundManager="*res://scripts/render/SoundManager.gd"
+NetworkManager="*res://scripts/net/NetworkManager.gd"
 
 [display]
 

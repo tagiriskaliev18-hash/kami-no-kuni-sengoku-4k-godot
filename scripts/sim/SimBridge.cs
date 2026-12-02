@@ -17,6 +17,10 @@ namespace KamisOfSengoku.Sim
     public partial class SimBridge : Node
     {
         private RtsSimulation? _sim;
+        private MapData? _clientMap;
+        private byte[]? _clientFogBytes;
+        private bool _clientRevealMap = false;
+        private int _mapPlayerCount = 2;
         private CancellationTokenSource? _cts;
         private Task? _workerTask;
         private readonly object _lifecycleLock = new();
@@ -35,7 +39,7 @@ namespace KamisOfSengoku.Sim
         }
 
         // =========================================================================
-        // MATCH LIFECYCLE
+        // MATCH LIFECYCLE (SINGLEPLAYER + MULTIPLAYER HOST + CLIENT DETERMINISTIC MAP)
         // =========================================================================
 
         public void StartMatch(
@@ -49,17 +53,21 @@ namespace KamisOfSengoku.Sim
             lock (_lifecycleLock)
             {
                 StopMatchInternal();
+                _clientMap = null;
+                _clientFogBytes = null;
+                _clientRevealMap = false;
 
                 EnumCodec.TryParseCiv(playerCiv, out var civ);
                 EnumCodec.TryParseDifficulty(difficulty, out var diff);
                 EnumCodec.TryParseGameMode(mode, out var gm);
 
                 CivId aiCiv = civ == CivId.Takeda ? CivId.Oda : CivId.Takeda;
+                int clampedCount = Math.Clamp(playerCount, 2, 5);
                 var cfg = new GameConfig
                 {
                     PlayerCiv = civ,
                     AiCiv = aiCiv,
-                    PlayerCount = Math.Clamp(playerCount, 2, 5),
+                    PlayerCount = clampedCount,
                     Difficulty = diff,
                     Mode = gm,
                     Seed = seed,
@@ -68,18 +76,157 @@ namespace KamisOfSengoku.Sim
                 };
 
                 _localTeam = 0;
+                _mapPlayerCount = clampedCount;
                 _sim = new RtsSimulation(cfg);
-                _cts = new CancellationTokenSource();
-                _running = true;
-                var token = _cts.Token;
-                var simRef = _sim;
-
-                _workerTask = Task.Factory.StartNew(
-                    () => WorkerLoop(simRef, token),
-                    token,
-                    TaskCreationOptions.LongRunning,
-                    TaskScheduler.Default);
+                StartWorkerThreadInternal(_sim);
             }
+        }
+
+        /// <summary>
+        /// Host-authoritative multiplayer match start supporting multiple human teams,
+        /// custom clan per slot, custom player names, and optional AI bot removal.
+        /// </summary>
+        public void StartMultiplayerMatch(
+            string[] slotCivs,
+            int[] humanTeams,
+            int[] activeTeams,
+            string[] playerNames,
+            int localTeam = 0,
+            string difficulty = "normal",
+            int seed = 1337,
+            bool revealMap = false)
+        {
+            lock (_lifecycleLock)
+            {
+                StopMatchInternal();
+                _clientMap = null;
+                _clientFogBytes = null;
+                _clientRevealMap = false;
+
+                EnumCodec.TryParseDifficulty(difficulty, out var diff);
+
+                CivId[] defaultCivs = { CivId.Oda, CivId.Takeda, CivId.Tokugawa, CivId.Iga, CivId.Uesugi };
+                var parsedCivs = new CivId[5];
+                for (int i = 0; i < 5; i++)
+                {
+                    if (slotCivs != null && i < slotCivs.Length && EnumCodec.TryParseCiv(slotCivs[i], out var c))
+                        parsedCivs[i] = c;
+                    else
+                        parsedCivs[i] = defaultCivs[i];
+                }
+
+                var cleanHumansList = new List<int>(5);
+                if (humanTeams != null)
+                {
+                    for (int i = 0; i < humanTeams.Length; i++)
+                    {
+                        int t = humanTeams[i];
+                        if (TeamConstants.IsPlayableTeam(t) && !cleanHumansList.Contains(t))
+                            cleanHumansList.Add(t);
+                    }
+                }
+                if (cleanHumansList.Count == 0) cleanHumansList.Add(0);
+
+                var cleanActiveList = new List<int>(5);
+                if (activeTeams != null)
+                {
+                    for (int i = 0; i < activeTeams.Length; i++)
+                    {
+                        int t = activeTeams[i];
+                        if (TeamConstants.IsPlayableTeam(t) && !cleanActiveList.Contains(t))
+                            cleanActiveList.Add(t);
+                    }
+                }
+                foreach (int ht in cleanHumansList)
+                {
+                    if (!cleanActiveList.Contains(ht))
+                        cleanActiveList.Add(ht);
+                }
+                if (cleanActiveList.Count == 0)
+                {
+                    cleanActiveList.Add(0);
+                    cleanActiveList.Add(1);
+                }
+                cleanActiveList.Sort();
+
+                var parsedNames = new string?[5];
+                for (int i = 0; i < 5; i++)
+                {
+                    if (playerNames != null && i < playerNames.Length && !string.IsNullOrWhiteSpace(playerNames[i]))
+                        parsedNames[i] = playerNames[i];
+                }
+
+                int maxActiveTeam = 1;
+                for (int i = 0; i < cleanActiveList.Count; i++)
+                {
+                    if (cleanActiveList[i] > maxActiveTeam) maxActiveTeam = cleanActiveList[i];
+                }
+                int mapPlayerCount = Math.Clamp(Math.Max(cleanActiveList.Count, maxActiveTeam + 1), 2, 5);
+                int clampedLocal = Math.Clamp(localTeam, 0, 4);
+
+                var cfg = new GameConfig
+                {
+                    Mode = GameMode.Skirmish,
+                    PlayerCiv = parsedCivs[0],
+                    AiCiv = parsedCivs[1],
+                    SlotCivs = parsedCivs,
+                    HumanTeams = cleanHumansList.ToArray(),
+                    ActiveTeams = cleanActiveList.ToArray(),
+                    PlayerNames = parsedNames,
+                    LocalTeam = clampedLocal,
+                    PlayerCount = mapPlayerCount,
+                    Difficulty = diff,
+                    Seed = seed,
+                    RevealMap = revealMap,
+                };
+
+                _localTeam = clampedLocal;
+                _mapPlayerCount = mapPlayerCount;
+                _sim = new RtsSimulation(cfg);
+                StartWorkerThreadInternal(_sim);
+            }
+        }
+
+        /// <summary>
+        /// Generates the exact deterministic 300x300m valley terrain, river, fords, torii spots,
+        /// and base positions on a Multiplayer Client WITHOUT spawning an RtsSimulation worker thread.
+        /// </summary>
+        public void InitClientDeterministicMap(
+            string[] slotCivs,
+            int playerCount,
+            int localTeam,
+            int seed,
+            bool revealMap)
+        {
+            lock (_lifecycleLock)
+            {
+                StopMatchInternal();
+                _sim = null;
+                _ = slotCivs;
+
+                int clampedCount = Math.Clamp(playerCount, 2, 5);
+                _localTeam = Math.Clamp(localTeam, 0, 4);
+                _mapPlayerCount = clampedCount;
+                _clientRevealMap = revealMap;
+                _clientMap = MapGenerator.Generate(seed, clampedCount);
+
+                int cells = _clientMap.GridSize * _clientMap.GridSize;
+                _clientFogBytes = new byte[cells];
+                if (revealMap)
+                    Array.Fill(_clientFogBytes, (byte)2);
+            }
+        }
+
+        private void StartWorkerThreadInternal(RtsSimulation simRef)
+        {
+            _cts = new CancellationTokenSource();
+            _running = true;
+            var token = _cts.Token;
+            _workerTask = Task.Factory.StartNew(
+                () => WorkerLoop(simRef, token),
+                token,
+                TaskCreationOptions.LongRunning,
+                TaskScheduler.Default);
         }
 
         public void StopMatch()
@@ -160,6 +307,18 @@ namespace KamisOfSengoku.Sim
 
         public bool IsMatchRunning() => _running && _sim != null;
 
+        public bool IsClientMapOnly() => _sim == null && _clientMap != null;
+
+        public int GetLocalTeam() => _localTeam;
+
+        public int GetMapPlayerCount() => _sim?.Config.PlayerCount ?? _mapPlayerCount;
+
+        public int GetAiCount() => _sim?.AiCount ?? 0;
+
+        public long GetCommandsExecutedForTeam(int team) => _sim?.GetCommandsExecutedForTeam(team) ?? 0;
+
+        public long GetRejectedTeamCommands() => _sim?.RejectedTeamCommands ?? 0;
+
         /// <summary>Optional synchronous stepping for deterministic tests without background thread waiting.</summary>
         public void TickSync(float dt = RtsSimulation.FixedTimestep)
         {
@@ -167,54 +326,147 @@ namespace KamisOfSengoku.Sim
         }
 
         // =========================================================================
-        // MAP, TERRAIN & FOG ACCESSORS
+        // MAP, TERRAIN & FOG ACCESSORS (HOST SIM OR CLIENT DETERMINISTIC MAP)
         // =========================================================================
+
+        private MapData? ActiveMap => _sim?.Map ?? _clientMap;
 
         public float[] GetMapHeights()
         {
-            var sim = _sim;
-            if (sim == null) return Array.Empty<float>();
-            var copy = new float[sim.Map.Heights.Length];
-            Array.Copy(sim.Map.Heights, copy, copy.Length);
+            var map = ActiveMap;
+            if (map == null) return Array.Empty<float>();
+            var copy = new float[map.Heights.Length];
+            Array.Copy(map.Heights, copy, copy.Length);
             return copy;
         }
 
         public byte[] GetBiomeWeights()
         {
-            var sim = _sim;
-            if (sim == null) return Array.Empty<byte>();
-            var copy = new byte[sim.Map.BiomeWeights.Length];
-            Array.Copy(sim.Map.BiomeWeights, copy, copy.Length);
+            var map = ActiveMap;
+            if (map == null) return Array.Empty<byte>();
+            var copy = new byte[map.BiomeWeights.Length];
+            Array.Copy(map.BiomeWeights, copy, copy.Length);
             return copy;
+        }
+
+        public long GetMapChecksum()
+        {
+            var map = ActiveMap;
+            if (map == null) return 0;
+            unchecked
+            {
+                ulong hash = 14695981039346656037UL;
+                var h = map.Heights;
+                for (int i = 0; i < h.Length; i++)
+                {
+                    uint bits = (uint)BitConverter.SingleToInt32Bits(h[i]);
+                    hash ^= bits;
+                    hash *= 1099511628211UL;
+                }
+                return (long)hash;
+            }
         }
 
         public byte[] GetFogBytes(int team = 0)
         {
             var sim = _sim;
-            return sim != null ? sim.Fog.GetTeamFogCopy(team) : Array.Empty<byte>();
+            if (sim != null) return sim.Fog.GetTeamFogCopy(team);
+            var clientFog = _clientFogBytes;
+            if (clientFog != null)
+            {
+                var copy = new byte[clientFog.Length];
+                Array.Copy(clientFog, copy, copy.Length);
+                return copy;
+            }
+            return Array.Empty<byte>();
         }
 
-        public float GetWorldSize() => _sim?.Map.WorldSize ?? MapData.MapWorldSize;
-        public int GetGridSize() => _sim?.Map.GridSize ?? MapData.MapGridSize;
-        public float SampleHeight(float x, float z) => _sim?.Map.SampleHeight(x, z) ?? 0f;
+        /// <summary>
+        /// Compact RLE-encoded Fog-of-War for a specific team (~0.8-3 KB instead of 40 KB).
+        /// Header: 4-byte little-endian int32 cell count, followed by (byte runLen [1..255], byte value) pairs.
+        /// </summary>
+        public byte[] GetTeamFogRle(int team = 0)
+        {
+            var sim = _sim;
+            byte[]? src = sim != null ? sim.Fog.GetTeamFogCopy(team) : _clientFogBytes;
+            if (src == null || src.Length == 0) return Array.Empty<byte>();
+            return EncodeFogRle(src);
+        }
+
+        public static byte[] EncodeFogRle(byte[] raw)
+        {
+            int n = raw.Length;
+            var outBuf = new List<byte>(Math.Min(4096, Math.Max(64, n / 8)));
+            outBuf.Add((byte)(n & 0xFF));
+            outBuf.Add((byte)((n >> 8) & 0xFF));
+            outBuf.Add((byte)((n >> 16) & 0xFF));
+            outBuf.Add((byte)((n >> 24) & 0xFF));
+
+            int i = 0;
+            while (i < n)
+            {
+                byte val = raw[i];
+                int run = 1;
+                while (i + run < n && run < 255 && raw[i + run] == val)
+                    run++;
+                outBuf.Add((byte)run);
+                outBuf.Add(val);
+                i += run;
+            }
+            return outBuf.ToArray();
+        }
+
+        public byte[] DecodeFogRle(byte[] rle)
+        {
+            if (rle == null || rle.Length < 4) return Array.Empty<byte>();
+            int total = rle[0] | (rle[1] << 8) | (rle[2] << 16) | (rle[3] << 24);
+            if (total <= 0 || total > 1_000_000) return Array.Empty<byte>();
+            var dst = new byte[total];
+            int outIdx = 0;
+            for (int i = 4; i + 1 < rle.Length && outIdx < total; i += 2)
+            {
+                int count = rle[i];
+                byte val = rle[i + 1];
+                int end = Math.Min(total, outIdx + count);
+                for (; outIdx < end; outIdx++)
+                    dst[outIdx] = val;
+            }
+            return dst;
+        }
+
+        /// <summary>Updates local client fog buffer from Host RLE Fog-of-War packet.</summary>
+        public void ApplyClientFogRle(byte[] rle)
+        {
+            var decoded = DecodeFogRle(rle);
+            if (decoded.Length > 0)
+            {
+                if (_clientRevealMap)
+                    Array.Fill(decoded, (byte)2);
+                _clientFogBytes = decoded;
+            }
+        }
+
+        public float GetWorldSize() => ActiveMap?.WorldSize ?? MapData.MapWorldSize;
+        public int GetGridSize() => ActiveMap?.GridSize ?? MapData.MapGridSize;
+        public float SampleHeight(float x, float z) => ActiveMap?.SampleHeight(x, z) ?? 0f;
 
         public Vector3 GetBasePosition(int team = 0)
         {
-            var sim = _sim;
-            if (sim == null) return Vector3.Zero;
-            Vec2 pos = (team >= 0 && team < 5 && sim.Map.HasPlayerBase[team]) ? sim.Map.PlayerBases[team] : sim.Map.PlayerBase;
-            return new Vector3(pos.X, sim.Map.SampleHeight(pos.X, pos.Z), pos.Z);
+            var map = ActiveMap;
+            if (map == null) return Vector3.Zero;
+            Vec2 pos = (team >= 0 && team < 5 && map.HasPlayerBase[team]) ? map.PlayerBases[team] : map.PlayerBase;
+            return new Vector3(pos.X, map.SampleHeight(pos.X, pos.Z), pos.Z);
         }
 
         public GArray GetFords()
         {
             var arr = new GArray();
-            var sim = _sim;
-            if (sim == null) return arr;
-            for (int i = 0; i < sim.Map.Fords.Count; i++)
+            var map = ActiveMap;
+            if (map == null) return arr;
+            for (int i = 0; i < map.Fords.Count; i++)
             {
-                var f = sim.Map.Fords[i];
-                arr.Add(new GDict { ["x"] = f.X, ["y"] = sim.Map.SampleHeight(f.X, f.Z), ["z"] = f.Z, ["angle"] = f.Angle });
+                var f = map.Fords[i];
+                arr.Add(new GDict { ["x"] = f.X, ["y"] = map.SampleHeight(f.X, f.Z), ["z"] = f.Z, ["angle"] = f.Angle });
             }
             return arr;
         }
@@ -222,12 +474,12 @@ namespace KamisOfSengoku.Sim
         public GArray GetToriiSpots()
         {
             var arr = new GArray();
-            var sim = _sim;
-            if (sim == null) return arr;
-            for (int i = 0; i < sim.Map.ToriiSpots.Count; i++)
+            var map = ActiveMap;
+            if (map == null) return arr;
+            for (int i = 0; i < map.ToriiSpots.Count; i++)
             {
-                var t = sim.Map.ToriiSpots[i];
-                arr.Add(new GDict { ["x"] = t.X, ["y"] = sim.Map.SampleHeight(t.X, t.Z), ["z"] = t.Z, ["angle"] = t.Angle });
+                var t = map.ToriiSpots[i];
+                arr.Add(new GDict { ["x"] = t.X, ["y"] = map.SampleHeight(t.X, t.Z), ["z"] = t.Z, ["angle"] = t.Angle });
             }
             return arr;
         }
@@ -236,7 +488,15 @@ namespace KamisOfSengoku.Sim
         // SNAPSHOT & EVENTS POLLING (LOCK-FREE)
         // =========================================================================
 
-        public GDict PollSnapshot()
+        public GDict PollSnapshot() => PollSnapshotInternal(-1);
+
+        /// <summary>
+        /// Team-filtered snapshot for multiplayer clients (masks enemy stealthed Shinobi/Jonin
+        /// so clients cannot inspect stealthed enemy positions over the wire).
+        /// </summary>
+        public GDict PollSnapshotForTeam(int team) => PollSnapshotInternal(team);
+
+        private GDict PollSnapshotInternal(int viewerTeam)
         {
             var result = new GDict();
             var sim = _sim;
@@ -257,7 +517,19 @@ namespace KamisOfSengoku.Sim
             result["dialog_text"] = snap.ActiveDialogText;
 
             // Units packed arrays (fast bulk transfer for 400+ units!)
-            int uLen = snap.Units.Length;
+            int rawULen = snap.Units.Length;
+            int uLen = rawULen;
+            if (viewerTeam >= 0)
+            {
+                uLen = 0;
+                for (int i = 0; i < rawULen; i++)
+                {
+                    ref readonly var u = ref snap.Units[i];
+                    if (u.Team != viewerTeam && (u.StatusFlags & UnitSnap.FlagStealthed) != 0)
+                        continue;
+                    uLen++;
+                }
+            }
             var uIds = new int[uLen];
             var uKinds = new int[uLen];
             var uTeams = new int[uLen];
@@ -277,28 +549,32 @@ namespace KamisOfSengoku.Sim
             var uStances = new int[uLen];
             var uFormations = new int[uLen];
             var uOrders = new int[uLen];
-            for (int i = 0; i < uLen; i++)
+            int outU = 0;
+            for (int i = 0; i < rawULen; i++)
             {
                 ref readonly var u = ref snap.Units[i];
-                uIds[i] = u.Id;
-                uKinds[i] = (int)u.Kind;
-                uTeams[i] = u.Team;
-                uPos[i] = new Vector3(u.X, u.Y, u.Z);
-                uRot[i] = u.Rotation;
-                uHp[i] = u.Hp;
-                uMaxHp[i] = u.MaxHp;
-                uAnims[i] = (int)u.AnimState;
-                uAnimT[i] = u.AnimTime;
-                uFlags[i] = unchecked((int)u.StatusFlags);
-                uHeroLvl[i] = u.HeroLevel;
-                uHeroMana[i] = u.HeroMana;
-                uHeroMaxMana[i] = u.HeroMaxMana;
-                uPossessingIds[i] = u.PossessingTargetId;
-                uPossessProg[i] = u.PossessProgress;
-                uBeingPossessedBy[i] = u.BeingPossessedById;
-                uStances[i] = (int)u.Stance;
-                uFormations[i] = (int)u.Formation;
-                uOrders[i] = (int)u.OrderKind;
+                if (viewerTeam >= 0 && u.Team != viewerTeam && (u.StatusFlags & UnitSnap.FlagStealthed) != 0)
+                    continue;
+                uIds[outU] = u.Id;
+                uKinds[outU] = (int)u.Kind;
+                uTeams[outU] = u.Team;
+                uPos[outU] = new Vector3(u.X, u.Y, u.Z);
+                uRot[outU] = u.Rotation;
+                uHp[outU] = u.Hp;
+                uMaxHp[outU] = u.MaxHp;
+                uAnims[outU] = (int)u.AnimState;
+                uAnimT[outU] = u.AnimTime;
+                uFlags[outU] = unchecked((int)u.StatusFlags);
+                uHeroLvl[outU] = u.HeroLevel;
+                uHeroMana[outU] = u.HeroMana;
+                uHeroMaxMana[outU] = u.HeroMaxMana;
+                uPossessingIds[outU] = u.PossessingTargetId;
+                uPossessProg[outU] = u.PossessProgress;
+                uBeingPossessedBy[outU] = u.BeingPossessedById;
+                uStances[outU] = (int)u.Stance;
+                uFormations[outU] = (int)u.Formation;
+                uOrders[outU] = (int)u.OrderKind;
+                outU++;
             }
             result["unit_count"] = uLen;
             result["unit_ids"] = uIds;
@@ -583,134 +859,221 @@ namespace KamisOfSengoku.Sim
         }
 
         // =========================================================================
-        // THREAD-SAFE COMMAND API (GDSCRIPT -> WORKER THREAD)
+        // THREAD-SAFE COMMAND API (SINGLEPLAYER -> _localTeam, MULTIPLAYER -> team)
+        // All Cmd*ForTeam methods enforce strict host-side team ownership validation!
         // =========================================================================
 
-        public void CmdMove(int[] ids, float x, float z, bool attackMove = false)
+        public void CmdMoveForTeam(int team, int[] ids, float x, float z, bool attackMove = false)
         {
-            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.Move, Ids = ids, X = x, Z = z, Flag = attackMove });
+            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.Move, Team = team, EnforceTeamOwnership = true, Ids = ids, X = x, Z = z, Flag = attackMove });
         }
 
-        public void CmdAttackUnit(int[] ids, int targetId)
+        public void CmdAttackUnitForTeam(int team, int[] ids, int targetId)
         {
-            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.AttackUnit, Ids = ids, EntityId = targetId });
+            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.AttackUnit, Team = team, EnforceTeamOwnership = true, Ids = ids, EntityId = targetId });
         }
 
-        public void CmdAttackBuilding(int[] ids, int targetId)
+        public void CmdAttackBuildingForTeam(int team, int[] ids, int targetId)
         {
-            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.AttackBuilding, Ids = ids, EntityId = targetId });
+            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.AttackBuilding, Team = team, EnforceTeamOwnership = true, Ids = ids, EntityId = targetId });
         }
 
-        public void CmdHuntAnimal(int[] ids, int animalId)
+        public void CmdHuntAnimalForTeam(int team, int[] ids, int animalId)
         {
-            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.HuntAnimal, Ids = ids, EntityId = animalId });
+            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.HuntAnimal, Team = team, EnforceTeamOwnership = true, Ids = ids, EntityId = animalId });
         }
 
-        public void CmdGather(int[] ids, int resourceId)
+        public void CmdGatherForTeam(int team, int[] ids, int resourceId)
         {
-            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.Gather, Ids = ids, EntityId = resourceId });
+            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.Gather, Team = team, EnforceTeamOwnership = true, Ids = ids, EntityId = resourceId });
         }
 
-        public void CmdGatherFarm(int[] ids, int farmId)
+        public void CmdGatherFarmForTeam(int team, int[] ids, int farmId)
         {
-            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.GatherFarm, Ids = ids, EntityId = farmId });
+            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.GatherFarm, Team = team, EnforceTeamOwnership = true, Ids = ids, EntityId = farmId });
         }
 
-        public void CmdBuild(int[] builderIds, string bldgKind, float x, float z, float rot = 0f)
+        public void CmdBuildForTeam(int team, int[] builderIds, string bldgKind, float x, float z, float rot = 0f)
         {
             if (EnumCodec.TryParseBuilding(bldgKind, out var bk))
-                _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.Build, Ids = builderIds, BuildingKind = bk, X = x, Z = z, Rotation = rot });
+                _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.Build, Team = team, EnforceTeamOwnership = true, Ids = builderIds, BuildingKind = bk, X = x, Z = z, Rotation = rot });
         }
 
-        public void CmdRepair(int[] builderIds, int buildingId)
+        public void CmdRepairForTeam(int team, int[] builderIds, int buildingId)
         {
-            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.Repair, Ids = builderIds, EntityId = buildingId });
+            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.Repair, Team = team, EnforceTeamOwnership = true, Ids = builderIds, EntityId = buildingId });
         }
 
-        public void CmdTrain(int bldgId, string unitKind)
+        public void CmdTrainForTeam(int team, int bldgId, string unitKind)
         {
             if (EnumCodec.TryParseUnit(unitKind, out var uk))
-                _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.Train, EntityId = bldgId, UnitKind = uk });
+                _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.Train, Team = team, EnforceTeamOwnership = true, EntityId = bldgId, UnitKind = uk });
         }
 
-        public void CmdResearch(int bldgId, string techId)
+        public void CmdResearchForTeam(int team, int bldgId, string techId)
         {
             if (EnumCodec.TryParseTech(techId, out var tid))
-                _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.Research, EntityId = bldgId, TechId = tid });
+                _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.Research, Team = team, EnforceTeamOwnership = true, EntityId = bldgId, TechId = tid });
         }
 
-        public void CmdAgeUp(int bldgId)
+        public void CmdAgeUpForTeam(int team, int bldgId)
         {
-            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.AgeUp, EntityId = bldgId });
+            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.AgeUp, Team = team, EnforceTeamOwnership = true, EntityId = bldgId });
         }
 
-        public void CmdCastBrush(string powerId, float x, float z)
+        public void CmdCastBrushForTeam(int team, string powerId, float x, float z)
         {
             if (EnumCodec.TryParseBrush(powerId, out var bp))
-                _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.CastBrush, Team = _localTeam, BrushPower = bp, X = x, Z = z });
+                _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.CastBrush, Team = team, EnforceTeamOwnership = true, BrushPower = bp, X = x, Z = z });
         }
 
-        public void CmdCastHeroSkill(int heroId, int slotIndex, float x, float z, int targetUnitId = -1)
+        public void CmdCastHeroSkillForTeam(int team, int heroId, int slotIndex, float x, float z, int targetUnitId = -1)
         {
             _sim?.EnqueueCommand(new SimCommand
             {
-                Kind = SimCommandKind.CastHeroSkill, Team = _localTeam, EntityId = heroId,
+                Kind = SimCommandKind.CastHeroSkill, Team = team, EnforceTeamOwnership = true, EntityId = heroId,
                 SlotIndex = slotIndex, X = x, Z = z, Flag = targetUnitId >= 0, Rotation = targetUnitId
             });
         }
 
-        public void CmdPrayAltar(int altarId)
+        public void CmdPrayAltarForTeam(int team, int altarId)
         {
-            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.PrayAltar, Team = _localTeam, EntityId = altarId });
+            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.PrayAltar, Team = team, EnforceTeamOwnership = true, EntityId = altarId });
         }
 
-        public void CmdToggleGateLock(int gateId)
+        public void CmdToggleGateLockForTeam(int team, int gateId)
         {
-            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.ToggleGateLock, Team = _localTeam, EntityId = gateId });
+            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.ToggleGateLock, Team = team, EnforceTeamOwnership = true, EntityId = gateId });
         }
 
-        public void CmdSetStance(int[] ids, string stance)
+        public void CmdSetStanceForTeam(int team, int[] ids, string stance)
         {
             EnumCodec.TryParseStance(stance, out var st);
-            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.SetStance, Ids = ids, Stance = st });
+            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.SetStance, Team = team, EnforceTeamOwnership = true, Ids = ids, Stance = st });
         }
 
-        public void CmdSetFormation(int[] ids, string formation)
+        public void CmdSetFormationForTeam(int team, int[] ids, string formation)
         {
             EnumCodec.TryParseFormation(formation, out var form);
-            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.SetFormation, Ids = ids, Formation = form });
+            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.SetFormation, Team = team, EnforceTeamOwnership = true, Ids = ids, Formation = form });
         }
 
-        public void CmdTrade(string resource, bool buy)
+        public void CmdTradeForTeam(int team, string resource, bool buy)
         {
             if (EnumCodec.TryParseResource(resource, out var rk))
-                _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.Trade, Team = _localTeam, ResourceKind = rk, Flag = buy });
+                _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.Trade, Team = team, EnforceTeamOwnership = true, ResourceKind = rk, Flag = buy });
         }
 
-        public void CmdActivateStealth(int[] ids)
+        public void CmdActivateStealthForTeam(int team, int[] ids)
         {
-            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.ActivateStealth, Team = _localTeam, Ids = ids });
+            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.ActivateStealth, Team = team, EnforceTeamOwnership = true, Ids = ids });
         }
 
-        public void CmdCastSunmoGift()
+        public void CmdCastSunmoGiftForTeam(int team)
         {
-            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.CastSunmoGift, Team = _localTeam });
+            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.CastSunmoGift, Team = team, EnforceTeamOwnership = true });
         }
 
-        public void CmdCallTownGuards(int tcId = -1)
+        public void CmdCallTownGuardsForTeam(int team, int tcId = -1)
         {
-            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.CallTownGuards, Team = _localTeam, EntityId = tcId });
+            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.CallTownGuards, Team = team, EnforceTeamOwnership = true, EntityId = tcId });
         }
 
-        public void CmdGarrison(int[] ids, int buildingId)
+        public void CmdGarrisonForTeam(int team, int[] ids, int buildingId)
         {
-            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.Garrison, Ids = ids, EntityId = buildingId });
+            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.Garrison, Team = team, EnforceTeamOwnership = true, Ids = ids, EntityId = buildingId });
         }
 
-        public void CmdUngarrison(int buildingId)
+        public void CmdUngarrisonForTeam(int team, int buildingId)
         {
-            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.Ungarrison, EntityId = buildingId });
+            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.Ungarrison, Team = team, EnforceTeamOwnership = true, EntityId = buildingId });
         }
+
+        public void CmdStopForTeam(int team, int[] ids)
+        {
+            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.Stop, Team = team, EnforceTeamOwnership = true, Ids = ids });
+        }
+
+        public void CmdPatrolForTeam(int team, int[] ids, float x, float z)
+        {
+            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.Patrol, Team = team, EnforceTeamOwnership = true, Ids = ids, X = x, Z = z });
+        }
+
+        public void CmdSetRallyPointForTeam(int team, int buildingId, float x, float z)
+        {
+            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.SetRallyPoint, Team = team, EnforceTeamOwnership = true, EntityId = buildingId, X = x, Z = z });
+        }
+
+        // Singleplayer backwards-compatible wrappers forwarding to _localTeam
+
+        public void CmdMove(int[] ids, float x, float z, bool attackMove = false) =>
+            CmdMoveForTeam(_localTeam, ids, x, z, attackMove);
+
+        public void CmdAttackUnit(int[] ids, int targetId) =>
+            CmdAttackUnitForTeam(_localTeam, ids, targetId);
+
+        public void CmdAttackBuilding(int[] ids, int targetId) =>
+            CmdAttackBuildingForTeam(_localTeam, ids, targetId);
+
+        public void CmdHuntAnimal(int[] ids, int animalId) =>
+            CmdHuntAnimalForTeam(_localTeam, ids, animalId);
+
+        public void CmdGather(int[] ids, int resourceId) =>
+            CmdGatherForTeam(_localTeam, ids, resourceId);
+
+        public void CmdGatherFarm(int[] ids, int farmId) =>
+            CmdGatherFarmForTeam(_localTeam, ids, farmId);
+
+        public void CmdBuild(int[] builderIds, string bldgKind, float x, float z, float rot = 0f) =>
+            CmdBuildForTeam(_localTeam, builderIds, bldgKind, x, z, rot);
+
+        public void CmdRepair(int[] builderIds, int buildingId) =>
+            CmdRepairForTeam(_localTeam, builderIds, buildingId);
+
+        public void CmdTrain(int bldgId, string unitKind) =>
+            CmdTrainForTeam(_localTeam, bldgId, unitKind);
+
+        public void CmdResearch(int bldgId, string techId) =>
+            CmdResearchForTeam(_localTeam, bldgId, techId);
+
+        public void CmdAgeUp(int bldgId) =>
+            CmdAgeUpForTeam(_localTeam, bldgId);
+
+        public void CmdCastBrush(string powerId, float x, float z) =>
+            CmdCastBrushForTeam(_localTeam, powerId, x, z);
+
+        public void CmdCastHeroSkill(int heroId, int slotIndex, float x, float z, int targetUnitId = -1) =>
+            CmdCastHeroSkillForTeam(_localTeam, heroId, slotIndex, x, z, targetUnitId);
+
+        public void CmdPrayAltar(int altarId) =>
+            CmdPrayAltarForTeam(_localTeam, altarId);
+
+        public void CmdToggleGateLock(int gateId) =>
+            CmdToggleGateLockForTeam(_localTeam, gateId);
+
+        public void CmdSetStance(int[] ids, string stance) =>
+            CmdSetStanceForTeam(_localTeam, ids, stance);
+
+        public void CmdSetFormation(int[] ids, string formation) =>
+            CmdSetFormationForTeam(_localTeam, ids, formation);
+
+        public void CmdTrade(string resource, bool buy) =>
+            CmdTradeForTeam(_localTeam, resource, buy);
+
+        public void CmdActivateStealth(int[] ids) =>
+            CmdActivateStealthForTeam(_localTeam, ids);
+
+        public void CmdCastSunmoGift() =>
+            CmdCastSunmoGiftForTeam(_localTeam);
+
+        public void CmdCallTownGuards(int tcId = -1) =>
+            CmdCallTownGuardsForTeam(_localTeam, tcId);
+
+        public void CmdGarrison(int[] ids, int buildingId) =>
+            CmdGarrisonForTeam(_localTeam, ids, buildingId);
+
+        public void CmdUngarrison(int buildingId) =>
+            CmdUngarrisonForTeam(_localTeam, buildingId);
 
         public void CmdSetRevealMap(bool reveal)
         {
@@ -762,20 +1125,14 @@ namespace KamisOfSengoku.Sim
             _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.SandboxResetCooldowns, Team = team });
         }
 
-        public void CmdStop(int[] ids)
-        {
-            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.Stop, Ids = ids });
-        }
+        public void CmdStop(int[] ids) =>
+            CmdStopForTeam(_localTeam, ids);
 
-        public void CmdPatrol(int[] ids, float x, float z)
-        {
-            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.Patrol, Ids = ids, X = x, Z = z });
-        }
+        public void CmdPatrol(int[] ids, float x, float z) =>
+            CmdPatrolForTeam(_localTeam, ids, x, z);
 
-        public void CmdSetRallyPoint(int buildingId, float x, float z)
-        {
-            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.SetRallyPoint, Team = _localTeam, EntityId = buildingId, X = x, Z = z });
-        }
+        public void CmdSetRallyPoint(int buildingId, float x, float z) =>
+            CmdSetRallyPointForTeam(_localTeam, buildingId, x, z);
 
         // =========================================================================
         // METADATA GETTERS FOR HUD & 3D RENDERERS (SINGLE SOURCE OF TRUTH)
