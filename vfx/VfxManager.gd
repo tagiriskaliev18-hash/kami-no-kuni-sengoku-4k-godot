@@ -122,7 +122,7 @@ var _tex_flame_wisp: ImageTexture
 var _tex_starburst: ImageTexture
 var _tex_spiderweb: ImageTexture
 var _tex_cursed_seal: ImageTexture
-var _tex_solar_mandala: ImageTexture
+var _tex_solar_mandala: Texture2D
 var _tex_spark_stroke: ImageTexture
 var _tex_shard: ImageTexture
 
@@ -4164,7 +4164,8 @@ func _build_procedural_textures() -> void:
 	_tex_starburst = _make_starburst_tex(192)
 	_tex_spiderweb = _make_spiderweb_tex(192)
 	_tex_cursed_seal = _make_cursed_seal_tex(192)
-	_tex_solar_mandala = _make_solar_mandala_tex(128)
+	var hd_mandala := load("res://assets/vfx/solar_mandala_hd.png") as Texture2D
+	_tex_solar_mandala = hd_mandala if hd_mandala != null else _make_solar_mandala_tex(512)
 	_tex_spark_stroke = _make_spark_stroke_tex(64)
 	_tex_shard = _make_shard_tex(64)
 
