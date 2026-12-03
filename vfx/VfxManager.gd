@@ -139,6 +139,7 @@ var _ono_font: SystemFont
 var _particle_scale: float = 0.9
 var _elapsed_time: float = 0.0
 var _sound_event_arg_count: int = -1
+var _sacred_capture_burst_times: Dictionary = {} # Vector2i bucket -> last _elapsed_time
 
 const LOCAL_AUDIO_EVENTS := {
 	"arrow_fired": true,
@@ -340,14 +341,7 @@ func _dispatch_event(ev_type: String, pos: Vector3, detail: String = "", attacke
 			spawn_brush_sunrise(pos)
 
 		"sacred_site_captured":
-			_spawn_ring(pos + Vector3(0.0, 0.22, 0.0), Color(1.0, 0.78, 0.24), 1.4, 11.2, 1.55, 2.6, _tex_enso_ring, 1.1)
-			_spawn_ring(pos + Vector3(0.0, 0.36, 0.0), Color(1.0, 0.92, 0.52), 1.0, 8.2, 1.35, 2.4, _tex_solar_mandala, -1.45, 0.24)
-			_spawn_energy_pillar(pos + Vector3(0.0, 0.15, 0.0), 20.0, Color(1.0, 0.92, 0.52), Color(1.0, 0.68, 0.18), 0.92, 1.20)
-			_spawn_particles(pos + Vector3(0.0, 1.6, 0.0), Color(1.0, 0.76, 0.86), 88, 2.3, 4.6, 1.4, 0.42, Vector3(0.0, 1.0, 0.0), 4.8, ParticleKind.PETAL)
-			_spawn_particles(pos + Vector3(0.0, 1.4, 0.0), Color(1.0, 0.88, 0.36), 54, 1.6, 5.4, 1.8, 0.28, Vector3(0.0, 1.0, 0.0), 4.0, ParticleKind.SPARK)
-			_spawn_particles(pos + Vector3(0.0, 1.3, 0.0), Color(1.0, 0.97, 0.84), 24, 2.0, 3.4, 1.6, 0.54, Vector3(0.0, 1.0, 0.0), 3.6, ParticleKind.OFUDA)
-			_spawn_light(pos + Vector3(0.0, 5.2, 0.0), Color(1.0, 0.84, 0.38), 9.5, 28.0, 1.55)
-			_spawn_ono(pos + Vector3(0.0, 4.0, 0.0), "神域!", Color(1.0, 0.94, 0.46), Color(1.0, 0.66, 0.16), 1.42, 1.35)
+			spawn_sacred_site_captured_burst(pos)
 
 		"sacred_victory_started":
 			_spawn_energy_pillar(pos + Vector3(0.0, 0.15, 0.0), 30.0, Color(1.0, 0.96, 0.66), Color(1.0, 0.72, 0.18), 1.65, 2.2)
@@ -736,6 +730,36 @@ func spawn_brush_sunrise(pos: Vector3) -> void:
 
 	# 5. Bold 日輪!! manga onomatopoeia popup!
 	_spawn_ono(pos + Vector3(0.0, 4.4, 0.0), "日輪!!", Color(1.0, 0.94, 0.46), Color(1.0, 0.46, 0.14), 1.55, 1.55)
+
+
+func spawn_sacred_site_captured_burst(pos: Vector3, team_col: Color = Color(1.0, 0.78, 0.24)) -> void:
+	# Deduplicate within 1.0s per shrine bucket so state-transition fallback never doubles up with sim event!
+	var bucket := Vector2i(roundi(pos.x / 6.0), roundi(pos.z / 6.0))
+	if _sacred_capture_burst_times.has(bucket):
+		var prev_t: float = float(_sacred_capture_burst_times[bucket])
+		if (_elapsed_time - prev_t) < 1.0:
+			return
+	_sacred_capture_burst_times[bucket] = _elapsed_time
+
+	var gold_tint := team_col.lerp(Color(1.0, 0.82, 0.28), 0.55)
+	_spawn_ring(pos + Vector3(0.0, 0.22, 0.0), gold_tint, 1.4, 11.2, 1.55, 2.6, _tex_enso_ring, 1.1)
+	_spawn_ring(pos + Vector3(0.0, 0.36, 0.0), Color(1.0, 0.92, 0.52), 1.0, 8.2, 1.35, 2.4, _tex_solar_mandala, -1.45, 0.24)
+	_spawn_energy_pillar(pos + Vector3(0.0, 0.15, 0.0), 20.0, Color(1.0, 0.92, 0.52), gold_tint, 0.92, 1.20)
+	_spawn_particles(pos + Vector3(0.0, 1.6, 0.0), Color(1.0, 0.76, 0.86), 88, 2.3, 4.6, 1.4, 0.42, Vector3(0.0, 1.0, 0.0), 4.8, ParticleKind.PETAL)
+	_spawn_particles(pos + Vector3(0.0, 1.4, 0.0), Color(1.0, 0.88, 0.36), 54, 1.6, 5.4, 1.8, 0.28, Vector3(0.0, 1.0, 0.0), 4.0, ParticleKind.SPARK)
+	_spawn_particles(pos + Vector3(0.0, 1.3, 0.0), Color(1.0, 0.97, 0.84), 24, 2.0, 3.4, 1.6, 0.54, Vector3(0.0, 1.0, 0.0), 3.6, ParticleKind.OFUDA)
+	_spawn_light(pos + Vector3(0.0, 5.2, 0.0), Color(1.0, 0.84, 0.38), 9.5, 28.0, 1.55)
+	_spawn_ono(pos + Vector3(0.0, 4.0, 0.0), "神域!", Color(1.0, 0.94, 0.46), Color(1.0, 0.66, 0.16), 1.42, 1.35)
+
+
+func spawn_sacred_site_ambient(pos: Vector3, tint: Color, is_capturing: bool) -> void:
+	if is_capturing:
+		var spark_col := tint.lerp(Color(1.0, 0.88, 0.38), 0.55)
+		_spawn_particles(pos + Vector3(0.0, 0.95, 0.0), spark_col, 6, 1.45, 2.6, 1.45, 0.24, Vector3(0.0, 1.0, 0.0), 3.0, ParticleKind.SPARK)
+		_spawn_particles(pos + Vector3(0.0, 1.35, 0.0), Color(1.0, 0.78, 0.88), 4, 1.85, 2.0, 0.95, 0.34, Vector3(0.0, 1.0, 0.0), 3.4, ParticleKind.PETAL)
+	else:
+		_spawn_particles(pos + Vector3(0.0, 1.10, 0.0), Color(1.0, 0.90, 0.46), 4, 1.95, 1.35, 0.72, 0.22, Vector3(0.0, 1.0, 0.0), 3.4, ParticleKind.SPARK)
+		_spawn_particles(pos + Vector3(0.0, 1.55, 0.0), Color(1.0, 0.80, 0.90), 3, 2.15, 1.20, 0.48, 0.32, Vector3(0.0, 1.0, 0.0), 3.8, ParticleKind.PETAL)
 
 
 func _spawn_origami_cranes(center: Vector3, count: int = 6) -> void:

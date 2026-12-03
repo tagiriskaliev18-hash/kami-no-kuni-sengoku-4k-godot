@@ -279,6 +279,10 @@ var _mode_banner: PanelContainer
 var _mode_lbl: Label
 var _quest_banner: PanelContainer
 var _quest_lbl: Label
+var _sacred_toast_panel: PanelContainer
+var _sacred_toast_lbl: Label
+var _sacred_toast_timer: float = 0.0
+var _sacred_toast_duration: float = 4.5
 var _victory_overlay: Control
 var _victory_title: Label
 var _victory_subtitle: Label
@@ -302,6 +306,8 @@ var _prev_brush_cds: Array[float] = [0.0, 0.0, 0.0, 0.0]
 var _prev_kitsune_tier: int = 0
 var _prev_oni_tier: int = 0
 var _prev_sacred_victory_team: int = -1
+var _prev_sacred_owners: Dictionary = {}
+var _sacred_owners_initialized: bool = false
 
 var _ui_accum: float = 0.0
 var _hud_visible: bool = true
@@ -434,6 +440,17 @@ func _process(delta: float) -> void:
 		_torii_pill_btn.modulate = tint
 	elif _torii_pill_btn != null and _torii_pill_btn.modulate != Color.WHITE:
 		_torii_pill_btn.modulate = Color.WHITE
+
+	# Non-blocking Tactical Sacred Reward Toast fade & clean vertical placement
+	if _sacred_toast_panel != null and _sacred_toast_panel.visible:
+		_sacred_toast_timer = maxf(0.0, _sacred_toast_timer - delta)
+		var top_y: float = 114.0 if (_mode_banner != null and _mode_banner.visible) else 74.0
+		_sacred_toast_panel.offset_top = top_y
+		_sacred_toast_panel.offset_bottom = top_y + 36.0
+		if _sacred_toast_timer <= 0.0:
+			_sacred_toast_panel.visible = false
+		else:
+			_sacred_toast_panel.modulate.a = clampf(_sacred_toast_timer / 0.65, 0.0, 1.0) if _sacred_toast_timer < 0.65 else 1.0
 
 	# 1 Hz live Ping Pill refresh in multiplayer matches
 	if _net_ping_pill != null and _net_ping_pill.visible:
@@ -1131,7 +1148,7 @@ func _build_top_resource_pill_bar() -> void:
 	_torii_pill_btn.name = "TopSacredToriiPill"
 	_torii_pill_btn.custom_minimum_size = Vector2(118.0, 38.0)
 	_torii_pill_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	_torii_pill_btn.tooltip_text = "Священные Тории · захватите все 3 и удержите 3:00 для Божественного Вознесения\nКлик — перейти к Тории"
+	_torii_pill_btn.tooltip_text = "Священные Тории (клик — перейти к святилищу)\nКаждый захваченный Тории приносит +1.5 Золота/с и +0.6 Духа/с.\nУдержите все 3 Тории 3:00 для победы «Божественное Вознесение»!"
 	_apply_button_styles(_torii_pill_btn, Color(0.11, 0.082, 0.11, 0.94), COL_GOLD_LINE, 8, 1, 10, 4, false)
 	_torii_pill_btn.pressed.connect(_on_torii_pill_pressed)
 	hbox.add_child(_torii_pill_btn)
@@ -2960,6 +2977,26 @@ func _build_mode_and_quest_banners() -> void:
 	_quest_lbl.add_theme_font_size_override("font_size", 13)
 	_quest_lbl.add_theme_color_override("font_color", COL_IVORY)
 	_quest_banner.add_child(_quest_lbl)
+
+	# Non-blocking Ukiyo-e Tactical Toast Ribbon (shows exact Sacred Torii income & alerts without clobbering Calligraphy Banner!)
+	_sacred_toast_panel = PanelContainer.new()
+	_sacred_toast_panel.name = "SacredRewardToast"
+	_sacred_toast_panel.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	_sacred_toast_panel.offset_left = -310.0
+	_sacred_toast_panel.offset_right = 310.0
+	_sacred_toast_panel.offset_top = 74.0
+	_sacred_toast_panel.offset_bottom = 110.0
+	_sacred_toast_panel.visible = false
+	_sacred_toast_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_sacred_toast_panel.add_theme_stylebox_override("panel", _make_lacquer_style(Color(0.085, 0.062, 0.092, 0.94), COL_GOLD_BRIGHT, 8, 2, 16, 6))
+	_root.add_child(_sacred_toast_panel)
+
+	_sacred_toast_lbl = Label.new()
+	_sacred_toast_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_sacred_toast_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_sacred_toast_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	JapaneseUiTheme.style_ui_bold_label(_sacred_toast_lbl, 14, COL_GOLD_BRIGHT, true)
+	_sacred_toast_panel.add_child(_sacred_toast_lbl)
 
 
 func _build_victory_overlay() -> void:
@@ -5525,32 +5562,53 @@ func set_qa_sacred_ascension_preview(team: int, timer: float = 179.0) -> void:
 		_refresh_sacred_torii_pill(_fetch_hud_state(), world.latest_snapshot)
 
 
+func push_toast(msg: String, accent: Color = COL_GOLD_BRIGHT, duration: float = 4.5) -> void:
+	if _sacred_toast_panel == null or _sacred_toast_lbl == null or msg.strip_edges().is_empty():
+		return
+	_sacred_toast_lbl.text = msg.strip_edges()
+	_sacred_toast_lbl.add_theme_color_override("font_color", accent)
+	var bg_col := Color(0.18, 0.055, 0.055, 0.95) if (accent.r > 0.85 and accent.g < 0.45) else Color(0.095, 0.072, 0.098, 0.95)
+	_sacred_toast_panel.add_theme_stylebox_override("panel", _make_lacquer_style(bg_col, accent, 8, 2, 16, 6))
+	_sacred_toast_duration = maxf(1.5, duration)
+	_sacred_toast_timer = _sacred_toast_duration
+	_sacred_toast_panel.modulate.a = 1.0
+	_sacred_toast_panel.visible = true
+
+
+func _collect_sacred_sites_list(snap: Dictionary) -> Array:
+	if world != null and world.has_method("get_sacred_sites"):
+		var w_sites: Variant = world.call("get_sacred_sites")
+		if w_sites is Array and not (w_sites as Array).is_empty():
+			return w_sites as Array
+	if _is_net_client():
+		var snap_s: Variant = snap.get("sacred_sites", [])
+		if snap_s is Array:
+			return snap_s as Array
+	elif world != null and world.sim_bridge != null and world.sim_bridge.has_method("GetSacredSites"):
+		var raw_sites: Variant = world.sim_bridge.call("GetSacredSites")
+		if raw_sites is Array and not (raw_sites as Array).is_empty():
+			return raw_sites as Array
+	var fallback_s: Variant = snap.get("sacred_sites", [])
+	return (fallback_s as Array) if (fallback_s is Array) else []
+
+
 func _refresh_sacred_torii_pill(hud_st: Dictionary, snap: Dictionary) -> void:
 	if _torii_pill_btn == null or _torii_lbl == null:
 		return
 
+	var sites_list: Array = _collect_sacred_sites_list(snap)
 	var owned: int = int(hud_st.get("sacred_sites_owned", snap.get("sacred_sites_owned", 0)))
 	var total: int = int(hud_st.get("sacred_sites_total", snap.get("sacred_sites_total", 3)))
 	var sv_team: int = int(hud_st.get("sacred_victory_team", snap.get("sacred_victory_team", -1)))
 	var sv_timer: float = float(hud_st.get("sacred_victory_timer", snap.get("sacred_victory_timer", 0.0)))
 
-	# Fallback calculation from sacred_sites (MP snapshot on Client, GetSacredSites() on Host/SP)
-	if not hud_st.has("sacred_sites_total"):
-		var s_arr: Array = []
-		if _is_net_client():
-			var snap_s: Variant = snap.get("sacred_sites", [])
-			if snap_s is Array:
-				s_arr = snap_s as Array
-		elif world != null and world.sim_bridge != null and world.sim_bridge.has_method("GetSacredSites"):
-			var raw_sites: Variant = world.sim_bridge.call("GetSacredSites")
-			if raw_sites is Array:
-				s_arr = raw_sites as Array
-		if not s_arr.is_empty():
-			total = s_arr.size()
-			owned = 0
-			for s_var in s_arr:
-				if s_var is Dictionary and int((s_var as Dictionary).get("owner_team", -1)) == world.local_team:
-					owned += 1
+	# Fallback calculation from live sites array if GetHudState doesn't supply counts
+	if not hud_st.has("sacred_sites_total") and not sites_list.is_empty():
+		total = sites_list.size()
+		owned = 0
+		for s_var in sites_list:
+			if s_var is Dictionary and int((s_var as Dictionary).get("owner_team", -1)) == world.local_team:
+				owned += 1
 
 	# Deterministic QA override (--qa-sacred-ascension)
 	if _qa_sacred_preview_team >= 0:
@@ -5596,47 +5654,123 @@ func _refresh_sacred_torii_pill(hud_st: Dictionary, snap: Dictionary) -> void:
 			if _torii_icon_ctrl != null and _torii_icon_ctrl.has_method("set_accent"):
 				_torii_icon_ctrl.call("set_accent", Color(0.92, 0.26, 0.18, 1.0))
 
-	# Tactical alert banners on Ascension state transitions
-	if sv_team >= 0 and prev_sv < 0:
+	# Track Ascension transition first so 3/3 victory banner takes priority over 1/3..2/3 site banner on the same frame
+	var ascension_started_now: bool = (sv_team >= 0 and prev_sv < 0)
+	if ascension_started_now:
 		on_sacred_event("sacred_victory_started", sv_team)
 	elif sv_team < 0 and prev_sv >= 0 and int(snap.get("winner", -1)) < 0:
 		on_sacred_event("sacred_victory_broken", prev_sv)
 
+	# Track per-site Sacred Torii ownership transitions (works identically in SP, Training, AND Render Cloud MP!)
+	if not sites_list.is_empty():
+		if not _sacred_owners_initialized:
+			_sacred_owners_initialized = true
+			for s_var in sites_list:
+				if s_var is Dictionary:
+					var sd: Dictionary = s_var as Dictionary
+					var sid: int = int(sd.get("id", -1))
+					if sid >= 0:
+						_prev_sacred_owners[sid] = int(sd.get("owner_team", -1))
+		else:
+			for s_var in sites_list:
+				if not (s_var is Dictionary):
+					continue
+				var sd: Dictionary = s_var as Dictionary
+				var sid: int = int(sd.get("id", -1))
+				if sid < 0:
+					continue
+				var new_owner: int = int(sd.get("owner_team", -1))
+				var prev_owner: int = int(_prev_sacred_owners.get(sid, -1))
+				if new_owner != prev_owner:
+					_prev_sacred_owners[sid] = new_owner
+					var sname: String = str(sd.get("name", "Священные Тории")).strip_edges()
+					if sname.is_empty():
+						sname = "Священные Тории"
+					if new_owner == world.local_team:
+						if not ascension_started_now:
+							on_sacred_event("sacred_site_captured", new_owner, sname, owned, total)
+						else:
+							push_toast("%s (%d/%d) — +1.5 Золота/с и +0.6 Духа/с · Удержите 3:00!" % [sname, owned, total], COL_GOLD_BRIGHT, 5.0)
+					elif new_owner >= 0:
+						if not ascension_started_now:
+							on_sacred_event("sacred_site_captured", new_owner, sname, owned, total)
+					elif prev_owner == world.local_team:
+						on_sacred_event("sacred_site_lost", prev_owner, sname, owned, total)
+
 	_prev_sacred_victory_team = sv_team
 
 
-func on_sacred_event(ev_type: String, team: int = -1) -> void:
-	if _calligraphy_banner == null:
-		return
+func on_sacred_event(ev_type: String, team: int = -1, site_name: String = "Священные Тории", owned: int = 1, total: int = 3) -> void:
 	var is_local: bool = (world != null and team == world.local_team)
-	if ev_type == "sacred_victory_started":
+	var clean_name: String = site_name.strip_edges() if not site_name.strip_edges().is_empty() else "Священные Тории"
+	if ev_type == "sacred_site_captured":
 		if is_local:
-			_calligraphy_banner.show_callout(
-				"昇天",
-				"БОЖЕСТВЕННОЕ ВОЗНЕСЕНИЕ",
-				"Божественное Вознесение началось — удержите все 3 Тории 3:00!",
-				Color(1.0, 0.78, 0.24, 1.0),
-				2.6,
-				true
-			)
+			if _calligraphy_banner != null:
+				_calligraphy_banner.show_callout(
+					"神域",
+					"ТОРИИ ЗАХВАЧЕНЫ (%d/%d)" % [owned, total],
+					"%s · +1.5 Золота/с · +0.6 Духа/с · Удержите все %d для победы!" % [clean_name, total],
+					COL_GOLD_BRIGHT,
+					3.0,
+					true
+				)
+			push_toast("%s (%d/%d) захвачены · +1.5 Золота/с и +0.6 Духа/с!" % [clean_name, owned, total], COL_GOLD_BRIGHT, 4.8)
 		else:
+			if _calligraphy_banner != null:
+				_calligraphy_banner.show_callout(
+					"警鐘",
+					"ВРАГ ЗАХВАТИЛ ТОРИИ",
+					"%s под контролем врага — отбейте святилище!" % clean_name,
+					Color(0.98, 0.30, 0.24, 1.0),
+					2.6,
+					true
+				)
+			push_toast("Враг захватил %s — отбейте святилище!" % clean_name, Color(0.98, 0.34, 0.28, 1.0), 4.5)
+	elif ev_type == "sacred_site_lost":
+		if _calligraphy_banner != null:
 			_calligraphy_banner.show_callout(
-				"警鐘",
-				"ВРАЖЕСКОЕ ВОЗНЕСЕНИЕ!",
-				"Враг удерживает все 3 Тории — оспорьте святилище за 3:00!",
-				Color(0.98, 0.30, 0.24, 1.0),
-				2.6,
-				true
+				"破陣",
+				"ТОРИИ ПОТЕРЯНЫ",
+				"%s нейтрализованы — приток золота и духа остановлен" % clean_name,
+				Color(0.96, 0.64, 0.26, 1.0),
+				2.4,
+				false
 			)
+		push_toast("%s нейтрализованы — приток золота и духа остановлен" % clean_name, Color(0.96, 0.64, 0.26, 1.0), 4.2)
+	elif ev_type == "sacred_victory_started":
+		if is_local:
+			if _calligraphy_banner != null:
+				_calligraphy_banner.show_callout(
+					"昇天",
+					"БОЖЕСТВЕННОЕ ВОЗНЕСЕНИЕ",
+					"Божественное Вознесение началось — удержите все 3 Тории 3:00!",
+					Color(1.0, 0.78, 0.24, 1.0),
+					2.6,
+					true
+				)
+			push_toast("Все 3 Тории под контролем! +4.5 Золота/с · +1.8 Духа/с · Удержите 3:00!", COL_GOLD_BRIGHT, 5.2)
+		else:
+			if _calligraphy_banner != null:
+				_calligraphy_banner.show_callout(
+					"警鐘",
+					"ВРАЖЕСКОЕ ВОЗНЕСЕНИЕ!",
+					"Враг удерживает все 3 Тории — оспорьте святилище за 3:00!",
+					Color(0.98, 0.30, 0.24, 1.0),
+					2.6,
+					true
+				)
+			push_toast("ВРАЖЕСКОЕ ВОЗНЕСЕНИЕ! Оспорьте хотя бы 1 Тории за 3:00!", Color(0.98, 0.30, 0.24, 1.0), 5.2)
 	elif ev_type == "sacred_victory_broken":
-		_calligraphy_banner.show_callout(
-			"破陣",
-			"ВОЗНЕСЕНИЕ ПРЕРВАНО",
-			"Вознесение прервано — Тории оспорены!",
-			COL_GOLD_BRIGHT,
-			2.1,
-			false
-		)
+		if _calligraphy_banner != null:
+			_calligraphy_banner.show_callout(
+				"破陣",
+				"ВОЗНЕСЕНИЕ ПРЕРВАНО",
+				"Вознесение прервано — Тории оспорены!",
+				COL_GOLD_BRIGHT,
+				2.1,
+				false
+			)
+		push_toast("Вознесение прервано — Тории оспорены!", COL_GOLD_BRIGHT, 4.0)
 
 
 func _on_torii_pill_pressed() -> void:

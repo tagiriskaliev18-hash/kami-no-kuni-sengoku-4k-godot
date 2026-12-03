@@ -39,15 +39,34 @@ const COL_MANA_FILL := Color(0.24, 0.68, 1.0, 1.0)
 const COL_MANA_BG := Color(0.05, 0.09, 0.16, 0.92)
 const COL_BUILD_PROG := Color(0.96, 0.78, 0.28, 1.0)
 const COL_BADGE_TEXT := Color(1.0, 0.90, 0.50, 1.0)
+const COL_TORII_BG := Color(0.062, 0.048, 0.078, 0.90)
+const COL_TORII_GOLD := Color(1.0, 0.875, 0.42, 1.0)
+const COL_TORII_EMERALD := Color(0.42, 0.94, 0.62, 1.0)
+const COL_TORII_SPIRIT := Color(0.36, 0.93, 0.88, 1.0)
+const COL_TORII_PARCHMENT := Color(0.95, 0.90, 0.78, 0.96)
+const COL_TORII_CRIMSON := Color(1.0, 0.34, 0.28, 1.0)
+
+const TORII_MAX_DRAW_DIST := 92.0
+const TORII_INCOME_INTERVAL := 4.0
+const TORII_POPUP_DURATION := 1.65
 
 var world: Node = null
 var _badge_font: Font = null
+var _plaque_font_bold: Font = null
+var _plaque_font_reg: Font = null
 
 # key ("u_<id>" / "b_<id>") -> { "trail": float, "last_hp": float, "dmg_age": float, "seen_frame": int }
 var _trails: Dictionary = {}
 var _frame_counter: int = 0
 var _prune_accum: float = 0.0
 var _had_visible_bars: bool = false
+
+# Sacred Torii plaques & floating +Gold / +Spirit income popups
+var _time_sec: float = 0.0
+var _cached_sacred_sites: Array = []
+var _site_income_timers: Dictionary = {} # site_id -> float seconds
+var _income_popups: Array[Dictionary] = [] # { "world_pos": Vector3, "age": float, "duration": float }
+var _qa_popup_seeded: bool = false
 
 
 func _ready() -> void:
@@ -57,6 +76,12 @@ func _ready() -> void:
 	sf.font_names = PackedStringArray(["Segoe UI", "Noto Sans", "Meiryo", "Arial", "sans-serif"])
 	sf.font_weight = 700
 	_badge_font = sf
+	_plaque_font_bold = JapaneseUiTheme.get_ui_bold_font()
+	if _plaque_font_bold == null:
+		_plaque_font_bold = _badge_font
+	_plaque_font_reg = JapaneseUiTheme.get_ui_font()
+	if _plaque_font_reg == null:
+		_plaque_font_reg = _badge_font
 
 
 func setup(p_world: Node) -> void:
@@ -67,13 +92,15 @@ func _process(delta: float) -> void:
 	if world == null:
 		return
 	var dt := minf(delta, 0.05)
+	_time_sec += dt
 	_frame_counter += 1
 	var any_active := _update_damage_trails(dt)
+	var any_sacred := _update_sacred_torii_state(dt)
 	_prune_accum += dt
 	if _prune_accum >= 2.0:
 		_prune_accum = 0.0
 		_prune_stale_trails()
-	if any_active or _had_visible_bars:
+	if any_active or any_sacred or _had_visible_bars:
 		queue_redraw()
 
 
@@ -305,6 +332,9 @@ func _draw() -> void:
 				var ty := badge_rect.position.y + badge_rect.size.y * 0.5 + float(fsz) * 0.34
 				draw_string(_badge_font, Vector2(badge_rect.position.x + roundf(2.0 * s), ty), badge_txt, HORIZONTAL_ALIGNMENT_LEFT, badge_w - 2.0, fsz, COL_BADGE_TEXT)
 
+	# 3. Draw In-World Sacred Torii Shrine Plaques, Live Capture Progress & Floating Income Popups
+	_draw_sacred_torii_plaques_and_popups(cam, vp_size, local_team, s)
+
 
 func _draw_hp_bar_rect(
 	x: float, y: float, w: float, h: float,
@@ -397,6 +427,275 @@ func _get_unit_head_y(kind: int, flags: int, joro_morph: float) -> float:
 			return 2.65
 		_:
 			return 2.15
+
+
+# =============================================================================
+# Sacred Torii In-World Plaques, Capture Bars & Floating +Gold / +Spirit Popups
+# =============================================================================
+
+func _collect_sacred_sites() -> Array:
+	if world == null:
+		return []
+	var sites: Array = []
+	if world.has_method("get_sacred_sites"):
+		var raw: Variant = world.call("get_sacred_sites")
+		if raw is Array:
+			sites = raw as Array
+	if sites.is_empty():
+		var snap_v: Variant = world.get("latest_snapshot")
+		if snap_v is Dictionary:
+			var snap_sites: Variant = (snap_v as Dictionary).get("sacred_sites", [])
+			if snap_sites is Array:
+				sites = snap_sites as Array
+	return sites
+
+
+func _update_sacred_torii_state(dt: float) -> bool:
+	_cached_sacred_sites = _collect_sacred_sites()
+
+	# Advance floating +6 Золота / +2.4 Духа income popups
+	var p_idx := _income_popups.size() - 1
+	while p_idx >= 0:
+		var pop: Dictionary = _income_popups[p_idx]
+		var age := float(pop["age"]) + dt
+		if age >= float(pop["duration"]):
+			_income_popups.remove_at(p_idx)
+		else:
+			pop["age"] = age
+		p_idx -= 1
+
+	var local_team: int = int(world.get("local_team"))
+	var qa_asc: bool = bool(world.get("_qa_sacred_ascension"))
+	var qa_cap: bool = bool(world.get("_qa_sacred_capture"))
+	var vp := get_viewport()
+	var cam := vp.get_camera_3d() if vp != null else null
+	var vp_size := vp.get_visible_rect().size if vp != null else Vector2(1920.0, 1080.0)
+
+	for s_var in _cached_sacred_sites:
+		if not (s_var is Dictionary):
+			continue
+		var s: Dictionary = s_var as Dictionary
+		var sid: int = int(s.get("id", -1))
+		if sid < 0:
+			continue
+		var owner_team: int = int(s.get("owner_team", -1))
+		var contested: bool = bool(s.get("contested", false))
+		if qa_asc and owner_team < 0:
+			owner_team = local_team
+
+		if owner_team == local_team and not contested:
+			var t_acc: float = float(_site_income_timers.get(sid, 0.0)) + dt
+			var trigger_now: bool = t_acc >= TORII_INCOME_INTERVAL
+			if (qa_asc or qa_cap) and not _qa_popup_seeded and t_acc >= 0.25:
+				trigger_now = true
+			if trigger_now:
+				t_acc = 0.0
+				var sx := float(s.get("x", 0.0))
+				var sz := float(s.get("z", 0.0))
+				var sy := float(s.get("y", 0.0))
+				if sy <= 0.01 and world.has_method("sample_terrain_height"):
+					sy = float(world.call("sample_terrain_height", sx, sz))
+				var wpos := Vector3(sx, sy + 5.6, sz)
+				if cam != null and not cam.is_position_behind(wpos):
+					var dist := cam.global_position.distance_to(wpos)
+					var sp := cam.unproject_position(wpos)
+					if dist < TORII_MAX_DRAW_DIST and sp.x >= -40.0 and sp.x <= vp_size.x + 40.0 and sp.y >= -40.0 and sp.y <= vp_size.y + 40.0:
+						_income_popups.append({
+							"world_pos": wpos,
+							"age": 0.42 if (qa_asc or qa_cap) and not _qa_popup_seeded else 0.0,
+							"duration": TORII_POPUP_DURATION,
+						})
+						if qa_asc or qa_cap:
+							_qa_popup_seeded = true
+			_site_income_timers[sid] = t_acc
+		else:
+			_site_income_timers[sid] = 0.0
+
+	return (not _cached_sacred_sites.is_empty()) or (not _income_popups.is_empty())
+
+
+func _draw_sacred_torii_plaques_and_popups(cam: Camera3D, vp_size: Vector2, local_team: int, s: float) -> void:
+	var f_bold: Font = _plaque_font_bold if _plaque_font_bold != null else _badge_font
+	var f_reg: Font = _plaque_font_reg if _plaque_font_reg != null else _badge_font
+	if f_bold == null or f_reg == null:
+		return
+
+	var qa_asc: bool = bool(world.get("_qa_sacred_ascension"))
+	var pulse_warn := 0.5 + 0.5 * sin(_time_sec * 8.0)
+
+	# 1. Crisp Urushi-Lacquer Shrine Plaques above each Sacred Torii
+	for s_var in _cached_sacred_sites:
+		if not (s_var is Dictionary):
+			continue
+		var site: Dictionary = s_var as Dictionary
+		var sx := float(site.get("x", 0.0))
+		var sz := float(site.get("z", 0.0))
+		var sy := float(site.get("y", 0.0))
+		if sy <= 0.01 and world.has_method("sample_terrain_height"):
+			sy = float(world.call("sample_terrain_height", sx, sz))
+		var anchor := Vector3(sx, sy + 4.9, sz)
+		if cam.is_position_behind(anchor):
+			continue
+		var dist := cam.global_position.distance_to(anchor)
+		if dist > TORII_MAX_DRAW_DIST:
+			continue
+		var sp := cam.unproject_position(anchor)
+		var base_anchor := Vector3(sx, sy, sz)
+		var base_visible := (not cam.is_position_behind(base_anchor))
+		var base_sp := cam.unproject_position(base_anchor) if base_visible else sp
+		if sp.x < -180.0 or sp.x > vp_size.x + 180.0 or sp.y < -140.0 or sp.y > vp_size.y + 90.0:
+			continue
+
+		var sname: String = str(site.get("name", "Священные Тории")).strip_edges()
+		if sname.is_empty():
+			sname = "Священные Тории"
+		var owner_team: int = int(site.get("owner_team", -1))
+		var cap_team: int = int(site.get("capturing_team", -1))
+		var prog: float = clampf(float(site.get("progress", 0.0)), 0.0, 1.0)
+		var contested: bool = bool(site.get("contested", false))
+
+		if qa_asc and owner_team < 0:
+			owner_team = local_team
+			cap_team = local_team
+			prog = 1.0
+
+		var is_capturing: bool = (not contested) and (prog > 0.01 and prog < 0.995)
+		var sub_txt: String
+		var sub_col: Color
+		var border_col: Color
+		var bg_col: Color = COL_TORII_BG
+		var torii_accent: Color = Color(0.90, 0.25, 0.16, 1.0)
+
+		if contested:
+			sub_txt = "ОСПОРЕНО! · Сражение за святилище"
+			sub_col = COL_TORII_CRIMSON.lerp(Color(1.0, 0.84, 0.72, 1.0), pulse_warn * 0.35)
+			border_col = COL_TORII_CRIMSON
+			bg_col = Color(0.18 + 0.06 * pulse_warn, 0.035, 0.042, 0.94)
+			torii_accent = COL_TORII_CRIMSON
+		elif is_capturing:
+			var pct := clampi(int(round(prog * 100.0)), 1, 99)
+			sub_txt = "Захват %d%% · +1.5 Зол/с · +0.6 Духа/с" % pct
+			sub_col = COL_TORII_GOLD
+			border_col = COL_TORII_GOLD
+			torii_accent = COL_TORII_GOLD
+		elif owner_team == local_team:
+			sub_txt = "Под контролем · +1.5 Зол/с · +0.6 Духа/с"
+			sub_col = COL_TORII_EMERALD
+			border_col = COL_TORII_GOLD
+			bg_col = Color(0.068, 0.072, 0.062, 0.92)
+			torii_accent = COL_TORII_GOLD
+		elif owner_team >= 0:
+			sub_txt = "Под контролем врага · Отбейте Тории"
+			sub_col = Color(1.0, 0.56, 0.52, 1.0)
+			border_col = COL_TORII_CRIMSON
+			bg_col = Color(0.135, 0.038, 0.046, 0.92)
+			torii_accent = COL_TORII_CRIMSON
+		else:
+			sub_txt = "Святилище · Захватите для +1.5 Зол/с · +0.6 Духа/с"
+			sub_col = COL_TORII_PARCHMENT
+			border_col = Color(0.84, 0.68, 0.36, 0.90)
+
+		var fsz_title := maxi(11, int(roundf(13.0 * s)))
+		var fsz_sub := maxi(10, int(roundf(11.0 * s)))
+		var title_w := f_bold.get_string_size(sname, HORIZONTAL_ALIGNMENT_LEFT, -1, fsz_title).x
+		var sub_w := f_reg.get_string_size(sub_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fsz_sub).x
+		var icon_pad := roundf(22.0 * s)
+		var pad_x := roundf(11.0 * s)
+		var pad_y := roundf(6.0 * s)
+		var bar_h := roundf(7.0 * s) if is_capturing else 0.0
+		var bar_gap := roundf(5.0 * s) if is_capturing else 0.0
+
+		var plaque_w := clampf(maxf(title_w + icon_pad, sub_w) + pad_x * 2.0, roundf(176.0 * s), roundf(360.0 * s))
+		var plaque_h := roundf(float(fsz_title) + float(fsz_sub) + pad_y * 2.0 + 7.0 * s) + bar_h + bar_gap
+		var px := floorf(sp.x - plaque_w * 0.5)
+		var py := floorf(sp.y - plaque_h)
+		if base_visible and base_sp.y > 0.0 and base_sp.y < vp_size.y - 140.0:
+			py = maxf(70.0, py)
+			px = clampf(px, 14.0, maxf(14.0, vp_size.x - plaque_w - 14.0))
+		var prect := Rect2(px, py, plaque_w, plaque_h)
+
+		# Urushi lacquer card + top accent strip + border
+		draw_rect(Rect2(px + 2.0, py + 2.0, plaque_w, plaque_h), Color(0.01, 0.01, 0.02, 0.48), true)
+		draw_rect(prect, bg_col, true)
+		draw_rect(Rect2(px + 1.0, py + 1.0, plaque_w - 2.0, maxf(2.0, roundf(2.0 * s))), border_col, true)
+		draw_rect(prect, border_col, false, 1.5)
+
+		# Miniature drawn vector Torii mark left of title (ZERO emojis!)
+		var title_row_w := title_w + roundf(18.0 * s)
+		var t_start_x := px + (plaque_w - title_row_w) * 0.5
+		var t_base_y := py + pad_y + float(fsz_title)
+		_draw_mini_torii_glyph(Vector2(t_start_x, t_base_y - float(fsz_title) * 0.88), roundf(13.0 * s), torii_accent)
+
+		# Line 1: Shrine Name
+		var title_x := t_start_x + roundf(18.0 * s)
+		draw_string(f_bold, Vector2(title_x + 1.0, t_base_y + 1.0), sname, HORIZONTAL_ALIGNMENT_LEFT, -1, fsz_title, Color(0.02, 0.01, 0.02, 0.85))
+		draw_string(f_bold, Vector2(title_x, t_base_y), sname, HORIZONTAL_ALIGNMENT_LEFT, -1, fsz_title, COL_TORII_GOLD)
+
+		var cur_y := t_base_y + roundf(5.0 * s)
+
+		# Optional Horizontal Capture Progress Bar (0..100%)
+		if is_capturing:
+			var bx := px + pad_x
+			var bw := plaque_w - pad_x * 2.0
+			var fill_col: Color = COL_TORII_GOLD
+			if cap_team >= 0 and world.has_method("get_team_color"):
+				fill_col = world.call("get_team_color", cap_team) as Color
+			elif owner_team >= 0 and world.has_method("get_team_color"):
+				fill_col = world.call("get_team_color", owner_team) as Color
+			draw_rect(Rect2(bx, cur_y, bw, bar_h), Color(0.03, 0.03, 0.05, 0.94), true)
+			var fw := maxf(2.0, (bw - 2.0) * prog)
+			draw_rect(Rect2(bx + 1.0, cur_y + 1.0, fw, maxf(1.0, bar_h - 2.0)), fill_col, true)
+			draw_rect(Rect2(bx + 1.0, cur_y + 1.0, fw, 1.0), Color(1.0, 1.0, 1.0, 0.35), true)
+			draw_rect(Rect2(bx, cur_y, bw, bar_h), border_col, false, 1.0)
+			cur_y += bar_h + bar_gap
+
+		# Line 2: Concrete Status & Ongoing Reward Text
+		var sub_y := cur_y + float(fsz_sub) * 0.92
+		var sub_x := px + (plaque_w - sub_w) * 0.5
+		draw_string(f_bold if contested else f_reg, Vector2(sub_x + 1.0, sub_y + 1.0), sub_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fsz_sub, Color(0.02, 0.01, 0.02, 0.85))
+		draw_string(f_bold if contested else f_reg, Vector2(sub_x, sub_y), sub_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fsz_sub, sub_col)
+
+	# 2. Rising Floating Income Popups ("+6 Золота   +2.4 Духа") over player-held Sacred Torii
+	for pop in _income_popups:
+		var dur := maxf(0.1, float(pop["duration"]))
+		var t := clampf(float(pop["age"]) / dur, 0.0, 1.0)
+		var ease_out := 1.0 - pow(1.0 - t, 2.2)
+		var alpha := clampf(t / 0.14, 0.0, 1.0) if t < 0.14 else (1.0 if t < 0.58 else clampf(1.0 - (t - 0.58) / 0.42, 0.0, 1.0))
+		if alpha <= 0.01:
+			continue
+		var wpos: Vector3 = pop["world_pos"] as Vector3
+		if cam.is_position_behind(wpos):
+			continue
+		var sp := cam.unproject_position(wpos)
+		var rise := 42.0 * s * ease_out
+		var fsz_pop := maxi(12, int(roundf(14.0 * s)))
+		var g_txt := "+6 Золота"
+		var sp_txt := "+2.4 Духа"
+		var gap := roundf(12.0 * s)
+		var gw := f_bold.get_string_size(g_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fsz_pop).x
+		var sw := f_bold.get_string_size(sp_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fsz_pop).x
+		var total_w := gw + gap + sw
+		var gx := floorf(sp.x - total_w * 0.5)
+		var gy := floorf(sp.y - roundf(48.0 * s) - rise)
+		var sh_col := Color(0.02, 0.015, 0.03, 0.88 * alpha)
+		var g_col := Color(1.0, 0.88, 0.34, alpha)
+		var s_col := Color(0.36, 0.94, 0.88, alpha)
+
+		draw_string(f_bold, Vector2(gx + 1.5, gy + 1.5), g_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fsz_pop, sh_col)
+		draw_string(f_bold, Vector2(gx, gy), g_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fsz_pop, g_col)
+		draw_string(f_bold, Vector2(gx + gw + gap + 1.5, gy + 1.5), sp_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fsz_pop, sh_col)
+		draw_string(f_bold, Vector2(gx + gw + gap, gy), sp_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fsz_pop, s_col)
+
+
+func _draw_mini_torii_glyph(top_left: Vector2, sz: float, col: Color) -> void:
+	var rim := Color(1.0, 0.92, 0.56, 0.96)
+	var x := top_left.x
+	var y := top_left.y
+	draw_line(Vector2(x + sz * 0.05, y + sz * 0.22), Vector2(x + sz * 0.95, y + sz * 0.22), col, 2.0, true)
+	draw_line(Vector2(x + sz * 0.12, y + sz * 0.14), Vector2(x + sz * 0.88, y + sz * 0.14), rim, 1.0, true)
+	draw_line(Vector2(x + sz * 0.16, y + sz * 0.42), Vector2(x + sz * 0.84, y + sz * 0.42), col, 1.5, true)
+	draw_line(Vector2(x + sz * 0.28, y + sz * 0.22), Vector2(x + sz * 0.25, y + sz * 0.94), col, 1.8, true)
+	draw_line(Vector2(x + sz * 0.72, y + sz * 0.22), Vector2(x + sz * 0.75, y + sz * 0.94), col, 1.8, true)
 
 
 func _get_building_head_y(kind: int) -> float:

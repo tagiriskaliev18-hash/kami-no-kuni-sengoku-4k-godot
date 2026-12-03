@@ -218,10 +218,11 @@ var _cached_sacred_sites: Array = []
 var _sacred_victory_team: int = -1
 var _sacred_victory_timer: float = 0.0
 
-# Optional QA preview CLI flags (--qa-brush-arm=, --qa-brush-cast=, --qa-sacred-ascension)
+# Optional QA preview CLI flags (--qa-brush-arm=, --qa-brush-cast=, --qa-sacred-ascension, --qa-sacred-capture)
 var _qa_brush_arm_power: String = ""
 var _qa_brush_cast_power: String = ""
 var _qa_sacred_ascension: bool = false
+var _qa_sacred_capture: bool = false
 var _qa_frame_count: int = 0
 var _qa_actions_done: bool = false
 var _qa_sample_stroke_step: int = 0
@@ -5916,7 +5917,7 @@ func get_brush_overlay() -> Node:
 
 
 func get_sacred_sites() -> Array:
-	return _cached_sacred_sites
+	return _get_effective_sacred_sites()
 
 
 func get_first_sacred_site_position() -> Vector3:
@@ -5943,17 +5944,43 @@ func get_first_sacred_site_position() -> Vector3:
 
 func _get_effective_sacred_sites() -> Array:
 	if not _cached_sacred_sites.is_empty():
+		if _qa_sacred_capture and not _qa_sacred_ascension:
+			var base := get_local_base_position()
+			var best_idx := -1
+			var best_d2 := 1e14
+			for i in range(_cached_sacred_sites.size()):
+				var sv: Variant = _cached_sacred_sites[i]
+				if sv is Dictionary:
+					var d2 := Vector2(float(sv.get("x", 0.0)) - base.x, float(sv.get("z", 0.0)) - base.z).length_squared()
+					if d2 < best_d2:
+						best_d2 = d2
+						best_idx = i
+			var out: Array = []
+			for i in range(_cached_sacred_sites.size()):
+				var sv: Variant = _cached_sacred_sites[i]
+				if sv is Dictionary and i == best_idx:
+					var d: Dictionary = (sv as Dictionary).duplicate()
+					d["owner_team"] = -1
+					d["capturing_team"] = local_team
+					d["progress"] = 0.78
+					d["contested"] = false
+					out.append(d)
+				else:
+					out.append(sv)
+			return out
 		return _cached_sacred_sites
-	# Only synthesize preview sites when explicit --qa-sacred-ascension CLI flag is passed and C# has not returned sites yet
-	if _qa_sacred_ascension:
+	# Only synthesize preview sites when explicit QA CLI flag is passed and C# has not returned sites yet
+	if _qa_sacred_ascension or _qa_sacred_capture:
 		var base := get_local_base_position()
 		var p0 := Vector3(clampf(base.x + 14.0, -96.0, 96.0), 0.0, clampf(base.z + 10.0, -96.0, 96.0))
 		var p1 := Vector3(0.0, 0.0, 0.0)
 		var p2 := Vector3(-p0.x, 0.0, -p0.z)
+		var cap_p := 0.78 if (_qa_sacred_capture and not _qa_sacred_ascension) else 1.0
+		var cap_owner := -1 if (_qa_sacred_capture and not _qa_sacred_ascension) else local_team
 		return [
-			{ "id": 101, "x": p0.x, "z": p0.z, "y": sample_terrain_height(p0.x, p0.z), "name": "Священные Тории Зари", "owner_team": local_team, "capturing_team": local_team, "progress": 1.0, "contested": false, "radius": 7.5 },
+			{ "id": 101, "x": p0.x, "z": p0.z, "y": sample_terrain_height(p0.x, p0.z), "name": "Священные Тории Зари", "owner_team": cap_owner, "capturing_team": local_team, "progress": cap_p, "contested": false, "radius": 7.5 },
 			{ "id": 102, "x": p1.x, "z": p1.z, "y": sample_terrain_height(p1.x, p1.z), "name": "Священные Тории Долины", "owner_team": local_team, "capturing_team": local_team, "progress": 1.0, "contested": false, "radius": 7.5 },
-			{ "id": 103, "x": p2.x, "z": p2.z, "y": sample_terrain_height(p2.x, p2.z), "name": "Священные Тории Небес", "owner_team": local_team, "capturing_team": local_team, "progress": 1.0, "contested": false, "radius": 7.5 },
+			{ "id": 103, "x": p2.x, "z": p2.z, "y": sample_terrain_height(p2.x, p2.z), "name": "Священные Тории Небес", "owner_team": local_team if _qa_sacred_ascension else -1, "capturing_team": local_team if _qa_sacred_ascension else -1, "progress": 1.0 if _qa_sacred_ascension else 0.0, "contested": false, "radius": 7.5 },
 		]
 	return []
 
@@ -5964,6 +5991,18 @@ func sync_sacred_sites(delta: float) -> void:
 	var sites := _get_effective_sacred_sites()
 	var ascension_active: bool = (_sacred_victory_team >= 0) or _qa_sacred_ascension
 	var active_ids: Dictionary = {}
+
+	# Identify closest site to local base so --qa-sacred-capture deterministically previews live capture on it
+	var qa_cap_target_sid := -1
+	if _qa_sacred_capture and not _qa_sacred_ascension and not sites.is_empty():
+		var base := get_local_base_position()
+		var best_d2 := 1e14
+		for s_check in sites:
+			if s_check is Dictionary:
+				var d2 := Vector2(float(s_check.get("x", 0.0)) - base.x, float(s_check.get("z", 0.0)) - base.z).length_squared()
+				if d2 < best_d2:
+					best_d2 = d2
+					qa_cap_target_sid = int(s_check.get("id", -1))
 
 	for s_v in sites:
 		if not (s_v is Dictionary):
@@ -5987,7 +6026,13 @@ func sync_sacred_sites(delta: float) -> void:
 		var contested: bool = bool(site.get("contested", false))
 		var rad: float = clampf(float(site.get("radius", 7.5)), 4.0, 14.0)
 
-		var neutral_col := Color(0.94, 0.84, 0.56)
+		if _qa_sacred_capture and sid == qa_cap_target_sid and not _qa_sacred_ascension:
+			owner_team = -1
+			cap_team = local_team
+			progress = 0.78
+			contested = false
+
+		var neutral_col := Color(0.96, 0.84, 0.52)
 		var owner_col := get_team_color(owner_team) if owner_team >= 0 else neutral_col
 		var cap_col := get_team_color(cap_team) if cap_team >= 0 else owner_col
 		if _qa_sacred_ascension and owner_team < 0:
@@ -5995,40 +6040,118 @@ func sync_sacred_sites(delta: float) -> void:
 			cap_col = owner_col
 			progress = 1.0
 
-		# Update ceremonial Nobori clan banners on left/right posts
+		var is_capturing: bool = (progress > 0.01) and (progress < 0.995) and (not contested)
+		var is_owned: bool = (owner_team >= 0)
+		var root_node: Node3D = vis["root"]
+		var site_world_pos: Vector3 = root_node.position
+
+		# Detect owner transition fallback burst (deduped in VfxManager so never double-fires on events!)
+		var prev_owner: int = int(vis.get("prev_owner", owner_team))
+		if prev_owner != owner_team and owner_team >= 0:
+			if vfx_manager != null and vfx_manager.has_method("spawn_sacred_site_captured_burst"):
+				vfx_manager.call("spawn_sacred_site_captured_burst", site_world_pos, owner_col)
+		vis["prev_owner"] = owner_team
+
+		# 1. Animated Hoisting & Billowing Twin Clan Nobori Banners (rise along flagpoles by progress!)
 		var banner_mat: ShaderMaterial = vis.get("banner_mat", null) as ShaderMaterial
 		if banner_mat != null:
-			var bcol := owner_col if owner_team >= 0 else Color(0.92, 0.88, 0.78)
+			var bcol := owner_col if is_owned else (cap_col.lerp(Color(0.92, 0.88, 0.78), 1.0 - clampf(progress, 0.0, 1.0)) if progress > 0.05 else Color(0.92, 0.88, 0.78))
 			banner_mat.set_shader_parameter("albedo_tint", bcol)
+		var banners: Array = vis.get("banners", [])
+		var target_banner_y := lerpf(1.25, 3.10, progress if (is_capturing or is_owned) else 0.0)
+		var cur_banner_y: float = float(vis.get("banner_y", target_banner_y))
+		cur_banner_y = lerpf(cur_banner_y, target_banner_y, 1.0 - exp(-5.2 * delta))
+		vis["banner_y"] = cur_banner_y
+		for bi in range(banners.size()):
+			var cloth: MeshInstance3D = banners[bi]
+			if is_instance_valid(cloth):
+				var b_phase := float(sid) * 1.7 + float(bi) * 2.1
+				cloth.position.y = cur_banner_y
+				cloth.rotation.z = sin(_sim_time * 3.6 + b_phase) * 0.085
+				cloth.rotation.y = cos(_sim_time * 2.7 + b_phase) * 0.15
 
-		# Outer capture circle ring (team color, gold neutral, or pulsing crimson when contested!)
+		# 2. Delicate Softly Pulsing Outer Shinto Boundary Ring (never chunky!)
 		var outer_ring: MeshInstance3D = vis["outer_ring"]
 		var outer_mat: StandardMaterial3D = vis["outer_mat"]
-		outer_ring.scale = Vector3(rad, 0.08, rad)
+		var ring_breath := 1.0 + (0.014 * sin(_sim_time * 3.2 + float(sid)) if (is_capturing or is_owned or contested) else 0.0)
+		outer_ring.scale = Vector3(rad * ring_breath, 0.06, rad * ring_breath)
 		if contested:
 			var cpulse := 0.65 + 0.35 * sin(_sim_time * 7.2 + float(sid))
-			outer_mat.albedo_color = Color(1.0 * 2.0, 0.16 * 2.0, 0.14 * 2.0, 0.78 * cpulse)
+			outer_mat.albedo_color = Color(1.0 * 1.9, 0.16 * 1.9, 0.14 * 1.9, 0.66 * cpulse)
 		elif ascension_active:
 			var gpulse := 0.85 + 0.15 * sin(_sim_time * 4.2 + float(sid))
-			outer_mat.albedo_color = Color(1.0 * 2.2, 0.80 * 2.2, 0.24 * 2.2, 0.86 * gpulse)
+			outer_mat.albedo_color = Color(1.0 * 2.0, 0.80 * 2.0, 0.24 * 2.0, 0.68 * gpulse)
 		else:
-			var rc := owner_col.lerp(Color(1.0, 0.90, 0.56), 0.28)
-			outer_mat.albedo_color = Color(rc.r * 1.4, rc.g * 1.4, rc.b * 1.4, 0.64)
+			var rc := (cap_col if is_capturing else owner_col).lerp(Color(1.0, 0.90, 0.56), 0.35)
+			var opulse := 0.86 + 0.14 * sin(_sim_time * 2.8 + float(sid))
+			outer_mat.albedo_color = Color(rc.r * 1.35, rc.g * 1.35, rc.b * 1.35, 0.42 * opulse)
 
-		# Live radial capture progress arc (rebuilt ONLY when progress delta > 0.004 -> zero per-frame alloc!)
+		# 3. Sleek Glowing Calligraphic Radial Capture Arc (rad * 0.905 .. rad * 0.945, shimmering translucent!)
 		var arc_mi: MeshInstance3D = vis["arc_mi"]
 		var arc_im: ImmediateMesh = vis["arc_im"]
 		var arc_mat: StandardMaterial3D = vis["arc_mat"]
 		var last_p: float = float(vis.get("last_progress", -1.0))
 		if absf(progress - last_p) > 0.004 or absf(rad - float(vis.get("last_rad", -1.0))) > 0.05:
-			_rebuild_capture_arc_mesh(arc_im, rad * 0.88, rad * 0.96, progress)
+			_rebuild_capture_arc_mesh(arc_im, rad * 0.905, rad * 0.945, progress)
 			vis["last_progress"] = progress
 			vis["last_rad"] = rad
 		arc_mi.visible = progress > 0.01
-		var acol := Color(1.0, 0.80, 0.24) if ascension_active else cap_col.lerp(Color(1.0, 0.94, 0.72), 0.22)
-		arc_mat.albedo_color = Color(acol.r * 1.85, acol.g * 1.85, acol.b * 1.85, 0.82)
+		var arc_shimmer := 0.84 + 0.16 * sin(_sim_time * 4.6 + float(sid) * 1.3)
+		var acol := Color(1.0, 0.82, 0.26) if ascension_active else cap_col.lerp(Color(1.0, 0.92, 0.58), 0.38)
+		arc_mat.albedo_color = Color(acol.r * 1.55 * arc_shimmer, acol.g * 1.55 * arc_shimmer, acol.b * 1.55 * arc_shimmer, 0.58 * arc_shimmer)
 
-		# Contested pulsing crimson warning ring
+		# 4. Animated Rotating Inner Shinto Solar Mandala Disc on Ground (rad * 0.72)
+		var shrine_mandala: MeshInstance3D = vis["shrine_mandala"]
+		var shrine_mandala_mat: StandardMaterial3D = vis["shrine_mandala_mat"]
+		var m_spin := 0.95 if is_capturing else (0.35 if is_owned else 0.14)
+		shrine_mandala.rotate_y(delta * m_spin)
+		var m_rad := rad * 0.72
+		shrine_mandala.scale = Vector3(m_rad, 1.0, m_rad)
+		var m_alpha := lerpf(0.16, 0.38, progress) if (is_capturing or is_owned) else 0.12
+		var m_shimmer := 0.88 + 0.12 * sin(_sim_time * 3.8 + float(sid) * 2.0)
+		var m_col := Color(1.0, 0.24, 0.18) if contested else (cap_col if is_capturing else owner_col).lerp(Color(1.0, 0.84, 0.34), 0.52)
+		shrine_mandala_mat.albedo_color = Color(m_col.r * 1.55, m_col.g * 1.55, m_col.b * 1.55, m_alpha * m_shimmer)
+
+		# 5. Leading Capture Spirit Orb gliding smoothly along the capture arc tip!
+		var orb_root: Node3D = vis["capture_orb"]
+		var orb_core_mat: StandardMaterial3D = vis["orb_core_mat"]
+		var orb_halo_mat: StandardMaterial3D = vis["orb_halo_mat"]
+		var show_orb := progress > 0.01 and progress < 0.995
+		orb_root.visible = show_orb
+		if show_orb:
+			var orb_ang := progress * TAU
+			var orb_r := rad * 0.925
+			var bob := 0.12 * sin(_sim_time * 6.4 + float(sid))
+			orb_root.position = Vector3(cos(orb_ang) * orb_r, 0.38 + bob, sin(orb_ang) * orb_r)
+			var opulse := 0.86 + 0.20 * sin(_sim_time * 8.2 + float(sid))
+			orb_root.scale = Vector3.ONE * opulse
+			var ocol := Color(1.0, 0.26, 0.18) if contested else cap_col.lerp(Color(1.0, 0.94, 0.64), 0.58)
+			orb_core_mat.albedo_color = Color(ocol.r * 2.6, ocol.g * 2.6, ocol.b * 2.6, 0.95)
+			orb_halo_mat.albedo_color = Color(ocol.r * 1.8, ocol.g * 1.8, ocol.b * 1.8, 0.38)
+
+		# 6. Warm Ambient Shrine Lantern Glow under Torii crossbar (0.4 neutral -> 2.2 capturing/owned!)
+		var shrine_light: OmniLight3D = vis["shrine_light"]
+		var l_target := 2.2 if (is_capturing or is_owned) else 0.4
+		var l_pulse := 1.0 + 0.12 * sin(_sim_time * 3.4 + float(sid) * 1.6)
+		shrine_light.light_energy = l_target * l_pulse
+		var l_col := Color(1.0, 0.28, 0.20) if contested else Color(1.0, 0.84, 0.44).lerp(cap_col if is_capturing else owner_col, 0.24 if (is_capturing or is_owned) else 0.0)
+		shrine_light.light_color = l_col
+
+		# 7. Periodic Ambient Kami Spirit Particles (throttled per-site, ultra-lightweight!)
+		if vfx_manager != null and vfx_manager.has_method("spawn_sacred_site_ambient"):
+			var amb_cd: float = float(vis.get("ambient_cd", 0.25)) - delta
+			if amb_cd <= 0.0:
+				if is_capturing:
+					vfx_manager.call("spawn_sacred_site_ambient", site_world_pos, cap_col, true)
+					amb_cd = 0.42
+				elif is_owned and not contested:
+					vfx_manager.call("spawn_sacred_site_ambient", site_world_pos, owner_col, false)
+					amb_cd = 0.85
+				else:
+					amb_cd = 0.35
+			vis["ambient_cd"] = amb_cd
+
+		# 8. Contested pulsing crimson warning ring
 		var contested_ring: MeshInstance3D = vis["contested_ring"]
 		var contested_mat: StandardMaterial3D = vis["contested_mat"]
 		contested_ring.visible = contested
@@ -6038,7 +6161,7 @@ func sync_sacred_sites(delta: float) -> void:
 			contested_ring.scale = Vector3(cr, 0.10, cr)
 			contested_mat.albedo_color = Color(2.4, 0.26, 0.22, lerpf(0.45, 0.95, pulse_c))
 
-		# Amplified Golden Ascension Halo + Luminous Sky Light Pillar when Sacred Victory is active!
+		# 9. Amplified Golden Ascension Halo + Luminous Sky Light Pillar when Sacred Victory is active!
 		var asc_group: Node3D = vis["ascension_group"]
 		asc_group.visible = ascension_active
 		if ascension_active:
@@ -6079,6 +6202,8 @@ func _create_sacred_site_visual(site: Dictionary) -> Dictionary:
 	var sz: float = float(site.get("z", 0.0))
 	var sy: float = float(site.get("y", sample_terrain_height(sx, sz)))
 	var rad: float = clampf(float(site.get("radius", 7.5)), 4.0, 14.0)
+	var init_owner: int = int(site.get("owner_team", -1))
+	var init_prog: float = clampf(float(site.get("progress", 0.0)), 0.0, 1.0)
 
 	var root := Node3D.new()
 	root.name = "SacredSite_%d" % int(site.get("id", 0))
@@ -6108,15 +6233,18 @@ func _create_sacred_site_visual(site: Dictionary) -> Dictionary:
 		gate.rotation.y = atan2(-sx, -sz)
 		root.add_child(gate)
 
-	# Ceremonial twin Clan Nobori banners flanking the Sacred Torii
+	# Ceremonial twin Clan Nobori banners flanking the Sacred Torii (hoist by progress + billowing wind sway!)
 	var banner_mat := ShaderMaterial.new()
 	banner_mat.shader = load(SHADER_MASTER) as Shader
 	banner_mat.set_shader_parameter("albedo_tint", Color(0.92, 0.88, 0.78))
 	banner_mat.set_shader_parameter("roughness_default", 0.78)
 	banner_mat.set_shader_parameter("metallic_default", 0.02)
 	banner_mat.set_shader_parameter("wind_sway", true)
-	banner_mat.set_shader_parameter("wind_amp", 0.05)
+	banner_mat.set_shader_parameter("wind_amp", 0.14)
+	banner_mat.set_shader_parameter("wind_speed", 2.6)
 	var pole_mat := _factory.make_comic_material(Color(0.18, 0.12, 0.08), false, Color.WHITE, false, 0.76, 0.06)
+	var banners: Array[MeshInstance3D] = []
+	var init_banner_y := lerpf(1.25, 3.10, init_prog)
 	for side_x: float in [-3.4, 3.4]:
 		var pole := MeshInstance3D.new()
 		var pc := CylinderMesh.new()
@@ -6131,18 +6259,24 @@ func _create_sacred_site_visual(site: Dictionary) -> Dictionary:
 		cb.size = Vector3(0.68, 2.15, 0.04)
 		cloth.mesh = cb
 		cloth.material_override = banner_mat
-		cloth.position = Vector3(side_x + (0.36 if side_x > 0.0 else -0.36), 3.05, 0.45)
+		cloth.position = Vector3(side_x + (0.36 if side_x > 0.0 else -0.36), init_banner_y, 0.45)
 		root.add_child(cloth)
+		banners.append(cloth)
 
-	# 1. Ground Capture Circle (radius = 7.5m)
+	var mandala_tex: Texture2D = vfx_manager._tex_solar_mandala if (vfx_manager != null and vfx_manager._tex_solar_mandala != null) else null
+	var halo_plane := PlaneMesh.new()
+	halo_plane.size = Vector2(2.0, 2.0)
+
+	# 1. Delicate Outer Ground Capture Ring (radius = 7.5m)
 	var outer_mesh := TorusMesh.new()
-	outer_mesh.inner_radius = 0.955
+	outer_mesh.inner_radius = 0.972
 	outer_mesh.outer_radius = 1.0
-	outer_mesh.rings = 48
+	outer_mesh.rings = 56
 	outer_mesh.ring_segments = 6
 	var outer_mat := StandardMaterial3D.new()
 	outer_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	outer_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	outer_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
 	outer_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
 	outer_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	outer_mat.render_priority = 2
@@ -6150,11 +6284,28 @@ func _create_sacred_site_visual(site: Dictionary) -> Dictionary:
 	outer_ring.mesh = outer_mesh
 	outer_ring.material_override = outer_mat
 	outer_ring.position = Vector3(0.0, 0.16, 0.0)
-	outer_ring.scale = Vector3(rad, 0.08, rad)
+	outer_ring.scale = Vector3(rad, 0.06, rad)
 	outer_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	root.add_child(outer_ring)
 
-	# 2. Live Radial Capture Progress Arc (flat ImmediateMesh strip)
+	# 2. Animated Rotating Inner Shinto Solar Mandala Disc (rad * 0.72)
+	var shrine_mandala_mat := StandardMaterial3D.new()
+	shrine_mandala_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	shrine_mandala_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	shrine_mandala_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	shrine_mandala_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	shrine_mandala_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	shrine_mandala_mat.albedo_texture = mandala_tex
+	shrine_mandala_mat.render_priority = 2
+	var shrine_mandala := MeshInstance3D.new()
+	shrine_mandala.mesh = halo_plane
+	shrine_mandala.material_override = shrine_mandala_mat
+	shrine_mandala.position = Vector3(0.0, 0.14, 0.0)
+	shrine_mandala.scale = Vector3(rad * 0.72, 1.0, rad * 0.72)
+	shrine_mandala.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(shrine_mandala)
+
+	# 3. Sleek Glowing Calligraphic Radial Capture Progress Arc (rad * 0.905 .. rad * 0.945)
 	var arc_im := ImmediateMesh.new()
 	var arc_mat := StandardMaterial3D.new()
 	arc_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -6170,7 +6321,56 @@ func _create_sacred_site_visual(site: Dictionary) -> Dictionary:
 	arc_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	root.add_child(arc_mi)
 
-	# 3. Contested Crimson Pulse Ring
+	# 4. Leading Capture Spirit Orb (bright r=0.28m core + soft halo gliding at arc tip!)
+	var orb_root := Node3D.new()
+	orb_root.name = "CaptureSpiritOrb"
+	orb_root.visible = false
+	var orb_core_mesh := SphereMesh.new()
+	orb_core_mesh.radius = 0.28
+	orb_core_mesh.height = 0.56
+	orb_core_mesh.radial_segments = 14
+	orb_core_mesh.rings = 8
+	var orb_core_mat := StandardMaterial3D.new()
+	orb_core_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	orb_core_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	orb_core_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	orb_core_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	orb_core_mat.render_priority = 5
+	var orb_core_mi := MeshInstance3D.new()
+	orb_core_mi.mesh = orb_core_mesh
+	orb_core_mi.material_override = orb_core_mat
+	orb_core_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	orb_root.add_child(orb_core_mi)
+
+	var orb_halo_mesh := SphereMesh.new()
+	orb_halo_mesh.radius = 0.58
+	orb_halo_mesh.height = 1.16
+	orb_halo_mesh.radial_segments = 12
+	orb_halo_mesh.rings = 6
+	var orb_halo_mat := StandardMaterial3D.new()
+	orb_halo_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	orb_halo_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	orb_halo_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	orb_halo_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	orb_halo_mat.render_priority = 4
+	var orb_halo_mi := MeshInstance3D.new()
+	orb_halo_mi.mesh = orb_halo_mesh
+	orb_halo_mi.material_override = orb_halo_mat
+	orb_halo_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	orb_root.add_child(orb_halo_mi)
+	root.add_child(orb_root)
+
+	# 5. Subtle Warm Shrine Lantern Light under Torii crossbar (Forward+ cluster-safe!)
+	var shrine_light := OmniLight3D.new()
+	shrine_light.position = Vector3(0.0, 4.35, 0.0)
+	shrine_light.light_color = Color(1.0, 0.84, 0.44)
+	shrine_light.omni_range = 9.5
+	shrine_light.omni_attenuation = 1.6
+	shrine_light.light_energy = 0.4
+	shrine_light.shadow_enabled = false
+	root.add_child(shrine_light)
+
+	# 6. Contested Crimson Pulse Ring
 	var contested_mesh := TorusMesh.new()
 	contested_mesh.inner_radius = 0.92
 	contested_mesh.outer_radius = 1.0
@@ -6191,15 +6391,11 @@ func _create_sacred_site_visual(site: Dictionary) -> Dictionary:
 	contested_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	root.add_child(contested_ring)
 
-	# 4. Golden Ascension Halo + Luminous 42m Sky Light Pillar (visible during 180s Sacred Victory countdown!)
+	# 7. Golden Ascension Halo + Luminous 42m Sky Light Pillar (visible during 180s Sacred Victory countdown!)
 	var asc_group := Node3D.new()
 	asc_group.name = "AscensionHaloGroup"
 	asc_group.visible = false
 	root.add_child(asc_group)
-
-	var mandala_tex: Texture2D = vfx_manager._tex_solar_mandala if (vfx_manager != null and vfx_manager._tex_solar_mandala != null) else null
-	var halo_plane := PlaneMesh.new()
-	halo_plane.size = Vector2(2.0, 2.0)
 
 	var halo_low_mat := StandardMaterial3D.new()
 	halo_low_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -6286,11 +6482,19 @@ func _create_sacred_site_visual(site: Dictionary) -> Dictionary:
 	return {
 		"root": root,
 		"banner_mat": banner_mat,
+		"banners": banners,
+		"banner_y": init_banner_y,
 		"outer_ring": outer_ring,
 		"outer_mat": outer_mat,
+		"shrine_mandala": shrine_mandala,
+		"shrine_mandala_mat": shrine_mandala_mat,
 		"arc_mi": arc_mi,
 		"arc_im": arc_im,
 		"arc_mat": arc_mat,
+		"capture_orb": orb_root,
+		"orb_core_mat": orb_core_mat,
+		"orb_halo_mat": orb_halo_mat,
+		"shrine_light": shrine_light,
 		"contested_ring": contested_ring,
 		"contested_mat": contested_mat,
 		"ascension_group": asc_group,
@@ -6303,6 +6507,8 @@ func _create_sacred_site_visual(site: Dictionary) -> Dictionary:
 		"pillar_outer_mat": pillar_outer_mat,
 		"pillar_core_mat": pillar_core_mat,
 		"asc_light": asc_light,
+		"prev_owner": init_owner,
+		"ambient_cd": 0.25,
 		"last_progress": -1.0,
 		"last_rad": -1.0,
 	}
@@ -6317,7 +6523,7 @@ func _rebuild_capture_arc_mesh(im: ImmediateMesh, inner_r: float, outer_r: float
 	var p := clampf(progress, 0.0, 1.0)
 	if p <= 0.005:
 		return
-	var segs := maxi(4, int(ceil(48.0 * p)))
+	var segs := maxi(4, int(ceil(56.0 * p)))
 	var max_ang := p * TAU
 	im.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
 	for i in range(segs):
@@ -6346,10 +6552,12 @@ func _parse_qa_masterpiece_flags() -> void:
 			_qa_brush_cast_power = arg.substr(16).strip_edges().to_lower()
 		elif arg == "--qa-sacred-ascension":
 			_qa_sacred_ascension = true
+		elif arg == "--qa-sacred-capture":
+			_qa_sacred_capture = true
 
 
 func _tick_qa_masterpiece_hooks() -> void:
-	if _qa_brush_arm_power.is_empty() and _qa_brush_cast_power.is_empty() and not _qa_sacred_ascension:
+	if _qa_brush_arm_power.is_empty() and _qa_brush_cast_power.is_empty() and not _qa_sacred_ascension and not _qa_sacred_capture:
 		return
 	_qa_frame_count += 1
 
@@ -6371,6 +6579,13 @@ func _tick_qa_masterpiece_hooks() -> void:
 				var sp := get_first_sacred_site_position()
 				if sp != Vector3(99999.0, 0.0, 0.0):
 					cam_in.call("jump_to_world", sp)
+		elif _qa_sacred_capture:
+			var gs_c := get_node_or_null("/root/GameSettings")
+			var has_explicit_focus_c := gs_c != null and not str(gs_c.qa_focus_target).is_empty()
+			if not has_explicit_focus_c and cam_in != null and cam_in.has_method("jump_to_world"):
+				var sp_c := get_first_sacred_site_position()
+				if sp_c != Vector3(99999.0, 0.0, 0.0):
+					cam_in.call("jump_to_world", sp_c)
 
 		if not _qa_brush_arm_power.is_empty():
 			if cam_in != null and cam_in.has_method("start_brush_mode"):
