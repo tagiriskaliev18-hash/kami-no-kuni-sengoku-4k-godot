@@ -6,7 +6,7 @@ static class Program
 {
     static int Main()
     {
-        Console.WriteLine("=== OKAMI MASTERPIECE POLISH — C# TDD SUITE (H1..H39) ===");
+        Console.WriteLine("=== OKAMI MASTERPIECE POLISH — C# TDD SUITE (H1..H40) ===");
         bool allPassed = true;
 
         allPassed &= RunTestH1_SunriseBrush();
@@ -48,9 +48,10 @@ static class Program
         allPassed &= RunTestH37_DemonKillCorpseFeastAndHeal();
         allPassed &= RunTestH38_YakoKitsuneCorpseDespawn();
         allPassed &= RunTestH39_DragonCannonExplosiveCorpseBlastLaunch();
+        allPassed &= RunTestH40_PeasantBuildingAttackAndRepairQuestSafety();
 
         Console.WriteLine(allPassed
-            ? "\nALL 39 OKAMI MASTERPIECE TDD SUITES PASSED!"
+            ? "\nALL 40 OKAMI MASTERPIECE TDD SUITES PASSED!"
             : "\nONE OR MORE OKAMI MASTERPIECE TDD SUITES FAILED!");
         return allPassed ? 0 : 1;
     }
@@ -4871,6 +4872,64 @@ static class Program
 
         bool ok = failures.Count == 0;
         Console.WriteLine($"  DragonCannonBlast: explode={sawExplode}, v1Launch={sawBlastV1}, v2Launch={sawBlastV2}, survBurn={surv.BurnTimer:F2}");
+        foreach (var f in failures) Console.WriteLine($"    FAIL: {f}");
+        Console.WriteLine($"  RESULT: {(ok ? "PASS" : "FAIL")}");
+        return ok;
+    }
+
+    static bool RunTestH40_PeasantBuildingAttackAndRepairQuestSafety()
+    {
+        Console.WriteLine("\n[TEST H40] PeasantBuildingAttackAndRepairQuestSafety (Warriors Attack Neutral House vs Villager Repair Safety)");
+        var failures = new List<string>();
+
+        var sim = new RtsSimulation(new GameConfig
+        {
+            Mode = GameMode.Skirmish,
+            Seed = 1337,
+            PlayerCount = 2,
+            PlayerCiv = CivId.Oda,
+            AiCiv = CivId.Takeda,
+            RevealMap = true,
+        });
+
+        var stormBldgs = sim.Buildings.FindAll(b => b.Team == TeamConstants.NeutralPeasants && b.IsStormDamaged && b.Hp > 0f);
+        var normalPeasantBldg = sim.Buildings.Find(b => b.Team == TeamConstants.NeutralPeasants && !b.IsStormDamaged && b.Kind != BuildingKind.Farm && b.Hp > 0f);
+        Assert(stormBldgs.Count >= 1 && normalPeasantBldg != null,
+            $"Need >=1 storm-damaged peasant bldg ({stormBldgs.Count}) & >=1 intact peasant bldg ({normalPeasantBldg != null})", failures);
+
+        bool warriorDestroyedHouse = false, gotPlunder = false, villagerRedirectedToRepair = false, villagerCompletedRepair = false;
+        if (normalPeasantBldg != null)
+        {
+            normalPeasantBldg.Hp = 90f;
+            float woodBefore = sim.Players[0].Resources.Wood;
+            float foodBefore = sim.Players[0].Resources.Food;
+            int s1 = sim.SandboxSpawnUnit("samurai", normalPeasantBldg.X + normalPeasantBldg.Radius + 1.4f, normalPeasantBldg.Z, 0);
+            int s2 = sim.SandboxSpawnUnit("samurai", normalPeasantBldg.X - normalPeasantBldg.Radius - 1.4f, normalPeasantBldg.Z, 0);
+            sim.IssueAttackBuilding(new[] { s1, s2 }, normalPeasantBldg.Id, false);
+            for (int t = 0; t < 160 && normalPeasantBldg.Hp > 0f; t++) sim.Step(RtsSimulation.FixedTimestep);
+            warriorDestroyedHouse = normalPeasantBldg.Hp <= 0f;
+            gotPlunder = sim.Players[0].Resources.Wood >= woodBefore + 69f && sim.Players[0].Resources.Food >= foodBefore + 59f;
+            Assert(warriorDestroyedHouse, $"Warriors must destroy neutral peasant house (hp={normalPeasantBldg.Hp})", failures);
+            Assert(gotPlunder, "Destroying neutral peasant house must grant +70W/+60F plunder", failures);
+        }
+
+        if (stormBldgs.Count >= 1)
+        {
+            var sb = stormBldgs[0];
+            float hpBefore = sb.Hp;
+            int vId = sim.SandboxSpawnUnit("villager", sb.X + sb.Radius + 1.4f, sb.Z, 0);
+            var vil = sim.Units.Find(u => u.Id == vId)!;
+            // Even if IssueAttackBuilding were called for a Villager on a storm-damaged peasant building, C# redirects to Repair!
+            sim.IssueAttackBuilding(new[] { vId }, sb.Id, false);
+            villagerRedirectedToRepair = vil.Order.Kind == OrderKind.Repair;
+            for (int t = 0; t < 300 && sb.IsStormDamaged; t++) sim.Step(RtsSimulation.FixedTimestep);
+            villagerCompletedRepair = !sb.IsStormDamaged && sb.Hp > hpBefore;
+            Assert(villagerRedirectedToRepair, $"Villager order must stay Repair (got {vil.Order.Kind})", failures);
+            Assert(villagerCompletedRepair, $"Villager must complete repair on storm-damaged building (isStorm={sb.IsStormDamaged}, hp={sb.Hp}/{sb.MaxHp})", failures);
+        }
+
+        bool ok = failures.Count == 0;
+        Console.WriteLine($"  PeasantBldgCombat: destroyed={warriorDestroyedHouse}, plunder={gotPlunder}, vilRepairRedirect={villagerRedirectedToRepair}, repairDone={villagerCompletedRepair}");
         foreach (var f in failures) Console.WriteLine($"    FAIL: {f}");
         Console.WriteLine($"  RESULT: {(ok ? "PASS" : "FAIL")}");
         return ok;

@@ -750,6 +750,28 @@ func _on_left_press(screen_pos: Vector2, shift: bool) -> void:
 					var bt := int(brec.get("team", -1))
 					if bt >= 0 and bt != sel_team and bt != 5 and bt != 7:
 						var bpos: Vector3 = brec.get("pos", hit)
+						var am_storm := (int(brec.get("flags", 0)) & 128) != 0
+						var am_vills := _get_selected_villagers()
+						if bt == 8 and am_storm and not am_vills.is_empty():
+							_cmd_repair(am_vills, am_id, queued)
+							_spawn_order_marker(bpos, Color(0.35, 0.96, 0.56))
+							_play_selected_unit_order_sound()
+							if not queued:
+								cancel_mode()
+							return
+						elif bt == 8:
+							var am_combat := _get_selected_combat_units()
+							if not am_combat.is_empty():
+								_cmd_attack_building(am_combat, am_id, queued)
+								_spawn_order_marker(bpos, Color(1.0, 0.24, 0.18))
+								_play_selected_unit_order_sound()
+							else:
+								_cmd_move(world.selected_unit_ids, bpos.x, bpos.z, false, queued)
+								_spawn_order_marker(bpos, Color(0.34, 0.90, 1.0))
+								_play_selected_unit_order_sound()
+							if not queued:
+								cancel_mode()
+							return
 						_cmd_attack_building(world.selected_unit_ids, am_id, queued)
 						_spawn_order_marker(bpos, Color(1.0, 0.24, 0.18))
 						_play_selected_unit_order_sound()
@@ -1026,6 +1048,7 @@ func _issue_context_right_click(screen_pos: Vector2, shift_override: bool = fals
 		var bteam: int = int(rec.get("team", -1))
 		var bflags: int = int(rec.get("flags", 0))
 		var storm_damaged := (bflags & 128) != 0
+		var combat_units := _get_selected_combat_units()
 		# Weather-damaged cracked neutral village / enterprise building -> Villagers right-click to repair!
 		if bteam == 8 and storm_damaged and not villagers.is_empty():
 			_cmd_repair(villagers, bid, queued)
@@ -1046,15 +1069,30 @@ func _issue_context_right_click(screen_pos: Vector2, shift_override: bool = fals
 				_spawn_order_marker(bpos, ecol)
 				_play_selected_unit_order_sound()
 				return
+			elif bteam == 8 and not combat_units.is_empty():
+				_cmd_attack_building(combat_units, bid, queued)
+				_spawn_order_marker(bpos, Color(1.0, 0.24, 0.18))
+				_play_selected_unit_order_sound()
+				return
 			elif bteam == 5 or bteam == 7 or bteam == 8:
-				# Unallied peaceful neutral enterprise -> walk right up to talk/help (never accidentally attack!)
+				# Peaceful neutral enterprise (villagers only) -> walk right up to talk/help
 				_cmd_move(world.selected_unit_ids, bpos.x, bpos.z, false, queued)
 				_spawn_order_marker(bpos, Color(0.34, 0.90, 1.0))
 				_play_selected_unit_order_sound()
 				return
 
-		if bteam == 5 or bteam == 7 or bteam == 8:
-			# Peaceful neutral / Edoia / Quest building -> approach peacefully!
+		if bteam == 8:
+			if not combat_units.is_empty():
+				_cmd_attack_building(combat_units, bid, queued)
+				_spawn_order_marker(bpos, Color(1.0, 0.24, 0.18))
+				_play_selected_unit_order_sound()
+			else:
+				_cmd_move(world.selected_unit_ids, bpos.x, bpos.z, false, queued)
+				_spawn_order_marker(bpos, Color(0.34, 0.90, 1.0))
+				_play_selected_unit_order_sound()
+			return
+		elif bteam == 5 or bteam == 7:
+			# Peaceful Edoia / Quest building -> approach peacefully!
 			_cmd_move(world.selected_unit_ids, bpos.x, bpos.z, false, queued)
 			_spawn_order_marker(bpos, Color(0.34, 0.90, 1.0))
 			_play_selected_unit_order_sound()
@@ -1522,9 +1560,11 @@ func _refresh_hover_cursor(htype: String, hid: int) -> void:
 		elif htype == "building":
 			var brec := world.get_building_record(hid)
 			var bt := int(brec.get("team", -1))
-			if bt >= 0 and bt != world.local_team and bt != 5 and bt != 7 and bt != 8:
-				_apply_cursor_shape(Input.CURSOR_CROSS)
-				return
+			if bt >= 0 and bt != world.local_team and bt != 5 and bt != 7:
+				var storm_d := (int(brec.get("flags", 0)) & 128) != 0
+				if bt != 8 or (not _get_selected_combat_units().is_empty() and not (storm_d and not _get_selected_villagers().is_empty())):
+					_apply_cursor_shape(Input.CURSOR_CROSS)
+					return
 		elif htype == "animal":
 			var arec := world.get_animal_record(hid)
 			var ak := int(arec.get("kind", 7))

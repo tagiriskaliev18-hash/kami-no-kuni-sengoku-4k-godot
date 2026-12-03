@@ -4,14 +4,15 @@
 
 ### v1.2.0 — Sengoku Masterpiece Update
 **New Audio & Atmosphere**
-- **Ludovico Einaudi–Style Japanese Orchestral Soundtrack:** Brand-new expressive solo concert grand piano, cello, chamber strings, koto, shakuhachi, and taiko compositions for both peaceful valley building and intense clan warfare (`bgm_valley_peace.ogg` & `bgm_sengoku_battle.ogg`).
-- **Complete Sound Effects Overhaul + Unique Unit Audio:** Removed the sharp order-arrow beep and replaced all combat, foley, and UI effects with warm acoustic studio-mastered sounds—including **distinct audio signatures for every unit archetype** on selection and command.
+- **100% Authentic Traditional Japanese Soundtrack:** Brand-new expressive koto, Tsugaru shamisen, shakuhachi, shinobue, taiko, shishi-odoshi, bonshō, fūrin, and horagai compositions for both peaceful valley building and intense clan warfare (`bgm_valley_peace.ogg` & `bgm_sengoku_battle.ogg`).
+- **Complete Sound Effects Overhaul + 25 Spoken Japanese Unit Voices:** Removed the sharp order-arrow beep, replaced all combat Foley with real sword clashes, blade slashes, heavy blows, cannon blasts, and horse neighs, and added **3 varied spoken Japanese voice phrases for every unit archetype** (`75` WAVs) on selection and command.
 - **Amaterasu Solar Orb VFX & Audio:** Hero Dzumamoto's projectiles now launch as radiant golden mandala-ringed solar comets with shimmering star trails and golden lotus sunburst impacts.
 
 **Combat, Visual & Rig Fixes**
-- **Calibrated Weapon Grips Across All Units:** Fixed hand-to-hilt alignment for Samurai, Ashigaru, Teppo & Oda Tanegashima gunners (horizontal shoulder aim), Cavalry/Akazonae swords, Shinobi/Iga Jonin twin blades, Sohei/Yamabushi polearms, Yumi Kyudo bows, and Villager tools.
-- **Forward Attack Facing:** Stabilized torso/hip facing during melee & gunpowder attack animations so warriors strike squarely forward instead of twisting sideways.
-- **Grounded Fallen Units & Smoother Damage Feedback:** Eliminated post-death hero/demon levitation and removed harsh positional hit-shake on damage.
+- **Lord Shen Imperial Dragon Cannon (`unit_ozutsu`):** Sculpted cast-bronze & vermilion-lacquer wheeled Dragon Cannon firing burning explosive shells with dramatic shockwave detonations (`轟!!`), blast craters, and ballistic flying corpses on lethal hits.
+- **Calibrated Weapon Grips & Samurai Run Animation:** Fixed hand-to-hilt alignment across all units and reworked Samurai locomotion (two-handed idle stance vs. forward-leaning sprint with one-handed trailing katana and swinging left arm).
+- **Daimyo O-Yoroi Cleanup & Sculpted Menpō:** Removed the oversized chest slab and mounted a sculpted forged-iron/crimson/gold Samurai Menpō mask on Daimyo & Takeda Akazonae.
+- **Evil Fox Yokai Яко (Ногицунэ):** Replaced neutral foxes with a 7-tailed obsidian & crimson-violet Onibi Yako yokai with clean `3.2s` corpse despawn, alongside grounded human/demon corpses (no underground sinking or levitation).
 - **Demon Corpse Feast Restored:** All regular Oni demons cleanly seize, hoist, and devour fallen enemy warriors after kills to regenerate HP.
 
 **Gameplay & Balance**
@@ -26,13 +27,17 @@
 
 ### v1.2.0 — Крупное обновление «Мастерство Сэнгоку»
 **Музыка и звук**
-- **Новая оркестровая музыка уровня Людовико Эйнауди на японский лад:** живой концертный рояль, виолончель, струнный оркестр, кото, сякухати и барабаны тайко для мирного развития долины и драматичных сражений.
-- **Полная переработка звуков и голос каждого юнита:** убран резкий звук стрелки приказа; переработаны все звуки боя и интерфейса; добавлены **уникальные звуковые отклики для каждого типа юнитов** при выборе и отдаче приказа.
+- **100% аутентичный японский саундтрек:** кото, цугару-сямисэн, сякухати, синобуэ, тайко, сиси-одоси, бонсё, фурин и хорагай для мирного развития долины и ожесточённых сражений.
+- **Переработка звуков боя и японская озвучка каждого юнита:** убран резкий звук стрелки приказа; добавлены реалистичные звуки ударов, порезов, выстрелов пушки и ржания коней, а для каждого из **25 типов юнитов** записано по **3 японские голосовые фразы** (`75` WAV) при выборе и отдаче приказа.
 - **Эффектные сферы Дзумамото:** снаряды героя получили вращающиеся золотые кольца мандалы, сияющий хвост и солнечный взрыв при попадании.
 
-**Бой, 3D-анимации и баланс**
-- **Исправлен хват оружия у всех юнитов:** катаны, нагинаты, копья яри, фитильные ружья тэппо, парные клинки и инструменты теперь сидят ровно в центре ладоней, а воины бьют строго вперёд без бокового перекоса.
-- **Исправлены трупы и тряска:** павшие герои и демоны лежат ровно на земле (без левитации), убрана сильная тряска юнитов при получении урона.
+**Бой, 3D-модели и анимации**
+- **Драконья пушка Одзуцу (в стиле пушки Лорда Шеня):** бронзово-лаковый лафет на вращающихся спицованных колёсах; стреляет горящими разрывными ядрами с ударными кольцами Энсо, огненным столбом, воронкой и отбрасыванием убитых противников.
+- **Хват оружия и новый бег самурая:** катана удерживается двумя руками в стойке и одной рукой наотмашь с наклоном корпуса вперёд при беге; отточен хват оружия у всех воинов.
+- **Обновлённая броня Даймё и маска мэнпо:** убран громоздкий блок на груди и установлена детальная маска мэнпо на Даймё и Такэда Акадзонаэ.
+- **Ёкай Яко (Ногицунэ) и корректные трупы:** нейтральная лиса заменена на тёмного семихвостого лиса Яко с алыми огнями Ониби и исчезновением трупа через `3.2с`; обычные трупы ложатся ровно на землю без проваливания.
 - **Поедание трупов демонами:** после убийства противника демоны корректно хватают павшего воина, съедают его и восстанавливают здоровье.
+
+**Баланс кланов и интерфейс**
 - **Баланс кланов и юнитов:** огненные стрелы Юми стали уникальной особенностью **клана Ода**; повышена цена найма **Монаха Сохэя** (95 Риса / 135 Золота / 2 Населения); кочевники **Шумоны** уверенно проходят мосты и не застревают.
 - **Интерфейс:** починена кнопка **`★ Командир`** в Песочнице, возвращены подсказки **«⚔ Силён против»** во всех карточках юнитов, уточнена индикация **`+2` к лимиту вида при Карме Они выше 500**.

@@ -4762,6 +4762,50 @@ namespace KamisOfSengoku.Sim
                     AdjustAlignment(attackerTeam, -22f, "Сожжение мирного хутора (+22 Они)");
                     Players[attackerTeam].Resources.Wood += 70f;
                     Players[attackerTeam].Resources.Food += 60f;
+                    if (target.EnterpriseId > 0 && _enterpriseById.TryGetValue(target.EnterpriseId, out var burnedEnt) && burnedEnt.Status != 3)
+                    {
+                        if (burnedEnt.RewardGranted && burnedEnt.AlliedTeam == attackerTeam)
+                        {
+                            var ap = Players[attackerTeam];
+                            ap.Resources.Wood = MathF.Max(0f, ap.Resources.Wood - burnedEnt.GrantedReward.Wood);
+                            ap.Resources.Food = MathF.Max(0f, ap.Resources.Food - burnedEnt.GrantedReward.Food);
+                            ap.Resources.Gold = MathF.Max(0f, ap.Resources.Gold - burnedEnt.GrantedReward.Gold);
+                            ap.Resources.Stone = MathF.Max(0f, ap.Resources.Stone - burnedEnt.GrantedReward.Stone);
+                            burnedEnt.RewardGranted = false;
+                        }
+                        for (int ui = 0; ui < Units.Count; ui++)
+                        {
+                            var worker = Units[ui];
+                            if (worker.Hp <= 0f || worker.Order.Kind != OrderKind.Gather) continue;
+                            if (worker.Order.TargetId >= 0 && _buildingById.TryGetValue(worker.Order.TargetId, out var wb) &&
+                                wb.EnterpriseId == burnedEnt.Id)
+                            {
+                                worker.Order = new UnitOrder { Kind = OrderKind.Idle };
+                                worker.Waypoints.Clear();
+                                worker.CarryAmount = 0f;
+                                worker.GatherTool = VillagerTool.None;
+                            }
+                        }
+                        burnedEnt.Status = 3;
+                        burnedEnt.AlliedTeam = -1;
+                        burnedEnt.ResourceRemaining = 0f;
+                        burnedEnt.WorkersCount = 0;
+                    }
+                    for (int qi = 0; qi < _peasantQuests.Count; qi++)
+                    {
+                        var pq = _peasantQuests[qi];
+                        if (!pq.BuildingIds.Contains(target.Id)) continue;
+                        if (pq.RewardGranted && pq.AcceptedByTeam == attackerTeam)
+                        {
+                            var ap = Players[attackerTeam];
+                            ap.Resources.Wood = MathF.Max(0f, ap.Resources.Wood - pq.GrantedReward.Wood);
+                            ap.Resources.Food = MathF.Max(0f, ap.Resources.Food - pq.GrantedReward.Food);
+                            ap.Resources.Gold = MathF.Max(0f, ap.Resources.Gold - pq.GrantedReward.Gold);
+                            ap.Resources.Stone = MathF.Max(0f, ap.Resources.Stone - pq.GrantedReward.Stone);
+                            pq.RewardGranted = false;
+                        }
+                        pq.Status = 3;
+                    }
                 }
                 UngarrisonAll(target.Id);
                 RecomputePopulation(target.Team);

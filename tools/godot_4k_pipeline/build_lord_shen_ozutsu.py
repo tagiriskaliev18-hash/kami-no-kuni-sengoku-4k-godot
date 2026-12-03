@@ -766,7 +766,7 @@ def build_cannon_hull(arm: bpy.types.Object, mats: list[bpy.types.Material]) -> 
     # Basis aligned with barrel forward (BARREL_AXIS) and right (+X)
     fwd = BARREL_AXIS
     right = Vector((1.0, 0.0, 0.0))
-    up_b = right.cross(fwd).normalized()
+    up_b = fwd.cross(right).normalized()
 
     def mpt(dx: float, dfwd: float, dup: float) -> Vector:
         return MUZZLE_PT + right * dx + fwd * dfwd + up_b * dup
@@ -1045,57 +1045,53 @@ def build_cannon_hull(arm: bpy.types.Object, mats: list[bpy.types.Material]) -> 
 
 
 def build_wheel_mesh(name: str, bone_name: str, arm: bpy.types.Object, mats: list[bpy.types.Material]) -> bpy.types.Object:
-    """Build a crisp spoked crimson-lacquer & iron-rimmed cannon wheel centered at local (0,0,0), radius 0.38m."""
+    """Build a crisp spoked crimson-lacquer & iron-rimmed cannon wheel centered at WHEEL_POSITIONS[bone_name], radius 0.38m."""
     me = bpy.data.meshes.new(name)
     obj = bpy.data.objects.new(name, me)
     bpy.context.collection.objects.link(obj)
+    obj.parent = arm
+    amod = obj.modifiers.new("Armature", "ARMATURE")
+    amod.object = arm
     for m in mats:
         me.materials.append(m)
 
     mb = MeshBuilder(obj)
-    # Build in local wheel coordinates where axle is X and wheel lies in YZ plane, radius = 0.38m!
-    w_empty: dict[str, float] = {}
+    # Build in armature rest space centered on WHEEL_POSITIONS[bone_name] (axle X, disc in YZ plane) with Armature skinning!
+    ctr = WHEEL_POSITIONS[bone_name]
+    w_wheel: dict[str, float] = {bone_name: 1.0}
     ax_x = Vector((1.0, 0.0, 0.0))
 
     # Outer forged-iron tire rim: major_r=0.355 + minor_r=0.025 => 0.380m exact!
-    mb.add_torus(Vector((0.0, 0.0, 0.0)), ax_x, 0.355, 0.025, "Mat_Ozutsu_BlackIron", w_empty, major_segs=24, minor_segs=8, profile_scale_ax=2.1)
+    mb.add_torus(ctr, ax_x, 0.355, 0.025, "Mat_Ozutsu_BlackIron", w_wheel, major_segs=24, minor_segs=8, profile_scale_ax=2.1)
     # Crimson vermilion lacquer wooden felloe ring inside tire
-    mb.add_torus(Vector((0.0, 0.0, 0.0)), ax_x, 0.305, 0.032, "Mat_Ozutsu_CrimsonLacquer", w_empty, major_segs=24, minor_segs=8, profile_scale_ax=1.65)
+    mb.add_torus(ctr, ax_x, 0.305, 0.032, "Mat_Ozutsu_CrimsonLacquer", w_wheel, major_segs=24, minor_segs=8, profile_scale_ax=1.65)
     # Inner burnished gold decorative rim ring
-    mb.add_torus(Vector((0.0, 0.0, 0.0)), ax_x, 0.272, 0.012, "Mat_Ozutsu_BurnishedGold", w_empty, major_segs=24, minor_segs=6)
+    mb.add_torus(ctr, ax_x, 0.272, 0.012, "Mat_Ozutsu_BurnishedGold", w_wheel, major_segs=24, minor_segs=6)
 
     # 8 tapered crimson-lacquer spokes + iron tire rivets
     for si in range(8):
         ang = math.tau * si / 8.0
         dir_yz = Vector((0.0, math.cos(ang), math.sin(ang)))
         mb.add_tube(
-            [dir_yz * 0.075, dir_yz * 0.295],
+            [ctr + dir_yz * 0.075, ctr + dir_yz * 0.295],
             [0.026, 0.020],
             "Mat_Ozutsu_CrimsonLacquer",
-            w_empty,
+            w_wheel,
             sides=8,
             up_hint=ax_x,
         )
         # Gold spoke collar near felloe
-        mb.add_torus(dir_yz * 0.25, dir_yz, 0.024, 0.008, "Mat_Ozutsu_BurnishedGold", w_empty, major_segs=10, minor_segs=5)
+        mb.add_torus(ctr + dir_yz * 0.25, dir_yz, 0.024, 0.008, "Mat_Ozutsu_BurnishedGold", w_wheel, major_segs=10, minor_segs=5)
         # Iron tire rivet stud
-        mb.add_sphere(dir_yz * 0.376, 0.013, "Mat_Ozutsu_BurnishedGold", w_empty, segs=6, rings=4)
+        mb.add_sphere(ctr + dir_yz * 0.376, 0.013, "Mat_Ozutsu_BurnishedGold", w_wheel, segs=6, rings=4)
 
     # Heavy carved crimson-lacquer & gold lotus wheel hub
-    mb.add_tube([Vector((-0.075, 0.0, 0.0)), Vector((0.075, 0.0, 0.0))], [0.088, 0.088], "Mat_Ozutsu_CrimsonLacquer", w_empty, sides=14)
+    mb.add_tube([ctr + Vector((-0.075, 0.0, 0.0)), ctr + Vector((0.075, 0.0, 0.0))], [0.088, 0.088], "Mat_Ozutsu_CrimsonLacquer", w_wheel, sides=14)
     sign_x = -1.0 if "_FL" in name or "_RL" in name else 1.0
-    mb.add_torus(Vector((sign_x * 0.068, 0.0, 0.0)), ax_x, 0.072, 0.016, "Mat_Ozutsu_BurnishedGold", w_empty, major_segs=14, minor_segs=6)
-    mb.add_sphere(Vector((sign_x * 0.088, 0.0, 0.0)), 0.042, "Mat_Ozutsu_BurnishedGold", w_empty, segs=10, rings=6)
+    mb.add_torus(ctr + Vector((sign_x * 0.068, 0.0, 0.0)), ax_x, 0.072, 0.016, "Mat_Ozutsu_BurnishedGold", w_wheel, major_segs=14, minor_segs=6)
+    mb.add_sphere(ctr + Vector((sign_x * 0.088, 0.0, 0.0)), 0.042, "Mat_Ozutsu_BurnishedGold", w_wheel, segs=10, rings=6)
 
     mb.commit()
-
-    # Bone-parent directly to Wheel_FL/FR/RL/RR so BoneAttachment3D + OzutsuWheel_* works natively!
-    obj.parent = arm
-    obj.parent_type = "BONE"
-    obj.parent_bone = bone_name
-    # Clear bone-tail offset so wheel sits centered on bone HEAD (exact WHEEL_POSITIONS)!
-    bone_len = arm.data.bones[bone_name].length
-    obj.matrix_parent_inverse = Matrix.Translation((0.0, -bone_len, 0.0))
     return obj
 
 
@@ -1463,10 +1459,10 @@ def build_animations(arm: bpy.types.Object) -> None:
     act, slot = new_clip("Attack")
     attack_keys = [
         (0,  Vector((0, 0, 0)),       Vector((0, 0, 0)),          0.0,    0.0),
-        (6,  brace_local_delta,       Vector((0, -0.01, -0.005)), +0.015, -0.02),  # t=0.15s brace before blast
-        (10, recoil_local_delta,      Vector((0, +0.05, -0.012)), -0.075, +0.14),  # t=0.25s PEAK 0.45m recoil + carriage tilt!
-        (18, recoil_local_delta * 0.55, Vector((0, +0.025, 0.0)), -0.035, +0.07),  # t=0.45s spring return
-        (28, recoil_local_delta * 0.14, Vector((0, +0.005, 0.0)), -0.008, +0.02),  # t=0.70s settle
+        (6,  brace_local_delta,       Vector((0, -0.01, -0.005)), +0.015, +0.02),  # t=0.15s brace before blast
+        (10, recoil_local_delta,      Vector((0, +0.05, -0.012)), -0.075, -0.14),  # t=0.25s PEAK 0.45m recoil + carriage tilt!
+        (18, recoil_local_delta * 0.55, Vector((0, +0.025, 0.0)), -0.035, -0.07),  # t=0.45s spring return
+        (28, recoil_local_delta * 0.14, Vector((0, +0.005, 0.0)), -0.008, -0.02),  # t=0.70s settle
         (40, Vector((0, 0, 0)),       Vector((0, 0, 0)),          0.0,    0.0),    # t=1.00s clean rest
     ]
     for f, b_loc, c_world_loc, c_pitch, w_kick in attack_keys:

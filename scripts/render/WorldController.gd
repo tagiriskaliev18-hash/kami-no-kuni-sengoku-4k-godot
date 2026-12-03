@@ -3824,21 +3824,19 @@ func _handle_world_quest_events(events: Array) -> void:
 					dir_xz = dir_xz.normalized()
 				var hspd := randf_range(9.5, 14.5)
 				var vup := randf_range(6.8, 10.2)
+				_clear_unit_additive_pose(target_dict, target_dict.get("skeleton", null) as Skeleton3D)
+				target_dict["blast_launched"] = true
+				target_dict["blast_landed"] = false
 				target_dict["blast_active"] = true
-				target_dict["blast_pos"] = Vector3(cur_pos.x, maxf(cur_pos.y, sample_terrain_height(cur_pos.x, cur_pos.z) + 0.12), cur_pos.z)
+				var start_bpos := Vector3(cur_pos.x, maxf(cur_pos.y, sample_terrain_height(cur_pos.x, cur_pos.z) + 0.12), cur_pos.z)
+				target_dict["blast_pos"] = start_bpos
+				target_dict["blast_land_pos"] = start_bpos
 				target_dict["blast_vel"] = Vector3(dir_xz.x * hspd, vup, dir_xz.y * hspd)
 				target_dict["blast_bounced"] = false
 				target_dict["blast_ang_vel"] = Vector3(randf_range(6.0, 11.5), randf_range(-4.0, 4.0), randf_range(-7.0, 7.0))
 				target_dict["blast_rot"] = Vector3.ZERO
 		elif ev_type == "projectile_hit":
 			var det: String = str((ev as Dictionary).get("detail", ""))
-			if det == "cannon_explode":
-				if vfx_manager.has_method("_spawn_particles"):
-					vfx_manager.call("_spawn_particles", pos + Vector3(0.0, 0.45, 0.0), Color(1.0, 0.62, 0.12), 28, 3.2, 7.8, -5.5, 0.44, Vector3(0.0, 2.2, 0.0), 0.72, VfxManager.ParticleKind.FLAME)
-					vfx_manager.call("_spawn_particles", pos + Vector3(0.0, 0.35, 0.0), Color(1.0, 0.88, 0.36), 24, 5.5, 11.5, -14.0, 0.22, Vector3(0.0, 3.5, 0.0), 0.56, VfxManager.ParticleKind.SPARK)
-					vfx_manager.call("_spawn_particles", pos + Vector3(0.0, 0.75, 0.0), Color(0.18, 0.16, 0.18), 18, 2.2, 4.2, 1.4, 0.68, Vector3(0.0, 1.4, 0.0), 1.05, VfxManager.ParticleKind.CLOUD)
-				if vfx_manager.has_method("_spawn_ring") and vfx_manager._tex_enso_ring != null:
-					vfx_manager.call("_spawn_ring", Vector3(pos.x, sample_terrain_height(pos.x, pos.z) + 0.16, pos.z), Color(1.0, 0.46, 0.12), 0.6, 5.2, 0.42, 0.9, vfx_manager._tex_enso_ring, 0.92)
 			if vfx_manager.has_method("spawn_stuck_arrow"):
 				if det.begins_with("arrow_unit:") or det.begins_with("fire_arrow_unit:"):
 					var is_f := det.begins_with("fire_arrow_unit:")
@@ -4234,6 +4232,12 @@ func _enqueue_dying_unit(dead_rec: Dictionary) -> void:
 	var n: Node3D = dead_rec["node"]
 	if n == null or not is_instance_valid(n):
 		return
+	var dead_uid: int = int(dead_rec.get("id", -1))
+	if dead_uid >= 0:
+		for existing in _dying_pool:
+			if int(existing.get("uid", -1)) == dead_uid:
+				n.queue_free()
+				return
 	# Clear any active IK/stance modifier immediately so dying skeleton collapses freely!
 	_clear_unit_additive_pose(dead_rec, dead_rec.get("skeleton", null) as Skeleton3D)
 	# Disable clicking & spring physics on dying corpse immediately
@@ -4263,13 +4267,16 @@ func _enqueue_dying_unit(dead_rec: Dictionary) -> void:
 			ap.pause()
 	if vfx_manager != null:
 		vfx_manager.spawn_death_ink_puff(n.position, bool(dead_rec.get("is_focal_star", false)))
-	var g_y := sample_terrain_height(n.position.x, n.position.z)
+	var was_blast_landed := bool(dead_rec.get("blast_landed", false))
+	var blast_land_p: Vector3 = dead_rec.get("blast_land_pos", n.position) as Vector3
+	var g_y := sample_terrain_height(blast_land_p.x, blast_land_p.z) if was_blast_landed else sample_terrain_height(n.position.x, n.position.z)
+	var base_y_val := blast_land_p.y if was_blast_landed else n.position.y
 	_dying_pool.append({
-		"uid": int(dead_rec.get("id", -1)),
+		"uid": dead_uid,
 		"kind": int(dead_rec.get("kind", -1)),
 		"node": n,
 		"skeleton": dead_rec.get("skeleton", null),
-		"base_y": n.position.y,
+		"base_y": base_y_val,
 		"ground_y": g_y,
 		"corpse_root_bone": -2,
 		"death_ground_age": float(dead_rec.get("death_ground_age", 0.5)),
@@ -4277,6 +4284,10 @@ func _enqueue_dying_unit(dead_rec: Dictionary) -> void:
 		"age": 0.0,
 		"max_age": 2.4 if already_played_death else 3.2,
 		"claimed_by_demon": false,
+		"blast_launched": bool(dead_rec.get("blast_launched", false)),
+		"blast_landed": was_blast_landed,
+		"blast_land_pos": blast_land_p,
+		"blast_land_rot": dead_rec.get("blast_land_rot", n.rotation),
 		"blast_active": bool(dead_rec.get("blast_active", false)),
 		"blast_pos": dead_rec.get("blast_pos", n.position),
 		"blast_vel": dead_rec.get("blast_vel", Vector3.ZERO),
@@ -4688,7 +4699,7 @@ func _materialize_unit_visual(rec: Dictionary) -> void:
 	# and strip crude shamisen/eye blobs on Jorogumo BEFORE collecting mesh_surfaces!
 	var hooks: Dictionary = {}
 	if kind in [4, 8, 11, 12]:
-		_upgrade_unit_weapons_and_masks(node, kind, hooks)
+		_upgrade_unit_weapons_and_masks(node, kind, hooks, team != local_team)
 	elif kind == 19:
 		_prepare_jorogumo_clean_meshes(node)
 	# Runtime weapon grip calibration across ALL unit rigs (zero bogus Y/floating offsets, orient arquebus & cavalry blades!)
@@ -5418,6 +5429,13 @@ func _apply_unit_runtime_hooks(rec: Dictionary, kind: int, anim_id: int, fl: int
 				ap.speed_scale = 1.0
 
 	# 2. Lazy material override for Crimson Demon Copy + Shinobi Shadow-Cloak Stealth + Selected/Hovered hull
+	if kind == 8 and hooks.has("daimyo_menpo_node"):
+		var want_enemy := (team != local_team)
+		if want_enemy != bool(hooks.get("daimyo_menpo_enemy", false)):
+			var mn := hooks.get("daimyo_menpo_node", null) as Node3D
+			if mn != null and is_instance_valid(mn):
+				_apply_daimyo_gem_menpo_materials(mn, want_enemy)
+				hooks["daimyo_menpo_enemy"] = want_enemy
 	var is_demon_copy := (fl & FLAG_DEMON_COPY) != 0
 	var is_stealthed := (fl & FLAG_STEALTHED) != 0
 	var hull_mode := 0
@@ -8764,14 +8782,21 @@ func _interpolate_entities(delta: float) -> void:
 				else:
 					bvel = Vector3.ZERO
 					rec["blast_active"] = false
-					bpos.y = gy_u
-					node.rotation = Vector3(-1.38, node.rotation.y, 0.0)
+					rec["blast_landed"] = true
+					bpos.y = gy_u + 0.14
+					rec["blast_land_pos"] = bpos
+					var lrot := Vector3(-1.38, node.rotation.y, 0.0)
+					rec["blast_land_rot"] = lrot
+					node.rotation = lrot
 			rec["blast_vel"] = bvel
 			rec["blast_pos"] = bpos
 			rec["blast_rot"] = brot
 			node.position = bpos
 			if bool(rec.get("blast_active", false)):
 				node.rotation = Vector3(brot.x, node.rotation.y, brot.z)
+		elif bool(rec.get("blast_landed", false)):
+			node.position = rec.get("blast_land_pos", node.position) as Vector3
+			node.rotation = rec.get("blast_land_rot", node.rotation) as Vector3
 		elif is_dead_anim:
 			node.position.x = tgt_pos.x
 			node.position.z = tgt_pos.z
@@ -8848,13 +8873,17 @@ func _interpolate_entities(delta: float) -> void:
 				var target_spd := _compute_locomotion_speed_scale(ap, cur_clip, eff_vel, kind)
 				ap.speed_scale = lerpf(ap.speed_scale, target_spd, 1.0 - exp(-9.0 * delta))
 
-		var r0: float = float(rec.get("prev_sim_rot", rec["target_rot"]))
+		var is_blast_controlled := bool(rec.get("blast_active", false)) or bool(rec.get("blast_landed", false))
 		var r1: float = float(rec["target_rot"])
-		var expected_rot := lerp_angle(r0, r1, interp_t)
-		node.rotation.y = lerp_angle(node.rotation.y, expected_rot, rot_alpha)
+		if not is_blast_controlled:
+			var r0: float = float(rec.get("prev_sim_rot", r1))
+			var expected_rot := lerp_angle(r0, r1, interp_t)
+			node.rotation.y = lerp_angle(node.rotation.y, expected_rot, rot_alpha)
 
 		# Akuryo 0.72s two-phase cinematic possession dive, normal Akuryo float/bank, victim shudder, or flying bank
-		if is_dead_anim:
+		if is_blast_controlled:
+			pass
+		elif is_dead_anim:
 			node.rotation.x = lerpf(node.rotation.x, 0.0, rot_alpha)
 			node.rotation.z = lerpf(node.rotation.z, 0.0, rot_alpha)
 		elif is_akuryo_diving:
@@ -9579,10 +9608,14 @@ func _update_living_world(delta: float) -> void:
 					else:
 						bvel = Vector3.ZERO
 						drec["blast_active"] = false
-						bpos.y = gy_b
+						drec["blast_landed"] = true
+						bpos.y = gy_b + 0.14
+						drec["blast_land_pos"] = bpos
+						var lrot_d := Vector3(-1.38, dnode.rotation.y, 0.0)
+						drec["blast_land_rot"] = lrot_d
 						drec["ground_y"] = gy_b
-						drec["base_y"] = gy_b
-						dnode.rotation = Vector3(-1.38, dnode.rotation.y, 0.0)
+						drec["base_y"] = bpos.y
+						dnode.rotation = lrot_d
 				drec["blast_vel"] = bvel
 				drec["blast_pos"] = bpos
 				drec["blast_rot"] = brot
@@ -9592,7 +9625,13 @@ func _update_living_world(delta: float) -> void:
 			else:
 				var t := age / max_a
 				var gy_d: float = float(drec.get("ground_y", drec["base_y"]))
-				_ground_dead_corpse_by_root_bone(dnode, drec.get("skeleton", null) as Skeleton3D, gy_d, delta, drec)
+				if bool(drec.get("blast_landed", false)):
+					var blp: Vector3 = drec.get("blast_land_pos", dnode.position) as Vector3
+					dnode.position.x = blp.x
+					dnode.position.z = blp.z
+					dnode.rotation = drec.get("blast_land_rot", dnode.rotation) as Vector3
+				else:
+					_ground_dead_corpse_by_root_bone(dnode, drec.get("skeleton", null) as Skeleton3D, gy_d, delta, drec)
 				if t > 0.78:
 					var sink_t := clampf((t - 0.78) / 0.22, 0.0, 1.0)
 					var ease_s := sink_t * sink_t
@@ -10896,7 +10935,7 @@ func _get_or_build_menpo_mesh(variant: String) -> ArrayMesh:
 	return mesh
 
 
-func _upgrade_unit_weapons_and_masks(node: Node3D, kind: int, hooks: Dictionary) -> void:
+func _upgrade_unit_weapons_and_masks(node: Node3D, kind: int, hooks: Dictionary, is_enemy: bool = false) -> void:
 	# 1. Swap cleaver curved_dao -> real Samurai curved katana/odachi/tachi mesh!
 	var kat_info := _get_samurai_katana_info()
 	if not kat_info.is_empty():
@@ -10920,7 +10959,7 @@ func _upgrade_unit_weapons_and_masks(node: Node3D, kind: int, hooks: Dictionary)
 				dao.transform = Transform3D(cav_b, Vector3.ZERO)
 
 	# 2. Hide ugly blocky Daimyo chest overlay (leaving sculpted red & gold laced armor cleanly visible)
-	#    & mount anatomical Samurai Menpō face mask!
+	#    & mount anatomical Samurai Menpō face mask (Ruby for enemy Daimyo, Sapphire Blue for friendly Daimyo)!
 	var sculpted_menpo_scene := load("res://assets/raw_glb/units/prop_samurai_menpo.glb") as PackedScene
 	if kind == 8:
 		var ugly_chest := node.find_child("Daimyo_OYoroiArmor", true, false) as MeshInstance3D
@@ -10933,13 +10972,18 @@ func _upgrade_unit_weapons_and_masks(node: Node3D, kind: int, hooks: Dictionary)
 				var m_inst := sculpted_menpo_scene.instantiate() as Node3D
 				if m_inst != null:
 					m_inst.name = "Daimyo_SculptedMenpo"
-					_apply_menpo_comic_materials(m_inst, Color(0.22, 0.14, 0.12))
+					_apply_daimyo_gem_menpo_materials(m_inst, is_enemy)
 					m_inst.transform = old_mask.transform
 					old_mask.get_parent().add_child(m_inst)
+					hooks["daimyo_menpo_node"] = m_inst
+					hooks["daimyo_menpo_enemy"] = is_enemy
 			else:
 				var menpo := MeshInstance3D.new()
 				menpo.name = "Daimyo_SculptedMenpo"
-				menpo.mesh = _get_or_build_menpo_mesh("daimyo")
+				var plate_c := Color(0.95, 0.09, 0.24) if is_enemy else Color(0.10, 0.48, 1.00)
+				menpo.mesh = _get_or_build_menpo_mesh("daimyo_%s" % ("ruby" if is_enemy else "sapphire"))
+				var fallback_mat := _factory.make_comic_material(plate_c, false, Color.WHITE, false, 0.14, 0.62, plate_c, 0.42)
+				menpo.set_surface_override_material(0, fallback_mat)
 				menpo.transform = old_mask.transform
 				old_mask.get_parent().add_child(menpo)
 	elif kind == 11:
@@ -10951,7 +10995,7 @@ func _upgrade_unit_weapons_and_masks(node: Node3D, kind: int, hooks: Dictionary)
 					var m_inst_a := sculpted_menpo_scene.instantiate() as Node3D
 					if m_inst_a != null:
 						m_inst_a.name = "Akazonae_SculptedMenpo"
-						_apply_menpo_comic_materials(m_inst_a, Color(0.54, 0.11, 0.10))
+						_apply_akazonae_menpo_materials(m_inst_a)
 						m_inst_a.transform = face_mi.transform * Transform3D(Basis.from_scale(Vector3(0.94, 0.94, 0.94)), Vector3(0.0, 0.0, 0.075))
 						head_att.add_child(m_inst_a)
 				else:
@@ -10962,22 +11006,92 @@ func _upgrade_unit_weapons_and_masks(node: Node3D, kind: int, hooks: Dictionary)
 					head_att.add_child(menpo_a)
 
 
-func _apply_menpo_comic_materials(root_n: Node, base_iron_col: Color) -> void:
-	var iron_mat := _factory.make_comic_material(base_iron_col, false, Color.WHITE, false, 0.34, 0.72)
-	var gold_mat := _factory.make_comic_material(Color(0.92, 0.72, 0.24), false, Color.WHITE, false, 0.24, 0.85)
-	var teeth_mat := _factory.make_comic_material(Color(0.94, 0.89, 0.76), false, Color.WHITE, false, 0.40, 0.10)
+func _make_menpo_surface_mat(
+	src_mat: Material, tint: Color, rough: float, metal: float,
+	rim_col: Color, rim_str: float, em_col: Color, em_str: float, vibrance: float = 1.40
+) -> ShaderMaterial:
+	var sm: ShaderMaterial
+	if src_mat is ShaderMaterial:
+		sm = (src_mat as ShaderMaterial).duplicate() as ShaderMaterial
+	else:
+		sm = _factory.make_comic_material(tint, false, Color.WHITE, false, rough, metal, em_col, em_str).duplicate() as ShaderMaterial
+	# Preserve sculpted normal map from GLB while replacing dark charcoal albedo tex with pure _white_tex so jewel color glows cleanly!
+	if _factory != null and _factory._white_tex != null:
+		sm.set_shader_parameter("tex_albedo", _factory._white_tex)
+		sm.set_shader_parameter("tex_emission", _factory._white_tex)
+	sm.set_shader_parameter("albedo_tint", tint)
+	sm.set_shader_parameter("roughness_default", rough)
+	sm.set_shader_parameter("metallic_default", metal)
+	sm.set_shader_parameter("use_player_color", false)
+	sm.set_shader_parameter("rim_light_color", rim_col)
+	sm.set_shader_parameter("rim_strength", rim_str)
+	sm.set_shader_parameter("emission_tint", em_col)
+	sm.set_shader_parameter("emission_strength", em_str)
+	sm.set_shader_parameter("pigment_vibrance", vibrance)
+	sm.set_shader_parameter("cavity_ink_strength", 0.28)
+	if sm.next_pass is ShaderMaterial:
+		var np := (sm.next_pass as ShaderMaterial).duplicate() as ShaderMaterial
+		np.set_shader_parameter("outline_scale", 0.96)
+		sm.next_pass = np
+	return sm
+
+
+func _apply_daimyo_gem_menpo_materials(root_n: Node, is_enemy: bool) -> void:
+	# Enemy Daimyo -> faceted crimson Ruby gemstone Menpō; Player/Allied Daimyo -> royal Sapphire Blue gemstone Menpō!
+	var face_col := Color(0.96, 0.09, 0.24) if is_enemy else Color(0.10, 0.48, 1.00)
+	var face_rim := Color(1.00, 0.46, 0.58) if is_enemy else Color(0.50, 0.88, 1.00)
+	var face_em := Color(0.90, 0.05, 0.18) if is_enemy else Color(0.08, 0.36, 0.98)
+	var lame_col := Color(0.72, 0.05, 0.16) if is_enemy else Color(0.06, 0.28, 0.86)
+	var lame_rim := Color(1.00, 0.38, 0.48) if is_enemy else Color(0.40, 0.80, 1.00)
+	var lame_em := Color(0.72, 0.04, 0.14) if is_enemy else Color(0.05, 0.24, 0.82)
+
 	var stack: Array[Node] = [root_n]
 	while not stack.is_empty():
 		var cur: Node = stack.pop_back()
 		if cur is MeshInstance3D:
 			var mi := cur as MeshInstance3D
-			var nm := mi.name.to_lower()
-			if "gold" in nm or "mustache" in nm or "trim" in nm or "rim" in nm:
-				mi.material_override = gold_mat
-			elif "teeth" in nm or "fang" in nm:
-				mi.material_override = teeth_mat
-			else:
-				mi.material_override = iron_mat
+			mi.material_override = null
+			if mi.mesh != null:
+				var scnt := mi.mesh.get_surface_count()
+				for si in range(scnt):
+					var sname: String = str(mi.mesh.surface_get_name(si)).to_lower()
+					var src_m := mi.mesh.surface_get_material(si)
+					var out_m: ShaderMaterial
+					if "gold" in sname or "hair" in sname:
+						out_m = _make_menpo_surface_mat(src_m, Color(1.00, 0.82, 0.28), 0.18, 0.88, Color(1.0, 0.92, 0.55), 1.35, Color(0.96, 0.72, 0.18), 0.18, 1.25)
+					elif "teeth" in sname or "ivory" in sname or "fang" in sname:
+						out_m = _make_menpo_surface_mat(src_m, Color(0.97, 0.93, 0.84), 0.26, 0.04, Color(1.0, 0.96, 0.88), 0.90, Color(0.95, 0.90, 0.78), 0.08, 1.15)
+					elif "crimson" in sname or "lacquer" in sname or si == 1:
+						out_m = _make_menpo_surface_mat(src_m, lame_col, 0.14, 0.48, lame_rim, 1.55, lame_em, 0.32, 1.45)
+					else:
+						out_m = _make_menpo_surface_mat(src_m, face_col, 0.10, 0.62, face_rim, 1.75, face_em, 0.48, 1.50)
+					mi.set_surface_override_material(si, out_m)
+		for ch in cur.get_children():
+			stack.append(ch)
+
+
+func _apply_akazonae_menpo_materials(root_n: Node) -> void:
+	var stack: Array[Node] = [root_n]
+	while not stack.is_empty():
+		var cur: Node = stack.pop_back()
+		if cur is MeshInstance3D:
+			var mi := cur as MeshInstance3D
+			mi.material_override = null
+			if mi.mesh != null:
+				var scnt := mi.mesh.get_surface_count()
+				for si in range(scnt):
+					var sname: String = str(mi.mesh.surface_get_name(si)).to_lower()
+					var src_m := mi.mesh.surface_get_material(si)
+					var out_m: ShaderMaterial
+					if "gold" in sname or "hair" in sname:
+						out_m = _make_menpo_surface_mat(src_m, Color(0.96, 0.76, 0.24), 0.22, 0.86, Color(1.0, 0.90, 0.50), 1.15, Color(0.90, 0.66, 0.16), 0.12, 1.25)
+					elif "teeth" in sname or "ivory" in sname or "fang" in sname:
+						out_m = _make_menpo_surface_mat(src_m, Color(0.95, 0.90, 0.78), 0.32, 0.04, Color(1.0, 0.95, 0.85), 0.75, Color.BLACK, 0.0, 1.15)
+					elif "crimson" in sname or "lacquer" in sname or si == 1:
+						out_m = _make_menpo_surface_mat(src_m, Color(0.66, 0.08, 0.08), 0.22, 0.18, Color(0.98, 0.35, 0.30), 1.10, Color(0.55, 0.05, 0.05), 0.14, 1.35)
+					else:
+						out_m = _make_menpo_surface_mat(src_m, Color(0.54, 0.11, 0.10), 0.28, 0.54, Color(0.95, 0.34, 0.28), 1.05, Color(0.45, 0.06, 0.06), 0.12, 1.30)
+					mi.set_surface_override_material(si, out_m)
 		for ch in cur.get_children():
 			stack.append(ch)
 
@@ -13790,7 +13904,7 @@ func _calibrate_unit_weapon_attachments(node: Node3D, kind: int) -> void:
 
 
 func _ground_dead_corpse_by_root_bone(node: Node3D, skel: Skeleton3D, ground_y: float, delta: float, cache_dict: Dictionary) -> void:
-	if node == null or not is_instance_valid(node) or bool(cache_dict.get("blast_active", false)):
+	if node == null or not is_instance_valid(node) or bool(cache_dict.get("blast_active", false)) or bool(cache_dict.get("blast_landed", false)):
 		return
 	var g_alpha := 1.0 - exp(-12.0 * delta)
 	var kind: int = int(cache_dict.get("kind", -1))

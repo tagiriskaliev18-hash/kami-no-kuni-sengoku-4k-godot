@@ -2349,6 +2349,12 @@ namespace KamisOfSengoku.Sim
             {
                 if (!_unitById.TryGetValue(unitIds[i], out var u) || u.Hp <= 0f || u.GarrisonedInId >= 0) continue;
                 if (!AreTeamsHostile(u.Team, b.Team)) continue;
+                if (b.Team == TeamConstants.NeutralPeasants && u.Kind == UnitKind.Villager && b.IsStormDamaged)
+                {
+                    // Villagers never attack a storm-damaged repair-quest peasant building; repair it instead!
+                    IssueRepair(new[] { u.Id }, targetId, queued);
+                    continue;
+                }
                 if (queued && IsUnitBusyForQueue(u))
                 {
                     EnqueueUnitOrder(u, in atkOrder);

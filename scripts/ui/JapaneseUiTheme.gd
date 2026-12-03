@@ -700,7 +700,7 @@ static func attach_button_juice(btn: BaseButton, hover_scale: float = 1.025, pre
 		if not is_instance_valid(btn) or not btn.is_inside_tree():
 			return
 		btn.pivot_offset = btn.size * 0.5
-		var prev_var: Variant = btn.get_meta("_jp_tween", null)
+		var prev_var: Variant = btn.get_meta("_jp_tween") if btn.has_meta("_jp_tween") else null
 		if prev_var is Tween and (prev_var as Tween).is_valid():
 			(prev_var as Tween).kill()
 		var tw := btn.create_tween()

@@ -753,6 +753,8 @@ func _dispatch_event(ev_type: String, pos: Vector3, detail: String = "", attacke
 		"projectile_hit":
 			if "dragon_fireball" in detail:
 				spawn_dragonfire_detonation(pos)
+			elif detail == "cannon_explode" or "cannon_explode" in detail:
+				spawn_cannon_explosion(pos)
 			elif detail == "fire_bomb" or detail == "fire:fire_bomb" or "fire_bomb" in detail:
 				# Vivid Okami Horoku-hiya Incendiary Bomb Explosion (Akazonae / black-powder blast!)
 				var gy_fb := _sample_ground_y(pos.x, pos.z, pos.y)
@@ -3008,6 +3010,39 @@ func spawn_dragonfire_detonation(pos: Vector3) -> void:
 
 	# 6. Crisp Dragon Flame manga kanji popup!
 	_spawn_ono(gpos + Vector3(0.0, 3.6, 0.0), "龍炎!", Color(1.0, 0.88, 0.34), Color(1.0, 0.28, 0.08), 1.46, 1.22)
+
+
+func spawn_cannon_explosion(pos: Vector3) -> void:
+	# Dramatic Lord Shen Imperial Dragon Cannonball black-powder blast + Enso shockwaves + rising smoke plume!
+	var gy := _sample_ground_y(pos.x, pos.z, pos.y)
+	var gpos := Vector3(pos.x, gy, pos.z)
+
+	# 1. Twin incandescent starbursts (blinding white-gold core + outer vermilion blast)
+	_spawn_starburst(gpos + Vector3(0.0, 1.30, 0.0), Color(1.0, 0.96, 0.72), 5.2, 0.44, 3.3)
+	_spawn_starburst(gpos + Vector3(0.0, 1.05, 0.0), Color(1.0, 0.44, 0.10), 3.8, 0.36, 2.8)
+
+	# 2. Vertical flash pillar
+	_spawn_energy_pillar(gpos + Vector3(0.0, 0.15, 0.0), 6.2, Color(1.0, 0.94, 0.56), Color(1.0, 0.34, 0.08), 0.75, 0.34)
+
+	# 3. Twin terrain-conforming expanding Enso shockwave rings
+	_spawn_ring(gpos + Vector3(0.0, 0.20, 0.0), Color(1.0, 0.38, 0.10), 0.60, 7.2, 0.78, 3.2, _tex_enso_ring, 2.4, 0.0, true)
+	_spawn_ring(gpos + Vector3(0.0, 0.28, 0.0), Color(1.0, 0.94, 0.68), 0.35, 4.6, 0.56, 3.6, _tex_enso_ring, -3.2, 0.0, true)
+
+	# 4. Dense fireball + hot sparks + tumbling iron/earth shrapnel + buoyant gunpowder smoke mushroom plume
+	_spawn_particles(gpos + Vector3(0.0, 0.70, 0.0), Color(1.0, 0.48, 0.10), 64, 1.25, 8.6, -2.4, 0.92, Vector3(0.0, 1.0, 0.0), 1.65, ParticleKind.FLAME)
+	_spawn_particles(gpos + Vector3(0.0, 0.90, 0.0), Color(1.0, 0.88, 0.36), 48, 1.15, 11.8, -8.5, 0.30, Vector3(0.0, 1.0, 0.0), 1.45, ParticleKind.SPARK)
+	_spawn_particles(gpos + Vector3(0.0, 0.75, 0.0), Color(0.24, 0.20, 0.18), 26, 1.10, 9.4, -14.0, 0.28, Vector3(0.0, 1.0, 0.0), 1.15, ParticleKind.SHARD)
+	_spawn_particles(gpos + Vector3(0.0, 1.10, 0.0), Color(0.18, 0.15, 0.16), 32, 1.95, 4.4, 2.2, 1.25, Vector3(0.0, 1.0, 0.0), 1.90, ParticleKind.CLOUD)
+
+	# 5. Dynamic explosion OmniLight3D + charred blast crater decal + lingering embers
+	_spawn_light(gpos + Vector3(0.0, 2.6, 0.0), Color(1.0, 0.52, 0.14), 12.5, 24.0, 0.72)
+	spawn_scorch_decal(gpos, 6.6, true)
+	spawn_ground_fire(gpos + Vector3(randf_range(-0.35, 0.35), 0.0, randf_range(-0.35, 0.35)), 1.08, 2.8)
+	var fang := randf_range(0.0, TAU)
+	spawn_ground_fire(gpos + Vector3(cos(fang) * 1.35, 0.0, sin(fang) * 1.35), 0.85, 2.8)
+
+	# 6. Bold manga explosion kanji popup!
+	_spawn_ono(gpos + Vector3(0.0, 3.5, 0.0), "轟!!", Color(1.0, 0.72, 0.20), Color(0.98, 0.22, 0.08), 1.42, 1.15)
 
 
 func spawn_demon_swallow_burst(mouth_pos: Vector3, demon_pos: Vector3, is_hero: bool = false) -> void:
