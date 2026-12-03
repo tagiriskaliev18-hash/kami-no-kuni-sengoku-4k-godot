@@ -288,11 +288,11 @@ transitions = ["Start", "Fly", SubResource("AnimationNodeStateMachineTransition_
 radius = 1.3113301
 height = 2.7537932
 
-[node name="prop_crane" type="Node3D" unique_id=1713582894]
+[node name="prop_crane" type="Node3D" unique_id=1518532912]
 
-[node name="Crane_Rig" type="Node3D" parent="." unique_id=1624011443]
+[node name="Crane_Rig" type="Node3D" parent="." unique_id=1296545326]
 
-[node name="Skeleton3D" type="Skeleton3D" parent="Crane_Rig" unique_id=1038505221]
+[node name="Skeleton3D" type="Skeleton3D" parent="Crane_Rig" unique_id=523140660]
 bones/0/name = "Root"
 bones/0/parent = -1
 bones/0/rest = Transform3D(-1, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0)
@@ -378,28 +378,28 @@ bones/11/position = Vector3(-1.4249236e-08, 0.5166235, -2.9220246e-08)
 bones/11/rotation = Quaternion(-0.011832624, -0.008839214, 0.080917224, 0.9966114)
 bones/11/scale = Vector3(0.9999999, 1, 1)
 
-[node name="Crane_Body" type="MeshInstance3D" parent="Crane_Rig/Skeleton3D" unique_id=66174110]
+[node name="Crane_Body" type="MeshInstance3D" parent="Crane_Rig/Skeleton3D" unique_id=523232157]
 mesh = SubResource("ArrayMesh_y77va")
 skin = SubResource("Skin_3pyur")
 skeleton = NodePath("..")
 
-[node name="Crane_Wings" type="MeshInstance3D" parent="Crane_Rig/Skeleton3D" unique_id=40187375]
+[node name="Crane_Wings" type="MeshInstance3D" parent="Crane_Rig/Skeleton3D" unique_id=24709690]
 mesh = SubResource("ArrayMesh_w33em")
 skin = SubResource("Skin_3pyur")
 skeleton = NodePath("..")
 
-[node name="AnimationPlayer" type="AnimationPlayer" parent="." unique_id=1368071345]
+[node name="AnimationPlayer" type="AnimationPlayer" parent="." unique_id=1380908706]
 libraries/ = SubResource("AnimationLibrary_ka8xa")
 
-[node name="AnimationTree" type="AnimationTree" parent="." unique_id=466863597]
+[node name="AnimationTree" type="AnimationTree" parent="." unique_id=1821259343]
 active = false
 tree_root = SubResource("AnimationNodeStateMachine_sufi8")
 anim_player = NodePath("../AnimationPlayer")
 
-[node name="PickCollider" type="StaticBody3D" parent="." unique_id=753554267]
+[node name="PickCollider" type="StaticBody3D" parent="." unique_id=2136207675]
 collision_layer = 2
 collision_mask = 0
 
-[node name="Shape" type="CollisionShape3D" parent="PickCollider" unique_id=1719054255]
+[node name="Shape" type="CollisionShape3D" parent="PickCollider" unique_id=1313755931]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.3768966, 0.15967351)
 shape = SubResource("CapsuleShape3D_u4xr7")

@@ -39,6 +39,11 @@ const CRITICAL_SYNC_EVENTS := [
 	"sacred_victory_started",
 	"sacred_victory_broken",
 	"demon_feast_kill",
+	"sunmo_gift",
+	"quest_accepted",
+	"quest_completed",
+	"quest_failed",
+	"quest_samurai_depart",
 ]
 const SAMURAI_CODE_WORDS := [
 	"ODA", "RYU", "KAZE", "SORA", "TORA", "KUMO",
@@ -120,6 +125,10 @@ var _last_sent_sacred_victory_team: int = -1
 var _last_sent_victory_reason: String = ""
 var _prev_sacred_sig: String = ""
 var _prev_solar_sig: String = ""
+var _prev_team_dialogs_sig: String = ""
+var _prev_enterprises_sig: String = ""
+var _prev_quest_hints_sig: String = ""
+var _prev_bldg_ent_sig: String = ""
 var _prev_units: Dictionary = {}
 var _prev_bldgs: Dictionary = {}
 var _prev_res: Dictionary = {}
@@ -139,6 +148,13 @@ var _client_res: Dictionary = {}
 var _client_animals: Dictionary = {}
 var _client_sacred_sites: Array = []
 var _client_solar_reveals: Array = []
+var _client_team_dialogs: Dictionary = {}
+var _client_enterprises: Array = []
+var _client_quest_hints: Array = []
+var _client_bldg_ent_map: Dictionary = {} # bldg_id (int) -> enterprise_id (int)
+var _client_sunmo_caster_team: int = -1
+var _client_samurai_quest_phase: int = 0
+var _client_edoia_quest_phase: int = 0
 var _client_sacred_victory_team: int = -1
 var _client_sacred_victory_timer: float = 0.0
 var _client_victory_reason: String = ""
@@ -1104,8 +1120,11 @@ func host_broadcast_snapshot(
 	var sv_team := int(snap.get("sacred_victory_team", -1))
 	var v_reason := str(snap.get("victory_reason", ""))
 	var sacred_changed := (sv_team != _last_sent_sacred_victory_team) or (v_reason != _last_sent_victory_reason)
+	var td_raw_chk: Variant = snap.get("team_dialogs", {})
+	var td_sig_chk := _build_team_dialogs_sig(td_raw_chk if td_raw_chk is Dictionary else {})
+	var dialogs_changed := td_sig_chk != _prev_team_dialogs_sig
 	var has_critical_ev := _has_critical_event(events)
-	var has_urgent := (not events.is_empty()) or (not fog_payload.is_empty()) or winner_changed or sacred_changed
+	var has_urgent := (not events.is_empty()) or (not fog_payload.is_empty()) or winner_changed or sacred_changed or dialogs_changed
 
 	if not force_send and not _force_next_keyframe and not has_urgent:
 		if (now_sec - _snap_accum) < SNAPSHOT_INTERVAL:
@@ -1421,9 +1440,10 @@ func _encode_delta_snapshot(
 		"pc": int(snap.get("player_count", 2)),
 		"fv": fog_ver,
 		"sp": snappedf(float(snap.get("sunmo_peace_timer", 0.0)), 0.05),
+		"spc": int(snap.get("sunmo_peace_caster_team", -1)),
+		"sqp": int(snap.get("samurai_quest_phase", 0)),
+		"eqp": int(snap.get("edoia_quest_phase", 0)),
 		"sm": snappedf(float(snap.get("sim_ms", 0.0)), 0.01),
-		"dt": str(snap.get("dialog_title", "")),
-		"dx": str(snap.get("dialog_text", "")),
 		"u": u_bin,
 		"ur": u_rm,
 		"b": b_bin,
@@ -1454,6 +1474,40 @@ func _encode_delta_snapshot(
 	if is_keyframe or sr_sig != _prev_solar_sig:
 		_prev_solar_sig = sr_sig
 		pkt["sr"] = solar_arr
+		has_state_critical = true
+
+	# Strictly per-team quest dialogs ("td"), Neutral Enterprises ("ne"), stealthy Quest Hints ("qh"),
+	# and building->enterprise map ("be") — delta-gated on change or keyframe so bandwidth stays tiny!
+	var td_raw: Variant = snap.get("team_dialogs", {})
+	var td_dict: Dictionary = td_raw if td_raw is Dictionary else {}
+	var td_sig := _build_team_dialogs_sig(td_dict)
+	if is_keyframe or td_sig != _prev_team_dialogs_sig:
+		_prev_team_dialogs_sig = td_sig
+		pkt["td"] = td_dict
+		has_state_critical = true
+
+	var ne_raw: Variant = snap.get("enterprises", [])
+	var ne_arr: Array = ne_raw if ne_raw is Array else []
+	var ne_sig := _build_enterprises_sig(ne_arr)
+	if is_keyframe or ne_sig != _prev_enterprises_sig:
+		_prev_enterprises_sig = ne_sig
+		pkt["ne"] = ne_arr
+		has_state_critical = true
+
+	var qh_raw: Variant = snap.get("quest_hints", [])
+	var qh_arr: Array = qh_raw if qh_raw is Array else []
+	var qh_sig := _build_quest_hints_sig(qh_arr)
+	if is_keyframe or qh_sig != _prev_quest_hints_sig:
+		_prev_quest_hints_sig = qh_sig
+		pkt["qh"] = qh_arr
+		has_state_critical = true
+
+	var b_ent_arr: PackedInt32Array = snap.get("bldg_enterprise_ids", PackedInt32Array())
+	var be_pair := _build_bldg_ent_map_and_sig(b_ids, b_ent_arr)
+	var be_sig: String = str(be_pair["sig"])
+	if is_keyframe or be_sig != _prev_bldg_ent_sig:
+		_prev_bldg_ent_sig = be_sig
+		pkt["be"] = be_pair["map"]
 		has_state_critical = true
 
 	# Also bundle C# WorldSnapshotCodec binary delta/keyframe so Client SimBridge
@@ -1555,6 +1609,25 @@ func _handle_incoming_state_sync(msg: Dictionary) -> void:
 		var sr_raw: Variant = pkt.get("sr", [])
 		if sr_raw is Array:
 			_client_solar_reveals = sr_raw
+	if pkt.has("td"):
+		var td_raw: Variant = pkt.get("td", {})
+		if td_raw is Dictionary:
+			_client_team_dialogs = td_raw
+	if pkt.has("ne"):
+		var ne_raw: Variant = pkt.get("ne", [])
+		if ne_raw is Array:
+			_client_enterprises = ne_raw
+	if pkt.has("qh"):
+		var qh_raw: Variant = pkt.get("qh", [])
+		if qh_raw is Array:
+			_client_quest_hints = qh_raw
+	if pkt.has("be"):
+		var be_raw: Variant = pkt.get("be", {})
+		if be_raw is Dictionary:
+			_client_bldg_ent_map = be_raw
+	_client_sunmo_caster_team = int(pkt.get("spc", _client_sunmo_caster_team))
+	_client_samurai_quest_phase = int(pkt.get("sqp", _client_samurai_quest_phase))
+	_client_edoia_quest_phase = int(pkt.get("eqp", _client_edoia_quest_phase))
 	_client_sacred_victory_team = int(pkt.get("svt", _client_sacred_victory_team))
 	_client_sacred_victory_timer = float(pkt.get("svtm", _client_sacred_victory_timer))
 	_client_victory_reason = str(pkt.get("vr", _client_victory_reason))
@@ -1714,9 +1787,11 @@ func _materialize_client_snapshot(pkt: Dictionary) -> Dictionary:
 	var b_flags := PackedInt32Array(); b_flags.resize(b_total)
 	var b_food := PackedFloat32Array(); b_food.resize(b_total)
 	var b_mfood := PackedFloat32Array(); b_mfood.resize(b_total)
+	var b_ent_ids := PackedInt32Array(); b_ent_ids.resize(b_total)
 	idx = 0
 	for rec in _client_bldgs.values():
-		b_ids[idx] = rec[0]
+		var bid_i: int = int(rec[0])
+		b_ids[idx] = bid_i
 		b_kinds[idx] = rec[1]
 		b_teams[idx] = rec[2]
 		b_pos[idx] = rec[3]
@@ -1727,6 +1802,7 @@ func _materialize_client_snapshot(pkt: Dictionary) -> Dictionary:
 		b_flags[idx] = rec[8]
 		b_food[idx] = float(rec[9]) if rec.size() > 9 else 0.0
 		b_mfood[idx] = float(rec[10]) if rec.size() > 10 else 0.0
+		b_ent_ids[idx] = int(_client_bldg_ent_map.get(bid_i, _client_bldg_ent_map.get(str(bid_i), -1)))
 		idx += 1
 
 	var r_total := _client_res.size()
@@ -1791,6 +1867,15 @@ func _materialize_client_snapshot(pkt: Dictionary) -> Dictionary:
 		if s_item is Dictionary and int((s_item as Dictionary).get("owner_team", -1)) == lt:
 			owned_sites += 1
 
+	# Strictly per-team dialog isolation: populate dialog_* ONLY from _client_team_dialogs[str(local_team)]!
+	var lt_key := str(lt)
+	var my_dlg_v: Variant = _client_team_dialogs.get(lt_key, {})
+	var my_dlg: Dictionary = my_dlg_v if (my_dlg_v is Dictionary) else {}
+	var has_my_dlg := not my_dlg.is_empty() and (int(my_dlg.get("id", 0)) > 0 or not str(my_dlg.get("title", "")).is_empty())
+	var filtered_td: Dictionary = {}
+	if has_my_dlg:
+		filtered_td[lt_key] = my_dlg
+
 	return {
 		"tick": int(pkt.get("tk", 0)),
 		"elapsed": float(pkt.get("el", 0.0)),
@@ -1806,9 +1891,24 @@ func _materialize_client_snapshot(pkt: Dictionary) -> Dictionary:
 		"player_count": int(pkt.get("pc", 2)),
 		"fog_version": int(pkt.get("fv", 0)),
 		"sunmo_peace_timer": float(pkt.get("sp", 0.0)),
+		"sunmo_peace_caster_team": _client_sunmo_caster_team,
+		"samurai_quest_phase": _client_samurai_quest_phase,
+		"edoia_quest_phase": _client_edoia_quest_phase,
 		"sim_ms": float(pkt.get("sm", 0.0)),
-		"dialog_title": str(pkt.get("dt", "")),
-		"dialog_text": str(pkt.get("dx", "")),
+		"team_dialogs": filtered_td,
+		"dialog_id": int(my_dlg.get("id", 0)) if has_my_dlg else 0,
+		"dialog_owner_team": int(my_dlg.get("team", lt)) if has_my_dlg else -1,
+		"dialog_speaker": str(my_dlg.get("speaker", "")) if has_my_dlg else "",
+		"dialog_title": str(my_dlg.get("title", "")) if has_my_dlg else "",
+		"dialog_text": str(my_dlg.get("text", "")) if has_my_dlg else "",
+		"dialog_quest_kind": str(my_dlg.get("quest_kind", "")) if has_my_dlg else "",
+		"dialog_target_x": float(my_dlg.get("target_x", 0.0)) if has_my_dlg else 0.0,
+		"dialog_target_z": float(my_dlg.get("target_z", 0.0)) if has_my_dlg else 0.0,
+		"dialog_has_target": bool(my_dlg.get("has_target", false)) if has_my_dlg else false,
+		"dialog_quest_id": int(my_dlg.get("quest_id", -1)) if has_my_dlg else -1,
+		"dialog_accept_label": str(my_dlg.get("accept_label", "")) if has_my_dlg else "",
+		"dialog_decline_label": str(my_dlg.get("decline_label", "")) if has_my_dlg else "",
+		"dialog_can_accept": bool(my_dlg.get("can_accept", false)) if has_my_dlg else false,
 		"unit_count": u_total,
 		"unit_ids": u_ids,
 		"unit_kinds": u_kinds,
@@ -1841,6 +1941,7 @@ func _materialize_client_snapshot(pkt: Dictionary) -> Dictionary:
 		"bldg_flags": b_flags,
 		"bldg_food_remaining": b_food,
 		"bldg_max_food": b_mfood,
+		"bldg_enterprise_ids": b_ent_ids,
 		"resource_count": r_total,
 		"res_ids": r_ids,
 		"res_kinds": r_kinds,
@@ -1870,6 +1971,8 @@ func _materialize_client_snapshot(pkt: Dictionary) -> Dictionary:
 		"treasures": pkt.get("tr", []),
 		"sacred_sites": _client_sacred_sites,
 		"solar_reveals": _client_solar_reveals,
+		"enterprises": _client_enterprises,
+		"quest_hints": _client_quest_hints,
 	}
 
 
@@ -1976,6 +2079,77 @@ static func _build_solar_reveals_sig(reveals: Array) -> String:
 			int(round(float(d.get("time_remaining", 0.0)) * 4.0)),
 		])
 	return "|".join(parts)
+
+
+static func _build_team_dialogs_sig(td: Dictionary) -> String:
+	if td.is_empty():
+		return ""
+	var parts := PackedStringArray()
+	for t in range(5):
+		var tk := str(t)
+		if not td.has(tk):
+			continue
+		var dv: Variant = td[tk]
+		if not (dv is Dictionary):
+			continue
+		var d: Dictionary = dv
+		parts.append("%s:%d:%d:%d:%s" % [
+			tk,
+			int(d.get("id", 0)),
+			int(d.get("quest_id", -1)),
+			1 if bool(d.get("can_accept", false)) else 0,
+			str(d.get("title", "")),
+		])
+	return "|".join(parts)
+
+
+static func _build_enterprises_sig(ents: Array) -> String:
+	if ents.is_empty():
+		return ""
+	var parts := PackedStringArray()
+	for ev in ents:
+		if not (ev is Dictionary):
+			continue
+		var d: Dictionary = ev
+		parts.append("%d:%d:%d:%d:%d" % [
+			int(d.get("id", 0)),
+			int(d.get("status", 0)),
+			int(d.get("allied_team", -1)),
+			int(round(float(d.get("resource_remaining", 0.0)))),
+			int(d.get("threats_alive", 0)),
+		])
+	return "|".join(parts)
+
+
+static func _build_quest_hints_sig(hints: Array) -> String:
+	if hints.is_empty():
+		return ""
+	var parts := PackedStringArray()
+	for hv in hints:
+		if not (hv is Dictionary):
+			continue
+		var d: Dictionary = hv
+		parts.append("%s:%d:%d:%d:%d" % [
+			str(d.get("id", "")),
+			int(round(float(d.get("x", 0.0)))),
+			int(round(float(d.get("z", 0.0)))),
+			1 if bool(d.get("active", false)) else 0,
+			1 if bool(d.get("completed", false)) else 0,
+		])
+	return "|".join(parts)
+
+
+static func _build_bldg_ent_map_and_sig(b_ids: PackedInt32Array, b_ent_ids: PackedInt32Array) -> Dictionary:
+	var m: Dictionary = {}
+	var parts := PackedStringArray()
+	var n := mini(b_ids.size(), b_ent_ids.size())
+	for i in range(n):
+		var eid := b_ent_ids[i]
+		if eid >= 0:
+			var bid := b_ids[i]
+			m[bid] = eid
+			parts.append("%d:%d" % [bid, eid])
+	return { "map": m, "sig": "|".join(parts) }
 
 
 static func _normalize_players_array(raw_players: Variant) -> Array:
@@ -2148,7 +2322,18 @@ func _dispatch_team_cmd(team: int, cmd_name: String, args: Array) -> void:
 		"cast_sunmo_gift":
 			_sim_bridge.CmdCastSunmoGiftForTeam(team)
 		"call_town_guards":
-			_sim_bridge.CmdCallTownGuardsForTeam(team, int(args[0]) if args.size() >= 1 else -1)
+			if _sim_bridge.has_method("CmdSummonTownGuardForTeam"):
+				_sim_bridge.call("CmdSummonTownGuardForTeam", team, int(args[0]) if args.size() >= 1 else -1)
+			else:
+				_sim_bridge.CmdCallTownGuardsForTeam(team, int(args[0]) if args.size() >= 1 else -1)
+		"summon_town_guard":
+			if _sim_bridge.has_method("CmdSummonTownGuardForTeam"):
+				_sim_bridge.call("CmdSummonTownGuardForTeam", team, int(args[0]) if args.size() >= 1 else -1)
+			else:
+				_sim_bridge.CmdCallTownGuardsForTeam(team, int(args[0]) if args.size() >= 1 else -1)
+		"demolish_building":
+			if args.size() >= 1 and _sim_bridge.has_method("CmdDemolishBuildingForTeam"):
+				_sim_bridge.call("CmdDemolishBuildingForTeam", team, int(args[0]))
 		"garrison":
 			if args.size() >= 2:
 				_sim_bridge.CmdGarrisonForTeam(team, _to_int32_arr(args[0]), int(args[1]))
@@ -2164,6 +2349,21 @@ func _dispatch_team_cmd(team: int, cmd_name: String, args: Array) -> void:
 		"set_rally_point":
 			if args.size() >= 3:
 				_sim_bridge.CmdSetRallyPointForTeam(team, int(args[0]), float(args[1]), float(args[2]))
+		"set_rally_target":
+			if args.size() >= 5 and _sim_bridge.has_method("CmdSetRallyTargetForTeam"):
+				_sim_bridge.call("CmdSetRallyTargetForTeam", team, int(args[0]), float(args[1]), float(args[2]), int(args[3]), int(args[4]))
+			elif args.size() >= 3:
+				_sim_bridge.CmdSetRallyPointForTeam(team, int(args[0]), float(args[1]), float(args[2]))
+		"dismiss_dialog":
+			_sim_bridge.CmdDismissDialogForTeam(team, int(args[0]) if args.size() >= 1 else -1)
+		"accept_quest":
+			if args.size() >= 1:
+				_sim_bridge.CmdAcceptQuestForTeam(team, int(args[0]))
+		"gather_enterprise":
+			if args.size() >= 3:
+				_sim_bridge.CmdGatherEnterpriseForTeam(team, _to_int32_arr(args[0]), int(args[1]), bool(args[2]))
+			elif args.size() >= 2:
+				_sim_bridge.CmdGatherEnterpriseForTeam(team, _to_int32_arr(args[0]), int(args[1]), false)
 		_:
 			return
 
@@ -2423,6 +2623,10 @@ func _reset_match_replication_state() -> void:
 	_last_sent_victory_reason = ""
 	_prev_sacred_sig = ""
 	_prev_solar_sig = ""
+	_prev_team_dialogs_sig = ""
+	_prev_enterprises_sig = ""
+	_prev_quest_hints_sig = ""
+	_prev_bldg_ent_sig = ""
 	_prev_units.clear()
 	_prev_bldgs.clear()
 	_prev_res.clear()
@@ -2443,6 +2647,13 @@ func _reset_match_replication_state() -> void:
 	_client_animals.clear()
 	_client_sacred_sites.clear()
 	_client_solar_reveals.clear()
+	_client_team_dialogs.clear()
+	_client_enterprises.clear()
+	_client_quest_hints.clear()
+	_client_bldg_ent_map.clear()
+	_client_sunmo_caster_team = -1
+	_client_samurai_quest_phase = 0
+	_client_edoia_quest_phase = 0
 	_client_sacred_victory_team = -1
 	_client_sacred_victory_timer = 0.0
 	_client_victory_reason = ""

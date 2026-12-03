@@ -26,12 +26,13 @@ namespace SimSmokeTest
             Console.WriteLine("[PASS] GameData verified (5 civs, 30 units + 5 dedicated unique models, 18 buildings, 58 techs, 4 brush powers, 3x4 hero skills)");
 
             // 2. Validate MapGenerator across 2, 3, 4, 5 player topologies
+            int expectedCells = MapData.MapGridSize * MapData.MapGridSize;
             foreach (int pc in new[] { 2, 3, 4, 5 })
             {
                 var map = MapGenerator.Generate(1337 + pc, pc);
-                Assert(map.Heights.Length == 200 * 200, "Heights length must be 40000");
-                Assert(map.BiomeWeights.Length == 200 * 200 * 4, "BiomeWeights must be 160000");
-                Assert(map.WalkableStatic.Length == 200 * 200, "WalkableStatic must be 40000");
+                Assert(map.Heights.Length == expectedCells, $"Heights length must be {expectedCells}");
+                Assert(map.BiomeWeights.Length == expectedCells * 4, $"BiomeWeights must be {expectedCells * 4}");
+                Assert(map.WalkableStatic.Length == expectedCells, $"WalkableStatic must be {expectedCells}");
                 Assert(map.InitialResources.Count >= 300, $"Expected >=300 resources on {pc}p map, got {map.InitialResources.Count}");
                 Assert(map.Fords.Count >= 3, $"Expected >=3 fords on {pc}p map");
             }
@@ -57,7 +58,7 @@ namespace SimSmokeTest
             Assert(skirmish.Players[0].OniGrantedTiers.Contains(200), "Oni 200 tier not granted");
             // Test FogOfWar export
             var fogBytes = skirmish.Fog.GetTeamFogCopy(0);
-            Assert(fogBytes.Length == 40000, "Fog bytes length must be 40000");
+            Assert(fogBytes.Length == expectedCells, $"Fog bytes length must be {expectedCells}");
 
             for (int t = 0; t < 200; t++) skirmish.Step();
             var skSnap = skirmish.GetLatestSnapshot();

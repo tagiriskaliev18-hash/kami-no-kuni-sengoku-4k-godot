@@ -3,7 +3,7 @@ class_name JapaneseUiTheme
 
 # =============================================================================
 # Kami no Kuni: Sengoku Legends 4K — Studio-Ghibli × Vagabond × Okami UI System
-# Bundled high-DPI editorial fonts (Palatino Linotype + Segoe UI + Yu Gothic),
+# Bundled high-DPI classical Edo editorial fonts (Palatino Linotype + Yu Gothic),
 # 9-slice Edo lacquer & sunlit cream Washi scroll builders, transparent
 # hand-painted watercolor resource icons, warm woodblock portrait medallions,
 # dead-centered fade-only modal reveal, and animated Kanji Calligraphy Banner.
@@ -52,7 +52,7 @@ static var _master_theme_cache: Theme = null
 
 
 # =============================================================================
-# 0. Editorial Typography & Master High-DPI Theme (Palatino + Segoe + Yu Gothic)
+# 0. Editorial Typography & Master High-DPI Theme (Palatino + Yu Gothic)
 # =============================================================================
 
 static func _load_font_file(filename: String) -> FontFile:
@@ -110,11 +110,11 @@ static func get_display_regular_font() -> Font:
 
 
 static func get_ui_bold_font() -> Font:
-	return _make_composed_font("segoeuib.ttf", "YuGothB.ttc", "_ui_bold")
+	return _make_composed_font("palab.ttf", "YuGothB.ttc", "_ui_bold")
 
 
 static func get_ui_font() -> Font:
-	return _make_composed_font("segoeui.ttf", "YuGothB.ttc", "_ui_reg")
+	return _make_composed_font("pala.ttf", "YuGothB.ttc", "_ui_reg")
 
 
 static func get_kanji_font() -> Font:
@@ -766,8 +766,8 @@ class CalligraphyBanner extends Control:
 		anchor_right = 0.5
 		anchor_top = 0.0
 		anchor_bottom = 0.0
-		offset_left = -360.0
-		offset_right = 360.0
+		offset_left = -470.0
+		offset_right = 470.0
 		offset_top = 74.0
 		offset_bottom = 198.0
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -776,7 +776,7 @@ class CalligraphyBanner extends Control:
 		_wrap = Control.new()
 		_wrap.set_anchors_preset(Control.PRESET_FULL_RECT)
 		_wrap.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		_wrap.pivot_offset = Vector2(360.0, 62.0)
+		_wrap.pivot_offset = Vector2(470.0, 62.0)
 		add_child(_wrap)
 
 		_bg_rect = TextureRect.new()
@@ -801,8 +801,8 @@ class CalligraphyBanner extends Control:
 
 		var vb := VBoxContainer.new()
 		vb.set_anchors_preset(Control.PRESET_FULL_RECT)
-		vb.offset_left = 74.0
-		vb.offset_right = -74.0
+		vb.offset_left = 108.0
+		vb.offset_right = -108.0
 		vb.offset_top = 18.0
 		vb.offset_bottom = -16.0
 		vb.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -812,7 +812,8 @@ class CalligraphyBanner extends Control:
 
 		_headline_lbl = Label.new()
 		_headline_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		JapaneseUiTheme.style_display_label(_headline_lbl, 27, Color(1.0, 0.94, 0.74, 1.0), true)
+		_headline_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		JapaneseUiTheme.style_display_label(_headline_lbl, 25, Color(1.0, 0.94, 0.74, 1.0), true)
 		_headline_lbl.add_theme_color_override("font_outline_color", Color(0.05, 0.03, 0.04, 0.90))
 		_headline_lbl.add_theme_constant_override("outline_size", 4)
 		_headline_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -829,16 +830,17 @@ class CalligraphyBanner extends Control:
 		_sub_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		vb.add_child(_sub_lbl)
 
-		_hanko_rect = JapaneseUiTheme.make_hanko_stamp(Vector2(54.0, 54.0), -7.0)
+		# Place red Hanko seal cleanly outside the right text safe-margin so long Russian headlines NEVER overlap it!
+		_hanko_rect = JapaneseUiTheme.make_hanko_stamp(Vector2(48.0, 48.0), -6.0)
 		_hanko_rect.anchor_left = 1.0
 		_hanko_rect.anchor_right = 1.0
 		_hanko_rect.anchor_top = 0.5
 		_hanko_rect.anchor_bottom = 0.5
-		_hanko_rect.offset_left = -104.0
-		_hanko_rect.offset_right = -50.0
-		_hanko_rect.offset_top = -27.0
-		_hanko_rect.offset_bottom = 27.0
-		_hanko_rect.pivot_offset = Vector2(27.0, 27.0)
+		_hanko_rect.offset_left = -84.0
+		_hanko_rect.offset_right = -36.0
+		_hanko_rect.offset_top = -24.0
+		_hanko_rect.offset_bottom = 24.0
+		_hanko_rect.pivot_offset = Vector2(24.0, 24.0)
 		_wrap.add_child(_hanko_rect)
 
 	func show_callout(
@@ -878,7 +880,10 @@ class CalligraphyBanner extends Control:
 		var accent: Color = item["accent"] as Color
 		_kanji_lbl.text = str(item["kanji"])
 		_kanji_lbl.add_theme_color_override("font_color", Color(accent.r, accent.g, accent.b, 0.34))
-		_headline_lbl.text = str(item["headline"])
+		var h_txt: String = str(item["headline"])
+		_headline_lbl.text = h_txt
+		var h_sz: int = 25 if h_txt.length() <= 34 else (21 if h_txt.length() <= 52 else 18)
+		_headline_lbl.add_theme_font_size_override("font_size", h_sz)
 		_headline_lbl.add_theme_color_override("font_color", accent.lerp(Color(1.0, 0.97, 0.88), 0.48))
 		var sub_txt: String = str(item["subtitle"])
 		_sub_lbl.text = sub_txt

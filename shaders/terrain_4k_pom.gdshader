@@ -45,13 +45,13 @@ uniform sampler2D tex_sand_height : hint_default_white, filter_linear_mipmap_ani
 
 group_uniforms pom_settings;
 uniform bool enable_pom = true;
-uniform float pom_height_scale : hint_range(0.0, 0.12) = 0.018;
+uniform float pom_height_scale : hint_range(0.0, 0.12) = 0.022;
 uniform int pom_steps : hint_range(4, 16) = 8;
-uniform float pom_fade_start : hint_range(5.0, 45.0) = 12.0;
-uniform float pom_fade_end : hint_range(16.0, 90.0) = 32.0;
+uniform float pom_fade_start : hint_range(5.0, 60.0) = 24.0;
+uniform float pom_fade_end : hint_range(16.0, 120.0) = 60.0;
 
 group_uniforms ukiyo_stylization;
-uniform float normal_strength : hint_range(0.0, 1.5) = 0.44;
+uniform float normal_strength : hint_range(0.0, 1.5) = 0.62;
 uniform float topo_ink_strength : hint_range(0.0, 1.0) = 0.34;
 uniform float road_ink_strength : hint_range(0.0, 1.0) = 0.0; // Natural soft earthen shoulder instead of jagged black border
 uniform float hatch_strength : hint_range(0.0, 1.0) = 0.46;
@@ -68,9 +68,11 @@ varying vec3 v_world_norm;
 varying float v_cam_dist;
 
 float hash21(vec2 p) {
-	p = fract(p * vec2(127.1, 311.7));
-	p += dot(p, p + 34.23);
-	return fract(p.x * p.y);
+	uvec2 q = uvec2(ivec2(floor(p)) + ivec2(1048576));
+	uint h = q.x * 374761393u + q.y * 668265263u;
+	h = (h ^ (h >> 13u)) * 1274126177u;
+	h = h ^ (h >> 16u);
+	return float(h & 0x00ffffffu) * (1.0 / 16777216.0);
 }
 
 float vnoise(vec2 p) {
@@ -212,10 +214,10 @@ void fragment() {
 	vec2 map_uv;
 	compute_biome_weights(v_world_pos, v_world_norm, w_grass, w_mud, w_road, w_rock, w_sand, map_uv);
 
-	// 3-Zone Zoom-LOD weights (close tactile micro-detail -> mid painterly -> far serene watercolor)
+	// Extended 3-Zone Zoom-LOD weights: keep juicy crisp 4K textures across full tactical RTS camera range!
 	float cam_dist = length(VERTEX);
-	float close_w = 1.0 - smoothstep(14.0, 34.0, cam_dist);
-	float far_w = smoothstep(52.0, 122.0, cam_dist);
+	float close_w = 1.0 - smoothstep(28.0, 66.0, cam_dist);
+	float far_w = smoothstep(88.0, 178.0, cam_dist);
 
 	vec2 base_uv = v_world_pos.xz * uv_scale_close;
 	vec2 pom_uv = base_uv;
@@ -299,9 +301,9 @@ void fragment() {
 		valley_col = mix(valley_col, sunlit_clover, meadow_gold * 0.52);
 		valley_col = mix(valley_col, vec3(0.22, 0.39, 0.18), meadow_cool * 0.22);
 
-		// Close up reveals crisp tactile mossy-grass PBR texture; far away shifts to serene Ghibli watercolor washes!
-		float painter_w = mix(0.36, 0.78, far_w);
-		vec3 alb_g = mix(tex_g * vec3(1.02, 1.12, 0.74), valley_col * (0.80 + g_lum * 0.48), painter_w) * stroke_mod;
+		// Crisp juicy mossy-grass 4K texture stays vivid across normal & mid-far RTS zoom!
+		float painter_w = mix(0.22, 0.56, far_w);
+		vec3 alb_g = mix(tex_g * vec3(1.00, 1.14, 0.70), valley_col * (0.82 + g_lum * 0.48), painter_w) * stroke_mod;
 		blended_albedo += alb_g * w_grass;
 		blended_norm += (use_layer_textures ? sample_zoom_normal(tex_grass_normal, pom_uv, uv_mid, close_w, far_w) : vec3(0.0, 0.0, 1.0)) * w_grass;
 		blended_rough += 0.90 * w_grass;
@@ -415,20 +417,20 @@ void fragment() {
 		float luma = dot(blended_albedo, vec3(0.299, 0.587, 0.114));
 		vec3 memory_wash = mix(vec3(luma) * vec3(0.56, 0.60, 0.72), blended_albedo * vec3(0.58, 0.63, 0.78), 0.52);
 
-		// Unexplored (fog == 0): warm aged washi parchment with billowing sumi-e mist & rice-paper fiber
-		float fiber = vnoise(v_world_pos.xz * 0.48) * 0.5 + vnoise(v_world_pos.xz * 1.25 + vec2(12.3, 5.7)) * 0.5;
-		vec3 washi_light = vec3(0.84, 0.77, 0.64) * (0.94 + fiber * 0.12);
-		vec3 washi_mist = vec3(0.62, 0.57, 0.50);
-		vec3 sumi_billow = vec3(0.32, 0.30, 0.36);
-		vec3 unexplored_col = mix(washi_light, washi_mist, smoothstep(0.28, 0.74, cloud_fbm) * 0.65);
-		unexplored_col = mix(unexplored_col, sumi_billow, smoothstep(0.62, 0.90, fn2 * 0.6 + fn3 * 0.4) * 0.34);
+		// Unexplored (fog == 0): fallback multicolor Ukiyo-e volumetric cloud palette (primary cloud sea runs in sobel_ink_post!)
+		float macro_a = vnoise(v_world_pos.xz * 0.018 + vec2(TIME * 0.004, -TIME * 0.003));
+		float macro_b = vnoise(v_world_pos.xz * 0.024 + vec2(-TIME * 0.003, TIME * 0.005) + vec2(19.4, 6.8));
+		vec3 deep_c = mix(vec3(0.18, 0.22, 0.40), vec3(0.16, 0.35, 0.45), smoothstep(0.28, 0.72, macro_a));
+		vec3 mid_c  = mix(vec3(0.48, 0.44, 0.66), vec3(0.74, 0.50, 0.58), smoothstep(0.36, 0.78, macro_b));
+		vec3 hi_c   = mix(vec3(0.94, 0.88, 0.78), vec3(0.95, 0.78, 0.48), smoothstep(0.42, 0.80, fn3));
+		vec3 unexplored_col = mix(mix(deep_c, mid_c, smoothstep(0.22, 0.56, cloud_fbm)), hi_c, smoothstep(0.52, 0.84, cloud_fbm));
 
-		// Delicate sumi-e cloud ink border along the explored/unexplored scroll frontier
+		// Delicate sumi-e cloud rim border along the explored/unexplored scroll frontier
 		float frontier_band = explored_t * (1.0 - explored_t) * 4.0;
-		vec3 frontier_ink = mix(vec3(0.20, 0.19, 0.28), vec3(0.88, 0.83, 0.72), smoothstep(0.35, 0.75, cloud_fbm));
+		vec3 frontier_ink = mix(vec3(0.24, 0.26, 0.44), vec3(0.95, 0.86, 0.68), smoothstep(0.35, 0.75, cloud_fbm));
 
 		vec3 fogged = mix(unexplored_col, mix(memory_wash, blended_albedo, visible_t), explored_t);
-		blended_albedo = mix(fogged, frontier_ink, frontier_band * 0.32);
+		blended_albedo = mix(fogged, frontier_ink, frontier_band * 0.34);
 	}
 
 	if (!use_layer_textures) {
@@ -442,8 +444,8 @@ void fragment() {
 	}
 	blended_norm = normalize(mix(vec3(0.0, 0.0, 1.0), blended_norm, fog_explored_mask));
 
-	// Zoom-reactive normal strength: tactile up close, silky painterly from high above
-	float dist_norm_depth = normal_strength * mix(0.44, 0.96, close_w) * (1.0 - far_w * 0.68);
+	// Zoom-reactive normal strength: keeps cobblestones, rock strata & grass crisp across full RTS camera zoom
+	float dist_norm_depth = normal_strength * mix(0.64, 1.0, close_w) * (1.0 - far_w * 0.48);
 
 	ALBEDO = blended_albedo;
 	NORMAL_MAP = blended_norm * 0.5 + 0.5;

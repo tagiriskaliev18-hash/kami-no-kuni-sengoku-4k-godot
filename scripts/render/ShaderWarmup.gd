@@ -1,14 +1,15 @@
 extends Node3D
 
 # =============================================================================
-# Kami no Kuni: Sengoku Legends 4K — Vulkan / D3D12 PSO Shader Pre-Warming Scene
-# Renders all 5 master shaders (all key variants) + GPUParticles3D materials
-# inside the camera frustum for ~0.65s so gameplay runs with ZERO compile hitch.
+# Kami no Kuni: Sengoku Legends 4K — Cinematic Japanese Key-Art Splash & PSO Warmup
+# 1. Immediately sets our custom lacquer seal app icon in the Windows taskbar (replacing Godot!).
+# 2. Displays the full-bleed Japanese Ukiyo-e key art describing the entire game with subtle
+#    Ken Burns motion, calligraphic title crest, and live shader PSO pre-warming!
 # =============================================================================
 
 @export_file("*.tscn") var next_scene_path: String = "res://scenes/main_menu.tscn"
-@export var warmup_duration: float = 0.65
-@export var min_frames: int = 10
+@export var warmup_duration: float = 2.65
+@export var min_frames: int = 12
 
 const SHADER_PATHS := {
 	"master": "res://shaders/okami_comic_master.gdshader",
@@ -17,22 +18,56 @@ const SHADER_PATHS := {
 	"water": "res://shaders/hokusai_water_4k.gdshader",
 	"terrain": "res://shaders/terrain_4k_pom.gdshader",
 }
+const SPLASH_ART_PATH := "res://assets/branding/boot_splash_art.png"
+const APP_ICON_PATH := "res://assets/branding/app_icon.png"
 
 var _elapsed: float = 0.0
 var _frame_count: int = 0
 var _transitioned: bool = false
+var _skip_requested: bool = false
 var _warmup_stage: Node3D
 var _camera: Camera3D
 var _progress_bar: ProgressBar
 var _status_label: Label
+var _art_rect: TextureRect
+var _fade_overlay: ColorRect
+var _effective_dur: float = 2.65
 
 
 func _ready() -> void:
+	_apply_window_taskbar_icon()
+	# Fast-path in headless / QA automation runs so test harnesses stay snappy
+	var fast_qa := DisplayServer.get_name() == "headless"
+	for arg in OS.get_cmdline_args():
+		if arg.begins_with("--qa") or arg == "--bench":
+			fast_qa = true
+			break
+	_effective_dur = 0.55 if fast_qa else maxf(2.4, warmup_duration)
+
 	_build_environment()
 	_build_camera_and_sobel()
 	_build_warmup_meshes()
 	_build_warmup_particles()
 	_build_loading_overlay()
+
+
+func _apply_window_taskbar_icon() -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	var icon_tex := load(APP_ICON_PATH) as Texture2D
+	if icon_tex != null:
+		var img := icon_tex.get_image()
+		if img != null and not img.is_empty():
+			if img.is_compressed():
+				img.decompress()
+			DisplayServer.set_icon(img)
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if _elapsed >= 0.85 and _frame_count >= min_frames:
+		if (event is InputEventMouseButton and (event as InputEventMouseButton).pressed) or \
+		   (event is InputEventKey and (event as InputEventKey).pressed):
+			_skip_requested = true
 
 
 func _process(delta: float) -> void:
@@ -41,22 +76,33 @@ func _process(delta: float) -> void:
 
 	_frame_count += 1
 	_elapsed += delta
-	var pct := clampf(maxf(_elapsed / maxf(warmup_duration, 0.05), float(_frame_count) / float(maxi(min_frames, 1))), 0.0, 1.0)
+	var pct := clampf(_elapsed / maxf(_effective_dur, 0.1), 0.0, 1.0)
+
+	if _art_rect != null:
+		# Graceful slow Ken Burns zoom (1.0 -> 1.045) for a living painting feel!
+		var sc := lerpf(1.0, 1.048, smoothstep(0.0, 1.0, pct))
+		_art_rect.pivot_offset = _art_rect.size * 0.5
+		_art_rect.scale = Vector2(sc, sc)
+
+	if _fade_overlay != null:
+		var fade_in_a := 1.0 - smoothstep(0.0, 0.45, _elapsed)
+		var fade_out_a := smoothstep(_effective_dur - 0.35, _effective_dur, _elapsed) if not _skip_requested else 1.0
+		_fade_overlay.color.a = clampf(maxf(fade_in_a, fade_out_a), 0.0, 1.0)
 
 	if _progress_bar != null:
 		_progress_bar.value = pct * 100.0
 	if _status_label != null:
 		if pct < 0.35:
-			_status_label.text = "Warming Ukiyo-e Master & Hull Outline PSOs..."
-		elif pct < 0.70:
-			_status_label.text = "Warming 4K POM Terrain, Hokusai Water & Sobel Ink..."
+			_status_label.text = "Пробуждение духов укиё-э и компиляция шейдеров..."
+		elif pct < 0.72:
+			_status_label.text = "Подготовка долины Сэнгоку, сакуры и вод Хокусая..."
 		else:
-			_status_label.text = "Warming GPUParticles3D & Entering Sengoku Valley..."
+			_status_label.text = "Вход в мир «Ками но Куни»..."
 
 	if _warmup_stage != null:
 		_warmup_stage.rotate_y(delta * 1.6)
 
-	if _elapsed >= warmup_duration and _frame_count >= min_frames:
+	if (_elapsed >= _effective_dur or _skip_requested) and _frame_count >= min_frames:
 		_transitioned = true
 		var dest := next_scene_path
 		var gs := get_node_or_null("/root/GameSettings")
@@ -69,7 +115,7 @@ func _process(delta: float) -> void:
 func _build_environment() -> void:
 	var env := Environment.new()
 	env.background_mode = Environment.BG_COLOR
-	env.background_color = Color(0.08, 0.07, 0.12)
+	env.background_color = Color(0.06, 0.05, 0.09)
 	env.tonemap_mode = Environment.TONE_MAPPER_AGX
 	env.glow_enabled = true
 
@@ -123,7 +169,6 @@ func _build_warmup_meshes() -> void:
 	var box := BoxMesh.new()
 	box.size = Vector3(0.75, 0.75, 0.75)
 
-	# 1. Master shader variants (opaque, team-color, alpha-scissor foliage+wind, crimson demon, hit-flash)
 	if master_shader != null:
 		var variants := [
 			{ "use_player_color": false, "use_alpha_scissor": false, "wind_sway": false, "crimson_demon_copy": false, "hit_flash": 0.0, "hull": -1 },
@@ -154,7 +199,6 @@ func _build_warmup_meshes() -> void:
 			mi.position = Vector3(-2.4 + float(i) * 1.2, 1.35, 0.0)
 			_warmup_stage.add_child(mi)
 
-	# 2. Terrain 4K POM shader patch
 	if terrain_shader != null:
 		var plane := PlaneMesh.new()
 		plane.size = Vector2(5.0, 5.0)
@@ -168,7 +212,6 @@ func _build_warmup_meshes() -> void:
 		tmi.position = Vector3(0.0, 0.0, 0.0)
 		_warmup_stage.add_child(tmi)
 
-	# 3. Hokusai Water 4K shader patch
 	if water_shader != null:
 		var wplane := PlaneMesh.new()
 		wplane.size = Vector2(4.0, 4.0)
@@ -184,9 +227,9 @@ func _build_warmup_meshes() -> void:
 
 func _build_warmup_particles() -> void:
 	var colors := [
-		Color(1.0, 0.72, 0.84), # Sakura petals
-		Color(1.0, 0.42, 0.12), # Dragon fire embers
-		Color(0.08, 0.05, 0.14), # Sumi-e ink splashes
+		Color(1.0, 0.72, 0.84),
+		Color(1.0, 0.42, 0.12),
+		Color(0.08, 0.05, 0.14),
 	]
 	for idx in range(colors.size()):
 		var p := GPUParticles3D.new()
@@ -222,36 +265,100 @@ func _build_loading_overlay() -> void:
 	add_child(layer)
 
 	var bg := ColorRect.new()
-	bg.color = Color(0.07, 0.055, 0.10, 0.96)
+	bg.color = Color(0.055, 0.045, 0.075, 1.0)
 	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
 	layer.add_child(bg)
 
-	var center := CenterContainer.new()
-	center.set_anchors_preset(Control.PRESET_FULL_RECT)
-	layer.add_child(center)
+	# Full-bleed Japanese Ukiyo-e Key Art Splash!
+	var splash_tex := load(SPLASH_ART_PATH) as Texture2D
+	if splash_tex != null:
+		_art_rect = TextureRect.new()
+		_art_rect.name = "JapaneseSplashKeyArt"
+		_art_rect.texture = splash_tex
+		_art_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+		_art_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		_art_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+		layer.add_child(_art_rect)
 
-	var vbox := VBoxContainer.new()
-	vbox.custom_minimum_size = Vector2(620.0, 0.0)
-	vbox.add_theme_constant_override("separation", 14)
-	center.add_child(vbox)
+	# Bottom dark lacquer gradient strip for crisp title & progress legibility without covering the art!
+	var bot_grad := TextureRect.new()
+	bot_grad.anchor_left = 0.0
+	bot_grad.anchor_right = 1.0
+	bot_grad.anchor_top = 0.64
+	bot_grad.anchor_bottom = 1.0
+	bot_grad.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	var gtex := GradientTexture2D.new()
+	gtex.width = 4; gtex.height = 128
+	gtex.fill_from = Vector2(0.5, 0.0); gtex.fill_to = Vector2(0.5, 1.0)
+	var gr := Gradient.new()
+	gr.set_offset(0, 0.0); gr.set_color(0, Color(0.04, 0.032, 0.055, 0.0))
+	gr.add_point(0.45, Color(0.04, 0.032, 0.055, 0.72))
+	gr.set_offset(gr.get_point_count() - 1, 1.0); gr.set_color(gr.get_point_count() - 1, Color(0.035, 0.028, 0.048, 0.96))
+	gtex.gradient = gr
+	bot_grad.texture = gtex
+	layer.add_child(bot_grad)
+
+	var bot_box := VBoxContainer.new()
+	bot_box.anchor_left = 0.5
+	bot_box.anchor_right = 0.5
+	bot_box.anchor_top = 1.0
+	bot_box.anchor_bottom = 1.0
+	bot_box.offset_left = -420.0
+	bot_box.offset_right = 420.0
+	bot_box.offset_top = -172.0
+	bot_box.offset_bottom = -28.0
+	bot_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	bot_box.add_theme_constant_override("separation", 8)
+	layer.add_child(bot_box)
 
 	var title := Label.new()
-	title.text = "KAMI NO KUNI: SENGOKU LEGENDS 4K"
+	title.text = "KAMI NO KUNI · 神の国"
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.add_theme_font_size_override("font_size", 32)
-	title.add_theme_color_override("font_color", Color(0.98, 0.88, 0.62))
-	vbox.add_child(title)
+	title.add_theme_font_size_override("font_size", 40)
+	title.add_theme_color_override("font_color", Color(0.99, 0.89, 0.60))
+	title.add_theme_color_override("font_shadow_color", Color(0.03, 0.02, 0.04, 0.92))
+	title.add_theme_constant_override("shadow_offset_x", 0)
+	title.add_theme_constant_override("shadow_offset_y", 3)
+	bot_box.add_child(title)
 
-	_status_label = Label.new()
-	_status_label.text = "Pre-warming Forward+ Vulkan/D3D12 4K Shader PSO Cache..."
-	_status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_status_label.add_theme_font_size_override("font_size", 16)
-	_status_label.add_theme_color_override("font_color", Color(0.86, 0.82, 0.74))
-	vbox.add_child(_status_label)
+	var subtitle := Label.new()
+	subtitle.text = "Sengoku Legends 4K  ·  Путь Света Кицунэ и Пламя Они"
+	subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	subtitle.add_theme_font_size_override("font_size", 16)
+	subtitle.add_theme_color_override("font_color", Color(0.95, 0.90, 0.78))
+	subtitle.add_theme_color_override("font_shadow_color", Color(0.02, 0.02, 0.03, 0.90))
+	subtitle.add_theme_constant_override("shadow_offset_y", 2)
+	bot_box.add_child(subtitle)
 
 	_progress_bar = ProgressBar.new()
 	_progress_bar.min_value = 0.0
 	_progress_bar.max_value = 100.0
 	_progress_bar.value = 0.0
-	_progress_bar.custom_minimum_size = Vector2(620.0, 22.0)
-	vbox.add_child(_progress_bar)
+	_progress_bar.show_percentage = false
+	_progress_bar.custom_minimum_size = Vector2(560.0, 10.0)
+	_progress_bar.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	var pb_bg := StyleBoxFlat.new()
+	pb_bg.bg_color = Color(0.08, 0.065, 0.10, 0.88)
+	pb_bg.border_color = Color(0.84, 0.66, 0.28, 0.85)
+	pb_bg.set_border_width_all(1)
+	pb_bg.set_corner_radius_all(5)
+	var pb_fill := StyleBoxFlat.new()
+	pb_fill.bg_color = Color(0.96, 0.76, 0.26, 0.96)
+	pb_fill.set_corner_radius_all(4)
+	_progress_bar.add_theme_stylebox_override("background", pb_bg)
+	_progress_bar.add_theme_stylebox_override("fill", pb_fill)
+	bot_box.add_child(_progress_bar)
+
+	_status_label = Label.new()
+	_status_label.text = "Пробуждение духов укиё-э и компиляция шейдеров..."
+	_status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_status_label.add_theme_font_size_override("font_size", 13)
+	_status_label.add_theme_color_override("font_color", Color(0.86, 0.80, 0.68))
+	bot_box.add_child(_status_label)
+
+	# Smooth fade-in / fade-out velvet curtain
+	_fade_overlay = ColorRect.new()
+	_fade_overlay.color = Color(0.03, 0.025, 0.045, 1.0)
+	_fade_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_fade_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.add_child(_fade_overlay)

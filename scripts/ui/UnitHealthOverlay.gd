@@ -72,14 +72,16 @@ var _qa_popup_seeded: bool = false
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	set_anchors_preset(Control.PRESET_FULL_RECT)
-	var sf := SystemFont.new()
-	sf.font_names = PackedStringArray(["Segoe UI", "Noto Sans", "Meiryo", "Arial", "sans-serif"])
-	sf.font_weight = 700
-	_badge_font = sf
 	_plaque_font_bold = JapaneseUiTheme.get_ui_bold_font()
+	_plaque_font_reg = JapaneseUiTheme.get_ui_font()
+	_badge_font = _plaque_font_bold
+	if _badge_font == null:
+		var sf := SystemFont.new()
+		sf.font_names = PackedStringArray(["Palatino Linotype", "Georgia", "Noto Serif", "serif"])
+		sf.font_weight = 700
+		_badge_font = sf
 	if _plaque_font_bold == null:
 		_plaque_font_bold = _badge_font
-	_plaque_font_reg = JapaneseUiTheme.get_ui_font()
 	if _plaque_font_reg == null:
 		_plaque_font_reg = _badge_font
 
@@ -110,8 +112,10 @@ func _update_damage_trails(dt: float) -> bool:
 	var any_bar := false
 	var sel_units: PackedInt32Array = world.get("selected_unit_ids")
 	var sel_bldg: int = int(world.get("selected_building_id"))
+	var sel_eid_v: Variant = world.get("selected_entity_id")
+	var sel_eid: int = int(sel_eid_v) if sel_eid_v != null else -1
 	var hov_id: int = int(world.get("hovered_entity_id"))
-	if not sel_units.is_empty() or sel_bldg >= 0 or hov_id >= 0:
+	if not sel_units.is_empty() or sel_bldg >= 0 or sel_eid >= 0 or hov_id >= 0:
 		any_bar = true
 
 	var u_recs: Dictionary = world.call("get_all_unit_records")
@@ -139,6 +143,26 @@ func _update_damage_trails(dt: float) -> bool:
 		var constructed: bool = (int(brec.get("flags", 1)) & 1) != 0
 		var key := "b_%d" % int(bid_var)
 		if _step_trail_entry(key, hp, ratio, trail_rate, dt) or ratio < 0.995 or not constructed:
+			any_bar = true
+
+	var snap_v: Variant = world.get("latest_snapshot")
+	if snap_v is Dictionary:
+		var snap: Dictionary = snap_v as Dictionary
+		var a_ids: PackedInt32Array = snap.get("animal_ids", PackedInt32Array())
+		var a_hp: PackedFloat32Array = snap.get("animal_hp", PackedFloat32Array())
+		var a_mhp: PackedFloat32Array = snap.get("animal_max_hp", PackedFloat32Array())
+		var a_len: int = mini(a_ids.size(), mini(a_hp.size(), a_mhp.size()))
+		for ai in range(a_len):
+			var hp: float = a_hp[ai]
+			if hp <= 0.0:
+				continue
+			var max_hp: float = maxf(1.0, a_mhp[ai])
+			var ratio := clampf(hp / max_hp, 0.0, 1.0)
+			var akey := "a_%d" % a_ids[ai]
+			if _step_trail_entry(akey, hp, ratio, trail_rate, dt) or ratio < 0.995:
+				any_bar = true
+		var ents: Variant = snap.get("enterprises", [])
+		if ents is Array and not (ents as Array).is_empty():
 			any_bar = true
 	return any_bar
 
@@ -252,14 +276,22 @@ func _draw() -> void:
 				draw_rect(Rect2(bx + 1.0, py + 0.5, maxf(1.0, (bw - 2.0) * prog), maxf(1.0, ph - 1.0)), COL_BUILD_PROG, true)
 
 	# 2. Draw Units (Infantry, Cavalry, Demons, Daimyo, Heroes + Mana + Level Badge)
+	var gs_u := get_node_or_null("/root/GameSettings")
+	var rev_u: bool = bool(gs_u.reveal_map) if gs_u != null else false
 	var u_recs: Dictionary = world.call("get_all_unit_records")
 	for uid_var in u_recs:
 		var uid: int = int(uid_var)
 		var rec: Dictionary = u_recs[uid]
 		var node: Node3D = rec.get("node", null)
-		if node == null or not node.visible:
+		if node == null or not is_instance_valid(node) or not node.visible:
 			continue
 		var hp: float = float(rec.get("hp", 1.0))
+		if hp <= 0.0:
+			continue
+		var uteam_chk: int = int(rec.get("team", -1))
+		if uteam_chk != local_team and not rev_u and world.has_method("_is_world_pos_visible_fog"):
+			if not bool(world.call("_is_world_pos_visible_fog", node.position.x, node.position.z)):
+				continue
 		var max_hp: float = maxf(1.0, float(rec.get("max_hp", 1.0)))
 		var ratio := clampf(hp / max_hp, 0.0, 1.0)
 		var is_sel: bool = sel_set.has(uid)
@@ -332,8 +364,147 @@ func _draw() -> void:
 				var ty := badge_rect.position.y + badge_rect.size.y * 0.5 + float(fsz) * 0.34
 				draw_string(_badge_font, Vector2(badge_rect.position.x + roundf(2.0 * s), ty), badge_txt, HORIZONTAL_ALIGNMENT_LEFT, badge_w - 2.0, fsz, COL_BADGE_TEXT)
 
-	# 3. Draw In-World Sacred Torii Shrine Plaques, Live Capture Progress & Floating Income Popups
+	# 3. Draw Wild Animal / Wolf HP Bars (ONLY when damaged, selected, or hovered — zero idle clutter!)
+	_draw_animal_hp_bars(cam, vp_size, local_team, hov_type, hov_id, s)
+
+	# 4. Draw Subtle Single-Line Neutral Enterprise Status Badges (ONLY within 58m of camera!)
+	_draw_neutral_enterprise_badges(cam, vp_size, local_team, s)
+
+	# 5. Draw In-World Sacred Torii Shrine Plaques, Live Capture Progress & Floating Income Popups
 	_draw_sacred_torii_plaques_and_popups(cam, vp_size, local_team, s)
+
+
+func _draw_animal_hp_bars(cam: Camera3D, vp_size: Vector2, local_team: int, hov_type: String, hov_id: int, s: float) -> void:
+	var snap_v: Variant = world.get("latest_snapshot")
+	if not (snap_v is Dictionary):
+		return
+	var snap: Dictionary = snap_v as Dictionary
+	var a_ids: PackedInt32Array = snap.get("animal_ids", PackedInt32Array())
+	var a_kinds: PackedInt32Array = snap.get("animal_kinds", PackedInt32Array())
+	var a_pos: PackedVector3Array = snap.get("animal_positions", PackedVector3Array())
+	var a_hp: PackedFloat32Array = snap.get("animal_hp", PackedFloat32Array())
+	var a_mhp: PackedFloat32Array = snap.get("animal_max_hp", PackedFloat32Array())
+	var n: int = mini(a_ids.size(), mini(a_pos.size(), mini(a_hp.size(), a_mhp.size())))
+	if n <= 0:
+		return
+
+	var sel_t_v: Variant = world.get("selected_entity_type")
+	var sel_id_v: Variant = world.get("selected_entity_id")
+	var sel_etype: String = str(sel_t_v) if sel_t_v != null else ""
+	var sel_eid: int = int(sel_id_v) if sel_id_v != null else -1
+
+	for i in range(n):
+		var aid: int = a_ids[i]
+		var hp: float = a_hp[i]
+		if hp <= 0.0:
+			continue
+		var max_hp: float = maxf(1.0, a_mhp[i])
+		var ratio := clampf(hp / max_hp, 0.0, 1.0)
+		var is_sel: bool = (sel_etype == "animal" and sel_eid == aid)
+		var is_hov: bool = (hov_type == "animal" and hov_id == aid)
+		var t_entry: Dictionary = _trails.get("a_%d" % aid, {})
+		var dmg_age: float = float(t_entry.get("dmg_age", 99.0))
+		if not (is_sel or is_hov or ratio < 0.995 or dmg_age < 3.0):
+			continue
+
+		var ak: int = a_kinds[i] if i < a_kinds.size() else 7
+		var head_y: float = 1.65 if ak == 14 else (2.45 if ak in [10, 11] else 1.45)
+		var pos: Vector3 = a_pos[i]
+		# Never leak wild animal / oni HP bars through Fog of War!
+		var gs_a := get_node_or_null("/root/GameSettings")
+		var rev_a: bool = bool(gs_a.reveal_map) if gs_a != null else false
+		if not rev_a and world.has_method("_is_world_pos_visible_fog"):
+			if not bool(world.call("_is_world_pos_visible_fog", pos.x, pos.z)):
+				continue
+		var anchor := Vector3(pos.x, pos.y + head_y, pos.z)
+		if cam.is_position_behind(anchor):
+			continue
+		var sp := cam.unproject_position(anchor)
+		if sp.x < -80.0 or sp.x > vp_size.x + 80.0 or sp.y < -50.0 or sp.y > vp_size.y + 50.0:
+			continue
+
+		var is_hostile: bool = ak in [10, 11, 13, 14]
+		var bw := roundf((40.0 if is_hostile else 32.0) * s)
+		var bh := roundf(5.0 * s)
+		var bx := floorf(sp.x - bw * 0.5)
+		var by := floorf(sp.y - bh * 0.5)
+		var pseudo_team: int = 6 if is_hostile else 7
+		var trail_r: float = float(t_entry.get("trail", ratio))
+		_draw_hp_bar_rect(bx, by, bw, bh, ratio, trail_r, max_hp, 100.0, pseudo_team, local_team, is_sel or is_hov, s)
+
+
+func _draw_neutral_enterprise_badges(cam: Camera3D, vp_size: Vector2, local_team: int, s: float) -> void:
+	var f_bold: Font = _plaque_font_bold if _plaque_font_bold != null else _badge_font
+	if f_bold == null:
+		return
+	var snap_v: Variant = world.get("latest_snapshot")
+	if not (snap_v is Dictionary):
+		return
+	var ents_v: Variant = (snap_v as Dictionary).get("enterprises", [])
+	if not (ents_v is Array):
+		return
+
+	var b_recs: Dictionary = world.call("get_all_building_records")
+	for ev in (ents_v as Array):
+		if not (ev is Dictionary):
+			continue
+		var ent: Dictionary = ev as Dictionary
+		var status: int = int(ent.get("status", 0))
+		var allied_team: int = int(ent.get("allied_team", -1))
+		if status == 3 or (status == 2 and allied_team != local_team):
+			continue
+
+		var bid: int = int(ent.get("building_id", -1))
+		if bid >= 0 and b_recs.has(bid):
+			var bn: Node3D = (b_recs[bid] as Dictionary).get("node", null)
+			if bn != null and not bn.visible:
+				continue
+
+		var ex: float = float(ent.get("x", 0.0))
+		var ez: float = float(ent.get("z", 0.0))
+		var ey: float = float(world.call("sample_terrain_height", ex, ez)) if world.has_method("sample_terrain_height") else 0.0
+		var anchor := Vector3(ex, ey + 5.1, ez)
+		if cam.is_position_behind(anchor):
+			continue
+		if cam.global_position.distance_to(anchor) > 58.0:
+			continue
+		var sp := cam.unproject_position(anchor)
+		if sp.x < -140.0 or sp.x > vp_size.x + 140.0 or sp.y < 68.0 or sp.y > vp_size.y - 120.0:
+			continue
+
+		var ename: String = str(ent.get("name", "Предприятие")).strip_edges()
+		var tag_txt: String
+		var border_col: Color
+		var txt_col: Color
+		if status == 0:
+			tag_txt = "%s · Помочь" % ename
+			border_col = Color(0.92, 0.76, 0.36, 0.90)
+			txt_col = Color(1.0, 0.90, 0.56, 0.96)
+		elif status == 1:
+			var th: int = int(ent.get("threats_alive", 0))
+			tag_txt = "%s · Угроз: %d" % [ename, th]
+			border_col = Color(0.96, 0.54, 0.26, 0.92)
+			txt_col = Color(1.0, 0.80, 0.54, 0.96)
+		else:
+			tag_txt = "%s · +35%%" % ename
+			border_col = Color(0.38, 0.88, 0.72, 0.92)
+			txt_col = Color(0.56, 0.96, 0.78, 0.98)
+
+		var fsz := maxi(10, int(roundf(11.0 * s)))
+		var tw := f_bold.get_string_size(tag_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fsz).x
+		var pad_x := roundf(8.0 * s)
+		var pad_y := roundf(4.0 * s)
+		var pw := tw + pad_x * 2.0
+		var ph := float(fsz) + pad_y * 2.0 + 2.0
+		var px := floorf(sp.x - pw * 0.5)
+		var py := floorf(sp.y - ph)
+		var prect := Rect2(px, py, pw, ph)
+		_had_visible_bars = true
+		draw_rect(prect, Color(0.058, 0.052, 0.072, 0.86), true)
+		draw_rect(prect, border_col, false, 1.0)
+		var ty := py + pad_y + float(fsz) * 0.88
+		draw_string(f_bold, Vector2(px + pad_x + 1.0, ty + 1.0), tag_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fsz, Color(0.02, 0.01, 0.02, 0.82))
+		draw_string(f_bold, Vector2(px + pad_x, ty), tag_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fsz, txt_col)
 
 
 func _draw_hp_bar_rect(
@@ -530,6 +701,12 @@ func _draw_sacred_torii_plaques_and_popups(cam: Camera3D, vp_size: Vector2, loca
 		var site: Dictionary = s_var as Dictionary
 		var sx := float(site.get("x", 0.0))
 		var sz := float(site.get("z", 0.0))
+		# Hide Sacred Torii world plaque while the shrine is still inside unexplored Fog of War!
+		var gs_s := get_node_or_null("/root/GameSettings")
+		var rev_s: bool = bool(gs_s.reveal_map) if gs_s != null else false
+		if not rev_s and not qa_asc and world.has_method("_is_world_pos_explored_fog"):
+			if not bool(world.call("_is_world_pos_explored_fog", sx, sz)):
+				continue
 		var sy := float(site.get("y", 0.0))
 		if sy <= 0.01 and world.has_method("sample_terrain_height"):
 			sy = float(world.call("sample_terrain_height", sx, sz))
@@ -574,12 +751,12 @@ func _draw_sacred_torii_plaques_and_popups(cam: Camera3D, vp_size: Vector2, loca
 			torii_accent = COL_TORII_CRIMSON
 		elif is_capturing:
 			var pct := clampi(int(round(prog * 100.0)), 1, 99)
-			sub_txt = "Захват %d%% · +1.5 Зол/с · +0.6 Духа/с" % pct
+			sub_txt = "Захват %d%% · +1.5 Зол/с · +1.15 Духа/с" % pct
 			sub_col = COL_TORII_GOLD
 			border_col = COL_TORII_GOLD
 			torii_accent = COL_TORII_GOLD
 		elif owner_team == local_team:
-			sub_txt = "Под контролем · +1.5 Зол/с · +0.6 Духа/с"
+			sub_txt = "Под контролем · +1.5 Зол/с · +1.15 Духа/с"
 			sub_col = COL_TORII_EMERALD
 			border_col = COL_TORII_GOLD
 			bg_col = Color(0.068, 0.072, 0.062, 0.92)
@@ -591,7 +768,7 @@ func _draw_sacred_torii_plaques_and_popups(cam: Camera3D, vp_size: Vector2, loca
 			bg_col = Color(0.135, 0.038, 0.046, 0.92)
 			torii_accent = COL_TORII_CRIMSON
 		else:
-			sub_txt = "Святилище · Захватите для +1.5 Зол/с · +0.6 Духа/с"
+			sub_txt = "Святилище · Захватите для +1.5 Зол/с · +1.15 Духа/с"
 			sub_col = COL_TORII_PARCHMENT
 			border_col = Color(0.84, 0.68, 0.36, 0.90)
 

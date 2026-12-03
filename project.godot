@@ -14,24 +14,33 @@ config/name="Kami no Kuni: Sengoku Legends 4K"
 config/description="4K AAA Ukiyo-e / Sumi-e Sengoku RTS Remaster (Godot 4.7.2 .NET Forward+)"
 run/main_scene="res://scenes/loading_warmup.tscn"
 config/features=PackedStringArray("4.7", "C#", "Forward Plus")
+boot_splash/bg_color=Color(0.055, 0.045, 0.075, 1)
+boot_splash/image="res://assets/branding/boot_splash_art.png"
+config/icon="res://assets/branding/app_icon.png"
+config/windows_native_icon="res://assets/branding/app_icon.ico"
 
 [autoload]
 
 GameSettings="*res://scripts/render/GameSettings.gd"
 SoundManager="*res://scripts/render/SoundManager.gd"
 NetworkManager="*res://scripts/net/NetworkManager.gd"
+MCPRuntime="*uid://cxkm8ev0n54en"
 
 [display]
 
 window/size/viewport_width=1920
 window/size/viewport_height=1080
-window/size/mode=2
+window/size/mode=3
 window/stretch/mode="canvas_items"
 window/stretch/aspect="expand"
 
 [dotnet]
 
 project/assembly_name="KamisOfSengoku"
+
+[editor_plugins]
+
+enabled=PackedStringArray("res://addons/godot_mcp/plugin.cfg", "res://addons/godot_mcp_runtime/plugin.cfg")
 
 [importer_defaults]
 
@@ -134,12 +143,7 @@ toggle_perf={
 
 [rendering]
 
-renderer/rendering_method="forward_plus"
-scaling_3d/mode=0
-scaling_3d/scale=1.0
-anti_aliasing/quality/msaa_3d=2
-anti_aliasing/quality/screen_space_aa=0
-lights_and_shadows/directional_shadow/size=4096
-lights_and_shadows/directional_shadow/soft_shadow_filter_quality=3
-lights_and_shadows/positional_shadow/atlas_size=1024
 textures/vram_compression/import_s3tc_bptc=true
+lights_and_shadows/directional_shadow/soft_shadow_filter_quality=3
+anti_aliasing/quality/msaa_3d=2
+lights_and_shadows/positional_shadow/atlas_size=1024

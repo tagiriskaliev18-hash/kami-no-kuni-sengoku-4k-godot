@@ -11,20 +11,26 @@ signal toast_notice(message: String)
 # lightning bolts, twin-helix spirit tethers, and persistent hero phenomena.
 # =============================================================================
 
+const SHADER_GROUND_RING_ADD := preload("res://shaders/terrain_ground_ring_add.gdshader")
+const SHADER_GROUND_RING_MIX := preload("res://shaders/terrain_ground_ring_mix.gdshader")
+
 const MAX_LIGHT_POOL := 16
 const MAX_RING_POOL := 36
-const MAX_SLASH_POOL := 24
-const MAX_STARBURST_POOL := 16
-const MAX_ONO_POOL := 14
+const MAX_SLASH_POOL := 40
+const MAX_STARBURST_POOL := 32
+const MAX_ONO_POOL := 16
 const MAX_DECAL_POOL := 48
 const MAX_FOOTPRINT_DECALS := 96
 const MAX_BLOOD_DECALS := 64
 const MAX_SCORCH_DECALS := 24
 const MAX_FEAST_WISPS := 30
 const MAX_BURN_VFX := 32
-const MAX_PARTICLE_POOL := 44
-const MAX_BEAM_POOL := 24
+const MAX_GROUND_FIRES := 24
+const MAX_PARTICLE_POOL := 96
+const MAX_BEAM_POOL := 28
 const MAX_ORIGAMI_CRANES := 18
+const MAX_STUCK_ARROWS := 120
+const FISSURE_SEGMENT_COUNT := 14
 
 enum ParticleKind {
 	CLOUD = 0,
@@ -32,6 +38,7 @@ enum ParticleKind {
 	OFUDA = 2,
 	FLAME = 3,
 	SPARK = 4,
+	SHARD = 5,
 }
 
 enum BeamKind {
@@ -86,8 +93,22 @@ var _beam_cursor: int = 0
 var _origami_crane_pool: Array[Dictionary] = []
 var _origami_crane_cursor: int = 0
 
+var _stuck_arrow_pool: Array[Dictionary] = []
+var _stuck_arrow_cursor: int = 0
+
+var _ground_fire_pool: Array[Dictionary] = []
+var _ground_fire_cursor: int = 0
+var _ground_fire_emit_cd: float = 0.0
+
+# GPU Terrain-Conforming & Fog-of-War ground-ring shader bindings
+var _terrain_height_tex: Texture2D = null
+var _terrain_world_size: float = 296.0
+var _fog_tex: Texture2D = null
+var _terrain_sampler: Callable = Callable()
+var _ground_ring_mats: Array[ShaderMaterial] = []
+
 # Persistent entity visuals
-var _fissure_nodes: Dictionary = {} # id -> Dictionary { root, vein_mat, light, flames, smoke }
+var _fissure_nodes: Dictionary = {} # id -> Dictionary { root, erupt_age, erupt_dur, segments, start_p, end_p, travel_light, light, vein_mat, rock_mat, flames }
 var _sun_nodes: Dictionary = {}     # id -> Dictionary { root, mandala, enso, rays, flash, ground_seal, ground_mat, light }
 var _solar_reveal_nodes: Dictionary = {} # id -> Dictionary { root, outer_ring, inner_mandala, outer_mat, inner_mat, rays, ray_mat }
 
@@ -103,6 +124,7 @@ var _tex_spiderweb: ImageTexture
 var _tex_cursed_seal: ImageTexture
 var _tex_solar_mandala: ImageTexture
 var _tex_spark_stroke: ImageTexture
+var _tex_shard: ImageTexture
 
 # Ground decal brush textures
 var _tex_crater: ImageTexture
@@ -116,6 +138,7 @@ var _tex_footprint_claw: ImageTexture
 
 # Shared meshes & particle curves (built once in _ready)
 var _mesh_ground_quad: PlaneMesh
+var _mesh_aerial_quad: PlaneMesh
 var _mesh_billboard_quad: QuadMesh
 var _mesh_sun_sphere: SphereMesh
 var _mesh_sun_halo: SphereMesh
@@ -124,11 +147,15 @@ var _mesh_solar_rays: ArrayMesh
 var _mesh_crane_body: ArrayMesh
 var _mesh_crane_wing_l: ArrayMesh
 var _mesh_crane_wing_r: ArrayMesh
+var _mesh_stuck_arrow: ArrayMesh
+var _mesh_arrow_flame: QuadMesh
+var _mesh_ground_fire_quad: ArrayMesh
 
 var _curve_cloud_scale: CurveTexture
 var _curve_petal_scale: CurveTexture
 var _curve_flame_scale: CurveTexture
 var _curve_spark_scale: CurveTexture
+var _curve_shard_scale: CurveTexture
 
 var _grad_fade_soft: GradientTexture1D
 var _grad_fade_flame: GradientTexture1D
@@ -140,6 +167,7 @@ var _particle_scale: float = 0.9
 var _elapsed_time: float = 0.0
 var _sound_event_arg_count: int = -1
 var _sacred_capture_burst_times: Dictionary = {} # Vector2i bucket -> last _elapsed_time
+var _construction_burst_times: Dictionary = {}   # Vector2i bucket -> last _elapsed_time
 
 const LOCAL_AUDIO_EVENTS := {
 	"arrow_fired": true,
@@ -211,6 +239,83 @@ func _on_preset_changed(_preset: int) -> void:
 	var gs := get_node_or_null("/root/GameSettings")
 	if gs != null:
 		_particle_scale = gs.get_vfx_particle_scale()
+
+
+# =============================================================================
+# GPU Terrain-Conforming & Fog-of-War Ground Ring Material Management
+# =============================================================================
+
+func _make_ground_ring_mat(
+	tex: Texture2D,
+	additive: bool,
+	y_lift: float,
+	render_prio: int,
+	lock_to_ground: bool = true
+) -> ShaderMaterial:
+	var mat := ShaderMaterial.new()
+	mat.shader = SHADER_GROUND_RING_ADD if additive else SHADER_GROUND_RING_MIX
+	mat.render_priority = render_prio
+	mat.set_shader_parameter("albedo_tex", tex)
+	mat.set_shader_parameter("tint_color", Color(1.0, 1.0, 1.0, 1.0))
+	mat.set_shader_parameter("hdr_boost", 1.0)
+	mat.set_shader_parameter("y_lift", y_lift)
+	mat.set_shader_parameter("lock_to_ground", lock_to_ground)
+	mat.set_shader_parameter("world_size", _terrain_world_size)
+	mat.set_shader_parameter("use_height_map", _terrain_height_tex != null)
+	if _terrain_height_tex != null:
+		mat.set_shader_parameter("height_map", _terrain_height_tex)
+	mat.set_shader_parameter("use_fog_map", _fog_tex != null)
+	if _fog_tex != null:
+		mat.set_shader_parameter("fog_map", _fog_tex)
+	mat.set_shader_parameter("fog_value_scale", 255.0)
+	_ground_ring_mats.append(mat)
+	return mat
+
+
+func _unregister_ground_ring_mat(mat_v: Variant) -> void:
+	if mat_v is ShaderMaterial:
+		var idx := _ground_ring_mats.find(mat_v as ShaderMaterial)
+		if idx >= 0:
+			_ground_ring_mats.remove_at(idx)
+
+
+func set_terrain_height_map(tex: Texture2D, w_size: float) -> void:
+	_terrain_height_tex = tex
+	if w_size > 1.0:
+		_terrain_world_size = w_size
+	var kept: Array[ShaderMaterial] = []
+	for mat in _ground_ring_mats:
+		if mat == null or not is_instance_valid(mat):
+			continue
+		kept.append(mat)
+		mat.set_shader_parameter("use_height_map", tex != null)
+		if tex != null:
+			mat.set_shader_parameter("height_map", tex)
+		mat.set_shader_parameter("world_size", _terrain_world_size)
+	_ground_ring_mats = kept
+
+
+func set_fog_map(tex: Texture2D, w_size: float) -> void:
+	_fog_tex = tex
+	if w_size > 1.0:
+		_terrain_world_size = w_size
+	var kept: Array[ShaderMaterial] = []
+	for mat in _ground_ring_mats:
+		if mat == null or not is_instance_valid(mat):
+			continue
+		kept.append(mat)
+		mat.set_shader_parameter("use_fog_map", tex != null)
+		if tex != null:
+			mat.set_shader_parameter("fog_map", tex)
+		mat.set_shader_parameter("world_size", _terrain_world_size)
+		mat.set_shader_parameter("fog_value_scale", 255.0)
+	_ground_ring_mats = kept
+
+
+func _sample_ground_y(x: float, z: float, fallback_y: float) -> float:
+	if _terrain_sampler.is_valid():
+		return float(_terrain_sampler.call(x, z))
+	return fallback_y
 
 
 # =============================================================================
@@ -296,10 +401,10 @@ func process_events(events: Array, sound_mgr: Node = null, unit_lookup: Callable
 				else:
 					sound_mgr.play_sim_event(ev_type)
 
-		_dispatch_event(ev_type, pos, detail, attacker_info)
+		_dispatch_event(ev_type, pos, detail, attacker_info, ev_team, local_team)
 
 
-func _dispatch_event(ev_type: String, pos: Vector3, detail: String = "", attacker_info: Dictionary = {}) -> void:
+func _dispatch_event(ev_type: String, pos: Vector3, detail: String = "", attacker_info: Dictionary = {}, ev_team: int = -1, local_team: int = 0) -> void:
 	var attacker_key: String = str(attacker_info.get("kind_key", detail)).to_lower()
 	var attacker_yaw: float = float(attacker_info.get("yaw", 0.0))
 	var attacker_pos: Vector3 = attacker_info.get("pos", pos) as Vector3
@@ -363,13 +468,16 @@ func _dispatch_event(ev_type: String, pos: Vector3, detail: String = "", attacke
 
 		# ---------------- ALTAR HERO SKILLS ----------------
 		"hero_lava_fissure":
-			_spawn_starburst(pos + Vector3(0.0, 1.1, 0.0), Color(1.0, 0.44, 0.12), 4.0, 0.45, 2.6)
-			_spawn_ring(pos + Vector3(0.0, 0.18, 0.0), Color(1.0, 0.36, 0.08), 0.8, 8.0, 0.82, 2.6, _tex_enso_ring, 1.6)
-			_spawn_particles(pos + Vector3(0.0, 0.5, 0.0), Color(1.0, 0.48, 0.10), 68, 1.45, 6.2, -3.5, 0.66, Vector3(0.0, 1.0, 0.0), 2.6, ParticleKind.FLAME)
-			_spawn_particles(pos + Vector3(0.0, 0.8, 0.0), Color(0.24, 0.18, 0.16), 28, 1.65, 3.2, 1.8, 0.98, Vector3(0.0, 1.0, 0.0), 2.4, ParticleKind.CLOUD)
-			_spawn_light(pos + Vector3(0.0, 2.6, 0.0), Color(1.0, 0.38, 0.08), 8.5, 20.0, 1.05)
-			_spawn_decal(pos, _tex_lava, Vector3(7.4, 4.0, 7.4), Color(1.0, 0.62, 0.24, 0.94), 9.0)
-			_spawn_ono(pos + Vector3(0.0, 3.1, 0.0), "溶岩!", Color(1.0, 0.44, 0.12), Color(1.0, 0.78, 0.22), 1.32, 1.15)
+			# Punchy cast-origin seismic slam without prematurely painting a flat full-path decal
+			# (the 14-segment 3D obsidian & magma fissure erupts progressively via sync_persistent!)
+			_spawn_starburst(pos + Vector3(0.0, 1.15, 0.0), Color(1.0, 0.44, 0.12), 4.2, 0.44, 2.7)
+			_spawn_ring(pos + Vector3(0.0, 0.18, 0.0), Color(1.0, 0.36, 0.08), 0.7, 5.2, 0.74, 2.6, _tex_enso_ring, 1.8)
+			_spawn_particles(pos + Vector3(0.0, 0.45, 0.0), Color(0.20, 0.15, 0.17), 16, 0.85, 5.8, -11.5, 0.24, Vector3(0.0, 1.0, 0.0), 1.1, ParticleKind.SHARD)
+			_spawn_particles(pos + Vector3(0.0, 0.55, 0.0), Color(1.0, 0.48, 0.10), 42, 1.15, 5.4, -2.5, 0.62, Vector3(0.0, 1.0, 0.0), 1.4, ParticleKind.FLAME)
+			_spawn_particles(pos + Vector3(0.0, 0.75, 0.0), Color(0.24, 0.18, 0.16), 20, 1.45, 3.0, 1.8, 0.90, Vector3(0.0, 1.0, 0.0), 1.4, ParticleKind.CLOUD)
+			_spawn_light(pos + Vector3(0.0, 2.4, 0.0), Color(1.0, 0.40, 0.08), 8.2, 18.0, 0.85)
+			var fissure_kanji := "裂岩!" if (int(_elapsed_time * 10.0) % 2 == 0) else "溶岩!"
+			_spawn_ono(pos + Vector3(0.0, 3.15, 0.0), fissure_kanji, Color(1.0, 0.46, 0.12), Color(1.0, 0.80, 0.24), 1.36, 1.18)
 
 		"hero_terracotta_horde":
 			_spawn_ring(pos + Vector3(0.0, 0.16, 0.0), Color(0.92, 0.64, 0.26), 1.0, 10.0, 1.18, 2.2, _tex_enso_ring, 1.1)
@@ -381,9 +489,21 @@ func _dispatch_event(ev_type: String, pos: Vector3, detail: String = "", attacke
 			_spawn_ono(pos + Vector3(0.0, 3.3, 0.0), "兵馬!", Color(0.98, 0.74, 0.30), Color(1.0, 0.88, 0.56), 1.32, 1.15)
 
 		"terracotta_eye_ignite":
-			_spawn_starburst(pos + Vector3(0.0, 1.75, 0.0), Color(1.0, 0.86, 0.24), 1.4, 0.28, 2.5)
-			_spawn_light(pos + Vector3(0.0, 1.8, 0.0), Color(1.0, 0.84, 0.20), 4.5, 7.5, 0.55)
-			_spawn_particles(pos + Vector3(0.0, 1.7, 0.0), Color(1.0, 0.88, 0.28), 22, 0.7, 2.6, 0.8, 0.22, Vector3(0.0, 1.0, 0.0), 0.45, ParticleKind.SPARK)
+			# 26 tumbling terracotta & ochre clay shards shedding off the awakening warrior's body!
+			_spawn_particles(pos + Vector3(0.0, 1.15, 0.0), Color(0.76, 0.38, 0.21), 16, 0.88, 2.8, -10.8, 0.20, Vector3(0.0, 0.65, 0.0), 0.48, ParticleKind.SHARD)
+			_spawn_particles(pos + Vector3(0.0, 1.15, 0.0), Color(0.86, 0.54, 0.30), 10, 0.82, 2.4, -10.8, 0.17, Vector3(0.0, 0.55, 0.0), 0.48, ParticleKind.SHARD)
+			# Warm dry terracotta dust cloud shedding off shoulders
+			_spawn_particles(pos + Vector3(0.0, 1.25, 0.0), Color(0.78, 0.54, 0.36), 12, 0.96, 1.9, -0.5, 0.56, Vector3(0.0, 0.8, 0.0), 0.52, ParticleKind.CLOUD)
+			# Crisp golden-amber eye ignition starburst + sparks at head height
+			_spawn_starburst(pos + Vector3(0.0, 1.72, 0.0), Color(1.0, 0.86, 0.24), 1.65, 0.30, 2.6)
+			_spawn_light(pos + Vector3(0.0, 1.76, 0.0), Color(1.0, 0.84, 0.20), 4.6, 8.0, 0.58)
+			_spawn_particles(pos + Vector3(0.0, 1.72, 0.0), Color(1.0, 0.88, 0.28), 20, 0.65, 2.6, 0.8, 0.22, Vector3(0.0, 1.0, 0.0), 0.38, ParticleKind.SPARK)
+
+		"terracotta_emerge":
+			# Earth dust & tumbling clay pebbles bursting at feet as warrior rises into 2-row formation
+			_spawn_ring(pos + Vector3(0.0, 0.14, 0.0), Color(0.90, 0.62, 0.26), 0.35, 2.1, 0.55, 1.9, _tex_enso_ring, 1.4)
+			_spawn_particles(pos + Vector3(0.0, 0.24, 0.0), Color(0.66, 0.42, 0.24), 14, 0.78, 3.4, -11.5, 0.17, Vector3(0.0, 1.0, 0.0), 0.55, ParticleKind.SHARD)
+			_spawn_particles(pos + Vector3(0.0, 0.32, 0.0), Color(0.76, 0.58, 0.40), 12, 0.95, 2.2, 0.45, 0.62, Vector3(0.0, 1.0, 0.0), 0.64, ParticleKind.CLOUD)
 
 		"hero_devour_grab", "hero_devour":
 			_spawn_slash_arc(pos + Vector3(0.0, 1.15, 0.0), Color(0.95, 0.12, 0.18), 3.6, 0.38, 5.2)
@@ -467,11 +587,14 @@ func _dispatch_event(ev_type: String, pos: Vector3, detail: String = "", attacke
 			_spawn_ono(pos + Vector3(0.0, 3.0, 0.0), "炎龍!", Color(1.0, 0.54, 0.16), Color(1.0, 0.86, 0.28), 1.32, 1.05)
 
 		"hero_arrow_hail":
-			_spawn_arrow_hail(pos, 15)
-			_spawn_ring(pos + Vector3(0.0, 0.18, 0.0), Color(0.98, 0.84, 0.42), 1.0, 6.2, 0.92, 2.2, _tex_enso_ring, 1.8)
-			_spawn_particles(pos + Vector3(0.0, 0.4, 0.0), Color(0.88, 0.78, 0.64), 28, 1.0, 3.6, 0.4, 0.75, Vector3(0.0, 1.0, 0.0), 3.8, ParticleKind.CLOUD)
-			_spawn_particles(pos + Vector3(0.0, 0.6, 0.0), Color(1.0, 0.88, 0.44), 32, 0.65, 4.8, -7.0, 0.24, Vector3(0.0, 1.0, 0.0), 3.6, ParticleKind.SPARK)
-			_spawn_ono(pos + Vector3(0.0, 3.2, 0.0), "矢雨!", Color(1.0, 0.88, 0.42), Color(1.0, 0.64, 0.24), 1.24, 1.0)
+			# Real physical 3D arrows are launched by Shiro & nearby archers and stick via spawn_stuck_arrow!
+			# Show crisp target-zone Enso telegraph, impact dust/spark accents & 矢雨! manga stamp (NO fake sky-streaks!)
+			_spawn_ring(pos + Vector3(0.0, 0.18, 0.0), Color(0.98, 0.84, 0.40), 1.2, 5.8, 1.12, 2.3, _tex_enso_ring, 1.65)
+			_spawn_ring(pos + Vector3(0.0, 0.24, 0.0), Color(1.0, 0.56, 0.18), 0.7, 3.8, 0.85, 2.1, _tex_enso_ring, -2.2)
+			_spawn_particles(pos + Vector3(0.0, 0.4, 0.0), Color(0.88, 0.78, 0.64), 26, 1.05, 3.6, 0.4, 0.76, Vector3(0.0, 1.0, 0.0), 3.8, ParticleKind.CLOUD)
+			_spawn_particles(pos + Vector3(0.0, 0.6, 0.0), Color(1.0, 0.88, 0.44), 32, 0.68, 4.8, -7.2, 0.26, Vector3(0.0, 1.0, 0.0), 3.6, ParticleKind.SPARK)
+			_spawn_light(pos + Vector3(0.0, 2.4, 0.0), Color(1.0, 0.82, 0.36), 4.6, 14.0, 0.65)
+			_spawn_ono(pos + Vector3(0.0, 3.2, 0.0), "矢雨!", Color(1.0, 0.88, 0.42), Color(1.0, 0.64, 0.24), 1.30, 1.08)
 
 		"hero_dragon_split", "hero_dragon_reunite":
 			_spawn_starburst(pos + Vector3(0.0, 1.8, 0.0), Color(1.0, 0.82, 0.26), 4.8, 0.44, 2.7)
@@ -542,39 +665,48 @@ func _dispatch_event(ev_type: String, pos: Vector3, detail: String = "", attacke
 
 		# ---------------- COMBAT & WORLD EVENTS ----------------
 		"iaido_crit":
-			_spawn_slash_arc(pos + Vector3(0.0, 1.15, 0.0), Color(1.0, 0.94, 0.56), 1.85, 0.22, 6.8)
-			_spawn_starburst(pos + Vector3(0.0, 1.20, 0.0), Color(1.0, 0.95, 0.62), 1.25, 0.20, 2.4)
-			_spawn_particles(pos + Vector3(0.0, 1.15, 0.0), Color(1.0, 0.90, 0.44), 14, 0.42, 4.8, -5.8, 0.16, Vector3(0.0, 1.0, 0.0), 0.35, ParticleKind.SPARK)
-			spawn_blood_spray(pos + Vector3(0.0, 1.0, 0.0), Vector3(sin(attacker_yaw), 0.55, cos(attacker_yaw)), 1.0)
-			spawn_blood_decal(pos, 0.85)
-			_spawn_light(pos + Vector3(0.0, 1.5, 0.0), Color(1.0, 0.88, 0.40), 4.2, 7.5, 0.24)
-			_spawn_ono(pos + Vector3(0.0, 2.55, 0.0), "斬!", Color(1.0, 0.96, 0.74), Color(1.0, 0.80, 0.24), 1.05, 0.82)
+			_spawn_slash_arc(pos + Vector3(0.0, 1.15, 0.0), Color(1.0, 0.94, 0.56), 2.45, 0.30, 7.2)
+			_spawn_starburst(pos + Vector3(0.0, 1.20, 0.0), Color(1.0, 0.95, 0.62), 2.35, 0.24, 2.8)
+			_spawn_particles(pos + Vector3(0.0, 1.15, 0.0), Color(1.0, 0.90, 0.44), 18, 0.44, 5.6, -6.5, 0.24, Vector3(0.0, 1.0, 0.0), 0.38, ParticleKind.SPARK)
+			spawn_blood_spray(pos + Vector3(0.0, 1.0, 0.0), Vector3(sin(attacker_yaw), 0.55, cos(attacker_yaw)), 1.20)
+			spawn_blood_decal(pos, 0.95)
+			_spawn_light(pos + Vector3(0.0, 1.5, 0.0), Color(1.0, 0.88, 0.40), 5.0, 9.0, 0.28)
+			_spawn_ono(pos + Vector3(0.0, 2.65, 0.0), "斬!", Color(1.0, 0.96, 0.74), Color(1.0, 0.80, 0.24), 1.18, 0.88)
 
 		"melee_hit":
 			var cls_key := attacker_key if not attacker_key.is_empty() else detail
 			spawn_class_strike(pos, attacker_yaw, cls_key, false)
 
+		"arrow_fired":
+			# Bowstring wind glint + crisp ivory-gold arrow launch streak & subtle release puff
+			var adir := Vector3(sin(attacker_yaw), 0.26, cos(attacker_yaw)).normalized()
+			var bow_p := pos + Vector3(0.0, 1.25, 0.0) + adir * 0.45
+			_spawn_arrow_streak(bow_p, bow_p + adir * 2.6, Color(1.0, 0.95, 0.74), 0.17)
+			_spawn_particles(bow_p, Color(1.0, 0.94, 0.70), 8, 0.24, 4.0, -3.5, 0.18, adir, 0.16, ParticleKind.SPARK)
+			_spawn_particles(bow_p, Color(0.94, 0.92, 0.86), 5, 0.28, 1.8, 0.4, 0.30, adir, 0.18, ParticleKind.CLOUD)
+
 		"fire_arrow_fired":
-			var fdir := Vector3(sin(attacker_yaw), 0.22, cos(attacker_yaw))
-			_spawn_arrow_streak(pos, pos + fdir * 3.0, Color(1.0, 0.56, 0.14), 0.22)
-			_spawn_particles(pos, Color(1.0, 0.54, 0.14), 8, 0.38, 3.2, 0.8, 0.20, fdir, 0.20, ParticleKind.FLAME)
-			_spawn_particles(pos, Color(1.0, 0.88, 0.34), 8, 0.32, 3.8, -4.5, 0.14, fdir, 0.18, ParticleKind.SPARK)
+			var fdir := Vector3(sin(attacker_yaw), 0.22, cos(attacker_yaw)).normalized()
+			var fbow := pos + Vector3(0.0, 1.25, 0.0) + fdir * 0.45
+			_spawn_arrow_streak(fbow, fbow + fdir * 3.2, Color(1.0, 0.56, 0.14), 0.22)
+			_spawn_particles(fbow, Color(1.0, 0.54, 0.14), 10, 0.38, 3.4, 0.8, 0.24, fdir, 0.20, ParticleKind.FLAME)
+			_spawn_particles(fbow, Color(1.0, 0.88, 0.34), 10, 0.32, 4.2, -4.5, 0.19, fdir, 0.18, ParticleKind.SPARK)
 
 		"musket_fired":
 			var mdir := Vector3(sin(attacker_yaw), 0.08, cos(attacker_yaw))
 			var muzzle := pos + mdir * 0.65
-			_spawn_starburst(muzzle, Color(1.0, 0.74, 0.22), 0.95, 0.14, 2.6)
-			_spawn_particles(muzzle, Color(1.0, 0.68, 0.20), 10, 0.24, 4.8, 0.4, 0.24, mdir, 0.16, ParticleKind.FLAME)
-			_spawn_particles(muzzle + mdir * 0.25, Color(0.90, 0.88, 0.86), 12, 0.85, 2.4, 1.30, 0.54, mdir + Vector3(0.0, 0.4, 0.0), 0.28, ParticleKind.CLOUD)
-			_spawn_light(muzzle + Vector3(0.0, 0.2, 0.0), Color(1.0, 0.72, 0.26), 4.4, 8.0, 0.16)
+			_spawn_starburst(muzzle, Color(1.0, 0.74, 0.22), 1.65, 0.18, 2.7)
+			_spawn_particles(muzzle, Color(1.0, 0.68, 0.20), 12, 0.26, 5.0, 0.4, 0.26, mdir, 0.18, ParticleKind.FLAME)
+			_spawn_particles(muzzle + mdir * 0.25, Color(0.90, 0.88, 0.86), 14, 0.88, 2.6, 1.30, 0.58, mdir + Vector3(0.0, 0.4, 0.0), 0.28, ParticleKind.CLOUD)
+			_spawn_light(muzzle + Vector3(0.0, 0.2, 0.0), Color(1.0, 0.72, 0.26), 4.8, 9.0, 0.18)
 
 		"shuriken_fired":
 			var sdir := Vector3(sin(attacker_yaw), 0.12, cos(attacker_yaw))
-			_spawn_particles(pos, Color(0.28, 0.96, 0.54), 6, 0.28, 3.4, -3.5, 0.13, sdir, 0.18, ParticleKind.SPARK)
+			_spawn_particles(pos + Vector3(0.0, 1.1, 0.0), Color(0.28, 0.96, 0.54), 8, 0.28, 3.8, -3.5, 0.17, sdir, 0.18, ParticleKind.SPARK)
 
 		"parry_clash":
-			_spawn_starburst(pos + Vector3(0.0, 1.18, 0.0), Color(1.0, 0.94, 0.68), 0.78, 0.18, 2.2)
-			_spawn_particles(pos + Vector3(0.0, 1.15, 0.0), Color(1.0, 0.92, 0.58), 10, 0.34, 4.2, -7.0, 0.15, Vector3(0.0, 1.0, 0.0), 0.24, ParticleKind.SPARK)
+			_spawn_starburst(pos + Vector3(0.0, 1.18, 0.0), Color(1.0, 0.94, 0.68), 1.75, 0.22, 2.7)
+			_spawn_particles(pos + Vector3(0.0, 1.15, 0.0), Color(1.0, 0.92, 0.58), 14, 0.36, 5.2, -7.8, 0.22, Vector3(0.0, 1.0, 0.0), 0.28, ParticleKind.SPARK)
 
 		"charge_impact", "yokai_oni_slam":
 			var is_oni := ev_type == "yokai_oni_slam"
@@ -619,7 +751,22 @@ func _dispatch_event(ev_type: String, pos: Vector3, detail: String = "", attacke
 			_spawn_ono(pos + Vector3(0.0, 2.9, 0.0), "轟!", Color(1.0, 0.68, 0.22), Color(0.95, 0.28, 0.12), 1.28, 0.98)
 
 		"projectile_hit":
-			if "boulder" in detail or "magma" in detail or "fireball" in detail:
+			if "dragon_fireball" in detail:
+				spawn_dragonfire_detonation(pos)
+			elif detail == "fire_bomb" or detail == "fire:fire_bomb" or "fire_bomb" in detail:
+				# Vivid Okami Horoku-hiya Incendiary Bomb Explosion (Akazonae / black-powder blast!)
+				var gy_fb := _sample_ground_y(pos.x, pos.z, pos.y)
+				var gpos_fb := Vector3(pos.x, gy_fb, pos.z)
+				_spawn_ring(gpos_fb + Vector3(0.0, 0.18, 0.0), Color(1.0, 0.38, 0.10), 0.55, 5.6, 0.72, 2.8, _tex_enso_ring, 2.6, 0.0, true)
+				_spawn_ring(gpos_fb + Vector3(0.0, 0.26, 0.0), Color(1.0, 0.82, 0.28), 0.40, 3.8, 0.54, 3.0, _tex_enso_ring, -3.0, 0.0, true)
+				_spawn_starburst(gpos_fb + Vector3(0.0, 1.10, 0.0), Color(1.0, 0.44, 0.12), 4.2, 0.42, 3.1)
+				_spawn_particles(gpos_fb + Vector3(0.0, 0.65, 0.0), Color(1.0, 0.46, 0.10), 48, 1.05, 7.2, -3.2, 0.74, Vector3(0.0, 1.0, 0.0), 1.35, ParticleKind.FLAME)
+				_spawn_particles(gpos_fb + Vector3(0.0, 0.85, 0.0), Color(1.0, 0.88, 0.36), 34, 0.92, 9.2, -7.8, 0.28, Vector3(0.0, 1.0, 0.0), 1.20, ParticleKind.SPARK)
+				_spawn_particles(gpos_fb + Vector3(0.0, 0.95, 0.0), Color(0.18, 0.15, 0.16), 26, 1.65, 3.8, 1.8, 1.12, Vector3(0.0, 1.0, 0.0), 1.45, ParticleKind.CLOUD)
+				_spawn_decal(gpos_fb, _tex_scorch, Vector3(5.8, 3.6, 5.8), Color(0.24, 0.14, 0.10, 0.90), 22.0)
+				_spawn_light(gpos_fb + Vector3(0.0, 2.2, 0.0), Color(1.0, 0.48, 0.12), 9.2, 18.0, 0.68)
+				_spawn_ono(gpos_fb + Vector3(0.0, 3.1, 0.0), "轟!!", Color(1.0, 0.68, 0.20), Color(0.98, 0.22, 0.08), 1.38, 1.08)
+			elif "boulder" in detail or "magma" in detail or "fireball" in detail:
 				_spawn_starburst(pos + Vector3(0.0, 0.95, 0.0), Color(1.0, 0.54, 0.16), 3.6, 0.38, 2.8)
 				_spawn_ring(pos + Vector3(0.0, 0.18, 0.0), Color(1.0, 0.50, 0.16), 0.5, 5.4, 0.62, 2.5, _tex_enso_ring, 2.2)
 				_spawn_particles(pos + Vector3(0.0, 0.55, 0.0), Color(1.0, 0.48, 0.12), 34, 0.92, 5.8, -4.5, 0.62, Vector3(0.0, 1.0, 0.0), 0.95, ParticleKind.FLAME)
@@ -636,25 +783,51 @@ func _dispatch_event(ev_type: String, pos: Vector3, detail: String = "", attacke
 			elif "spirit" in detail or "solar" in detail:
 				_spawn_ring(pos + Vector3(0.0, 0.22, 0.0), Color(1.0, 0.90, 0.38), 0.35, 3.2, 0.52, 2.2, _tex_enso_ring, 2.0)
 				_spawn_particles(pos + Vector3(0.0, 1.0, 0.0), Color(1.0, 0.96, 0.82), 10, 0.85, 2.6, 1.2, 0.42, Vector3(0.0, 1.0, 0.0), 0.75, ParticleKind.OFUDA)
+			elif "fire" in detail or "flame" in detail:
+				# Flaming arrow hit: crisp ignition flash + flame tongues + bright sparks
+				_spawn_starburst(pos + Vector3(0.0, 0.92, 0.0), Color(1.0, 0.62, 0.18), 1.55, 0.20, 2.6)
+				_spawn_particles(pos + Vector3(0.0, 0.70, 0.0), Color(1.0, 0.54, 0.14), 16, 0.54, 4.4, -4.8, 0.36, Vector3(0.0, 1.0, 0.0), 0.52, ParticleKind.FLAME)
+				_spawn_particles(pos + Vector3(0.0, 0.82, 0.0), Color(1.0, 0.88, 0.44), 14, 0.42, 4.8, -7.2, 0.22, Vector3(0.0, 1.0, 0.0), 0.42, ParticleKind.SPARK)
 			else:
-				# Standard & flaming arrow hits: fiery ignition sparks + subtle dust
-				_spawn_particles(pos + Vector3(0.0, 0.65, 0.0), Color(1.0, 0.58, 0.18), 14, 0.52, 4.2, -5.2, 0.34, Vector3(0.0, 1.0, 0.0), 0.55, ParticleKind.FLAME)
-				_spawn_particles(pos + Vector3(0.0, 0.75, 0.0), Color(1.0, 0.88, 0.44), 12, 0.42, 4.4, -6.5, 0.20, Vector3(0.0, 1.0, 0.0), 0.45, ParticleKind.SPARK)
+				# Standard arrow hit: crisp clash glint + tumbling wood/fleck chips + bright impact sparks
+				_spawn_starburst(pos + Vector3(0.0, 0.95, 0.0), Color(1.0, 0.92, 0.60), 1.38, 0.18, 2.4)
+				_spawn_particles(pos + Vector3(0.0, 0.88, 0.0), Color(0.86, 0.66, 0.38), 9, 0.56, 3.8, -11.5, 0.15, Vector3(0.0, 1.0, 0.0), 0.32, ParticleKind.SHARD)
+				_spawn_particles(pos + Vector3(0.0, 0.92, 0.0), Color(1.0, 0.90, 0.50), 12, 0.38, 4.8, -7.5, 0.22, Vector3(0.0, 1.0, 0.0), 0.36, ParticleKind.SPARK)
 
-		"wood_chop", "build_hammer":
-			_spawn_particles(pos + Vector3(0.0, 1.0, 0.0), Color(0.88, 0.68, 0.40), 9, 0.45, 2.8, -8.5, 0.20, Vector3(0.0, 1.0, 0.0), 0.30, ParticleKind.SPARK)
+		"wood_chop":
+			_spawn_particles(pos + Vector3(0.0, 1.0, 0.0), Color(0.82, 0.60, 0.32), 8, 0.62, 3.2, -11.5, 0.16, Vector3(0.0, 1.0, 0.0), 0.28, ParticleKind.SHARD)
+			_spawn_particles(pos + Vector3(0.0, 1.0, 0.0), Color(0.94, 0.78, 0.46), 6, 0.38, 2.8, -8.5, 0.16, Vector3(0.0, 1.0, 0.0), 0.22, ParticleKind.SPARK)
+
+		"build_hammer":
+			# Tactile carpenter strike: tumbling timber wood chips + warm golden hammer sparks + pale sawdust puff!
+			_spawn_particles(pos + Vector3(0.0, 1.0, 0.0), Color(0.84, 0.62, 0.34), 10, 0.68, 3.5, -11.5, 0.17, Vector3(0.0, 1.0, 0.0), 0.28, ParticleKind.SHARD)
+			_spawn_particles(pos + Vector3(0.0, 1.02, 0.0), Color(1.0, 0.84, 0.36), 8, 0.42, 4.2, -9.2, 0.18, Vector3(0.0, 1.0, 0.0), 0.22, ParticleKind.SPARK)
+			_spawn_particles(pos + Vector3(0.0, 0.96, 0.0), Color(0.90, 0.82, 0.66), 5, 0.64, 1.6, 0.35, 0.44, Vector3(0.0, 1.0, 0.0), 0.28, ParticleKind.CLOUD)
 
 		"mine_hit":
-			_spawn_particles(pos + Vector3(0.0, 0.9, 0.0), Color(1.0, 0.88, 0.34), 11, 0.44, 3.6, -8.0, 0.20, Vector3(0.0, 1.0, 0.0), 0.30, ParticleKind.SPARK)
+			_spawn_particles(pos + Vector3(0.0, 0.9, 0.0), Color(0.48, 0.46, 0.50), 7, 0.60, 3.2, -11.5, 0.15, Vector3(0.0, 1.0, 0.0), 0.26, ParticleKind.SHARD)
+			_spawn_particles(pos + Vector3(0.0, 0.9, 0.0), Color(1.0, 0.88, 0.34), 11, 0.44, 3.8, -8.0, 0.20, Vector3(0.0, 1.0, 0.0), 0.30, ParticleKind.SPARK)
 
 		"tree_fell":
 			_spawn_particles(pos + Vector3(0.0, 1.2, 0.0), Color(0.56, 0.78, 0.38), 26, 1.25, 3.2, -2.2, 0.34, Vector3(0.0, 1.0, 0.0), 1.5, ParticleKind.PETAL)
 			_spawn_particles(pos + Vector3(0.0, 0.5, 0.0), Color(0.84, 0.76, 0.62), 12, 1.05, 2.4, 0.4, 0.74, Vector3(0.0, 1.0, 0.0), 1.4, ParticleKind.CLOUD)
 
 		"building_complete":
-			_spawn_ring(pos + Vector3(0.0, 0.22, 0.0), Color(1.0, 0.88, 0.46), 1.2, 7.8, 0.98, 2.2, _tex_enso_ring, 1.2)
-			_spawn_particles(pos + Vector3(0.0, 1.4, 0.0), Color(1.0, 0.84, 0.90), 38, 1.6, 3.6, 1.2, 0.38, Vector3(0.0, 1.0, 0.0), 2.4, ParticleKind.PETAL)
-			_spawn_particles(pos + Vector3(0.0, 1.5, 0.0), Color(1.0, 0.90, 0.48), 28, 1.2, 4.0, 1.4, 0.24, Vector3(0.0, 1.0, 0.0), 2.2, ParticleKind.SPARK)
+			spawn_construction_complete_burst(pos, 3.0)
+
+		"under_attack":
+			# Urgent local-player under-attack comic warning (throttled strictly to once per 3.0s!)
+			if (ev_team < 0 or ev_team == local_team) and not _ono_cooldowns.has("警!"):
+				_spawn_ring(pos + Vector3(0.0, 0.24, 0.0), Color(1.0, 0.16, 0.14), 1.0, 6.5, 1.05, 2.8, _tex_enso_ring, 2.2)
+				_spawn_ring(pos + Vector3(0.0, 0.34, 0.0), Color(1.0, 0.78, 0.22), 0.6, 4.2, 0.78, 2.5, _tex_enso_ring, -2.6, 0.25)
+				_spawn_energy_pillar(pos + Vector3(0.0, 0.15, 0.0), 11.5, Color(1.0, 0.92, 0.56), Color(1.0, 0.16, 0.14), 0.30, 0.62)
+				_spawn_particles(pos + Vector3(0.0, 1.1, 0.0), Color(1.0, 0.24, 0.16), 18, 0.72, 5.2, 2.2, 0.26, Vector3(0.0, 1.0, 0.0), 1.2, ParticleKind.SPARK)
+				_spawn_light(pos + Vector3(0.0, 2.8, 0.0), Color(1.0, 0.20, 0.16), 6.0, 18.0, 0.65)
+				_spawn_ono(pos + Vector3(0.0, 3.6, 0.0), "警!", Color(1.0, 0.20, 0.16), Color(1.0, 0.86, 0.22), 1.45, 1.35, 3.0)
+
+		"enemy_spotted":
+			if ev_team < 0 or ev_team == local_team:
+				spawn_enemy_spotted(pos, detail == "major" or detail == "hero" or detail == "boss")
 
 		"building_destroyed":
 			if detail == "farm_depleted":
@@ -791,6 +964,8 @@ func _spawn_origami_cranes(center: Vector3, count: int = 6) -> void:
 
 
 func sync_solar_reveals(beacons: Array, terrain_sampler: Callable = Callable(), delta: float = 0.016, local_team: int = -1) -> void:
+	if terrain_sampler.is_valid():
+		_terrain_sampler = terrain_sampler
 	var active_ids: Dictionary = {}
 	var pulse_t := _elapsed_time
 	for b in beacons:
@@ -827,21 +1002,25 @@ func sync_solar_reveals(beacons: Array, terrain_sampler: Callable = Callable(), 
 		var pulse := 0.88 + 0.12 * sin(pulse_t * 3.6 + float(bid) * 1.3)
 		var outer_ring: MeshInstance3D = rec["outer_ring"]
 		var inner_mandala: MeshInstance3D = rec["inner_mandala"]
-		var outer_mat: StandardMaterial3D = rec["outer_mat"]
-		var inner_mat: StandardMaterial3D = rec["inner_mat"]
+		var outer_mat: ShaderMaterial = rec["outer_mat"]
+		var inner_mat: ShaderMaterial = rec["inner_mat"]
 
 		outer_ring.scale = Vector3(brad, 1.0, brad)
 		outer_ring.rotate_y(delta * 0.28)
-		outer_mat.albedo_color = Color(1.0 * 1.75, 0.76 * 1.75, 0.24 * 1.75, 0.42 * fade * pulse)
+		outer_mat.set_shader_parameter("tint_color", Color(1.0, 0.76, 0.24, 0.42 * fade * pulse))
+		outer_mat.set_shader_parameter("hdr_boost", 1.75)
 
 		var inner_r := brad * 0.56
 		inner_mandala.scale = Vector3(inner_r, 1.0, inner_r)
 		inner_mandala.rotate_y(-delta * 0.52)
-		inner_mat.albedo_color = Color(1.0 * 1.95, 0.90 * 1.95, 0.48 * 1.95, 0.34 * fade * pulse)
+		inner_mat.set_shader_parameter("tint_color", Color(1.0, 0.90, 0.48, 0.34 * fade * pulse))
+		inner_mat.set_shader_parameter("hdr_boost", 1.95)
 
 	for bid in _solar_reveal_nodes.keys():
 		if not active_ids.has(bid):
 			var old_rec: Dictionary = _solar_reveal_nodes[bid]
+			_unregister_ground_ring_mat(old_rec.get("outer_mat"))
+			_unregister_ground_ring_mat(old_rec.get("inner_mat"))
 			var old_root: Node3D = old_rec["root"]
 			if is_instance_valid(old_root):
 				old_root.queue_free()
@@ -854,30 +1033,18 @@ func _create_solar_reveal_visual() -> Dictionary:
 
 	var outer_ring := MeshInstance3D.new()
 	outer_ring.mesh = _mesh_ground_quad
+	outer_ring.extra_cull_margin = 6.0
 	outer_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var outer_mat := StandardMaterial3D.new()
-	outer_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	outer_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	outer_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	outer_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	outer_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	outer_mat.albedo_texture = _tex_enso_ring
-	outer_mat.render_priority = 3
+	var outer_mat := _make_ground_ring_mat(_tex_enso_ring, true, 0.22, 3, true)
 	outer_ring.material_override = outer_mat
 	root.add_child(outer_ring)
 
 	var inner_mandala := MeshInstance3D.new()
 	inner_mandala.mesh = _mesh_ground_quad
+	inner_mandala.extra_cull_margin = 6.0
 	inner_mandala.position = Vector3(0.0, 0.08, 0.0)
 	inner_mandala.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var inner_mat := StandardMaterial3D.new()
-	inner_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	inner_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	inner_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	inner_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	inner_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	inner_mat.albedo_texture = _tex_solar_mandala
-	inner_mat.render_priority = 3
+	var inner_mat := _make_ground_ring_mat(_tex_solar_mandala, true, 0.28, 3, true)
 	inner_mandala.material_override = inner_mat
 	root.add_child(inner_mandala)
 
@@ -891,7 +1058,9 @@ func _create_solar_reveal_visual() -> Dictionary:
 
 
 func sync_persistent(lava_fissures: Array, solar_suns: Array, terrain_sampler: Callable, delta: float) -> void:
-	# 1. Sync Persistent Lava Fissures (cracked magma vein ribbon + rising Edo flame tongues + flickering light)
+	if terrain_sampler.is_valid():
+		_terrain_sampler = terrain_sampler
+	# 1. Sync Persistent Lava Fissures (progressive 14-segment erupting volcanic basalt lips + molten magma trench!)
 	var active_fissures: Dictionary = {}
 	var pulse_t := _elapsed_time
 	for f in lava_fissures:
@@ -913,16 +1082,81 @@ func sync_persistent(lava_fissures: Array, solar_suns: Array, terrain_sampler: C
 			add_child(rec["root"])
 			_fissure_nodes[fid] = rec
 
-		var fade := clampf(life / minf(max_life, 1.2), 0.0, 1.0)
+		var erupt_age: float = float(rec["erupt_age"]) + delta
+		rec["erupt_age"] = erupt_age
+		var erupt_dur: float = maxf(0.1, float(rec["erupt_dur"]))
+		var front_t := clampf(erupt_age / erupt_dur, 0.0, 1.0)
+
+		# Smooth cool-down & earth sink over final 1.1s of fissure lifetime
+		var cool_dur := minf(max_life * 0.45, 1.1)
+		var cool_t := clampf(life / maxf(0.05, cool_dur), 0.0, 1.0)
+		var sink_p := 1.0 - cool_t
+		var sink_ease := sink_p * sink_p
 		var flicker := 0.85 + 0.15 * sin(pulse_t * 11.5 + float(fid) * 1.7) + 0.08 * cos(pulse_t * 23.0)
+
+		var segments: Array = rec["segments"]
+		for seg_v in segments:
+			var seg: Dictionary = seg_v
+			var seg_node: Node3D = seg["node"]
+			var seg_t: float = float(seg["seg_t"])
+			if not bool(seg["erupted"]):
+				if front_t < seg_t:
+					seg_node.visible = false
+					continue
+				# Exact rupture crossing frame: tear open the earth & erupt shards/sparks/flames/ash!
+				seg["erupted"] = true
+				seg["rise_age"] = 0.0
+				seg_node.visible = true
+				var wpos: Vector3 = seg["world_pos"]
+				_spawn_particles(wpos + Vector3(0.0, 0.25, 0.0), Color(0.19, 0.14, 0.16), 9, 0.78, 5.4, -11.5, 0.22, Vector3(0.0, 1.0, 0.0), 0.55, ParticleKind.SHARD)
+				_spawn_particles(wpos + Vector3(0.0, 0.30, 0.0), Color(1.0, 0.72, 0.18), 10, 0.55, 6.2, -8.5, 0.22, Vector3(0.0, 1.0, 0.0), 0.48, ParticleKind.SPARK)
+				_spawn_particles(wpos + Vector3(0.0, 0.22, 0.0), Color(1.0, 0.46, 0.10), 8, 0.68, 4.4, 0.8, 0.52, Vector3(0.0, 1.0, 0.0), 0.44, ParticleKind.FLAME)
+				_spawn_particles(wpos + Vector3(0.0, 0.38, 0.0), Color(0.24, 0.19, 0.18), 6, 0.92, 2.8, 1.6, 0.72, Vector3(0.0, 1.0, 0.0), 0.58, ParticleKind.CLOUD)
+
+			var rise_age: float = float(seg["rise_age"]) + delta
+			seg["rise_age"] = rise_age
+			var u := clampf(rise_age / 0.24, 0.0, 1.0)
+			var sy := 1.0
+			var y_off := 0.0
+			if u < 0.58:
+				var k := u / 0.58
+				var e_out := 1.0 - pow(1.0 - k, 3.0)
+				sy = lerpf(0.05, 1.28, e_out)
+				y_off = lerpf(-0.55, 0.08, e_out)
+			else:
+				var k := (u - 0.58) / 0.42
+				var s_k := k * k * (3.0 - 2.0 * k)
+				sy = lerpf(1.28, 1.0, s_k)
+				y_off = lerpf(0.08, 0.0, s_k)
+
+			var final_sy := maxf(0.04, sy * lerpf(1.0, 0.08, sink_ease))
+			seg_node.position.y = float(seg["base_y"]) + y_off - sink_ease * 0.52
+			seg_node.scale = Vector3(1.0, final_sy, 1.0)
+
+		# Cool molten magma seam from blazing orange-gold down to dark cooling crust
 		var vein_mat: StandardMaterial3D = rec["vein_mat"]
-		vein_mat.albedo_color = Color(2.8 * flicker, 1.25 * flicker, 0.30 * flicker, 0.96 * fade)
-		var light: OmniLight3D = rec["light"]
-		if light != null:
-			light.light_energy = (6.2 * flicker) * fade
+		var hot_col := Color(2.9 * flicker, 1.24 * flicker, 0.28 * flicker, 0.98)
+		var cool_col := Color(0.28, 0.07, 0.04, 0.88 * cool_t)
+		vein_mat.albedo_color = cool_col.lerp(hot_col, cool_t * cool_t)
+
+		# Travel light races along erupting crack tip during eruption, then settles smoothly at center
+		var travel_light: OmniLight3D = rec["travel_light"]
+		if travel_light != null:
+			var root_n: Node3D = rec["root"]
+			if erupt_age < erupt_dur:
+				var f_start: Vector3 = rec["start_p"]
+				var f_end: Vector3 = rec["end_p"]
+				var tip_w := f_start.lerp(f_end, front_t)
+				var tip_y: float = terrain_sampler.call(tip_w.x, tip_w.z) if terrain_sampler.is_valid() else root_n.position.y
+				travel_light.position = Vector3(tip_w.x - root_n.position.x, (tip_y - root_n.position.y) + 1.55, tip_w.z - root_n.position.z)
+				travel_light.light_energy = (9.6 * flicker) * cool_t
+			else:
+				travel_light.position = travel_light.position.lerp(Vector3(0.0, 1.85, 0.0), clampf(delta * 4.5, 0.0, 1.0))
+				travel_light.light_energy = (6.4 * flicker) * cool_t
+
 		var flames: GPUParticles3D = rec["flames"]
 		if flames != null:
-			flames.emitting = fade > 0.18
+			flames.emitting = (front_t >= 0.78) and (cool_t > 0.24)
 
 	for fid in _fissure_nodes.keys():
 		if not active_fissures.has(fid):
@@ -953,11 +1187,11 @@ func sync_persistent(lava_fissures: Array, solar_suns: Array, terrain_sampler: C
 			_sun_nodes[sid] = srec
 
 		var t := clampf(age / max_life, 0.0, 1.0)
-		var ground_y: float = terrain_sampler.call(spos.x, spos.z) if terrain_sampler.is_valid() else 0.0
-		var height := maxf(spos.y, ground_y + lerpf(16.0, 2.3, t))
+		var ground_y: float = terrain_sampler.call(spos.x, spos.z) if terrain_sampler.is_valid() else maxf(0.0, spos.y - 5.2)
+		var height := ground_y + lerpf(7.6, 3.2, t)
 		var snode: Node3D = srec["root"]
 		snode.position = Vector3(spos.x, height, spos.z)
-		var sc := (1.35 + t * 1.45) * (1.85 if detonated else 1.0)
+		var sc := (0.58 + t * 0.36) * (1.18 if detonated else 1.0)
 
 		var sun_body: Node3D = srec["body"]
 		sun_body.scale = Vector3.ONE * sc
@@ -972,16 +1206,17 @@ func sync_persistent(lava_fissures: Array, solar_suns: Array, terrain_sampler: C
 		rays.scale = Vector3.ONE * shimmer
 
 		var flash: MeshInstance3D = srec["flash"]
-		flash.scale = Vector3.ONE * (3.6 * shimmer * (1.4 if detonated else 1.0))
+		flash.scale = Vector3.ONE * (1.55 * shimmer * (1.18 if detonated else 1.0))
 
 		var gseal: MeshInstance3D = srec["ground_seal"]
 		gseal.position = Vector3(0.0, (ground_y + 0.18) - height, 0.0)
 		gseal.rotate_y(delta * (1.6 + t * 2.4))
 		var g_radius := lerpf(4.5, 9.5, t) * (1.25 if detonated else 1.0)
 		gseal.scale = Vector3(g_radius, 1.0, g_radius)
-		var gmat: StandardMaterial3D = srec["ground_mat"]
+		var gmat: ShaderMaterial = srec["ground_mat"]
 		var g_boost := 1.6 + t * 1.8
-		gmat.albedo_color = Color(1.0 * g_boost, 0.86 * g_boost, 0.34 * g_boost, clampf(0.45 + t * 0.50, 0.0, 0.95))
+		gmat.set_shader_parameter("tint_color", Color(1.0, 0.86, 0.34, clampf(0.45 + t * 0.50, 0.0, 0.95)))
+		gmat.set_shader_parameter("hdr_boost", g_boost)
 
 		var slight: OmniLight3D = srec["light"]
 		slight.light_energy = (10.0 + t * 6.0) * (1.6 if detonated else 1.0)
@@ -989,6 +1224,7 @@ func sync_persistent(lava_fissures: Array, solar_suns: Array, terrain_sampler: C
 	for sid in _sun_nodes.keys():
 		if not active_suns.has(sid):
 			var old_srec: Dictionary = _sun_nodes[sid]
+			_unregister_ground_ring_mat(old_srec.get("ground_mat"))
 			var old_s: Node3D = old_srec["root"]
 			if is_instance_valid(old_s):
 				old_s.queue_free()
@@ -1020,7 +1256,7 @@ func update(delta: float) -> void:
 			var frac := t / maxf(0.01, float(item["max_life"]))
 			light.light_energy = float(item["peak"]) * frac * frac
 
-	# 2. Pooled Hand-Brushed Enso / Mandala Rings
+	# 2. Pooled Hand-Brushed Enso / Mandala Rings (GPU terrain-conforming ShaderMaterial!)
 	for item in _ring_pool:
 		var t: float = float(item["life"])
 		if t <= 0.0:
@@ -1028,7 +1264,7 @@ func update(delta: float) -> void:
 		t -= delta
 		item["life"] = t
 		var mi: MeshInstance3D = item["node"]
-		var mat: StandardMaterial3D = item["mat"]
+		var mat: ShaderMaterial = item["mat"]
 		if t <= 0.0:
 			mi.visible = false
 		else:
@@ -1045,7 +1281,8 @@ func update(delta: float) -> void:
 			var alpha := fade_in * fade_out * 0.96
 			var col: Color = item["color"]
 			var boost: float = float(item["boost"]) * (1.0 - prog * 0.45)
-			mat.albedo_color = Color(col.r * boost, col.g * boost, col.b * boost, alpha)
+			mat.set_shader_parameter("tint_color", Color(col.r, col.g, col.b, alpha))
+			mat.set_shader_parameter("hdr_boost", boost)
 
 	# 3. Pooled Curved Calligraphic Slash Arcs
 	for item in _slash_pool:
@@ -1292,6 +1529,197 @@ func update(delta: float) -> void:
 		var mat: StandardMaterial3D = slot["mat"]
 		mat.albedo_color = Color(1.18, 1.12, 1.04, clampf(alpha, 0.0, 1.0))
 
+	# 10. Pooled Sticking 3D Arrows in BOTH Skeleton Bones / Enemies & Ground (0.22s impact quiver -> 8.5s/9.0s stuck -> smooth fade)
+	for aslot in _stuck_arrow_pool:
+		var t: float = float(aslot["life"])
+		if t <= 0.0:
+			continue
+		t -= delta
+		aslot["life"] = t
+		var aroot: Node3D = aslot["root"]
+		if t <= 0.0:
+			aslot["attach_skel"] = null
+			aslot["attach_bone_idx"] = -1
+			aslot["attach_node"] = null
+			aroot.visible = false
+			continue
+		var age: float = float(aslot["age"]) + delta
+		aslot["age"] = age
+		var ph: float = float(aslot["quiver_phase"])
+
+		var skel_v: Variant = aslot["attach_skel"]
+		var bone_idx: int = int(aslot["attach_bone_idx"])
+		var attach_v: Variant = aslot["attach_node"]
+		if skel_v != null and bone_idx >= 0:
+			var askel: Skeleton3D = skel_v as Skeleton3D if is_instance_valid(skel_v) else null
+			if askel != null and askel.is_inside_tree() and askel.is_visible_in_tree() and bone_idx < askel.get_bone_count():
+				var loc_off: Vector3 = aslot["local_offset"]
+				var loc_b: Basis = aslot["local_basis"]
+				var bone_global := askel.global_transform * askel.get_bone_global_pose(bone_idx)
+				var world_b := bone_global.basis.orthonormalized() * loc_b
+				if age < 0.22:
+					var q_t := age / 0.22
+					var damp := exp(-q_t * 4.6)
+					var w_x := sin(age * 64.0 + ph) * damp * 0.16
+					var w_y := cos(age * 52.0 + ph * 1.6) * damp * 0.11
+					world_b = world_b * Basis.from_euler(Vector3(w_x, w_y, 0.0))
+				var world_pos := bone_global * loc_off
+				var sc := 1.0
+				if t < 0.65:
+					var fu := 1.0 - (t / 0.65)
+					sc = maxf(0.04, 1.0 - fu * 0.92)
+				aslot["last_world_pos"] = world_pos
+				aslot["last_world_basis"] = world_b
+				aslot["last_scale"] = sc
+				aroot.global_transform = Transform3D(world_b.scaled(Vector3.ONE * sc), world_pos)
+			else:
+				# Corpse finished sinking & got freed/hidden -> smooth 0.45s detach sink/fade (zero popping!)
+				var detach_t := minf(t, 0.45)
+				var last_p: Vector3 = aslot["last_world_pos"]
+				var last_b: Basis = aslot["last_world_basis"]
+				var last_sc: float = float(aslot["last_scale"])
+				aslot["attach_skel"] = null
+				aslot["attach_bone_idx"] = -1
+				aslot["attach_node"] = null
+				aslot["life"] = detach_t
+				aslot["fade_dur"] = maxf(0.05, detach_t)
+				aslot["detach_start_scale"] = last_sc
+				aslot["base_pos"] = last_p
+				aslot["base_basis"] = last_b
+				aslot["flight_dir"] = Vector3(0.0, -1.0, 0.0)
+				aslot["settled"] = true
+				aroot.global_transform = Transform3D(last_b.scaled(Vector3.ONE * last_sc), last_p)
+		elif attach_v != null:
+			var anode: Node3D = attach_v as Node3D if is_instance_valid(attach_v) else null
+			if anode != null and anode.is_inside_tree() and anode.is_visible_in_tree():
+				var loc_off: Vector3 = aslot["local_offset"]
+				var loc_b: Basis = aslot["local_basis"]
+				var world_b := anode.global_transform.basis.orthonormalized() * loc_b
+				if age < 0.22:
+					var q_t := age / 0.22
+					var damp := exp(-q_t * 4.6)
+					var w_x := sin(age * 64.0 + ph) * damp * 0.16
+					var w_y := cos(age * 52.0 + ph * 1.6) * damp * 0.11
+					world_b = world_b * Basis.from_euler(Vector3(w_x, w_y, 0.0))
+				var world_pos := anode.to_global(loc_off)
+				var sc := 1.0
+				if t < 0.65:
+					var fu := 1.0 - (t / 0.65)
+					sc = maxf(0.04, 1.0 - fu * 0.92)
+				aslot["last_world_pos"] = world_pos
+				aslot["last_world_basis"] = world_b
+				aslot["last_scale"] = sc
+				aroot.global_transform = Transform3D(world_b.scaled(Vector3.ONE * sc), world_pos)
+			else:
+				# Attached node freed/hidden -> smooth 0.45s detach sink/fade (zero popping!)
+				var detach_t := minf(t, 0.45)
+				var last_p: Vector3 = aslot["last_world_pos"]
+				var last_b: Basis = aslot["last_world_basis"]
+				var last_sc: float = float(aslot["last_scale"])
+				aslot["attach_skel"] = null
+				aslot["attach_bone_idx"] = -1
+				aslot["attach_node"] = null
+				aslot["life"] = detach_t
+				aslot["fade_dur"] = maxf(0.05, detach_t)
+				aslot["detach_start_scale"] = last_sc
+				aslot["base_pos"] = last_p
+				aslot["base_basis"] = last_b
+				aslot["flight_dir"] = Vector3(0.0, -1.0, 0.0)
+				aslot["settled"] = true
+				aroot.global_transform = Transform3D(last_b.scaled(Vector3.ONE * last_sc), last_p)
+		else:
+			var base_b: Basis = aslot["base_basis"]
+			var bpos: Vector3 = aslot["base_pos"]
+			var cur_b := base_b
+			if age < 0.22 and not bool(aslot["settled"]):
+				var q_t := age / 0.22
+				var damp := exp(-q_t * 4.6)
+				var w_x := sin(age * 64.0 + ph) * damp * 0.15
+				var w_y := cos(age * 52.0 + ph * 1.6) * damp * 0.10
+				cur_b = base_b * Basis.from_euler(Vector3(w_x, w_y, 0.0))
+			elif not bool(aslot["settled"]):
+				aslot["settled"] = true
+
+			# Clean sink & shrink into earth during final fade window (0.65s ground / 0.45s detached)
+			var fade_dur: float = maxf(0.05, float(aslot["fade_dur"]))
+			var start_sc: float = float(aslot["detach_start_scale"])
+			var cur_pos := bpos
+			var cur_sc := start_sc
+			if t < fade_dur:
+				var fu := clampf(1.0 - (t / fade_dur), 0.0, 1.0)
+				var fdir: Vector3 = aslot["flight_dir"]
+				cur_pos = bpos + fdir * (fu * fu * 0.92)
+				cur_sc = maxf(0.04, start_sc * (1.0 - fu * 0.92))
+			aroot.global_transform = Transform3D(cur_b.scaled(Vector3.ONE * cur_sc), cur_pos)
+
+		if bool(aslot["flaming"]):
+			var fmi: MeshInstance3D = aslot["flame_mi"]
+			if age < 3.8 and t > 0.55:
+				var ff := 0.82 + 0.26 * sin(_elapsed_time * 24.0 + ph) + 0.10 * cos(_elapsed_time * 39.0 + ph * 1.3)
+				var f_fade := 1.0 - smoothstep(2.8, 3.8, age)
+				fmi.scale = Vector3.ONE * maxf(0.05, ff * f_fade)
+				fmi.visible = true
+			else:
+				fmi.visible = false
+
+	# 11. Pooled Persistent Burning Ground Fire Patches (5.0..6.5s flickering HDR flames + coal bed + embers)
+	_ground_fire_emit_cd = maxf(0.0, _ground_fire_emit_cd - delta)
+	for gslot in _ground_fire_pool:
+		var t: float = float(gslot["life"])
+		if t <= 0.0:
+			continue
+		t -= delta
+		gslot["life"] = t
+		var groot: Node3D = gslot["root"]
+		if t <= 0.0:
+			groot.visible = false
+			continue
+		var age: float = float(gslot["age"]) + delta
+		gslot["age"] = age
+		var ph: float = float(gslot["phase"])
+		var base_sc: float = float(gslot["scale"])
+
+		var fade_in := smoothstep(0.0, 0.20, age)
+		var fade_out := clampf(t / 1.2, 0.0, 1.0)
+		var env := fade_in * fade_out
+		var fl := 0.80 + 0.20 * sin(_elapsed_time * 16.5 + ph) + 0.11 * cos(_elapsed_time * 28.5 + ph * 1.7)
+
+		var flames_arr: Array = gslot["flames"]
+		for fi in range(flames_arr.size()):
+			var fmi: MeshInstance3D = flames_arr[fi]
+			var fph := ph + float(fi) * 2.094395
+			var h_wave := 0.82 + 0.30 * sin(_elapsed_time * (13.0 + float(fi) * 2.6) + fph)
+			var w_wave := 0.90 + 0.14 * cos(_elapsed_time * (10.5 + float(fi) * 1.9) + fph)
+			var sc_f := base_sc * (0.45 + 0.55 * env)
+			fmi.scale = Vector3(sc_f * w_wave, maxf(0.06, sc_f * h_wave * (0.35 + 0.65 * fade_out)), sc_f * w_wave)
+			fmi.rotation.z = sin(_elapsed_time * 9.5 + fph) * 0.14
+
+		var core_mi: MeshInstance3D = gslot["core_mi"]
+		var c_wave := 0.80 + 0.32 * sin(_elapsed_time * 22.0 + ph * 1.4)
+		var sc_c := base_sc * 0.62 * (0.40 + 0.60 * env)
+		core_mi.scale = Vector3(sc_c, maxf(0.05, sc_c * c_wave * (0.30 + 0.70 * fade_out)), sc_c)
+
+		var flame_mat: StandardMaterial3D = gslot["flame_mat"]
+		flame_mat.albedo_color = Color(2.9 * fl, 1.28 * fl, 0.24 * fl, clampf(0.92 * env, 0.0, 1.0))
+
+		var core_mat: StandardMaterial3D = gslot["core_mat"]
+		core_mat.albedo_color = Color(3.6 * fl, 2.95 * fl, 1.25 * fl, clampf(0.86 * env, 0.0, 1.0))
+
+		var coal_mat: ShaderMaterial = gslot["coal_mat"]
+		coal_mat.set_shader_parameter("tint_color", Color(1.0, 0.42, 0.10, clampf(0.76 * env, 0.0, 1.0)))
+		coal_mat.set_shader_parameter("hdr_boost", 1.9 * fl)
+
+		var wcd: float = float(gslot["wisp_cd"]) - delta
+		if wcd <= 0.0 and t > 1.25 and _ground_fire_emit_cd <= 0.0:
+			gslot["wisp_cd"] = randf_range(0.95, 1.55)
+			_ground_fire_emit_cd = 0.20
+			var fpos := groot.position + Vector3(0.0, 0.38 * base_sc, 0.0)
+			_spawn_particles(fpos, Color(1.0, 0.78, 0.24), 6, 0.85, 2.8, 1.4, 0.18 * base_sc, Vector3(0.18, 1.0, 0.12), 0.45 * base_sc, ParticleKind.SPARK)
+			if randf() < 0.55:
+				_spawn_particles(fpos + Vector3(0.0, 0.32 * base_sc, 0.0), Color(0.16, 0.13, 0.15), 5, 1.45, 1.8, 0.9, 0.62 * base_sc, Vector3(0.22, 1.0, 0.14), 0.48 * base_sc, ParticleKind.CLOUD)
+		else:
+			gslot["wisp_cd"] = wcd
+
 
 # =============================================================================
 # Pool Creation & Zero-Allocation Spawners
@@ -1308,27 +1736,22 @@ func _init_pools() -> void:
 	for _i in range(MAX_RING_POOL):
 		var mi := MeshInstance3D.new()
 		mi.mesh = _mesh_ground_quad
+		mi.extra_cull_margin = 6.0
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mi.visible = false
-		var mat := StandardMaterial3D.new()
-		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		mat.blend_mode = BaseMaterial3D.BLEND_MODE_MIX
-		mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-		mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
-		mat.albedo_texture = _tex_enso_ring
-		mat.render_priority = 4
-		mi.material_override = mat
+		var mat_mix := _make_ground_ring_mat(_tex_enso_ring, false, 0.22, 4, true)
+		var mat_add := _make_ground_ring_mat(_tex_enso_ring, true, 0.22, 4, true)
+		mi.material_override = mat_mix
 		add_child(mi)
 		_ring_pool.append({
-			"node": mi, "mat": mat, "life": 0.0, "max_life": 1.0,
+			"node": mi, "mat": mat_mix, "mat_mix": mat_mix, "mat_add": mat_add,
+			"life": 0.0, "max_life": 1.0,
 			"r0": 1.0, "r1": 4.0, "color": Color.WHITE, "boost": 2.0, "spin": 1.0, "vy": 0.0
 		})
 
 	for _i in range(MAX_SLASH_POOL):
 		var mi := MeshInstance3D.new()
-		mi.mesh = _mesh_ground_quad
+		mi.mesh = _mesh_aerial_quad
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mi.visible = false
 		var mat := StandardMaterial3D.new()
@@ -1694,6 +2117,137 @@ func _init_pools() -> void:
 			"life": 0.0, "max_life": 2.6,
 		})
 
+	# Pooled 3D Sticking Arrows in Enemies & Ground (120 feudal Japanese bamboo Ya with broadhead & white/crimson feathers!)
+	var arrow_mat := StandardMaterial3D.new()
+	arrow_mat.vertex_color_use_as_albedo = true
+	arrow_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	arrow_mat.roughness = 0.56
+	arrow_mat.metallic = 0.16
+
+	var arrow_flame_mat := StandardMaterial3D.new()
+	arrow_flame_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	arrow_flame_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	arrow_flame_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	arrow_flame_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	arrow_flame_mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	arrow_flame_mat.billboard_keep_scale = true
+	arrow_flame_mat.albedo_texture = _tex_flame_wisp
+	arrow_flame_mat.albedo_color = Color(2.8, 1.45, 0.34, 0.94)
+	arrow_flame_mat.render_priority = 6
+
+	for _ai in range(MAX_STUCK_ARROWS):
+		var a_root := Node3D.new()
+		a_root.visible = false
+
+		var a_mi := MeshInstance3D.new()
+		a_mi.mesh = _mesh_stuck_arrow
+		a_mi.material_override = arrow_mat
+		a_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		a_root.add_child(a_mi)
+
+		var fl_mi := MeshInstance3D.new()
+		fl_mi.mesh = _mesh_arrow_flame
+		fl_mi.material_override = arrow_flame_mat
+		fl_mi.position = Vector3(0.0, 0.0, -0.10)
+		fl_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		fl_mi.visible = false
+		a_root.add_child(fl_mi)
+
+		add_child(a_root)
+		_stuck_arrow_pool.append({
+			"root": a_root,
+			"arrow_mi": a_mi,
+			"flame_mi": fl_mi,
+			"base_basis": Basis.IDENTITY,
+			"base_pos": Vector3.ZERO,
+			"flight_dir": Vector3.DOWN,
+			"attach_skel": null,
+			"attach_bone_idx": -1,
+			"attach_node": null,
+			"local_offset": Vector3.ZERO,
+			"local_basis": Basis.IDENTITY,
+			"last_world_pos": Vector3.ZERO,
+			"last_world_basis": Basis.IDENTITY,
+			"last_scale": 1.0,
+			"detach_start_scale": 1.0,
+			"fade_dur": 0.65,
+			"life": 0.0,
+			"max_life": 9.0,
+			"age": 0.0,
+			"quiver_phase": 0.0,
+			"settled": true,
+			"flaming": false,
+		})
+
+	# Pooled Persistent Burning Ground Fire Patches (24 flickering HDR multi-quad flame rigs + terrain-conforming coal bed)
+	for _gi in range(MAX_GROUND_FIRES):
+		var g_root := Node3D.new()
+		g_root.visible = false
+
+		var coal_mi := MeshInstance3D.new()
+		coal_mi.mesh = _mesh_ground_quad
+		coal_mi.extra_cull_margin = 4.0
+		coal_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var coal_mat := _make_ground_ring_mat(_tex_lava, true, 0.14, 4, true)
+		coal_mi.material_override = coal_mat
+		g_root.add_child(coal_mi)
+
+		var flame_mat := StandardMaterial3D.new()
+		flame_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		flame_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		flame_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		flame_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		flame_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		flame_mat.albedo_texture = _tex_flame_wisp
+		flame_mat.albedo_color = Color(2.9, 1.28, 0.24, 0.92)
+		flame_mat.render_priority = 6
+
+		var core_mat := StandardMaterial3D.new()
+		core_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		core_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		core_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		core_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		core_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		core_mat.albedo_texture = _tex_flame_wisp
+		core_mat.albedo_color = Color(3.6, 2.95, 1.25, 0.86)
+		core_mat.render_priority = 7
+
+		var flames_arr: Array[MeshInstance3D] = []
+		for fi in range(3):
+			var f_mi := MeshInstance3D.new()
+			f_mi.mesh = _mesh_ground_fire_quad
+			f_mi.material_override = flame_mat
+			f_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			var ang := float(fi) * (TAU / 3.0) + 0.25
+			f_mi.position = Vector3(cos(ang) * 0.16, 0.0, sin(ang) * 0.16)
+			f_mi.rotation = Vector3(0.10, ang, 0.0)
+			g_root.add_child(f_mi)
+			flames_arr.append(f_mi)
+
+		var core_mi := MeshInstance3D.new()
+		core_mi.mesh = _mesh_ground_fire_quad
+		core_mi.material_override = core_mat
+		core_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		core_mi.rotation = Vector3(0.0, 0.785, 0.0)
+		g_root.add_child(core_mi)
+
+		add_child(g_root)
+		_ground_fire_pool.append({
+			"root": g_root,
+			"coal_mi": coal_mi,
+			"coal_mat": coal_mat,
+			"flames": flames_arr,
+			"core_mi": core_mi,
+			"flame_mat": flame_mat,
+			"core_mat": core_mat,
+			"life": 0.0,
+			"max_life": 5.5,
+			"age": 0.0,
+			"phase": 0.0,
+			"scale": 1.0,
+			"wisp_cd": 0.4,
+		})
+
 
 func _spawn_light(pos: Vector3, col: Color, energy: float, radius: float, duration: float) -> void:
 	var item: Dictionary = _light_pool[_light_cursor]
@@ -1722,16 +2276,22 @@ func _spawn_ring(
 	additive: bool = false
 ) -> void:
 	var item: Dictionary = _ring_pool[_ring_cursor]
+	var slot_idx := _ring_cursor
 	_ring_cursor = (_ring_cursor + 1) % MAX_RING_POOL
 	var mi: MeshInstance3D = item["node"]
-	var mat: StandardMaterial3D = item["mat"]
+	var active_mat: ShaderMaterial = item["mat_add"] if additive else item["mat_mix"]
+	mi.material_override = active_mat
+	item["mat"] = active_mat
 	mi.position = pos
 	mi.rotation = Vector3(0.0, randf_range(0.0, TAU), 0.0)
 	mi.scale = Vector3(r0, 1.0, r0)
 	mi.visible = true
-	mat.albedo_texture = tex if tex != null else _tex_enso_ring
-	mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD if additive else BaseMaterial3D.BLEND_MODE_MIX
-	mat.albedo_color = Color(col.r * boost, col.g * boost, col.b * boost, 0.0)
+	var lock_ground := absf(rise_vy) <= 0.05
+	active_mat.set_shader_parameter("albedo_tex", tex if tex != null else _tex_enso_ring)
+	active_mat.set_shader_parameter("lock_to_ground", lock_ground)
+	active_mat.set_shader_parameter("y_lift", (0.20 + float(slot_idx % 4) * 0.025) if lock_ground else 0.16)
+	active_mat.set_shader_parameter("tint_color", Color(col.r, col.g, col.b, 0.0))
+	active_mat.set_shader_parameter("hdr_boost", boost)
 	item["life"] = duration
 	item["max_life"] = duration
 	item["r0"] = r0
@@ -1800,11 +2360,12 @@ func _spawn_ono(
 	fill_col: Color,
 	accent_col: Color,
 	scale_mult: float = 1.25,
-	duration: float = 1.1
+	duration: float = 1.1,
+	cooldown: float = -1.0
 ) -> void:
 	if _ono_cooldowns.has(text):
 		return
-	_ono_cooldowns[text] = 0.28 if text == "斬!" else 0.42
+	_ono_cooldowns[text] = cooldown if cooldown > 0.0 else (0.28 if text == "斬!" else 0.42)
 
 	var item: Dictionary = _ono_pool[_ono_cursor]
 	_ono_cursor = (_ono_cursor + 1) % MAX_ONO_POOL
@@ -1938,6 +2499,21 @@ func _spawn_particles(
 			pm.angle_max = 22.0
 			pm.angular_velocity_min = -35.0
 			pm.angular_velocity_max = 35.0
+		ParticleKind.SHARD:
+			qm.albedo_texture = _tex_shard
+			qm.blend_mode = BaseMaterial3D.BLEND_MODE_MIX
+			qm.albedo_color = Color(1.06, 1.06, 1.06, 1.0)
+			q.size = Vector2(quad_size * 0.96, quad_size * 1.12)
+			pm.color = col
+			pm.color_ramp = _grad_fade_crisp
+			pm.scale_curve = _curve_shard_scale
+			pm.spread = 120.0
+			pm.damping_min = 0.15
+			pm.damping_max = 0.55
+			pm.angle_min = -180.0
+			pm.angle_max = 180.0
+			pm.angular_velocity_min = -320.0
+			pm.angular_velocity_max = 320.0
 		_:
 			qm.albedo_texture = _tex_spark_stroke
 			qm.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
@@ -2140,34 +2716,33 @@ func spawn_melee_slash(
 	pos: Vector3,
 	yaw: float,
 	col: Color = Color(1.0, 0.95, 0.78),
-	size: float = 1.05,
+	size: float = 1.55,
 	sweep_speed: float = 7.4
 ) -> void:
-	# Razor-thin, crisp Vagabond steel-glint katana/spear/claw slash arc (never obscures fighters!)
+	# Bold, unmistakable Vagabond / Okami ink-edged blade slash arc readable at 44m RTS zoom!
 	var item: Dictionary = _slash_pool[_slash_cursor]
 	_slash_cursor = (_slash_cursor + 1) % MAX_SLASH_POOL
 	var mi: MeshInstance3D = item["node"]
 	var mat: StandardMaterial3D = item["mat"]
 	var fwd := Vector3(sin(yaw), 0.0, cos(yaw))
-	var clamped_sz := clampf(size, 0.72, 1.85)
-	mi.position = pos + fwd * (clamped_sz * 0.28) + Vector3(0.0, 1.06, 0.0)
+	var clamped_sz := clampf(size, 1.35, 2.45)
+	mi.position = pos + fwd * (clamped_sz * 0.28) + Vector3(0.0, 1.12, 0.0)
 	mi.rotation = Vector3(
-		randf_range(-0.32, 0.32),
-		yaw + randf_range(-0.48, 0.48),
-		randf_range(-0.32, 0.32)
+		randf_range(-0.34, 0.34),
+		yaw + randf_range(-0.46, 0.46),
+		randf_range(-0.34, 0.34)
 	)
-	var s0 := clamped_sz * 0.42
+	var s0 := clamped_sz * 0.46
 	mi.scale = Vector3(s0, 1.0, s0)
 	mi.visible = true
-	mat.albedo_color = Color(col.r * 2.35, col.g * 2.35, col.b * 2.35, 0.88)
-	item["life"] = 0.20
-	item["max_life"] = 0.20
+	mat.albedo_color = Color(col.r * 2.75, col.g * 2.75, col.b * 2.75, 0.96)
+	item["life"] = 0.30
+	item["max_life"] = 0.30
 	item["s0"] = s0
-	item["s1"] = clamped_sz
+	item["s1"] = clamped_sz * 1.12
 	item["color"] = col
 	item["sweep"] = sweep_speed if randf() > 0.5 else -sweep_speed
-	if clamped_sz >= 1.35:
-		_spawn_particles(mi.position, col, 6, 0.24, 3.6, -7.2, 0.13, fwd + Vector3(0.0, 0.42, 0.0), 0.22, ParticleKind.SPARK)
+	_spawn_particles(mi.position, col, 8, 0.28, 4.4, -7.8, 0.20, fwd + Vector3(0.0, 0.42, 0.0), 0.24, ParticleKind.SPARK)
 
 
 func spawn_death_ink_puff(pos: Vector3, is_boss: bool = false) -> void:
@@ -2209,12 +2784,291 @@ func spawn_chimney_smoke(pos: Vector3, warm_tint: bool = true) -> void:
 	_spawn_particles(pos, col, 6, 2.4, 1.35, 0.55, 0.72, Vector3(0.25, 1.0, 0.12), 0.38, ParticleKind.CLOUD)
 
 
-func spawn_construction_complete_burst(pos: Vector3) -> void:
-	# Golden completion burst when bamboo scaffolding comes down
-	_spawn_ring(pos + Vector3(0.0, 0.24, 0.0), Color(1.0, 0.88, 0.38), 1.4, 8.6, 0.98, 2.5, _tex_enso_ring, 1.6)
-	_spawn_particles(pos + Vector3(0.0, 1.8, 0.0), Color(1.0, 0.92, 0.44), 26, 1.25, 4.2, 1.2, 0.26, Vector3(0.0, 1.0, 0.0), 2.4, ParticleKind.SPARK)
-	_spawn_particles(pos + Vector3(0.0, 2.0, 0.0), Color(1.0, 0.80, 0.90), 24, 1.65, 3.2, 0.6, 0.36, Vector3(0.0, 1.0, 0.0), 2.6, ParticleKind.PETAL)
-	_spawn_light(pos + Vector3(0.0, 3.6, 0.0), Color(1.0, 0.86, 0.42), 5.6, 18.0, 0.85)
+func spawn_construction_complete_burst(pos: Vector3, radius: float = 3.0) -> void:
+	# Deduplicate within 0.8s per building bucket so sim event + completion transition never double-stack!
+	var bucket := Vector2i(roundi(pos.x / 6.0), roundi(pos.z / 6.0))
+	if _construction_burst_times.has(bucket):
+		var prev_t: float = float(_construction_burst_times[bucket])
+		if (_elapsed_time - prev_t) < 0.8:
+			return
+	_construction_burst_times[bucket] = _elapsed_time
+
+	var safe_r := clampf(radius, 1.5, 9.0)
+	var outer_r := maxf(6.8, safe_r * 2.5)
+
+	# 1. Golden calligraphic Enso dedication rings expanding outward
+	_spawn_ring(pos + Vector3(0.0, 0.24, 0.0), Color(1.0, 0.88, 0.38), maxf(1.2, safe_r * 0.42), outer_r, 1.15, 2.4, _tex_enso_ring, 1.35)
+	_spawn_ring(pos + Vector3(0.0, 0.34, 0.0), Color(1.0, 0.96, 0.72), maxf(0.8, safe_r * 0.30), maxf(4.8, safe_r * 1.75), 0.92, 2.2, _tex_enso_ring, -1.65, 0.18)
+
+	# 2. Billowing outward earthen dust ring around perimeter as bamboo scaffolding drops!
+	var perim_r := maxf(1.6, safe_r * 0.78)
+	for di in range(4):
+		var a := float(di) * (TAU * 0.25) + 0.38
+		var out_dir := Vector3(cos(a), 0.28, sin(a)).normalized()
+		var p_edge := pos + Vector3(cos(a) * perim_r, 0.42, sin(a) * perim_r)
+		_spawn_particles(p_edge, Color(0.86, 0.78, 0.64), 8, 1.15, 3.6, 0.45, 0.86, out_dir, 0.75, ParticleKind.CLOUD)
+
+	# 3. Rising golden celebration sparks + floating sakura petals + white Shinto Ofuda talismans!
+	_spawn_particles(pos + Vector3(0.0, 1.6, 0.0), Color(1.0, 0.92, 0.44), 34, 1.40, 4.6, 1.4, 0.28, Vector3(0.0, 1.0, 0.0), maxf(2.0, safe_r * 0.85), ParticleKind.SPARK)
+	_spawn_particles(pos + Vector3(0.0, 1.9, 0.0), Color(1.0, 0.80, 0.90), 36, 1.85, 3.6, 0.75, 0.38, Vector3(0.0, 1.0, 0.0), maxf(2.4, safe_r * 0.95), ParticleKind.PETAL)
+	_spawn_particles(pos + Vector3(0.0, 1.7, 0.0), Color(1.0, 0.97, 0.88), 16, 1.95, 3.2, 1.35, 0.48, Vector3(0.0, 1.0, 0.0), maxf(1.8, safe_r * 0.75), ParticleKind.OFUDA)
+	_spawn_light(pos + Vector3(0.0, 3.8, 0.0), Color(1.0, 0.86, 0.42), 6.8, maxf(18.0, safe_r * 5.8), 1.10)
+
+	# 4. Crisp 完成! manga dedication kanji stamp
+	_spawn_ono(pos + Vector3(0.0, 3.8, 0.0), "完成!", Color(1.0, 0.94, 0.46), Color(1.0, 0.68, 0.18), 1.34, 1.25)
+
+
+func spawn_stuck_arrow(
+	hit_pos: Vector3,
+	flight_dir: Vector3,
+	is_flaming: bool = false,
+	attach_node: Node3D = null,
+	local_offset: Vector3 = Vector3.ZERO,
+	local_basis: Basis = Basis.IDENTITY,
+	attach_skel: Skeleton3D = null,
+	attach_bone_idx: int = -1
+) -> void:
+	# Zero-GC pooled 3D feudal Japanese arrow sticking cleanly into Skeleton bones, enemies, OR ground/buildings!
+	if _stuck_arrow_pool.is_empty():
+		return
+	var slot: Dictionary = _stuck_arrow_pool[_stuck_arrow_cursor]
+	_stuck_arrow_cursor = (_stuck_arrow_cursor + 1) % MAX_STUCK_ARROWS
+
+	var aroot: Node3D = slot["root"]
+	var fmi: MeshInstance3D = slot["flame_mi"]
+	fmi.visible = is_flaming
+	fmi.scale = Vector3.ONE
+
+	if attach_skel != null and is_instance_valid(attach_skel) and attach_bone_idx >= 0 and attach_bone_idx < attach_skel.get_bone_count():
+		var loc_b := local_basis.orthonormalized()
+		var world_b := loc_b
+		var world_p := hit_pos
+		if attach_skel.is_inside_tree():
+			var bone_global := attach_skel.global_transform * attach_skel.get_bone_global_pose(attach_bone_idx)
+			world_b = bone_global.basis.orthonormalized() * loc_b
+			world_p = bone_global * local_offset
+			aroot.global_transform = Transform3D(world_b, world_p)
+		else:
+			aroot.position = hit_pos
+			aroot.basis = loc_b
+			aroot.scale = Vector3.ONE
+		aroot.visible = true
+
+		slot["attach_skel"] = attach_skel
+		slot["attach_bone_idx"] = attach_bone_idx
+		slot["attach_node"] = attach_node
+		slot["local_offset"] = local_offset
+		slot["local_basis"] = loc_b
+		slot["base_basis"] = world_b
+		slot["base_pos"] = world_p
+		slot["last_world_pos"] = world_p
+		slot["last_world_basis"] = world_b
+		slot["last_scale"] = 1.0
+		slot["detach_start_scale"] = 1.0
+		slot["fade_dur"] = 0.65
+		slot["flight_dir"] = flight_dir.normalized() if flight_dir.length_squared() > 0.0001 else Vector3.DOWN
+		slot["life"] = 8.5
+		slot["max_life"] = 8.5
+		slot["age"] = 0.0
+		slot["quiver_phase"] = randf_range(0.0, TAU)
+		slot["settled"] = false
+		slot["flaming"] = is_flaming
+		return
+
+	if attach_node != null and is_instance_valid(attach_node):
+		var loc_b := local_basis.orthonormalized()
+		var world_b := loc_b
+		var world_p := hit_pos
+		if attach_node.is_inside_tree():
+			world_b = attach_node.global_transform.basis.orthonormalized() * loc_b
+			world_p = attach_node.to_global(local_offset)
+			aroot.global_transform = Transform3D(world_b, world_p)
+		else:
+			aroot.position = hit_pos
+			aroot.basis = loc_b
+			aroot.scale = Vector3.ONE
+		aroot.visible = true
+
+		slot["attach_skel"] = null
+		slot["attach_bone_idx"] = -1
+		slot["attach_node"] = attach_node
+		slot["local_offset"] = local_offset
+		slot["local_basis"] = loc_b
+		slot["base_basis"] = world_b
+		slot["base_pos"] = world_p
+		slot["last_world_pos"] = world_p
+		slot["last_world_basis"] = world_b
+		slot["last_scale"] = 1.0
+		slot["detach_start_scale"] = 1.0
+		slot["fade_dur"] = 0.65
+		slot["flight_dir"] = flight_dir.normalized() if flight_dir.length_squared() > 0.0001 else Vector3.DOWN
+		slot["life"] = 8.5
+		slot["max_life"] = 8.5
+		slot["age"] = 0.0
+		slot["quiver_phase"] = randf_range(0.0, TAU)
+		slot["settled"] = false
+		slot["flaming"] = is_flaming
+		return
+
+	var dir := flight_dir.normalized() if flight_dir.length_squared() > 0.0001 else Vector3(randf_range(-0.18, 0.18), -1.0, randf_range(-0.18, 0.18)).normalized()
+	# Guarantee downward penetration angle into the terrain so ground arrows always stick cleanly
+	if dir.y > -0.22:
+		dir = Vector3(dir.x, -0.58, dir.z).normalized()
+
+	var up_ref := Vector3.UP if absf(dir.y) < 0.96 else Vector3.FORWARD
+	var right_v := up_ref.cross(dir).normalized()
+	var up_v := dir.cross(right_v).normalized()
+	var base_b := Basis(right_v, up_v, dir)
+
+	aroot.global_transform = Transform3D(base_b, hit_pos)
+	aroot.visible = true
+
+	slot["attach_skel"] = null
+	slot["attach_bone_idx"] = -1
+	slot["attach_node"] = null
+	slot["local_offset"] = Vector3.ZERO
+	slot["local_basis"] = Basis.IDENTITY
+	slot["base_basis"] = base_b
+	slot["base_pos"] = hit_pos
+	slot["last_world_pos"] = hit_pos
+	slot["last_world_basis"] = base_b
+	slot["last_scale"] = 1.0
+	slot["detach_start_scale"] = 1.0
+	slot["fade_dur"] = 0.65
+	slot["flight_dir"] = dir
+	slot["life"] = 9.0
+	slot["max_life"] = 9.0
+	slot["age"] = 0.0
+	slot["quiver_phase"] = randf_range(0.0, TAU)
+	slot["settled"] = false
+	slot["flaming"] = is_flaming
+
+
+func spawn_ground_fire(pos: Vector3, scale_val: float = 1.0, duration: float = 5.5) -> void:
+	# Zero-GC pooled persistent burning ground fire patch seated flush on terrain height!
+	if _ground_fire_pool.is_empty():
+		return
+	var slot: Dictionary = _ground_fire_pool[_ground_fire_cursor]
+	_ground_fire_cursor = (_ground_fire_cursor + 1) % MAX_GROUND_FIRES
+
+	var gy := _sample_ground_y(pos.x, pos.z, pos.y)
+	var sc := clampf(scale_val, 0.55, 2.2)
+	var dur := clampf(duration, 2.0, 9.0)
+
+	var groot: Node3D = slot["root"]
+	groot.position = Vector3(pos.x, gy, pos.z)
+	groot.rotation = Vector3(0.0, randf_range(0.0, TAU), 0.0)
+	groot.visible = true
+
+	var coal_mi: MeshInstance3D = slot["coal_mi"]
+	var coal_r := 0.95 * sc
+	coal_mi.scale = Vector3(coal_r, 1.0, coal_r)
+
+	var coal_mat: ShaderMaterial = slot["coal_mat"]
+	coal_mat.set_shader_parameter("tint_color", Color(1.0, 0.42, 0.10, 0.72))
+	coal_mat.set_shader_parameter("hdr_boost", 1.9)
+
+	slot["life"] = dur
+	slot["max_life"] = dur
+	slot["age"] = 0.0
+	slot["phase"] = randf_range(0.0, TAU)
+	slot["scale"] = sc
+	slot["wisp_cd"] = randf_range(0.25, 0.75)
+
+
+func spawn_dragonfire_detonation(pos: Vector3) -> void:
+	# Massive Shiro & Kansai Dragon inferno detonation + 5 persistent ground fire patches!
+	var gy := _sample_ground_y(pos.x, pos.z, pos.y)
+	var gpos := Vector3(pos.x, gy, pos.z)
+
+	# 1. Massive incandescent white-gold core starburst
+	_spawn_starburst(gpos + Vector3(0.0, 1.45, 0.0), Color(1.0, 0.96, 0.72), 5.4, 0.48, 3.4)
+
+	# 2. Twin expanding terrain-conforming fire shockwave Enso rings (5.8m vermilion-orange + 4.0m white-gold)
+	_spawn_ring(gpos + Vector3(0.0, 0.20, 0.0), Color(1.0, 0.34, 0.08), 0.75, 5.8, 0.84, 3.0, _tex_enso_ring, 2.4, 0.0, true)
+	_spawn_ring(gpos + Vector3(0.0, 0.28, 0.0), Color(1.0, 0.94, 0.62), 0.50, 4.0, 0.64, 3.4, _tex_enso_ring, -3.1, 0.0, true)
+
+	# 3. Towering volcanic flame burst: 75 HDR flames + 44 golden embers + 28 dark volcanic ash smoke plumes
+	_spawn_particles(gpos + Vector3(0.0, 0.75, 0.0), Color(1.0, 0.46, 0.10), 75, 1.38, 8.2, -1.8, 0.88, Vector3(0.0, 1.0, 0.0), 1.85, ParticleKind.FLAME)
+	_spawn_particles(gpos + Vector3(0.0, 0.95, 0.0), Color(1.0, 0.88, 0.36), 44, 1.28, 10.5, -7.2, 0.32, Vector3(0.0, 1.0, 0.0), 1.65, ParticleKind.SPARK)
+	_spawn_particles(gpos + Vector3(0.0, 1.15, 0.0), Color(0.18, 0.14, 0.16), 28, 2.05, 4.2, 2.1, 1.28, Vector3(0.0, 1.0, 0.0), 2.10, ParticleKind.CLOUD)
+
+	# 4. Bright explosion OmniLight3D + charred blast crater decal
+	_spawn_light(gpos + Vector3(0.0, 2.8, 0.0), Color(1.0, 0.50, 0.14), 11.5, 22.0, 0.90)
+	spawn_scorch_decal(gpos, 6.2, true)
+
+	# 5. Five lingering burning ground fire patches scattered across radius 0..3.6m lasting ~5.5s
+	spawn_ground_fire(gpos + Vector3(randf_range(-0.35, 0.35), 0.0, randf_range(-0.35, 0.35)), 1.32, 6.1)
+	var base_ang := randf_range(0.0, TAU)
+	for pi in range(4):
+		var a := base_ang + float(pi) * (PI * 0.5) + randf_range(-0.32, 0.32)
+		var rad := randf_range(1.65, 3.60)
+		var fp := Vector3(gpos.x + cos(a) * rad, gpos.y, gpos.z + sin(a) * rad)
+		spawn_ground_fire(fp, randf_range(0.92, 1.18), randf_range(5.1, 5.9))
+
+	# 6. Crisp Dragon Flame manga kanji popup!
+	_spawn_ono(gpos + Vector3(0.0, 3.6, 0.0), "龍炎!", Color(1.0, 0.88, 0.34), Color(1.0, 0.28, 0.08), 1.46, 1.22)
+
+
+func spawn_demon_swallow_burst(mouth_pos: Vector3, demon_pos: Vector3, is_hero: bool = false) -> void:
+	# Dramatic crimson-obsidian jaw crunch + dark blood-ink spray + swirling soul healing wisps + 喰!
+	var sc := 1.45 if is_hero else 1.0
+	var gy := _sample_ground_y(demon_pos.x, demon_pos.z, demon_pos.y)
+	var gpos := Vector3(demon_pos.x, gy, demon_pos.z)
+
+	# 1. Crimson-obsidian crunch starburst & bite arc right at the demon's jaws
+	_spawn_starburst(mouth_pos, Color(1.0, 0.14, 0.22), 3.6 * sc, 0.36 if is_hero else 0.28, 3.2 if is_hero else 2.7)
+	_spawn_slash_arc(mouth_pos, Color(0.96, 0.10, 0.18), 3.2 * sc, 0.32, 6.4)
+
+	# 2. Dark blood-ink spray + sumi-obsidian gore mist + ground stain
+	spawn_blood_spray(mouth_pos, (mouth_pos - demon_pos) + Vector3(0.0, 0.72, 0.0), 1.65 if is_hero else 1.25)
+	_spawn_particles(mouth_pos, Color(0.14, 0.04, 0.08), 22 if is_hero else 14, 0.88, 4.2, -5.2, 0.56 * sc, Vector3(0.0, 1.0, 0.0), 0.78 * sc, ParticleKind.CLOUD)
+	spawn_blood_decal(gpos, 1.22 if is_hero else 0.95)
+
+	# 3. Glowing crimson & emerald soul healing wisps swirling around the demon
+	_spawn_particles(demon_pos + Vector3(0.0, 1.05, 0.0), Color(0.28, 0.98, 0.54), 24 if is_hero else 15, 0.95, 3.6, 1.9, 0.26, Vector3(0.0, 1.0, 0.0), 1.05 * sc, ParticleKind.SPARK)
+	_spawn_particles(demon_pos + Vector3(0.0, 1.15, 0.0), Color(1.0, 0.18, 0.32), 20 if is_hero else 12, 0.88, 3.8, 1.6, 0.36, Vector3(0.0, 1.0, 0.0), 0.95 * sc, ParticleKind.FLAME)
+	if not _feast_wisp_pool.is_empty():
+		var wisp_n := 6 if is_hero else 4
+		var dst := demon_pos + Vector3(0.0, 1.28, 0.0)
+		for wi in range(wisp_n):
+			var item: Dictionary = _feast_wisp_pool[_feast_wisp_cursor]
+			_feast_wisp_cursor = (_feast_wisp_cursor + 1) % MAX_FEAST_WISPS
+			var mi: MeshInstance3D = item["node"]
+			var ang := (float(wi) / float(wisp_n)) * TAU + randf_range(-0.3, 0.3)
+			var src := mouth_pos + Vector3(cos(ang) * 0.55, randf_range(-0.2, 0.35), sin(ang) * 0.55)
+			var ctrl := demon_pos + Vector3(cos(ang + 1.25) * (1.55 * sc), randf_range(1.4, 2.35), sin(ang + 1.25) * (1.55 * sc))
+			var dur := 0.50 + float(wi) * 0.025
+			mi.position = src
+			mi.scale = Vector3.ONE * (0.24 if is_hero else 0.19)
+			mi.visible = true
+			item["life"] = dur
+			item["max_life"] = dur
+			item["p0"] = src
+			item["ctrl"] = ctrl
+			item["p2"] = dst
+			item["size"] = 0.25 if is_hero else 0.20
+
+	# 4. Crimson ground shockwave ring (stronger scale + twin soul seal when is_hero == true!)
+	_spawn_ring(gpos + Vector3(0.0, 0.18, 0.0), Color(0.98, 0.10, 0.18), 0.55, 5.6 if is_hero else 3.2, 0.68 if is_hero else 0.48, 2.9 if is_hero else 2.3, _tex_enso_ring, 2.8, 0.0, false)
+	if is_hero:
+		_spawn_ring(gpos + Vector3(0.0, 0.28, 0.0), Color(0.30, 0.96, 0.52), 0.45, 4.2, 0.62, 2.6, _tex_cursed_seal, -2.4, 0.0, true)
+
+	_spawn_light(mouth_pos, Color(1.0, 0.14, 0.22), 7.8 if is_hero else 5.2, 15.0 if is_hero else 10.0, 0.58 if is_hero else 0.44)
+	_spawn_ono(demon_pos + Vector3(0.0, 3.15 if is_hero else 2.75, 0.0), "喰!", Color(1.0, 0.20, 0.26), Color(0.32, 0.96, 0.52) if is_hero else Color(0.68, 0.04, 0.10), 1.48 if is_hero else 1.20, 1.15 if is_hero else 0.90)
+
+
+func spawn_enemy_spotted(pos: Vector3, is_major: bool = false) -> void:
+	# Unmistakable comic-book Sengoku enemy detection & ambush alert VFX!
+	var kanji := "発見!" if is_major else "!"
+	var cd := 1.25 if is_major else 0.65
+	_spawn_ring(pos + Vector3(0.0, 0.22, 0.0), Color(1.0, 0.20, 0.16), 0.6, 5.4 if is_major else 4.6, 0.85, 2.6, _tex_enso_ring, 2.2)
+	if is_major:
+		_spawn_ring(pos + Vector3(0.0, 0.32, 0.0), Color(1.0, 0.84, 0.24), 0.5, 3.8, 0.68, 2.4, _tex_enso_ring, -2.6, 0.24)
+	_spawn_energy_pillar(pos + Vector3(0.0, 0.15, 0.0), 11.5 if is_major else 8.5, Color(1.0, 0.92, 0.52), Color(1.0, 0.18, 0.14), 0.34 if is_major else 0.24, 0.55)
+	_spawn_particles(pos + Vector3(0.0, 1.2, 0.0), Color(1.0, 0.32, 0.18), 16 if is_major else 12, 0.68, 5.2, 2.4, 0.26, Vector3(0.0, 1.0, 0.0), 0.85, ParticleKind.SPARK)
+	_spawn_light(pos + Vector3(0.0, 2.6, 0.0), Color(1.0, 0.22, 0.16), 5.6 if is_major else 4.5, 14.0, 0.55)
+	_spawn_ono(pos + Vector3(0.0, 3.2, 0.0), kanji, Color(1.0, 0.22, 0.16), Color(1.0, 0.88, 0.24), 1.48 if is_major else 1.35, 1.25, cd)
 
 
 func spawn_era_upgrade_burst(pos: Vector3) -> void:
@@ -2294,10 +3148,10 @@ func spawn_scorch_decal(pos: Vector3, scale_val: float = 4.6, use_crater: bool =
 
 
 func spawn_water_footstep(pos: Vector3, scale_mul: float = 1.0) -> void:
-	# Hokusai white foam ring + crisp water splash droplets at shallow river fords
+	# Hokusai white foam ring + crisp water splash droplets at shallow river fords (rise_vy=0.06 keeps ripple on water surface!)
 	var r0 := 0.26 * scale_mul
 	var r1 := 1.45 * scale_mul
-	_spawn_ring(Vector3(pos.x, pos.y + 0.06, pos.z), Color(0.84, 0.96, 1.0), r0, r1, 0.48, 1.35, _tex_enso_ring, 0.9, 0.0)
+	_spawn_ring(Vector3(pos.x, pos.y + 0.06, pos.z), Color(0.84, 0.96, 1.0), r0, r1, 0.48, 1.35, _tex_enso_ring, 0.9, 0.06)
 	_spawn_particles(
 		Vector3(pos.x, pos.y + 0.14, pos.z),
 		Color(0.88, 0.96, 1.0),
@@ -2308,16 +3162,17 @@ func spawn_water_footstep(pos: Vector3, scale_mul: float = 1.0) -> void:
 
 
 func spawn_blood_spray(pos: Vector3, dir: Vector3 = Vector3.UP, intensity: float = 1.0) -> void:
-	# Subtle, refined Vagabond crimson ink droplets (4-6 fine drops, never obscures fighters!)
+	# Vivid Vagabond sumi-e ink-edged crimson impact droplets (readable at 44m RTS camera zoom!)
 	var spray_dir := dir.normalized() if dir.length_squared() > 0.001 else Vector3.UP
-	var arc_dir := (spray_dir + Vector3(0.0, 0.55, 0.0)).normalized()
-	var cnt := clampi(int(round(5.0 * intensity)), 4, 8)
+	var arc_dir := (spray_dir + Vector3(0.0, 0.62, 0.0)).normalized()
+	var cnt := clampi(int(round(10.0 * intensity)), 8, 12)
+	var q_sz := clampf(0.18 * intensity, 0.16, 0.22)
 	_spawn_particles(
 		pos,
-		Color(0.58, 0.05, 0.07),
-		cnt, 0.36, 3.2 * clampf(intensity, 0.75, 1.3), -12.5,
-		0.062 * clampf(intensity, 0.80, 1.20),
-		arc_dir, 0.18, ParticleKind.SPARK
+		Color(0.80, 0.07, 0.10),
+		cnt, 0.45, 4.6 * clampf(intensity, 0.80, 1.35), -11.5,
+		q_sz,
+		arc_dir, 0.26, ParticleKind.SHARD
 	)
 
 
@@ -2361,47 +3216,62 @@ func spawn_forge_sparks(pos: Vector3) -> void:
 
 
 func spawn_class_strike(pos: Vector3, yaw: float, class_key: String, is_heavy: bool = false) -> void:
-	# Razor-crisp, restrained Vagabond class-specific combat VFX (~55% cleaner so fighters stay 100% visible!)
+	# Punchy, unmistakable Okami / Vagabond class-specific combat VFX readable at 44m RTS zoom!
 	var k := class_key.to_lower()
 	var fwd := Vector3(sin(yaw), 0.0, cos(yaw))
-	var hit_p := pos + Vector3(0.0, 1.04, 0.0)
+	var hit_p := pos + Vector3(0.0, 1.10, 0.0)
+	var spark_dir := (fwd + Vector3(0.0, 0.42, 0.0)).normalized()
 
 	if k in ["samurai", "tokugawa_hatamoto", "daimyo", "hero_shiro", "quest_samurai", "kansai_dragon"]:
-		var col := Color(1.0, 0.90, 0.48) if (k == "daimyo" or k == "tokugawa_hatamoto" or k == "hero_shiro") else Color(1.0, 0.96, 0.78)
-		spawn_melee_slash(pos, yaw, col, 1.32 if is_heavy else 1.04, 7.6)
-		_spawn_particles(hit_p, Color(1.0, 0.92, 0.58), 7, 0.24, 3.8, -7.2, 0.13, fwd + Vector3(0.0, 0.35, 0.0), 0.20, ParticleKind.SPARK)
-		if is_heavy:
-			spawn_blood_spray(hit_p, fwd, 0.75)
+		var col := Color(1.0, 0.90, 0.48) if (k == "daimyo" or k == "tokugawa_hatamoto" or k == "hero_shiro") else Color(1.0, 0.96, 0.80)
+		spawn_melee_slash(pos, yaw, col, 2.15 if is_heavy else 1.65, 7.6)
+		_spawn_starburst(hit_p, col, 2.35 if is_heavy else 1.80, 0.21, 2.7)
+		_spawn_particles(hit_p, Color(1.0, 0.93, 0.56), 16 if is_heavy else 13, 0.34, 5.6, -8.5, 0.25 if is_heavy else 0.23, spark_dir, 0.28, ParticleKind.SPARK)
+		spawn_blood_spray(hit_p, fwd, 1.15 if is_heavy else 0.95)
 	elif k in ["ashigaru", "spearman", "terracotta_warrior"]:
-		# Crisp silver-white directional spear wind-thrust glint + fine steel sparks
-		var spear_src := hit_p - fwd * 0.25
-		var spear_dst := hit_p + fwd * (1.15 if is_heavy else 0.95)
-		_spawn_arrow_streak(spear_src, spear_dst, Color(0.92, 0.96, 1.0), 0.16)
-		_spawn_particles(hit_p + fwd * 0.35, Color(0.94, 0.97, 1.0), 6, 0.22, 4.0, -6.5, 0.12, fwd + Vector3(0.0, 0.22, 0.0), 0.16, ParticleKind.SPARK)
+		# Bold silver-steel directional spear wind-thrust streak + sharp impact starburst & droplets
+		var spear_src := hit_p - fwd * 0.45
+		var spear_dst := hit_p + fwd * (2.25 if is_heavy else 1.85)
+		_spawn_arrow_streak(spear_src, spear_dst, Color(0.94, 0.98, 1.0), 0.22)
+		_spawn_starburst(hit_p + fwd * 0.35, Color(0.92, 0.96, 1.0), 2.15 if is_heavy else 1.72, 0.20, 2.6)
+		_spawn_particles(hit_p + fwd * 0.35, Color(0.95, 0.98, 1.0), 14 if is_heavy else 12, 0.32, 5.4, -8.0, 0.23, spark_dir, 0.24, ParticleKind.SPARK)
+		spawn_blood_spray(hit_p + fwd * 0.25, fwd, 1.05 if is_heavy else 0.90)
 	elif k in ["cavalry", "takeda_akazonae", "shumon_rider"]:
-		# Crisp ember lance ring + sparks (never obscuring riders!)
-		_spawn_ring(pos + Vector3(0.0, 0.16, 0.0), Color(1.0, 0.48, 0.18), 0.30, 1.75 if is_heavy else 1.35, 0.28, 2.0, _tex_enso_ring, 2.4)
-		_spawn_particles(hit_p, Color(1.0, 0.46, 0.18), 8, 0.28, 4.2, -5.5, 0.15, fwd + Vector3(0.0, 0.35, 0.0), 0.28, ParticleKind.SPARK)
+		# Bold fiery ember lance ring + impact clash starburst + sparks + droplets
+		_spawn_ring(pos + Vector3(0.0, 0.18, 0.0), Color(1.0, 0.48, 0.18), 0.45, 2.85 if is_heavy else 2.25, 0.36, 2.4, _tex_enso_ring, 2.6)
+		_spawn_starburst(hit_p, Color(1.0, 0.66, 0.24), 2.45 if is_heavy else 1.92, 0.22, 2.7)
+		_spawn_particles(hit_p, Color(1.0, 0.56, 0.20), 16 if is_heavy else 13, 0.36, 5.8, -7.2, 0.26, spark_dir, 0.34, ParticleKind.SPARK)
+		spawn_blood_spray(hit_p, fwd, 1.15 if is_heavy else 1.0)
 	elif k in ["shinobi", "iga_jonin"]:
-		# Sharp emerald kunai glint + compact wisp
-		_spawn_starburst(hit_p, Color(0.32, 0.98, 0.56), 0.68, 0.16, 2.2)
-		_spawn_particles(hit_p, Color(0.22, 0.94, 0.44), 7, 0.30, 3.6, -4.8, 0.13, fwd + Vector3(0.0, 0.25, 0.0), 0.22, ParticleKind.SPARK)
+		# Razor-sharp emerald crescent slash + bright kunai clash starburst + emerald sparks + droplets
+		spawn_melee_slash(pos, yaw, Color(0.30, 0.98, 0.54), 1.85 if is_heavy else 1.48, 8.6)
+		_spawn_starburst(hit_p, Color(0.36, 1.0, 0.60), 2.15 if is_heavy else 1.75, 0.20, 2.6)
+		_spawn_particles(hit_p, Color(0.28, 0.98, 0.48), 14 if is_heavy else 12, 0.34, 5.2, -6.5, 0.22, spark_dir, 0.28, ParticleKind.SPARK)
+		spawn_blood_spray(hit_p, fwd, 1.0 if is_heavy else 0.90)
 	elif k in ["sohei", "uesugi_yamabushi", "hero_dzumamoto"]:
-		# Crisp golden Ofuda ring + luminous talisman glint
-		_spawn_ring(pos + Vector3(0.0, 0.20, 0.0), Color(1.0, 0.90, 0.40), 0.32, 1.85 if is_heavy else 1.45, 0.34, 2.1, _tex_enso_ring, 2.2)
-		_spawn_particles(hit_p, Color(1.0, 0.96, 0.82), 6, 0.55, 2.2, 1.0, 0.28, Vector3(0.0, 1.0, 0.0), 0.48, ParticleKind.OFUDA)
+		# Radiant golden Ofuda ring + golden starburst + bright sparks + fluttering talismans
+		_spawn_ring(pos + Vector3(0.0, 0.22, 0.0), Color(1.0, 0.90, 0.40), 0.45, 2.65 if is_heavy else 2.15, 0.40, 2.4, _tex_enso_ring, 2.4)
+		_spawn_starburst(hit_p, Color(1.0, 0.92, 0.48), 2.25 if is_heavy else 1.82, 0.21, 2.6)
+		_spawn_particles(hit_p, Color(1.0, 0.90, 0.44), 14 if is_heavy else 12, 0.34, 5.0, -5.5, 0.24, spark_dir, 0.32, ParticleKind.SPARK)
+		_spawn_particles(hit_p, Color(1.0, 0.96, 0.84), 8, 0.65, 2.8, 1.2, 0.34, Vector3(0.0, 1.0, 0.0), 0.56, ParticleKind.OFUDA)
 	elif k.begins_with("demon_") or k == "hero_onijutsu" or k == "dragon_claw":
-		# Razor-sharp cursed crimson-violet claw arc + subtle ember sparks
-		var d_col := Color(0.86, 0.24, 1.0) if (k == "demon_akuryo" or k == "demon_jorogumo") else Color(1.0, 0.24, 0.18)
-		spawn_melee_slash(pos, yaw, d_col, 1.55 if is_heavy else 1.28, 7.2)
-		_spawn_particles(hit_p, Color(1.0, 0.34, 0.16), 8, 0.34, 3.6, 0.8, 0.18, Vector3(0.0, 1.0, 0.0), 0.28, ParticleKind.SPARK)
-		spawn_blood_spray(hit_p, fwd, 0.85 if is_heavy else 0.65)
+		# Dramatic cursed crimson-violet claw slash + fiery starburst + ember sparks + blood droplets
+		var d_col := Color(0.88, 0.24, 1.0) if (k == "demon_akuryo" or k == "demon_jorogumo") else Color(1.0, 0.24, 0.18)
+		spawn_melee_slash(pos, yaw, d_col, 2.40 if is_heavy else 1.92, 7.6)
+		_spawn_starburst(hit_p, d_col, 2.55 if is_heavy else 2.05, 0.22, 2.8)
+		_spawn_particles(hit_p, Color(1.0, 0.36, 0.16), 16, 0.38, 5.6, -5.5, 0.27, spark_dir, 0.36, ParticleKind.SPARK)
+		spawn_blood_spray(hit_p, fwd, 1.25 if is_heavy else 1.05)
 	elif k == "villager":
-		# Subtle wood/earth thud spark (no giant steel flash on villagers!)
-		_spawn_particles(hit_p, Color(0.88, 0.78, 0.56), 5, 0.22, 2.4, -7.5, 0.10, Vector3(0.0, 1.0, 0.0), 0.16, ParticleKind.SPARK)
+		# Readable wood/earth combat thud + warm ochre clash sparks
+		_spawn_starburst(hit_p, Color(0.96, 0.84, 0.56), 1.65, 0.18, 2.2)
+		_spawn_particles(hit_p, Color(0.94, 0.80, 0.50), 12, 0.30, 4.2, -8.5, 0.22, Vector3(0.0, 1.0, 0.0), 0.24, ParticleKind.SPARK)
+		spawn_blood_spray(hit_p, fwd, 0.82)
 	else:
-		# Crisp steel spark clash
-		_spawn_particles(hit_p, Color(1.0, 0.88, 0.54), 6, 0.24, 3.2, -7.5, 0.12, Vector3(0.0, 1.0, 0.0), 0.18, ParticleKind.SPARK)
+		# Crisp metallic katana/steel clash readable from RTS height
+		spawn_melee_slash(pos, yaw, Color(1.0, 0.94, 0.72), 1.85 if is_heavy else 1.48, 7.4)
+		_spawn_starburst(hit_p, Color(1.0, 0.92, 0.62), 2.15 if is_heavy else 1.72, 0.20, 2.5)
+		_spawn_particles(hit_p, Color(1.0, 0.90, 0.56), 14 if is_heavy else 12, 0.32, 5.0, -8.0, 0.23, spark_dir, 0.26, ParticleKind.SPARK)
+		spawn_blood_spray(hit_p, fwd, 0.95 if is_heavy else 0.85)
 
 
 func sync_burning_targets(targets: Array, sound_mgr: Node = null, cam_pos: Vector3 = Vector3.ZERO) -> void:
@@ -2575,19 +3445,79 @@ func _spawn_arrow_streak(from_pos: Vector3, to_pos: Vector3, col: Color, duratio
 	item["kind"] = BeamKind.ARROW
 
 
-func _spawn_arrow_hail(center: Vector3, count: int) -> void:
-	var n := mini(count, 12)
-	for _i in range(n):
-		var ox := randf_range(-4.2, 4.2)
-		var oz := randf_range(-4.2, 4.2)
-		var dst := center + Vector3(ox, 0.15, oz)
-		var src := dst + Vector3(randf_range(-2.2, 2.2), randf_range(10.5, 13.5), randf_range(-2.2, 2.2))
-		_spawn_arrow_streak(src, dst, Color(1.0, 0.86, 0.40), randf_range(0.32, 0.48))
-
-
 # =============================================================================
 # Persistent Hero Visual Builders (Lava Fissure & Descending Solar Sun)
 # =============================================================================
+
+func _emit_tri_colored(st: SurfaceTool, a: Vector3, ca: Color, b: Vector3, cb: Color, c: Vector3, cc: Color) -> void:
+	st.set_color(ca); st.add_vertex(a)
+	st.set_color(cb); st.add_vertex(b)
+	st.set_color(cc); st.add_vertex(c)
+
+
+func _emit_quad_colored(st: SurfaceTool, a: Vector3, ca: Color, b: Vector3, cb: Color, c: Vector3, cc: Color, d: Vector3, cd: Color) -> void:
+	_emit_tri_colored(st, a, ca, b, cb, c, cc)
+	_emit_tri_colored(st, a, ca, c, cc, d, cd)
+
+
+func _add_fissure_rock_lip(
+	st: SurfaceTool,
+	side_sign: float,
+	seg_right: Vector3,
+	seg_fwd: Vector3,
+	half_len: float,
+	dy_half: float,
+	trench_hw: float,
+	crest_x: float,
+	outer_x: float,
+	peak_h: float,
+	seg_idx: int
+) -> void:
+	# 3-slice jagged beveled volcanic basalt prism ridge flanking one side of the molten crack
+	var c_toe := Color(0.08, 0.06, 0.07)
+	var c_crest := Color(0.16, 0.13, 0.14)
+	var c_rim := Color(0.68, 0.22, 0.06)    # Subtle heated volcanic orange-char inner bevel
+	var c_trench := Color(0.20, 0.08, 0.04)
+
+	var slices: Array[Array] = []
+	var z_vals: Array[float] = [-half_len, 0.0, half_len]
+	var dy_vals: Array[float] = [-dy_half, 0.0, dy_half]
+	for si in range(3):
+		var z := z_vals[si]
+		var dy := dy_vals[si]
+		var jag_boost := (1.18 if si == 1 else 0.72) + 0.12 * sin(float(seg_idx * 5 + si * 3) * 1.9 + side_sign)
+		var x_jag := (0.08 if si == 1 else -0.04) * side_sign * sin(float(seg_idx) * 2.3 + side_sign)
+		var h_c := peak_h * jag_boost
+		var h_rim := h_c * 0.56
+		var base_pt := seg_fwd * z + Vector3(0.0, dy, 0.0)
+
+		var p_outer := base_pt + seg_right * (side_sign * (outer_x + x_jag)) + Vector3(0.0, -0.14, 0.0)
+		var p_crest := base_pt + seg_right * (side_sign * (crest_x + x_jag * 1.4)) + Vector3(0.0, h_c, 0.0)
+		var p_rim := base_pt + seg_right * (side_sign * (trench_hw + (crest_x - trench_hw) * 0.28)) + Vector3(0.0, h_rim, 0.0)
+		var p_floor := base_pt + seg_right * (side_sign * (trench_hw * 0.88)) + Vector3(0.0, -0.10, 0.0)
+		slices.append([p_outer, p_crest, p_rim, p_floor])
+
+	# Extrude outer cliff face, beveled inner shelf, and trench wall across both sub-spans
+	for si in range(2):
+		var a: Array = slices[si]
+		var b: Array = slices[si + 1]
+		if side_sign > 0.0:
+			_emit_quad_colored(st, a[0], c_toe, b[0], c_toe, b[1], c_crest, a[1], c_crest)
+			_emit_quad_colored(st, a[1], c_crest, b[1], c_crest, b[2], c_rim, a[2], c_rim)
+			_emit_quad_colored(st, a[2], c_rim, b[2], c_rim, b[3], c_trench, a[3], c_trench)
+		else:
+			_emit_quad_colored(st, a[1], c_crest, b[1], c_crest, b[0], c_toe, a[0], c_toe)
+			_emit_quad_colored(st, a[2], c_rim, b[2], c_rim, b[1], c_crest, a[1], c_crest)
+			_emit_quad_colored(st, a[3], c_trench, b[3], c_trench, b[2], c_rim, a[2], c_rim)
+
+	# Close front & back rock tooth end-caps so sequential erupting segments look solid 3D
+	var s0: Array = slices[0]
+	var s2: Array = slices[2]
+	_emit_tri_colored(st, s0[0], c_toe, s0[1], c_crest, s0[2], c_rim)
+	_emit_tri_colored(st, s0[0], c_toe, s0[2], c_rim, s0[3], c_trench)
+	_emit_tri_colored(st, s2[0], c_toe, s2[2], c_rim, s2[1], c_crest)
+	_emit_tri_colored(st, s2[0], c_toe, s2[3], c_trench, s2[2], c_rim)
+
 
 func _create_fissure_visual(start_p: Vector3, end_p: Vector3, width: float, terrain_sampler: Callable) -> Dictionary:
 	var root := Node3D.new()
@@ -2600,103 +3530,133 @@ func _create_fissure_visual(start_p: Vector3, end_p: Vector3, width: float, terr
 	var dir_xz := diff_xz.normalized() if diff_xz.length_squared() > 0.001 else Vector2(0.0, 1.0)
 	var perp_xz := Vector2(-dir_xz.y, dir_xz.x)
 
-	# 1. Terrain-conforming jagged cracked magma vein ribbon + dark obsidian crust lips
-	var segs := 10
-	var st_vein := SurfaceTool.new()
-	st_vein.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var st_crust := SurfaceTool.new()
-	st_crust.begin(Mesh.PRIMITIVE_TRIANGLES)
+	# Shared materials for all 14 progressive segments (matte basalt rock + glowing HDR magma trench)
+	var rock_mat := StandardMaterial3D.new()
+	rock_mat.vertex_color_use_as_albedo = true
+	rock_mat.roughness = 0.90
+	rock_mat.metallic = 0.08
+	rock_mat.rim_enabled = true
+	rock_mat.rim = 0.36
+	rock_mat.rim_tint = 0.48
+	rock_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 
-	var prev_l := Vector3.ZERO
-	var prev_r := Vector3.ZERO
-	var prev_ol := Vector3.ZERO
-	var prev_or := Vector3.ZERO
-	var half_w := maxf(0.55, width * 0.38)
-	var crust_w := half_w * 1.65
-
-	for i in range(segs + 1):
-		var t := float(i) / float(segs)
-		var env := pow(sin(t * PI), 0.45)
-		var jag := sin(t * 17.0 + 0.6) * 0.34 * env
-		var world_x := lerpf(start_p.x, end_p.x, t) + perp_xz.x * jag
-		var world_z := lerpf(start_p.z, end_p.z, t) + perp_xz.y * jag
-		var wy: float = terrain_sampler.call(world_x, world_z) if terrain_sampler.is_valid() else mid_y
-		var local_c := Vector3(world_x - mid.x, (wy - mid_y) + 0.09, world_z - mid.z)
-		var side_v := Vector3(perp_xz.x, 0.0, perp_xz.y)
-
-		var w_v := half_w * (0.28 + 0.72 * env)
-		var w_c := crust_w * (0.35 + 0.65 * env)
-		var cur_l := local_c - side_v * w_v
-		var cur_r := local_c + side_v * w_v
-		var cur_ol := local_c - side_v * w_c + Vector3(0.0, -0.02, 0.0)
-		var cur_or := local_c + side_v * w_c + Vector3(0.0, -0.02, 0.0)
-
-		if i > 0:
-			var u0 := float(i - 1) / float(segs)
-			var u1 := t
-			st_vein.set_uv(Vector2(0.0, u0)); st_vein.add_vertex(prev_l)
-			st_vein.set_uv(Vector2(1.0, u0)); st_vein.add_vertex(prev_r)
-			st_vein.set_uv(Vector2(1.0, u1)); st_vein.add_vertex(cur_r)
-			st_vein.set_uv(Vector2(0.0, u0)); st_vein.add_vertex(prev_l)
-			st_vein.set_uv(Vector2(1.0, u1)); st_vein.add_vertex(cur_r)
-			st_vein.set_uv(Vector2(0.0, u1)); st_vein.add_vertex(cur_l)
-
-			# Left & right jagged obsidian lips framing the molten crack
-			st_crust.add_vertex(prev_ol); st_crust.add_vertex(prev_l); st_crust.add_vertex(cur_l)
-			st_crust.add_vertex(prev_ol); st_crust.add_vertex(cur_l); st_crust.add_vertex(cur_ol)
-			st_crust.add_vertex(prev_r); st_crust.add_vertex(prev_or); st_crust.add_vertex(cur_or)
-			st_crust.add_vertex(prev_r); st_crust.add_vertex(cur_or); st_crust.add_vertex(cur_r)
-
-		prev_l = cur_l
-		prev_r = cur_r
-		prev_ol = cur_ol
-		prev_or = cur_or
-
-	var vein_mi := MeshInstance3D.new()
-	vein_mi.mesh = st_vein.commit()
-	vein_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var vein_mat := StandardMaterial3D.new()
 	vein_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	vein_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	vein_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	vein_mat.albedo_texture = _tex_lava
-	vein_mat.albedo_color = Color(2.8, 1.25, 0.30, 0.96)
+	vein_mat.albedo_color = Color(2.9, 1.24, 0.28, 0.98)
 	vein_mat.render_priority = 3
-	vein_mi.material_override = vein_mat
-	root.add_child(vein_mi)
 
-	var crust_mi := MeshInstance3D.new()
-	crust_mi.mesh = st_crust.commit()
-	crust_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var crust_mat := StandardMaterial3D.new()
-	crust_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	crust_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	crust_mat.albedo_color = Color(0.11, 0.07, 0.08, 1.0)
-	crust_mat.render_priority = 2
-	crust_mi.material_override = crust_mat
-	root.add_child(crust_mi)
+	# Build 14 sequential jagged terrain-conforming spine vertices from start_p -> end_p
+	var seg_count := FISSURE_SEGMENT_COUNT
+	var spine_pts: Array[Vector3] = []
+	for k in range(seg_count + 1):
+		var t := float(k) / float(seg_count)
+		var env := pow(sin(t * PI), 0.40)
+		var jag := (sin(t * 19.0 + 0.7) * 0.34 + cos(t * 31.0 - 0.5) * 0.14) * env
+		var wx := lerpf(start_p.x, end_p.x, t) + perp_xz.x * jag
+		var wz := lerpf(start_p.z, end_p.z, t) + perp_xz.y * jag
+		var wy: float = terrain_sampler.call(wx, wz) if terrain_sampler.is_valid() else mid_y
+		spine_pts.append(Vector3(wx, wy, wz))
 
-	# Aligned container for decal + rising flame tongues
+	var seg_records: Array[Dictionary] = []
+	for i in range(seg_count):
+		var p0: Vector3 = spine_pts[i]
+		var p1: Vector3 = spine_pts[i + 1]
+		var seg_mid_xz := Vector2((p0.x + p1.x) * 0.5, (p0.z + p1.z) * 0.5)
+		var seg_wy: float = terrain_sampler.call(seg_mid_xz.x, seg_mid_xz.y) if terrain_sampler.is_valid() else ((p0.y + p1.y) * 0.5)
+		var seg_world := Vector3(seg_mid_xz.x, seg_wy, seg_mid_xz.y)
+		var base_y := seg_wy - mid_y
+
+		var seg_node := Node3D.new()
+		seg_node.position = Vector3(seg_world.x - mid.x, base_y - 0.55, seg_world.z - mid.z)
+		seg_node.scale = Vector3(1.0, 0.05, 1.0)
+		seg_node.visible = false
+
+		var seg_vec := p1 - p0
+		var seg_len := maxf(0.32, Vector2(seg_vec.x, seg_vec.z).length())
+		var seg_fwd := Vector3(seg_vec.x, 0.0, seg_vec.z).normalized()
+		var seg_right := Vector3(-seg_fwd.z, 0.0, seg_fwd.x)
+		var half_len := seg_len * 0.58 # Slight overlap so erupting teeth interlock cleanly on hills
+		var dy_half := (p1.y - p0.y) * 0.5
+
+		var seg_t := float(i) / float(maxi(1, seg_count - 1))
+		var env_m := pow(sin(((float(i) + 0.5) / float(seg_count)) * PI), 0.36)
+		var trench_hw := maxf(0.28, width * 0.27) * (0.34 + 0.66 * env_m)
+		var crest_x := trench_hw + maxf(0.24, width * 0.21) * (0.45 + 0.55 * env_m)
+		var outer_x := crest_x + maxf(0.32, width * 0.25) * (0.42 + 0.58 * env_m)
+		var h_l := lerpf(0.26, 0.58, 0.5 + 0.5 * sin(float(i) * 2.71 + 0.4)) * (0.45 + 0.55 * env_m)
+		var h_r := lerpf(0.26, 0.58, 0.5 + 0.5 * cos(float(i) * 3.19 + 1.1)) * (0.45 + 0.55 * env_m)
+
+		# 1. Left & Right 3D jagged obsidian/volcanic fractured rock lips
+		var st_rock := SurfaceTool.new()
+		st_rock.begin(Mesh.PRIMITIVE_TRIANGLES)
+		_add_fissure_rock_lip(st_rock, -1.0, seg_right, seg_fwd, half_len, dy_half, trench_hw, crest_x, outer_x, h_l, i)
+		_add_fissure_rock_lip(st_rock, 1.0, seg_right, seg_fwd, half_len, dy_half, trench_hw, crest_x, outer_x, h_r, i)
+		st_rock.generate_normals()
+		var rock_mi := MeshInstance3D.new()
+		rock_mi.mesh = st_rock.commit()
+		rock_mi.material_override = rock_mat
+		rock_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		seg_node.add_child(rock_mi)
+
+		# 2. Glowing cracked molten magma seam slab seated snugly inside the trench
+		var st_magma := SurfaceTool.new()
+		st_magma.begin(Mesh.PRIMITIVE_TRIANGLES)
+		var m_hw := trench_hw * 1.14
+		var u0 := float(i) / float(seg_count)
+		var u1 := float(i + 1) / float(seg_count)
+		var b_l := -seg_fwd * half_len - seg_right * m_hw + Vector3(0.0, -dy_half + 0.05, 0.0)
+		var b_c := -seg_fwd * half_len + Vector3(0.0, -dy_half + 0.13, 0.0)
+		var b_r := -seg_fwd * half_len + seg_right * m_hw + Vector3(0.0, -dy_half + 0.05, 0.0)
+		var f_l := seg_fwd * half_len - seg_right * m_hw + Vector3(0.0, dy_half + 0.05, 0.0)
+		var f_c := seg_fwd * half_len + Vector3(0.0, dy_half + 0.13, 0.0)
+		var f_r := seg_fwd * half_len + seg_right * m_hw + Vector3(0.0, dy_half + 0.05, 0.0)
+		# Cambered molten core (left half + right half)
+		st_magma.set_uv(Vector2(0.0, u0)); st_magma.add_vertex(b_l)
+		st_magma.set_uv(Vector2(0.5, u0)); st_magma.add_vertex(b_c)
+		st_magma.set_uv(Vector2(0.5, u1)); st_magma.add_vertex(f_c)
+		st_magma.set_uv(Vector2(0.0, u0)); st_magma.add_vertex(b_l)
+		st_magma.set_uv(Vector2(0.5, u1)); st_magma.add_vertex(f_c)
+		st_magma.set_uv(Vector2(0.0, u1)); st_magma.add_vertex(f_l)
+
+		st_magma.set_uv(Vector2(0.5, u0)); st_magma.add_vertex(b_c)
+		st_magma.set_uv(Vector2(1.0, u0)); st_magma.add_vertex(b_r)
+		st_magma.set_uv(Vector2(1.0, u1)); st_magma.add_vertex(f_r)
+		st_magma.set_uv(Vector2(0.5, u0)); st_magma.add_vertex(b_c)
+		st_magma.set_uv(Vector2(1.0, u1)); st_magma.add_vertex(f_r)
+		st_magma.set_uv(Vector2(0.5, u1)); st_magma.add_vertex(f_c)
+
+		var magma_mi := MeshInstance3D.new()
+		magma_mi.mesh = st_magma.commit()
+		magma_mi.material_override = vein_mat
+		magma_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		seg_node.add_child(magma_mi)
+
+		root.add_child(seg_node)
+		seg_records.append({
+			"node": seg_node,
+			"world_pos": seg_world,
+			"base_y": base_y,
+			"seg_t": seg_t,
+			"erupted": false,
+			"rise_age": 0.0,
+		})
+
+	# Aligned container for persistent rising Edo flame tongues (enabled once rupture tears open!)
 	var aligned := Node3D.new()
 	aligned.rotation.y = -atan2(diff_xz.y, diff_xz.x) + PI * 0.5
 	root.add_child(aligned)
 
-	var dec := Decal.new()
-	dec.cull_mask = 4
-	dec.size = Vector3(maxf(2.6, width * 1.55), 4.0, length + 2.2)
-	dec.texture_albedo = _tex_lava
-	dec.modulate = Color(1.0, 0.56, 0.16, 0.92)
-	aligned.add_child(dec)
-
-	# 2. Rising Edo Flame Tongues along fissure
 	var flames := GPUParticles3D.new()
 	flames.amount = maxi(14, int(round(46.0 * _particle_scale)))
 	flames.lifetime = 1.15
-	flames.emitting = true
+	flames.emitting = false
 	flames.visibility_aabb = AABB(Vector3(-width, -2.0, -length * 0.7), Vector3(width * 2.0, 10.0, length * 1.4))
 	var fpm := ParticleProcessMaterial.new()
 	fpm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
-	fpm.emission_box_extents = Vector3(width * 0.28, 0.15, length * 0.46)
+	fpm.emission_box_extents = Vector3(width * 0.24, 0.15, length * 0.45)
 	fpm.direction = Vector3(0.0, 1.0, 0.0)
 	fpm.spread = 28.0
 	fpm.initial_velocity_min = 1.6
@@ -2728,20 +3688,28 @@ func _create_fissure_visual(start_p: Vector3, end_p: Vector3, width: float, terr
 	flames.draw_pass_1 = fq
 	aligned.add_child(flames)
 
-	# 3. Flickering Magma Light
-	var light := OmniLight3D.new()
-	light.name = "MagmaLight"
-	light.position = Vector3(0.0, 1.8, 0.0)
-	light.light_color = Color(1.0, 0.40, 0.08)
-	light.light_energy = 6.2
-	light.omni_range = 14.0
-	light.shadow_enabled = false
-	root.add_child(light)
+	# Traveling Magma Light (races along erupting crack tip, then settles at fissure center!)
+	var travel_light := OmniLight3D.new()
+	travel_light.name = "MagmaTravelLight"
+	var start_y: float = terrain_sampler.call(start_p.x, start_p.z) if terrain_sampler.is_valid() else mid_y
+	travel_light.position = Vector3(start_p.x - mid.x, (start_y - mid_y) + 1.55, start_p.z - mid.z)
+	travel_light.light_color = Color(1.0, 0.42, 0.08)
+	travel_light.light_energy = 9.2
+	travel_light.omni_range = 15.0
+	travel_light.shadow_enabled = false
+	root.add_child(travel_light)
 
 	return {
 		"root": root,
+		"erupt_age": 0.0,
+		"erupt_dur": 0.62,
+		"segments": seg_records,
+		"start_p": start_p,
+		"end_p": end_p,
+		"travel_light": travel_light,
+		"light": travel_light,
 		"vein_mat": vein_mat,
-		"light": light,
+		"rock_mat": rock_mat,
 		"flames": flames,
 	}
 
@@ -2751,17 +3719,18 @@ func _create_solar_sun_visual() -> Dictionary:
 	var body := Node3D.new()
 	root.add_child(body)
 
-	# 1. Blazing golden sun core
+	# 1. Radiant translucent golden sun core (clear battlefield visibility beneath!)
 	var core := MeshInstance3D.new()
 	core.mesh = _mesh_sun_sphere
 	var core_mat := StandardMaterial3D.new()
 	core_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	core_mat.albedo_color = Color(3.6, 2.9, 1.2, 1.0)
+	core_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	core_mat.albedo_color = Color(2.4, 1.95, 0.85, 0.86)
 	core.material_override = core_mat
 	core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	body.add_child(core)
 
-	# 2. Translucent additive outer solar halo
+	# 2. Soft translucent additive outer solar halo
 	var halo := MeshInstance3D.new()
 	halo.mesh = _mesh_sun_halo
 	var halo_mat := StandardMaterial3D.new()
@@ -2769,14 +3738,14 @@ func _create_solar_sun_visual() -> Dictionary:
 	halo_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	halo_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
 	halo_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	halo_mat.albedo_color = Color(2.4, 1.45, 0.25, 0.42)
+	halo_mat.albedo_color = Color(1.8, 1.15, 0.22, 0.24)
 	halo.material_override = halo_mat
 	halo.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	body.add_child(halo)
 
-	# 3. Rotating sacred solar mandala ring
+	# 3. Rotating sacred solar mandala ring (aerial tilted plane)
 	var mandala := MeshInstance3D.new()
-	mandala.mesh = _mesh_ground_quad
+	mandala.mesh = _mesh_aerial_quad
 	mandala.scale = Vector3(2.35, 1.0, 2.35)
 	mandala.rotation_degrees = Vector3(22.0, 0.0, -14.0)
 	var m_mat := StandardMaterial3D.new()
@@ -2791,9 +3760,9 @@ func _create_solar_sun_visual() -> Dictionary:
 	mandala.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	body.add_child(mandala)
 
-	# 4. Counter-rotating golden Enso aura ring
+	# 4. Counter-rotating golden Enso aura ring (aerial tilted plane)
 	var enso := MeshInstance3D.new()
-	enso.mesh = _mesh_ground_quad
+	enso.mesh = _mesh_aerial_quad
 	enso.scale = Vector3(2.9, 1.0, 2.9)
 	enso.rotation_degrees = Vector3(-28.0, 0.0, 18.0)
 	var e_mat := StandardMaterial3D.new()
@@ -2822,10 +3791,10 @@ func _create_solar_sun_visual() -> Dictionary:
 	rays.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	body.add_child(rays)
 
-	# 6. Billboard comic corona starburst flare
+	# 6. Refined billboard comic corona starburst flare (never blocks camera/units!)
 	var flash := MeshInstance3D.new()
 	flash.mesh = _mesh_billboard_quad
-	flash.scale = Vector3.ONE * 3.6
+	flash.scale = Vector3.ONE * 1.55
 	var fl_mat := StandardMaterial3D.new()
 	fl_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	fl_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -2834,23 +3803,18 @@ func _create_solar_sun_visual() -> Dictionary:
 	fl_mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
 	fl_mat.billboard_keep_scale = true
 	fl_mat.albedo_texture = _tex_starburst
-	fl_mat.albedo_color = Color(2.2, 1.65, 0.36, 0.62)
+	fl_mat.albedo_color = Color(2.0, 1.50, 0.34, 0.30)
 	flash.material_override = fl_mat
 	flash.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	body.add_child(flash)
 
-	# 7. Ground targeting solar mandala seal directly beneath descending sun
+	# 7. Ground targeting solar mandala seal directly beneath descending sun (GPU terrain-conforming!)
 	var ground_seal := MeshInstance3D.new()
 	ground_seal.mesh = _mesh_ground_quad
-	var g_mat := StandardMaterial3D.new()
-	g_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	g_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	g_mat.blend_mode = BaseMaterial3D.BLEND_MODE_MIX
-	g_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	g_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	g_mat.albedo_texture = _tex_solar_mandala
-	g_mat.albedo_color = Color(2.2, 1.8, 0.6, 0.65)
-	g_mat.render_priority = 5
+	ground_seal.extra_cull_margin = 6.0
+	var g_mat := _make_ground_ring_mat(_tex_solar_mandala, true, 0.24, 5, true)
+	g_mat.set_shader_parameter("tint_color", Color(1.0, 0.86, 0.34, 0.65))
+	g_mat.set_shader_parameter("hdr_boost", 1.8)
 	ground_seal.material_override = g_mat
 	ground_seal.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	root.add_child(ground_seal)
@@ -2896,8 +3860,27 @@ func _build_ono_font() -> void:
 
 
 func _build_shared_meshes_and_curves() -> void:
+	# 16x16 subdivided ground ring plane for smooth GPU terrain heightmap draping (zero clipping on slopes!)
 	_mesh_ground_quad = PlaneMesh.new()
 	_mesh_ground_quad.size = Vector2(2.0, 2.0)
+	_mesh_ground_quad.subdivide_width = 16
+	_mesh_ground_quad.subdivide_depth = 16
+
+	# Lightweight 1x1 aerial plane for tilted slash arcs & floating solar sun halos
+	_mesh_aerial_quad = PlaneMesh.new()
+	_mesh_aerial_quad.size = Vector2(2.0, 2.0)
+
+	# Bottom-pivoted vertical flame tongue quad (y = 0 at soil -> y = 1.55 tip; UV.y=1 bottom -> 0 top)
+	var st_gf := SurfaceTool.new()
+	st_gf.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st_gf.set_uv(Vector2(0.0, 1.0)); st_gf.add_vertex(Vector3(-0.56, 0.0, 0.0))
+	st_gf.set_uv(Vector2(1.0, 1.0)); st_gf.add_vertex(Vector3(0.56, 0.0, 0.0))
+	st_gf.set_uv(Vector2(1.0, 0.0)); st_gf.add_vertex(Vector3(0.56, 1.62, 0.0))
+	st_gf.set_uv(Vector2(0.0, 1.0)); st_gf.add_vertex(Vector3(-0.56, 0.0, 0.0))
+	st_gf.set_uv(Vector2(1.0, 0.0)); st_gf.add_vertex(Vector3(0.56, 1.62, 0.0))
+	st_gf.set_uv(Vector2(0.0, 0.0)); st_gf.add_vertex(Vector3(-0.56, 1.62, 0.0))
+	st_gf.generate_normals()
+	_mesh_ground_fire_quad = st_gf.commit()
 
 	_mesh_billboard_quad = QuadMesh.new()
 	_mesh_billboard_quad.size = Vector2(2.0, 2.0)
@@ -3014,11 +3997,85 @@ func _build_shared_meshes_and_curves() -> void:
 	st_wr.set_color(c_crimson); st_wr.add_vertex(Vector3(0.98, 0.18, -0.06))
 	_mesh_crane_wing_r = st_wr.commit()
 
+	# Sculpted 3D feudal Japanese arrow (Ya: dark steel broadhead + honey bamboo shaft + crisp white/crimson feathers!)
+	# Sized & contrasted so sticking arrows in enemies and ground read unmistakably from 44m RTS altitude!
+	# Local +Z = flight/penetration direction, z = 0.0 sits at entry pivot for natural impact quiver!
+	var st_a := SurfaceTool.new()
+	st_a.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var c_steel_hi := Color(0.62, 0.67, 0.75)
+	var c_steel_dk := Color(0.16, 0.18, 0.24)
+	var c_bamboo_hi := Color(0.84, 0.66, 0.34)
+	var c_bamboo_dk := Color(0.58, 0.42, 0.20)
+	var c_lacquer := Color(0.90, 0.14, 0.12)
+	var c_feather_white := Color(0.99, 0.97, 0.93)
+	var c_feather_crimson := Color(0.92, 0.16, 0.14)
+
+	# 1. Dark steel broadhead tip (z = +0.20 buried -> barbs at z = -0.02 -> socket at z = -0.07)
+	var a_tip := Vector3(0.0, 0.0, 0.20)
+	var bh_pts: Array[Vector3] = [
+		Vector3(0.048, 0.0, -0.02),
+		Vector3(0.0, 0.030, -0.02),
+		Vector3(-0.048, 0.0, -0.02),
+		Vector3(0.0, -0.030, -0.02),
+	]
+	var sock_pts: Array[Vector3] = [
+		Vector3(0.024, 0.0, -0.07),
+		Vector3(0.0, 0.024, -0.07),
+		Vector3(-0.024, 0.0, -0.07),
+		Vector3(0.0, -0.024, -0.07),
+	]
+	for k in range(4):
+		var kn := (k + 1) % 4
+		var fc := c_steel_hi if (k % 2 == 0) else c_steel_dk
+		_emit_tri_colored(st_a, a_tip, c_steel_hi, bh_pts[k], fc, bh_pts[kn], fc)
+		_emit_quad_colored(st_a, bh_pts[k], fc, sock_pts[k], c_steel_dk, sock_pts[kn], c_steel_dk, bh_pts[kn], fc)
+
+	# 2. Bamboo shaft with crimson silk lacquer bands (z = -0.07 back to nock at z = -1.16)
+	var shaft_z: Array[float] = [-0.07, -0.17, -0.82, -0.92, -1.16]
+	var shaft_cols: Array[Color] = [c_lacquer, c_bamboo_hi, c_lacquer, c_bamboo_hi]
+	var shaft_r := 0.024
+	for si in range(shaft_z.size() - 1):
+		var z0 := shaft_z[si]
+		var z1 := shaft_z[si + 1]
+		var band_c: Color = shaft_cols[si]
+		for k in range(4):
+			var a0 := float(k) * (PI * 0.5)
+			var a1 := float(k + 1) * (PI * 0.5)
+			var r_c0 := Vector3(cos(a0) * shaft_r, sin(a0) * shaft_r, 0.0)
+			var r_c1 := Vector3(cos(a1) * shaft_r, sin(a1) * shaft_r, 0.0)
+			var face_c := band_c if (k < 2 or band_c == c_lacquer) else c_bamboo_dk
+			_emit_quad_colored(
+				st_a,
+				r_c0 + Vector3(0.0, 0.0, z0), face_c,
+				r_c0 + Vector3(0.0, 0.0, z1), face_c,
+				r_c1 + Vector3(0.0, 0.0, z1), face_c,
+				r_c1 + Vector3(0.0, 0.0, z0), face_c
+			)
+
+	# 3. Three crisp white & crimson hawk-feather fletching vanes spaced 120 deg around rear shaft (z = -0.86 .. -1.15)
+	for fi in range(3):
+		var fa := float(fi) * (TAU / 3.0) + 0.35
+		var fdir := Vector3(cos(fa), sin(fa), 0.0)
+		var p_in_f := fdir * shaft_r + Vector3(0.0, 0.0, -0.86)
+		var p_in_b := fdir * shaft_r + Vector3(0.0, 0.0, -1.14)
+		var p_out_f := fdir * 0.095 + Vector3(0.0, 0.0, -0.92)
+		var p_out_b := fdir * 0.118 + Vector3(0.0, 0.0, -1.16)
+		var tip_c := c_feather_crimson if (fi == 0) else c_feather_white
+		var outer_c := c_feather_crimson
+		_emit_quad_colored(st_a, p_in_f, c_feather_white, p_in_b, tip_c, p_out_b, outer_c, p_out_f, c_feather_white)
+
+	st_a.generate_normals()
+	_mesh_stuck_arrow = st_a.commit()
+
+	_mesh_arrow_flame = QuadMesh.new()
+	_mesh_arrow_flame.size = Vector2(0.28, 0.42)
+
 	# Smooth particle scale curves (never pop in or out!)
 	_curve_cloud_scale = _make_curve_tex([Vector2(0.0, 0.42), Vector2(0.28, 1.05), Vector2(0.75, 1.28), Vector2(1.0, 0.72)])
 	_curve_petal_scale = _make_curve_tex([Vector2(0.0, 0.35), Vector2(0.18, 1.0), Vector2(0.80, 0.92), Vector2(1.0, 0.20)])
 	_curve_flame_scale = _make_curve_tex([Vector2(0.0, 0.45), Vector2(0.22, 1.15), Vector2(0.68, 0.85), Vector2(1.0, 0.12)])
 	_curve_spark_scale = _make_curve_tex([Vector2(0.0, 0.65), Vector2(0.15, 1.05), Vector2(0.65, 0.68), Vector2(1.0, 0.05)])
+	_curve_shard_scale = _make_curve_tex([Vector2(0.0, 0.92), Vector2(0.12, 1.05), Vector2(0.76, 0.96), Vector2(1.0, 0.15)])
 
 	# Smooth alpha fade ramps
 	_grad_fade_soft = _make_alpha_grad([
@@ -3074,6 +4131,7 @@ func _build_procedural_textures() -> void:
 	_tex_cursed_seal = _make_cursed_seal_tex(192)
 	_tex_solar_mandala = _make_solar_mandala_tex(128)
 	_tex_spark_stroke = _make_spark_stroke_tex(64)
+	_tex_shard = _make_shard_tex(64)
 
 	_tex_crater = _make_crater_tex(128)
 	_tex_scorch = _make_scorch_tex(128)
@@ -4057,4 +5115,76 @@ func _make_footprint_claw_tex(res: int) -> ImageTexture:
 	for tp in toes:
 		_draw_capsule(buf, res, res, palm, tp, 4.6, 1.2, ember_col, 1.8)
 		_draw_capsule(buf, res, res, palm, tp, 3.2, 0.6, char_col, 1.1)
+	return _finalize_tex(res, res, buf)
+
+
+# 15. Hand-inked jagged pottery / clay / timber / obsidian physical shard with crisp Sumi-e contour
+func _make_shard_tex(res: int) -> ImageTexture:
+	var buf := PackedByteArray()
+	buf.resize(res * res * 4)
+	var half := float(res) * 0.5
+
+	# Asymmetric 6-vertex fractured angular shard polygon (CCW in normalized -1..+1 coords)
+	var verts: Array[Vector2] = [
+		Vector2(-0.14, -0.84),
+		Vector2(0.56, -0.46),
+		Vector2(0.74, 0.16),
+		Vector2(0.24, 0.80),
+		Vector2(-0.48, 0.64),
+		Vector2(-0.76, -0.14),
+	]
+	var vc := verts.size()
+
+	for y in range(res):
+		var ny := (float(y) + 0.5 - half) / half
+		for x in range(res):
+			var nx := (float(x) + 0.5 - half) / half
+			var pt := Vector2(nx, ny)
+
+			# Exact signed distance to the convex jagged shard polygon
+			var min_edge_d := 99.0
+			var inside := true
+			for i in range(vc):
+				var a: Vector2 = verts[i]
+				var b: Vector2 = verts[(i + 1) % vc]
+				var e := b - a
+				var pa := pt - a
+				# Cross product sign (CCW in Y-down screen space: e.x * pa.y - e.y * pa.x >= 0 is inside)
+				if (e.x * pa.y - e.y * pa.x) < 0.0:
+					inside = false
+				var t := clampf(pa.dot(e) / maxf(0.0001, e.length_squared()), 0.0, 1.0)
+				var d := (pa - e * t).length()
+				if d < min_edge_d:
+					min_edge_d = d
+
+			var sd := -min_edge_d if inside else min_edge_d
+			var aa := 0.042
+			if sd > aa:
+				continue
+			var cov := 1.0 - smoothstep(-aa, aa, sd)
+
+			# Crisp dark Sumi-e outline + angular chiseled highlight/shadow facets
+			var ink_t := smoothstep(-0.15, -0.04, sd)
+			var facet_split := clampf(nx * 0.72 + ny * 0.62, -1.0, 1.0)
+			var facet_v := 0.98 if facet_split < -0.12 else (0.82 if facet_split < 0.28 else 0.64)
+			var grain := 0.04 * sin((nx * 14.0 - ny * 11.0))
+			var base_v := clampf(facet_v + grain, 0.45, 1.0)
+
+			var cr := lerpf(base_v, 0.06, ink_t)
+			var cg := lerpf(base_v * 0.97, 0.04, ink_t)
+			var cb := lerpf(base_v * 0.94, 0.07, ink_t)
+
+			var idx := (y * res + x) * 4
+			buf[idx] = clampi(int(round(cr * 255.0)), 0, 255)
+			buf[idx + 1] = clampi(int(round(cg * 255.0)), 0, 255)
+			buf[idx + 2] = clampi(int(round(cb * 255.0)), 0, 255)
+			buf[idx + 3] = clampi(int(round(cov * 255.0)), 0, 255)
+
+	# Subtle crisp internal fracture ridge hairline
+	_draw_capsule(
+		buf, res, res,
+		Vector2(half * 0.68, half * 0.64),
+		Vector2(half * 1.24, half * 1.26),
+		1.1, 0.7, Color(0.14, 0.11, 0.14, 0.45), 0.9
+	)
 	return _finalize_tex(res, res, buf)

@@ -512,7 +512,17 @@ namespace KamisOfSengoku.Sim
             for (int i = 0; i < map.Fords.Count; i++)
             {
                 var f = map.Fords[i];
-                arr.Add(new GDict { ["x"] = f.X, ["y"] = map.SampleHeight(f.X, f.Z), ["z"] = f.Z, ["angle"] = f.Angle });
+                arr.Add(new GDict
+                {
+                    ["x"] = f.X,
+                    ["y"] = map.SampleRawTerrainHeight(f.X, f.Z),
+                    ["z"] = f.Z,
+                    ["angle"] = f.Angle,
+                    ["deck_y"] = f.DeckBaseY,
+                    ["slope_z"] = f.SlopeZ,
+                    ["half_len"] = f.HalfLen,
+                    ["half_width"] = f.HalfWidth,
+                });
             }
             return arr;
         }
@@ -561,9 +571,90 @@ namespace KamisOfSengoku.Sim
             result["player_count"] = snap.PlayerCount;
             result["fog_version"] = snap.FogVersion;
             result["sunmo_peace_timer"] = snap.SunmoPeaceTimer;
+            result["sunmo_peace_caster_team"] = snap.SunmoPeaceCasterTeam;
+            result["samurai_quest_phase"] = (int)snap.SamuraiQuestPhase;
+            result["edoia_quest_phase"] = (int)snap.EdoiaQuestPhase;
             result["sim_ms"] = GetSimMs();
-            result["dialog_title"] = snap.ActiveDialogTitle;
-            result["dialog_text"] = snap.ActiveDialogText;
+
+            // Strictly isolated per-team quest dialogs (viewerTeam >= 0 sees ONLY its own dialog!)
+            int dlgTeam = viewerTeam >= 0 ? Math.Clamp(viewerTeam, 0, 4) : Math.Clamp(_localTeam, 0, 4);
+
+            // Dynamic Supply-and-Demand Market Quotes (per-team commission + Era IV 0%)
+            var qWood = RtsSimulation.GetMarketQuote(snap, dlgTeam, ResourceKind.Wood);
+            var qFood = RtsSimulation.GetMarketQuote(snap, dlgTeam, ResourceKind.Food);
+            var qStone = RtsSimulation.GetMarketQuote(snap, dlgTeam, ResourceKind.Stone);
+            result["market_wood_price"] = qWood.basePrice;
+            result["market_food_price"] = qFood.basePrice;
+            result["market_stone_price"] = qStone.basePrice;
+            result["market_fee_pct"] = qWood.feePct;
+            result["market_buy_wood"] = qWood.buyGold;
+            result["market_sell_wood"] = qWood.sellGold;
+            result["market_buy_food"] = qFood.buyGold;
+            result["market_sell_food"] = qFood.sellGold;
+            result["market_buy_stone"] = qStone.buyGold;
+            result["market_sell_stone"] = qStone.sellGold;
+            result["town_guard_cd"] = ((uint)dlgTeam < (uint)snap.Players.Length) ? snap.Players[dlgTeam].TownGuardCooldown : 0f;
+            result["commander_cd"] = ((uint)dlgTeam < (uint)snap.Players.Length) ? snap.Players[dlgTeam].CommanderCooldown : 0f;
+            result["has_commander"] = ((uint)dlgTeam < (uint)snap.Players.Length) && snap.Players[dlgTeam].HasActiveCommander;
+
+            var teamDialogsDict = new GDict();
+            for (int t = 0; t < 5 && t < snap.TeamDialogs.Length; t++)
+            {
+                if (viewerTeam >= 0 && t != dlgTeam) continue;
+                ref readonly var td = ref snap.TeamDialogs[t];
+                if (!td.HasDialog) continue;
+                teamDialogsDict[t.ToString()] = new GDict
+                {
+                    ["id"] = td.Id,
+                    ["team"] = td.Team,
+                    ["speaker"] = td.Speaker,
+                    ["title"] = td.Title,
+                    ["text"] = td.Text,
+                    ["quest_kind"] = td.QuestKind,
+                    ["target_x"] = td.TargetX,
+                    ["target_z"] = td.TargetZ,
+                    ["has_target"] = td.HasTarget,
+                    ["quest_id"] = td.QuestId,
+                    ["accept_label"] = td.AcceptLabel,
+                    ["decline_label"] = td.DeclineLabel,
+                    ["can_accept"] = td.CanAccept,
+                };
+            }
+            result["team_dialogs"] = teamDialogsDict;
+
+            if (dlgTeam < snap.TeamDialogs.Length && snap.TeamDialogs[dlgTeam].HasDialog)
+            {
+                ref readonly var ld = ref snap.TeamDialogs[dlgTeam];
+                result["dialog_id"] = ld.Id;
+                result["dialog_owner_team"] = ld.Team;
+                result["dialog_speaker"] = ld.Speaker;
+                result["dialog_title"] = ld.Title;
+                result["dialog_text"] = ld.Text;
+                result["dialog_quest_kind"] = ld.QuestKind;
+                result["dialog_target_x"] = ld.TargetX;
+                result["dialog_target_z"] = ld.TargetZ;
+                result["dialog_has_target"] = ld.HasTarget;
+                result["dialog_quest_id"] = ld.QuestId;
+                result["dialog_accept_label"] = ld.AcceptLabel;
+                result["dialog_decline_label"] = ld.DeclineLabel;
+                result["dialog_can_accept"] = ld.CanAccept;
+            }
+            else
+            {
+                result["dialog_id"] = 0;
+                result["dialog_owner_team"] = -1;
+                result["dialog_speaker"] = "";
+                result["dialog_title"] = "";
+                result["dialog_text"] = "";
+                result["dialog_quest_kind"] = "";
+                result["dialog_target_x"] = 0f;
+                result["dialog_target_z"] = 0f;
+                result["dialog_has_target"] = false;
+                result["dialog_quest_id"] = -1;
+                result["dialog_accept_label"] = "";
+                result["dialog_decline_label"] = "";
+                result["dialog_can_accept"] = false;
+            }
 
             // Units packed arrays (fast bulk transfer for 400+ units!)
             int rawULen = snap.Units.Length;
@@ -595,6 +686,10 @@ namespace KamisOfSengoku.Sim
             var uPossessingIds = new int[uLen];
             var uPossessProg = new float[uLen];
             var uBeingPossessedBy = new int[uLen];
+            var uDanceDrainedBy = new int[uLen];
+            var uDevourVictims = new int[uLen];
+            var uDevourProg = new float[uLen];
+            var uAtkProg = new float[uLen];
             var uStances = new int[uLen];
             var uFormations = new int[uLen];
             var uOrders = new int[uLen];
@@ -620,6 +715,10 @@ namespace KamisOfSengoku.Sim
                 uPossessingIds[outU] = u.PossessingTargetId;
                 uPossessProg[outU] = u.PossessProgress;
                 uBeingPossessedBy[outU] = u.BeingPossessedById;
+                uDanceDrainedBy[outU] = u.DanceDrainedById;
+                uDevourVictims[outU] = u.DevourVictimId;
+                uDevourProg[outU] = u.DevourProgress;
+                uAtkProg[outU] = u.AttackProgress;
                 uStances[outU] = (int)u.Stance;
                 uFormations[outU] = (int)u.Formation;
                 uOrders[outU] = (int)u.OrderKind;
@@ -642,6 +741,10 @@ namespace KamisOfSengoku.Sim
             result["unit_possessing_ids"] = uPossessingIds;
             result["unit_possess_progress"] = uPossessProg;
             result["unit_being_possessed_by"] = uBeingPossessedBy;
+            result["unit_dance_drained_by"] = uDanceDrainedBy;
+            result["unit_devour_victim_ids"] = uDevourVictims;
+            result["unit_devour_progress"] = uDevourProg;
+            result["unit_attack_progress"] = uAtkProg;
             result["unit_stances"] = uStances;
             result["unit_formations"] = uFormations;
             result["unit_orders"] = uOrders;
@@ -659,6 +762,11 @@ namespace KamisOfSengoku.Sim
             var bFlags = new int[bLen];
             var bFood = new float[bLen];
             var bMaxFood = new float[bLen];
+            var bEntIds = new int[bLen];
+            var bHasRally = new int[bLen];
+            var bRallyX = new float[bLen];
+            var bRallyZ = new float[bLen];
+            var bRallyKind = new int[bLen];
             for (int i = 0; i < bLen; i++)
             {
                 ref readonly var b = ref snap.Buildings[i];
@@ -672,11 +780,20 @@ namespace KamisOfSengoku.Sim
                 bProg[i] = b.BuildProgress;
                 bFood[i] = b.FoodRemaining;
                 bMaxFood[i] = b.MaxFood;
+                bEntIds[i] = b.EnterpriseId;
+                bHasRally[i] = b.HasRallyPoint ? 1 : 0;
+                bRallyX[i] = b.RallyX;
+                bRallyZ[i] = b.RallyZ;
+                bRallyKind[i] = (int)b.RallyTargetKind;
                 int fl = 0;
                 if (b.IsConstructed) fl |= 1;
                 if (b.DemonBurning) fl |= 2;
                 if (b.GateLocked) fl |= 4;
                 if (b.GateOpenProgress > 0.5f) fl |= 8;
+                if ((b.VisualUpgradeMask & 1) != 0) fl |= 16; // Fortified Masonry / Durability upgrade
+                if ((b.VisualUpgradeMask & 2) != 0) fl |= 32; // Defensive Firepower / Damage upgrade
+                if ((b.VisualUpgradeMask & 4) != 0) fl |= 64; // Final-Level Sengoku Cannon Tower
+                if (b.IsStormDamaged) fl |= 128; // Weather-cracked neutral village building needing repair
                 bFlags[i] = fl;
             }
             result["building_count"] = bLen;
@@ -691,6 +808,11 @@ namespace KamisOfSengoku.Sim
             result["bldg_flags"] = bFlags;
             result["bldg_food_remaining"] = bFood;
             result["bldg_max_food"] = bMaxFood;
+            result["bldg_enterprise_ids"] = bEntIds;
+            result["bldg_has_rally"] = bHasRally;
+            result["bldg_rally_x"] = bRallyX;
+            result["bldg_rally_z"] = bRallyZ;
+            result["bldg_rally_kind"] = bRallyKind;
 
             // Resources packed arrays
             int rLen = snap.Resources.Length;
@@ -730,6 +852,8 @@ namespace KamisOfSengoku.Sim
             var aHp = new float[aLen];
             var aMaxHp = new float[aLen];
             var aAnims = new int[aLen];
+            var aFood = new float[aLen];
+            var aDead = new byte[aLen];
             for (int i = 0; i < aLen; i++)
             {
                 ref readonly var a = ref snap.Animals[i];
@@ -740,6 +864,8 @@ namespace KamisOfSengoku.Sim
                 aHp[i] = a.Hp;
                 aMaxHp[i] = a.MaxHp;
                 aAnims[i] = (int)a.AnimState;
+                aFood[i] = a.FoodRemaining;
+                aDead[i] = (byte)(a.Dead ? 1 : 0);
             }
             result["animal_count"] = aLen;
             result["animal_ids"] = aIds;
@@ -749,6 +875,8 @@ namespace KamisOfSengoku.Sim
             result["animal_hp"] = aHp;
             result["animal_max_hp"] = aMaxHp;
             result["animal_anims"] = aAnims;
+            result["animal_food_remaining"] = aFood;
+            result["animal_dead"] = aDead;
 
             // Projectiles packed arrays
             int pLen = snap.Projectiles.Length;
@@ -802,9 +930,14 @@ namespace KamisOfSengoku.Sim
                     ["pop"] = pl.Population,
                     ["pop_cap"] = pl.PopCap,
                     ["max_pop_cap"] = pl.MaxPopCap,
+                    ["demon_count"] = pl.DemonCount,
+                    ["demon_cap"] = pl.DemonCap,
                     ["alignment"] = pl.Alignment,
                     ["prayer_cd"] = pl.AltarPrayerCooldown,
                     ["guard_cd"] = pl.TownGuardCooldown,
+                    ["town_guard_cd"] = pl.TownGuardCooldown,
+                    ["commander_cd"] = pl.CommanderCooldown,
+                    ["has_commander"] = pl.HasActiveCommander,
                     ["sunmo_unlocked"] = pl.SunmoGiftUnlocked,
                     ["sunmo_cd"] = pl.SunmoGiftCooldown,
                     ["defeated"] = pl.Defeated,
@@ -849,12 +982,66 @@ namespace KamisOfSengoku.Sim
                 {
                     ["id"] = t.Id, ["kind"] = (int)t.Kind, ["pos"] = new Vector3(t.X, t.Y, t.Z),
                     ["rotation"] = t.Rotation, ["claimed"] = t.Claimed, ["claimed_by"] = t.ClaimedBy,
+                    ["name"] = t.Name, ["reward_text"] = t.RewardSummary, ["guardians_alive"] = t.GuardiansAlive,
                 });
             }
             result["treasures"] = treasArr;
 
             result["sacred_sites"] = BuildSacredSitesArray(snap.SacredSites, sim.Map);
             result["solar_reveals"] = BuildSolarRevealsArray(snap.SolarReveals);
+
+            // Strictly isolated per-team quest discovery: each player sees ONLY quests they discovered!
+            int teamBit = 1 << dlgTeam;
+            var entArr = new GArray();
+            for (int i = 0; i < snap.Enterprises.Length; i++)
+            {
+                ref readonly var e = ref snap.Enterprises[i];
+                bool discoveredByViewer = ((e.DiscoveredMask & teamBit) != 0) || (e.Status == 2 && e.AlliedTeam == dlgTeam);
+                if (!discoveredByViewer) continue;
+                entArr.Add(new GDict
+                {
+                    ["id"] = e.Id,
+                    ["kind"] = (int)e.Kind,
+                    ["name"] = e.Name,
+                    ["x"] = e.X,
+                    ["z"] = e.Z,
+                    ["building_id"] = e.BuildingId,
+                    ["status"] = (int)e.Status,
+                    ["allied_team"] = e.AlliedTeam,
+                    ["resource_remaining"] = e.ResourceRemaining,
+                    ["max_resource"] = e.MaxResource,
+                    ["workers_count"] = e.WorkersCount,
+                    ["max_workers"] = e.MaxWorkers,
+                    ["task_kind"] = e.TaskKind,
+                    ["req_wood"] = e.ReqWood,
+                    ["req_food"] = e.ReqFood,
+                    ["req_stone"] = e.ReqStone,
+                    ["req_gold"] = e.ReqGold,
+                    ["threats_alive"] = e.ThreatsAlive,
+                    ["threats_are_bandits"] = e.ThreatsAreBandits,
+                    ["threat_x"] = e.ThreatX,
+                    ["threat_z"] = e.ThreatZ,
+                    ["desc"] = e.Description,
+                });
+            }
+            result["enterprises"] = entArr;
+
+            var hintsArr = new GArray();
+            for (int i = 0; i < snap.QuestHints.Length; i++)
+            {
+                ref readonly var h = ref snap.QuestHints[i];
+                if ((h.DiscoveredMask & teamBit) == 0) continue;
+                hintsArr.Add(new GDict
+                {
+                    ["id"] = h.Id,
+                    ["kind"] = h.Kind,
+                    ["x"] = h.X,
+                    ["z"] = h.Z,
+                    ["active"] = h.Active,
+                    ["completed"] = h.Completed,
+                });
+            }
+            result["quest_hints"] = hintsArr;
             return result;
         }
 
@@ -898,6 +1085,126 @@ namespace KamisOfSengoku.Sim
                     ["time_remaining"] = b.TimeRemaining,
                 });
             }
+            return arr;
+        }
+
+        public bool IsTrainingMode() => _sim != null && _sim.Config.Mode == GameMode.Training;
+
+        public GArray GetQuestLog() => GetQuestLogForTeam(Math.Clamp(_localTeam, 0, 4));
+
+        public GArray GetQuestLogForTeam(int viewerTeam)
+        {
+            var arr = new GArray();
+            var sim = _sim;
+            if (sim == null) return arr;
+            int team = Math.Clamp(viewerTeam, 0, 4);
+
+            // 1. Samurai Captive Wife Quest (strictly per-team discovered!)
+            var sq = sim.SamuraiQuest;
+            if (sq != null && sq.Phase != SamuraiQuestPhase.Completed &&
+                sq.DiscoveredByTeam[team])
+            {
+                string statusTxt = sq.Phase switch
+                {
+                    SamuraiQuestPhase.Inactive => "Доступно: найдите усадьбу самурая",
+                    SamuraiQuestPhase.Active => $"Разбойников осталось: {sq.BanditsAlive}",
+                    SamuraiQuestPhase.Rescued => "Проводите спасённую жену к дому самурая",
+                    SamuraiQuestPhase.WifeDead => "Пленница погибла — самурай в ярости",
+                    SamuraiQuestPhase.Hostile => "Обезумевший самурай вышел на тропу мести",
+                    _ => "",
+                };
+                Vec2 pos = (sq.Phase == SamuraiQuestPhase.Active) ? sq.CampPos : sq.HousePos;
+                arr.Add(new GDict
+                {
+                    ["id"] = "samurai_wife",
+                    ["kind"] = "samurai",
+                    ["title"] = "Пленница разбойников",
+                    ["status"] = statusTxt,
+                    ["desc"] = "Разбойники похитили жену самурая и привязали её к столбу в своём лагере. Перебейте бандитов и проводите её живой к дому мужа. Награда: +300 золота, +250 риса, +200 дерева, +80 Кицунэ.",
+                    ["x"] = pos.X,
+                    ["z"] = pos.Z,
+                    ["active"] = sq.Phase != SamuraiQuestPhase.Inactive,
+                    ["quest_id"] = -1,
+                });
+            }
+
+            // 2. Edoia Pacifists & Shumon Nomads (strictly per-team discovered!)
+            var eq = sim.EdoiaQuest;
+            if (eq != null && eq.Phase != EdoiaQuestPhase.Completed &&
+                eq.DiscoveredByTeam[team])
+            {
+                string statusTxt = eq.Phase switch
+                {
+                    EdoiaQuestPhase.Inactive => "Доступно: посетите город Эдуя",
+                    EdoiaQuestPhase.Active => $"Целей Шумонов осталось: {eq.ShumonRemaining}",
+                    EdoiaQuestPhase.ReadyTurnIn => "Вернитесь к Эдуя за Даром Суньмо!",
+                    _ => "",
+                };
+                Vec2 pos = (eq.Phase == EdoiaQuestPhase.Active) ? eq.ShumonCenter : eq.EdoiaCenter;
+                arr.Add(new GDict
+                {
+                    ["id"] = "edoia_shumon",
+                    ["kind"] = "edoia",
+                    ["title"] = "Племя Эдуя и Шумоны",
+                    ["status"] = statusTxt,
+                    ["desc"] = "Разгромите стойбище кочевников Шумонов и вернитесь к жрице Суньмо. Награда: +420 золота, +360 риса, +280 дерева, +150 камня, +100 Кицунэ и способность «Дар Суньмо» [U].",
+                    ["x"] = pos.X,
+                    ["z"] = pos.Z,
+                    ["active"] = eq.Phase != EdoiaQuestPhase.Inactive,
+                    ["quest_id"] = -1,
+                });
+            }
+
+            // 3. Neutral Enterprises (strictly per-team discovered!)
+            for (int i = 0; i < sim.Enterprises.Count; i++)
+            {
+                var ent = sim.Enterprises[i];
+                if (ent.Status == 3) continue;
+                bool done = ent.Status == 2;
+                if (!ent.DiscoveredByTeam[team] && !(done && ent.AlliedTeam == team)) continue;
+                string crisisTag = ent.TaskKind == "repair" ? "repair" : (ent.ThreatUnitIds.Count > 0 ? "bandits" : "wolves");
+                string statusTxt;
+                if (done) statusTxt = "Союз заключён (+35% добычи)";
+                else if (ent.TaskKind == "repair") statusTxt = "Требуется ремонт крестьянами (ПКМ)";
+                else if (ent.ThreatUnitIds.Count > 0) statusTxt = $"Бандитов: {ent.ThreatsAlive} (жители на столбах)";
+                else statusTxt = $"Волков: {ent.ThreatsAlive} (жители в домах)";
+                Vec2 pos = (!done && ent.TaskKind == "hunt" && ent.ThreatsAlive > 0) ? ent.ThreatCenter : new Vec2(ent.X, ent.Z);
+                arr.Add(new GDict
+                {
+                    ["id"] = $"ent_{ent.Id}",
+                    ["kind"] = crisisTag,
+                    ["title"] = ent.Name,
+                    ["status"] = statusTxt,
+                    ["desc"] = ent.Description,
+                    ["x"] = pos.X,
+                    ["z"] = pos.Z,
+                    ["active"] = ent.Status == 1,
+                    ["done"] = done,
+                    ["quest_id"] = ent.Id,
+                });
+            }
+
+            // 4. Storm-Damaged Peasant Hamlets (strictly per-team discovered!)
+            var pqs = sim.PeasantQuests;
+            for (int i = 0; i < pqs.Count; i++)
+            {
+                var pq = pqs[i];
+                if (pq.Status != 1 || !pq.DiscoveredByTeam[team]) continue;
+                arr.Add(new GDict
+                {
+                    ["id"] = $"hamlet_{pq.Id}",
+                    ["kind"] = "repair",
+                    ["title"] = pq.Title,
+                    ["status"] = "Почините повреждённые бурей дома (ПКМ крестьянами)",
+                    ["desc"] = pq.Description,
+                    ["x"] = pq.X,
+                    ["z"] = pq.Z,
+                    ["active"] = true,
+                    ["done"] = false,
+                    ["quest_id"] = -1,
+                });
+            }
+
             return arr;
         }
 
@@ -947,10 +1254,10 @@ namespace KamisOfSengoku.Sim
             for (int i = 0; i < sites.Length; i++)
                 if (sites[i].OwnerTeam == team) owned++;
 
-            float bloomCd = 0f, thunderCd = 0f, galeCd = 0f, sunriseCd = 0f;
+            float bloomCd = 0f, thunderCd = 0f, galeCd = 0f, sunriseCd = 0f, townGuardCd = 0f;
             float brushCostMult = 1.0f;
             float spirit = 0f, maxSpirit = 150f, alignment = 0f;
-            int age = 1, pop = 0, popCap = 0;
+            int age = 1, pop = 0, popCap = 0, demonCount = 0, demonCap = 15;
             int wood = 0, food = 0, gold = 0, stone = 0;
             if ((uint)team < (uint)players.Length)
             {
@@ -959,6 +1266,7 @@ namespace KamisOfSengoku.Sim
                 thunderCd = pl.ThunderCd;
                 galeCd = pl.GaleCd;
                 sunriseCd = pl.SunriseCd;
+                townGuardCd = pl.TownGuardCooldown;
                 brushCostMult = GameData.GetCiv(pl.Civ).Modifiers.BrushCostMultiplier;
                 spirit = pl.Spirit;
                 maxSpirit = pl.MaxSpirit;
@@ -966,6 +1274,8 @@ namespace KamisOfSengoku.Sim
                 age = pl.Age;
                 pop = pl.Population;
                 popCap = pl.PopCap;
+                demonCount = pl.DemonCount;
+                demonCap = pl.DemonCap;
                 wood = (int)MathF.Floor(pl.Resources.Wood);
                 food = (int)MathF.Floor(pl.Resources.Food);
                 gold = (int)MathF.Floor(pl.Resources.Gold);
@@ -978,6 +1288,7 @@ namespace KamisOfSengoku.Sim
                 ["winner"] = winner,
                 ["brush_cooldowns"] = new GArray { bloomCd, thunderCd, galeCd, sunriseCd },
                 ["brush_cost_mult"] = brushCostMult,
+                ["town_guard_cd"] = townGuardCd,
                 ["sacred_victory_team"] = sacredVictoryTeam,
                 ["sacred_victory_timer"] = sacredVictoryTimer,
                 ["victory_reason"] = victoryReason ?? "",
@@ -988,6 +1299,8 @@ namespace KamisOfSengoku.Sim
                 ["age"] = age,
                 ["pop"] = pop,
                 ["pop_cap"] = popCap,
+                ["demon_count"] = demonCount,
+                ["demon_cap"] = demonCap,
                 ["wood"] = wood,
                 ["food"] = food,
                 ["gold"] = gold,
@@ -1047,12 +1360,31 @@ namespace KamisOfSengoku.Sim
                 if (snap.Buildings[i].Id == buildingId)
                 {
                     ref readonly var b = ref snap.Buildings[i];
+                    var bStats = GameData.GetBuilding(b.Kind);
+                    var garrArr = new GArray();
+                    for (int ui = 0; ui < snap.Units.Length; ui++)
+                    {
+                        ref readonly var u = ref snap.Units[ui];
+                        if (u.GarrisonedInId == b.Id && u.Hp > 0f)
+                        {
+                            garrArr.Add(new GDict
+                            {
+                                ["id"] = u.Id,
+                                ["kind"] = (int)u.Kind,
+                                ["hp"] = u.Hp,
+                                ["max_hp"] = u.MaxHp,
+                            });
+                        }
+                    }
                     return new GDict
                     {
                         ["queue_count"] = b.QueueCount,
                         ["progress"] = b.FrontQueueProgress,
                         ["total"] = b.FrontQueueTotal,
                         ["garrison_count"] = b.GarrisonCount,
+                        ["garrison_cap"] = bStats.GarrisonCap,
+                        ["town_bell_active"] = b.TownBellActive,
+                        ["garrisoned_units"] = garrArr,
                     };
                 }
             }
@@ -1091,6 +1423,21 @@ namespace KamisOfSengoku.Sim
             _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.Move, Team = team, EnforceTeamOwnership = true, Ids = ids, X = x, Z = z, Flag = attackMove, Queued = queued });
         }
 
+        public void CmdMoveFormationSlotsForTeam(int team, int[] unitIds, float[] targetXs, float[] targetZs, float[] targetRots, bool queued = false)
+        {
+            _sim?.EnqueueCommand(new SimCommand
+            {
+                Kind = SimCommandKind.MoveFormationSlots,
+                Team = team,
+                EnforceTeamOwnership = true,
+                Ids = unitIds,
+                TargetXs = targetXs,
+                TargetZs = targetZs,
+                TargetRots = targetRots,
+                Queued = queued,
+            });
+        }
+
         public void CmdAttackUnitForTeam(int team, int[] ids, int targetId, bool queued = false)
         {
             _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.AttackUnit, Team = team, EnforceTeamOwnership = true, Ids = ids, EntityId = targetId, Queued = queued });
@@ -1114,6 +1461,57 @@ namespace KamisOfSengoku.Sim
         public void CmdGatherFarmForTeam(int team, int[] ids, int farmId, bool queued = false)
         {
             _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.GatherFarm, Team = team, EnforceTeamOwnership = true, Ids = ids, EntityId = farmId, Queued = queued });
+        }
+
+        public GDict CheckCanPlaceBuilding(int team, string bldgKey, float x, float z, bool isSandbox = false)
+        {
+            var sim = _sim;
+            string normKey = (bldgKey ?? "").Trim().ToLowerInvariant();
+            if (normKey == "tc") normKey = "town_center";
+            else if (normKey == "tower") normKey = "watch_tower";
+            if (!EnumCodec.TryParseBuilding(normKey, out var bk))
+                return new GDict { ["ok"] = false, ["reason"] = "Неизвестная постройка" };
+
+            if (sim == null)
+            {
+                // Multiplayer client fallback: validate locally against client terrain height & bounds
+                var cmap = _clientMap;
+                if (cmap != null)
+                {
+                    if (MathF.Abs(x) > MapData.MapHalf - 6f || MathF.Abs(z) > MapData.MapHalf - 6f)
+                        return new GDict { ["ok"] = false, ["reason"] = "За границей карты" };
+                    if (cmap.IsWater(x, z) || cmap.SampleHeight(x, z) < 0.2f || cmap.SampleNormal(x, z).Y < 0.8f)
+                        return new GDict { ["ok"] = false, ["reason"] = "Неровная почва или вода" };
+                }
+                return new GDict { ["ok"] = true, ["reason"] = "" };
+            }
+
+            if (isSandbox)
+            {
+                if (MathF.Abs(x) > MapData.MapHalf - 5f || MathF.Abs(z) > MapData.MapHalf - 5f)
+                    return new GDict { ["ok"] = false, ["reason"] = "За границей карты" };
+                if (sim.Map.IsWater(x, z) || sim.Map.SampleHeight(x, z) < 0.12f)
+                    return new GDict { ["ok"] = false, ["reason"] = "Глубокая вода" };
+                return new GDict { ["ok"] = true, ["reason"] = "" };
+            }
+
+            bool ok = sim.CanPlaceBuilding(team, bk, x, z, out string reason);
+            if (ok && team >= 0 && team < sim.Players.Length)
+            {
+                var stats = GameData.GetBuilding(bk);
+                if (!sim.Players[team].Resources.CanAfford(stats.Cost))
+                {
+                    // Account for clan/tech wood discount approximation safely: let CanPlaceBuilding pass if affordable or warn gently
+                    if (sim.Players[team].Resources.Food < stats.Cost.Food ||
+                        sim.Players[team].Resources.Gold < stats.Cost.Gold ||
+                        sim.Players[team].Resources.Stone < stats.Cost.Stone ||
+                        sim.Players[team].Resources.Wood < stats.Cost.Wood * 0.5f)
+                    {
+                        return new GDict { ["ok"] = false, ["reason"] = "Недостаточно ресурсов" };
+                    }
+                }
+            }
+            return new GDict { ["ok"] = ok, ["reason"] = reason ?? "" };
         }
 
         public void CmdBuildForTeam(int team, int[] builderIds, string bldgKind, float x, float z, float rot = 0f, bool queued = false)
@@ -1202,6 +1600,16 @@ namespace KamisOfSengoku.Sim
             _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.CallTownGuards, Team = team, EnforceTeamOwnership = true, EntityId = tcId });
         }
 
+        public void CmdSummonTownGuardForTeam(int team, int tcId = -1)
+        {
+            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.SummonTownGuard, Team = team, EnforceTeamOwnership = true, EntityId = tcId });
+        }
+
+        public void CmdDemolishBuildingForTeam(int team, int buildingId)
+        {
+            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.DemolishBuilding, Team = team, EnforceTeamOwnership = true, EntityId = buildingId });
+        }
+
         public void CmdGarrisonForTeam(int team, int[] ids, int buildingId)
         {
             _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.Garrison, Team = team, EnforceTeamOwnership = true, Ids = ids, EntityId = buildingId });
@@ -1210,6 +1618,16 @@ namespace KamisOfSengoku.Sim
         public void CmdUngarrisonForTeam(int team, int buildingId)
         {
             _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.Ungarrison, Team = team, EnforceTeamOwnership = true, EntityId = buildingId });
+        }
+
+        public void CmdTownBellForTeam(int team, int buildingId)
+        {
+            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.TownBell, Team = team, EnforceTeamOwnership = true, EntityId = buildingId });
+        }
+
+        public void CmdUngarrisonUnitForTeam(int team, int buildingId, int unitId)
+        {
+            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.UngarrisonUnit, Team = team, EnforceTeamOwnership = true, EntityId = buildingId, TargetId = unitId });
         }
 
         public void CmdStopForTeam(int team, int[] ids)
@@ -1224,13 +1642,46 @@ namespace KamisOfSengoku.Sim
 
         public void CmdSetRallyPointForTeam(int team, int buildingId, float x, float z)
         {
-            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.SetRallyPoint, Team = team, EnforceTeamOwnership = true, EntityId = buildingId, X = x, Z = z });
+            CmdSetRallyTargetForTeam(team, buildingId, x, z, 0, -1);
+        }
+
+        public void CmdSetRallyTargetForTeam(int team, int buildingId, float x, float z, int targetKind, int targetId)
+        {
+            _sim?.EnqueueCommand(new SimCommand
+            {
+                Kind = SimCommandKind.SetRallyPoint,
+                Team = team,
+                EnforceTeamOwnership = true,
+                EntityId = buildingId,
+                X = x,
+                Z = z,
+                TargetKind = targetKind,
+                TargetId = targetId,
+            });
+        }
+
+        public void CmdDismissDialogForTeam(int team, int dialogId = -1)
+        {
+            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.DismissDialog, Team = team, EnforceTeamOwnership = true, EntityId = dialogId });
+        }
+
+        public void CmdAcceptQuestForTeam(int team, int questId)
+        {
+            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.AcceptQuest, Team = team, EnforceTeamOwnership = true, EntityId = questId });
+        }
+
+        public void CmdGatherEnterpriseForTeam(int team, int[] unitIds, int enterpriseId, bool queued = false)
+        {
+            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.GatherEnterprise, Team = team, EnforceTeamOwnership = true, Ids = unitIds, EntityId = enterpriseId, Queued = queued });
         }
 
         // Singleplayer backwards-compatible wrappers forwarding to _localTeam
 
         public void CmdMove(int[] ids, float x, float z, bool attackMove = false, bool queued = false) =>
             CmdMoveForTeam(_localTeam, ids, x, z, attackMove, queued);
+
+        public void CmdMoveFormationSlots(int[] unitIds, float[] targetXs, float[] targetZs, float[] targetRots, bool queued = false) =>
+            CmdMoveFormationSlotsForTeam(_localTeam, unitIds, targetXs, targetZs, targetRots, queued);
 
         public void CmdAttackUnit(int[] ids, int targetId, bool queued = false) =>
             CmdAttackUnitForTeam(_localTeam, ids, targetId, queued);
@@ -1255,6 +1706,23 @@ namespace KamisOfSengoku.Sim
 
         public void CmdTrain(int bldgId, string unitKind) =>
             CmdTrainForTeam(_localTeam, bldgId, unitKind);
+
+        public void CmdSummonSquadCommanderForTeam(int team, int refUnitId)
+        {
+            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.SummonSquadCommander, Team = team, EntityId = refUnitId });
+        }
+
+        public void CmdSummonSquadCommander(int refUnitId) =>
+            CmdSummonSquadCommanderForTeam(_localTeam, refUnitId);
+
+        public void CmdSummonCommanderFromBuildingForTeam(int team, int buildingId, string unitKey)
+        {
+            if (EnumCodec.TryParseUnit(unitKey, out var uk))
+                _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.SummonCommanderFromBuilding, Team = team, EnforceTeamOwnership = true, EntityId = buildingId, UnitKind = uk });
+        }
+
+        public void CmdSummonCommanderFromBuilding(int buildingId, string unitKey) =>
+            CmdSummonCommanderFromBuildingForTeam(_localTeam, buildingId, unitKey);
 
         public void CmdResearch(int bldgId, string techId) =>
             CmdResearchForTeam(_localTeam, bldgId, techId);
@@ -1292,11 +1760,23 @@ namespace KamisOfSengoku.Sim
         public void CmdCallTownGuards(int tcId = -1) =>
             CmdCallTownGuardsForTeam(_localTeam, tcId);
 
+        public void CmdSummonTownGuard(int tcId = -1) =>
+            CmdSummonTownGuardForTeam(_localTeam, tcId);
+
+        public void CmdDemolishBuilding(int buildingId) =>
+            CmdDemolishBuildingForTeam(_localTeam, buildingId);
+
         public void CmdGarrison(int[] ids, int buildingId) =>
             CmdGarrisonForTeam(_localTeam, ids, buildingId);
 
         public void CmdUngarrison(int buildingId) =>
             CmdUngarrisonForTeam(_localTeam, buildingId);
+
+        public void CmdTownBell(int buildingId) =>
+            CmdTownBellForTeam(_localTeam, buildingId);
+
+        public void CmdUngarrisonUnit(int buildingId, int unitId) =>
+            CmdUngarrisonUnitForTeam(_localTeam, buildingId, unitId);
 
         public void CmdSetRevealMap(bool reveal)
         {
@@ -1306,6 +1786,11 @@ namespace KamisOfSengoku.Sim
         public void CmdSandboxSpawnUnit(string unitKey, float x, float z, int team = 0)
         {
             _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.SandboxSpawnUnit, Text = unitKey, X = x, Z = z, Team = team });
+        }
+
+        public void CmdSandboxPlaceBuilding(string buildingKey, float x, float z, int team = 0, float rotation = 0f)
+        {
+            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.SandboxPlaceBuilding, Text = buildingKey, X = x, Z = z, Team = team, Rotation = rotation });
         }
 
         public void CmdSandboxAddResources(int amount = 5000)
@@ -1356,6 +1841,18 @@ namespace KamisOfSengoku.Sim
 
         public void CmdSetRallyPoint(int buildingId, float x, float z) =>
             CmdSetRallyPointForTeam(_localTeam, buildingId, x, z);
+
+        public void CmdSetRallyTarget(int buildingId, float x, float z, int targetKind, int targetId) =>
+            CmdSetRallyTargetForTeam(_localTeam, buildingId, x, z, targetKind, targetId);
+
+        public void CmdDismissDialog(int dialogId = -1) =>
+            CmdDismissDialogForTeam(_localTeam, dialogId);
+
+        public void CmdAcceptQuest(int questId) =>
+            CmdAcceptQuestForTeam(_localTeam, questId);
+
+        public void CmdGatherEnterprise(int[] unitIds, int enterpriseId, bool queued = false) =>
+            CmdGatherEnterpriseForTeam(_localTeam, unitIds, enterpriseId, queued);
 
         // =========================================================================
         // METADATA GETTERS FOR HUD & 3D RENDERERS (SINGLE SOURCE OF TRUTH)
@@ -1439,6 +1936,8 @@ namespace KamisOfSengoku.Sim
                     ["icon_path"] = b.IconPath,
                     ["hp"] = b.Hp,
                     ["radius"] = b.FootprintRadius,
+                    ["attack_range"] = b.Range,
+                    ["garrison_cap"] = b.GarrisonCap,
                     ["age_req"] = b.AgeReq,
                     ["required_oni_karma"] = b.RequiredOniKarma,
                     ["pop_provide"] = b.PopProvide,

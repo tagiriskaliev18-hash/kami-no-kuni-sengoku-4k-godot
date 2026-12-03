@@ -887,7 +887,13 @@ func _launch_match(mode_name: String) -> void:
 		gs.mode = mode_name
 		gs.target_scene = "res://scenes/main_battlefield.tscn"
 		gs.start_at_night = false
-		gs.seed = 1337 + (Time.get_ticks_msec() % 8999)
+		if not bool(gs.get("seed_explicit")):
+			if gs.has_method("randomize_seed"):
+				gs.randomize_seed()
+			else:
+				var rng := RandomNumberGenerator.new()
+				rng.randomize()
+				gs.seed = rng.randi_range(1000, 9999999)
 		if mode_name == "training":
 			gs.difficulty = "easy"
 			gs.player_count = 2

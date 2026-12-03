@@ -17,9 +17,11 @@ namespace KamisOfSengoku.Sim
         List<ResourceNode> Resources { get; }
         List<AnimalEntity> Animals { get; }
         List<TreasureEntity> Treasures { get; }
+        List<SacredSiteEntity> SacredSites { get; }
 
         bool CanPlaceBuilding(int team, BuildingKind kind, float x, float z, out string reason);
         void IssueMove(IReadOnlyList<int> unitIds, float x, float z, bool attackMove = false);
+        void IssueMove(IReadOnlyList<int> unitIds, float x, float z, bool attackMove, bool queued);
         void IssueGather(IReadOnlyList<int> unitIds, int resourceId);
         void IssueGatherFarm(IReadOnlyList<int> unitIds, int farmId);
         void IssueHuntAnimal(IReadOnlyList<int> unitIds, int animalId);
@@ -184,8 +186,46 @@ namespace KamisOfSengoku.Sim
             HandleBuildingConstruction(sim, player, basePos, primaryEnemyBase);
             HandleVillagers(sim, player, basePos);
             HandleMilitaryTraining(sim, player);
+            if (!underThreat && !inSunmoPeace) HandleSacredToriiCapture(sim, basePos);
             if (!underThreat && _profile.HuntTreasures) HandleTreasureHunting(sim, basePos);
             if (!underThreat && !inSunmoPeace) HandleAttackWaves(sim, map, basePos, primaryEnemyBase);
+        }
+
+        private float _lastToriiRaidTime = -20f;
+        private void HandleSacredToriiCapture(ISimCommandHost sim, Vec2 basePos)
+        {
+            if (sim.Config.Mode == GameMode.Training) return;
+            var sites = sim.SacredSites;
+            if (sites == null || sites.Count == 0) return;
+            if (sim.ElapsedSeconds - _lastToriiRaidTime < 14f) return;
+
+            SacredSiteEntity? targetSite = null;
+            float bestScore = float.NegativeInfinity;
+            for (int i = 0; i < sites.Count; i++)
+            {
+                var s = sites[i];
+                if (s.OwnerTeam == _team && !s.Contested) continue;
+                float d = Hypot(s.X - basePos.X, s.Z - basePos.Z);
+                // High priority to contest/recapture enemy-held Torii sites!
+                float prio = (s.OwnerTeam >= 0 && s.OwnerTeam != _team) ? 70f : (s.Contested ? 55f : 35f);
+                float score = prio - d * 0.65f;
+                if (score > bestScore) { bestScore = score; targetSite = s; }
+            }
+            if (targetSite == null) return;
+
+            _idScratch.Clear();
+            int want = targetSite.OwnerTeam >= 0 ? 5 : 3;
+            for (int i = 0; i < _military.Count && _idScratch.Count < want; i++)
+            {
+                var u = _military[i];
+                if (u.Order.Kind != OrderKind.Idle && u.Order.Kind != OrderKind.Patrol) continue;
+                _idScratch.Add(u.Id);
+            }
+            if (_idScratch.Count >= 2)
+            {
+                _lastToriiRaidTime = sim.ElapsedSeconds;
+                sim.IssueMove(_idScratch, targetSite.X, targetSite.Z, true);
+            }
         }
 
         private Vec2 PickPrimaryEnemyTargetPos(Vec2 basePos, MapData map)
@@ -379,6 +419,15 @@ namespace KamisOfSengoku.Sim
             for (int i = 0; i < _myBuildings.Count; i++)
                 if (_myBuildings[i].Kind == BuildingKind.Market && _myBuildings[i].IsConstructed) { hasMarket = true; break; }
             if (!hasMarket) return;
+
+            // Emergency 0-villager recovery: buy Food or liquidate surplus Wood/Stone so TC can train a villager!
+            if (_villagers.Count == 0 && player.Resources.Food < 50f)
+            {
+                if (sim.MarketTrade(_team, true, ResourceKind.Food)) return;
+                if (player.Resources.Wood >= 100f && sim.MarketTrade(_team, false, ResourceKind.Wood)) return;
+                if (player.Resources.Stone >= 100f && sim.MarketTrade(_team, false, ResourceKind.Stone)) return;
+                return;
+            }
 
             var nextAge = GameData.GetNextAgeTech(player.Age);
             float woodKeep = MathF.Max(950f, (nextAge?.Cost.Wood ?? 0f) + 250f);
@@ -766,7 +815,13 @@ namespace KamisOfSengoku.Sim
                             if (fb.Kind != BuildingKind.Farm || !fb.IsConstructed || fb.FoodRemaining <= 0f) continue;
                             bool busy = false;
                             for (int o = 0; o < _villagers.Count; o++)
-                                if (_villagers[o].Id != v.Id && _villagers[o].Order.TargetId == fb.Id) { busy = true; break; }
+                            {
+                                var ov = _villagers[o];
+                                if (ov.Id == v.Id) continue;
+                                if ((ov.Order.Kind == OrderKind.Gather && ov.Order.TargetId == fb.Id) ||
+                                    (ov.Order.Kind == OrderKind.ReturnResource && ov.LastGatherNodeId == fb.Id))
+                                { busy = true; break; }
+                            }
                             if (!busy) { freeFarm = fb; break; }
                         }
                         if (freeFarm != null)
@@ -977,29 +1032,46 @@ namespace KamisOfSengoku.Sim
                 if (hasFords && Hypot(basePos.X - raidTarget.X, basePos.Z - raidTarget.Z) > 40f)
                 {
                     var altFord = map.Fords[(_waveCounter + 1) % map.Fords.Count];
-                    sim.IssueMove(_flankIds, raidTarget.X * 0.72f + altFord.X * 0.28f, raidTarget.Z * 0.72f + altFord.Z * 0.28f, true);
+                    sim.IssueMove(_flankIds, altFord.X, altFord.Z, true, false);
+                    sim.IssueMove(_flankIds, raidTarget.X, raidTarget.Z, true, true);
                 }
                 else
                 {
-                    sim.IssueMove(_flankIds, raidTarget.X, raidTarget.Z, true);
+                    sim.IssueMove(_flankIds, raidTarget.X, raidTarget.Z, true, false);
                 }
             }
 
             if (_mainIds.Count == 0) _mainIds.AddRange(_flankIds);
             if (hasFords && Hypot(basePos.X - primaryEnemyBase.X, basePos.Z - primaryEnemyBase.Z) > 45f)
-                sim.IssueMove(_mainIds, primaryEnemyBase.X * 0.78f + ford.X * 0.22f, primaryEnemyBase.Z * 0.78f + ford.Z * 0.22f, true);
+            {
+                sim.IssueMove(_mainIds, ford.X, ford.Z, true, false);
+                sim.IssueMove(_mainIds, primaryEnemyBase.X, primaryEnemyBase.Z, true, true);
+            }
             else
-                sim.IssueMove(_mainIds, primaryEnemyBase.X, primaryEnemyBase.Z, true);
+            {
+                sim.IssueMove(_mainIds, primaryEnemyBase.X, primaryEnemyBase.Z, true, false);
+            }
         }
 
         private bool TryBuildNear(ISimCommandHost sim, Vec2 anchor, BuildingKind kind, float minDist, float maxDist)
         {
+            if (kind == BuildingKind.TownCenter)
+            {
+                int tcCount = 0;
+                for (int i = 0; i < _myBuildings.Count; i++)
+                    if (_myBuildings[i].Kind == BuildingKind.TownCenter && _myBuildings[i].Hp > 0f) tcCount++;
+                var pl = sim.Players[_team];
+                if (pl != null && tcCount >= GameData.GetTownCenterCap(pl.Age))
+                    return false;
+            }
             var builder = PickBestBuilder(anchor.X, anchor.Z);
             if (builder == null) return false;
-            for (int attempt = 0; attempt < 16; attempt++)
+            for (int attempt = 0; attempt < 24; attempt++)
             {
                 _buildOffsetAngle += 0.85f;
-                float r = minDist + ((attempt % 4) / 3f) * (maxDist - minDist);
+                float r = attempt < 16
+                    ? (minDist + ((attempt % 4) / 3f) * (maxDist - minDist))
+                    : (maxDist + 2.0f + ((attempt - 16) / 7f) * 6.0f);
                 float x = anchor.X + MathF.Cos(_buildOffsetAngle) * r;
                 float z = anchor.Z + MathF.Sin(_buildOffsetAngle) * r;
                 if (sim.CanPlaceBuilding(_team, kind, x, z, out _))

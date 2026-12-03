@@ -166,18 +166,18 @@ shadow_mesh = SubResource("ArrayMesh_3bpky")
 radius = 2.4
 height = 6.5
 
-[node name="tree_pine" type="Node3D" unique_id=1807328420]
+[node name="tree_pine" type="Node3D" unique_id=566217250]
 
-[node name="Pine_Needle_Canopy" type="MeshInstance3D" parent="." unique_id=682529701]
+[node name="Pine_Needle_Canopy" type="MeshInstance3D" parent="." unique_id=1786329358]
 mesh = SubResource("ArrayMesh_kniub")
 
-[node name="Pine_Trunk" type="MeshInstance3D" parent="." unique_id=762011392]
+[node name="Pine_Trunk" type="MeshInstance3D" parent="." unique_id=539394731]
 mesh = SubResource("ArrayMesh_ddwrk")
 
-[node name="PickCollider" type="StaticBody3D" parent="." unique_id=1847173048]
+[node name="PickCollider" type="StaticBody3D" parent="." unique_id=1323038781]
 collision_layer = 2
 collision_mask = 0
 
-[node name="Shape" type="CollisionShape3D" parent="PickCollider" unique_id=1271872160]
+[node name="Shape" type="CollisionShape3D" parent="PickCollider" unique_id=1972710207]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.2615242, 3.25, -0.04364443)
 shape = SubResource("CapsuleShape3D_jnxdf")

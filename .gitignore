@@ -27,4 +27,7 @@ __pycache__/
 *.blend2
 
 build_v2/
+critic_stills/
+installer/_backup_prev/
+
 

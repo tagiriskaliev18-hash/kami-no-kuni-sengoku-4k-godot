@@ -139,6 +139,14 @@ namespace KamisOfSengoku.Sim
         Tengu = 11,
         Kitsune = 12,
         Kappa = 13,
+        Wolf = 14,
+    }
+
+    public enum EnterpriseKind : byte
+    {
+        Sawmill = 0,
+        GoldMine = 1,
+        Pasture = 2,
     }
 
     public enum TreasureKind : byte
@@ -176,6 +184,7 @@ namespace KamisOfSengoku.Sim
         DanceSpin = 21,
         Leap = 22,
         Death = 23,
+        ThrowBomb = 24,
     }
 
     public enum Stance : byte
@@ -249,6 +258,7 @@ namespace KamisOfSengoku.Sim
         DragonFireball = 13,
         ShiroArrow = 14,
         HuntingSpear = 15,
+        FireBomb = 16,
     }
 
     public enum HeroPrimaryAttr : byte
@@ -358,6 +368,15 @@ namespace KamisOfSengoku.Sim
         Unit = 0,
         Tech = 1,
         Age = 2,
+    }
+
+    public enum RallyTargetKind : byte
+    {
+        Ground = 0,
+        Resource = 1,
+        Building = 2,
+        Animal = 3,
+        Unit = 4,
     }
 
     public enum SamuraiQuestPhase : byte
@@ -558,6 +577,8 @@ namespace KamisOfSengoku.Sim
         public Vec2 PatrolStart;
         public Vec2 PatrolEnd;
         public bool PatrolForward;
+        public bool HasFinalFacing;
+        public float FinalFacing;
     }
 
     public struct ProductionQueueItem
@@ -597,6 +618,8 @@ namespace KamisOfSengoku.Sim
         public int IdleVariant;
 
         public float PendingAttackTimer;
+        public float PendingAttackDuration;
+        public float AttackReleaseTimer;
         public int PendingAttackTargetId = -1;
         public PendingTargetType PendingAttackTargetType = PendingTargetType.None;
 
@@ -605,6 +628,10 @@ namespace KamisOfSengoku.Sim
         public float SlowTimer;
         public float BurnTimer;
         public float BurnTickTimer;
+        public int BurnSourceTeam = -1;
+        public int BurnSourceUnitId = -1;
+        public float BurnDps = 8f;
+        public float ProvokedTimer;
         public int GrappledByAnimalId = -1;
         public float KnockVx;
         public float KnockVz;
@@ -615,6 +642,8 @@ namespace KamisOfSengoku.Sim
         public float WarCryCooldown;
         public float StealthTimer;
         public float StealthCooldown;
+        public float FireBombCooldown;
+        public bool PendingBombThrow;
 
         public float SummonTimer;
         public float SummonMaxTimer;
@@ -624,6 +653,10 @@ namespace KamisOfSengoku.Sim
         public float AwakenTimer;
         public bool EyesAwakened;
         public float PendingSummonTimer;
+        public bool HasPendingSummonTarget;
+        public Vec2 PendingSummonTarget;
+        public bool IsSquadCommander;
+        public float CommanderAuraTimer;
 
         public float RegenOrbTimer;
         public float RegenOrbTickTimer;
@@ -635,6 +668,10 @@ namespace KamisOfSengoku.Sim
         public bool FireImmune;
         public float DemonFireAuraTick;
         public float DemonFeastTimer;
+        public int FeastVictimId = -1;
+        public float FeastProgress;
+        public bool FeastHealed;
+        public bool CorpseConsumed;
 
         public bool HasCarryKind;
         public ResourceKind CarryKind;
@@ -674,6 +711,9 @@ namespace KamisOfSengoku.Sim
         // Rural & villager fleeing
         public bool HasHomePos;
         public Vec2 HomePos;
+        public int HomeEnterpriseId = -1;
+        public int HomePeasantQuestId = -1;
+        public int FleeToBuildingId = -1;
         public float HurtTimer;
         public float FleeTimer;
         public int FleeResumeNodeId = -1;
@@ -732,6 +772,21 @@ namespace KamisOfSengoku.Sim
         public Vec2 GuardPos;
         public bool HasGuardPos;
         public bool IsAutoAcquireOrder;
+        public bool IsCaptiveTied; // Bound with rope to wooden stake during Bandit Raid quests
+
+        // Smart Villager Self-Preservation & Threat-Flee AI
+        public float ManualOrderGraceTimer;
+        public int PreFleeGatherNodeId = -1;
+        public int PreFleeEnterpriseId = -1;
+
+        // Custom Drawn Formation & Final Facing
+        public bool HasFinalFacing;
+        public float FinalFacing;
+        public bool HasCustomFormation;
+        public int CustomFormationId;
+        public float CustomOffsetX; // right-axis local offset from drawn shape centroid
+        public float CustomOffsetZ; // forward-axis local offset from drawn shape centroid
+        public float FormationMoveSpeedCap; // synchronized march speed cap while marching in drawn formation
     }
 
     public sealed class BuildingEntity
@@ -752,6 +807,8 @@ namespace KamisOfSengoku.Sim
         public readonly List<ProductionQueueItem> Queue = new List<ProductionQueueItem>(5);
         public bool HasRallyPoint;
         public Vec2 RallyPoint;
+        public RallyTargetKind RallyTargetKind;
+        public int RallyTargetId = -1;
         public readonly List<int> GarrisonedUnitIds = new List<int>(16);
         public float AttackCooldown;
         public int TargetEntityId = -1;
@@ -760,8 +817,15 @@ namespace KamisOfSengoku.Sim
         public float FoodRemaining;
         public float MaxFood;
         public bool DemonBurning;
+        public byte VisualUpgradeMask; // bit 0=FortifiedMasonry(HP/Armor), bit 1=DamageUpgrade(Firepower), bit 2=TowerCannon(Age4/Gunpowder)
+        public bool IsStormDamaged; // Weather-cracked neutral village building repairable by player villagers
+        public int LastRepairerTeam = -1;
         public bool GateLocked;
         public float GateOpenProgress;
+        public int EnterpriseId = -1;
+        public int HostileToTeamsMask;
+        public float SelfDefenseCooldown;
+        public bool TownBellActive;
     }
 
     public sealed class ResourceNode
@@ -815,6 +879,11 @@ namespace KamisOfSengoku.Sim
         public Vec2 TargetPos;
         public int TargetUnitId = -1;
         public bool Dead;
+        public float FleeTimer;
+        public Vec2 FleeDir;
+        public int CarcassNodeId = -1;
+        public float WanderTimer;
+        public float ProvokedTimer;
     }
 
     public sealed class ProjectileEntity
@@ -894,6 +963,7 @@ namespace KamisOfSengoku.Sim
         public bool HasRewardUnit;
         public UnitKind RewardUnit;
         public int RewardUnitCount;
+        public string RewardSummary = "";
     }
 
     public sealed class SolarRevealBeacon
@@ -943,6 +1013,8 @@ namespace KamisOfSengoku.Sim
         public int Population;
         public int PopCap;
         public int MaxPopCap = 100;
+        public int DemonCount;
+        public int DemonCap = 15;
         public readonly HashSet<TechId> ResearchedTechs = new HashSet<TechId>();
         public readonly HashSet<TechId> TechsInProgress = new HashSet<TechId>();
         public bool HasHeroSaved;
@@ -953,6 +1025,7 @@ namespace KamisOfSengoku.Sim
         public float SunmoGiftCooldown;
         public float AltarPrayerCooldown;
         public float TownGuardCooldown;
+        public float CommanderCooldown;
         public float Alignment; // -500 (Oni) .. +500 (Kitsune)
         public readonly HashSet<int> KitsuneGrantedTiers = new HashSet<int>();
         public readonly HashSet<int> OniGrantedTiers = new HashSet<int>();
@@ -981,6 +1054,7 @@ namespace KamisOfSengoku.Sim
         public Vec2 CampPos;
         public readonly List<int> BanditIds = new List<int>(6);
         public int BanditsAlive;
+        public readonly bool[] DiscoveredByTeam = new bool[5];
     }
 
     public sealed class EdoiaQuestState
@@ -993,6 +1067,8 @@ namespace KamisOfSengoku.Sim
         public readonly List<int> ShumonUnitIds = new List<int>(12);
         public int ShumonRemaining;
         public float NextRaidTime = 600f;
+        public float NextEdoiaHarassTime = 150f;
+        public readonly bool[] DiscoveredByTeam = new bool[5];
     }
 
     public sealed class PeasantQuestState
@@ -1014,18 +1090,70 @@ namespace KamisOfSengoku.Sim
         public readonly List<int> BuildingIds = new List<int>(4);
         public readonly List<int> PredatorAnimalIds = new List<int>(4);
         public int AcceptedByTeam = -1;
+        public bool RewardGranted;
+        public Resources GrantedReward;
         public float DeclineCooldown;
+        public readonly bool[] DiscoveredByTeam = new bool[5];
+    }
+
+    public sealed class NeutralEnterpriseEntity
+    {
+        public const int MaxWorkersPerEnterprise = 2;
+        public const float DefaultEnterpriseReserve = 2000f;
+
+        public int Id;
+        public EnterpriseKind Kind;
+        public string Name = "";
+        public string Description = "";
+        public float X;
+        public float Z;
+        public int MainBuildingId = -1;
+        public readonly List<int> BuildingIds = new List<int>(4);
+        public readonly List<int> PeasantUnitIds = new List<int>(4);
+        public byte Status; // 0 = Available, 1 = Active (Hunting Threats), 2 = Completed (Allied & Gatherable), 3 = Failed / Razed
+        public int AlliedTeam = -1;
+        public float ResourceRemaining = DefaultEnterpriseReserve;
+        public float MaxResource = DefaultEnterpriseReserve;
+        public bool RewardGranted;
+        public Resources GrantedReward;
+        public Vec2 WorkFacePos;
+        public Vec2 WorkSlot0;
+        public Vec2 WorkSlot1;
+        public bool HasWorkSpots;
+        public int WorkersCount;
+        public string TaskKind = "hunt"; // "hunt" or "donate" or "repair"
+        public int ReqWood;
+        public int ReqFood;
+        public int ReqStone;
+        public int ReqGold;
+        public readonly List<int> ThreatAnimalIds = new List<int>(4);
+        public readonly List<int> ThreatUnitIds = new List<int>(4);
+        public Vec2 ThreatCenter;
+        public int ThreatsAlive;
+        public int AcceptedByTeam = -1;
+        public int LastAttackerTeam = -1;
+        public readonly float[] DeclineCooldownByTeam = new float[5];
+        public readonly bool[] DiscoveredByTeam = new bool[5];
+
+        public ResourceKind YieldKind => Kind switch
+        {
+            EnterpriseKind.Sawmill => ResourceKind.Wood,
+            EnterpriseKind.GoldMine => ResourceKind.Gold,
+            _ => ResourceKind.Food,
+        };
     }
 
     public sealed class QuestDialogPrompt
     {
         public int Id;
+        public int Team = -1;
         public string Speaker = "";
         public string Title = "";
         public string Text = "";
         public string QuestKind = "";
         public bool HasTargetPos;
         public Vec2 TargetPos;
+        public int QuestId = -1;
         public int PeasantQuestId = -1;
         public string AcceptLabel = "";
         public bool CanAccept;
@@ -1049,6 +1177,7 @@ namespace KamisOfSengoku.Sim
         public int PopulationLimit = 100;
         public int Seed = 1337;
         public bool RevealMap = false;
+        public bool EnableSacredVictory = false;
     }
 
     // =========================================================================
@@ -1085,6 +1214,11 @@ namespace KamisOfSengoku.Sim
         public readonly int PossessingTargetId;
         public readonly float PossessProgress;
         public readonly int BeingPossessedById;
+        public readonly int DanceDrainedById;
+        public readonly int DevourVictimId;
+        public readonly float DevourProgress;
+        public readonly float AttackProgress;
+        public readonly int GarrisonedInId;
         public readonly uint StatusFlags; // bitmask for visual shaders/overlays
 
         // StatusFlag bits
@@ -1107,6 +1241,15 @@ namespace KamisOfSengoku.Sim
         public const uint FlagStunned = 1u << 16;
         public const uint FlagEyesAwakened = 1u << 17;
         public const uint FlagSelected = 1u << 18;
+        public const uint FlagSquadCommander = 1u << 19;
+        public const uint FlagCommanderAura = 1u << 20;
+        public const uint FlagCaptiveTied = 1u << 21;
+        public const uint FlagHuntingSpear = 1u << 22;
+        public const uint FlagStanceDefensive = 1u << 23;
+        public const uint FlagStanceStandGround = 1u << 24;
+        public const uint FlagCarryFood = 1u << 25;
+        public const uint FlagCarryMineral = 1u << 26;
+        public const uint FlagRegenOrb = 1u << 27;
 
         public UnitSnap(UnitEntity u)
         {
@@ -1138,6 +1281,16 @@ namespace KamisOfSengoku.Sim
             PossessingTargetId = u.PossessingTargetId;
             PossessProgress = u.PossessProgress;
             BeingPossessedById = u.BeingPossessedById;
+            DanceDrainedById = u.DanceDrainedById;
+            DevourVictimId = u.DevourVictimId >= 0 ? u.DevourVictimId : u.FeastVictimId;
+            DevourProgress = u.DevourVictimId >= 0 ? u.DevourProgress : u.FeastProgress;
+            if (u.PendingAttackTimer > 0f)
+                AttackProgress = Math.Clamp(1.0f - u.PendingAttackTimer / MathF.Max(0.06f, u.PendingAttackDuration), 0.01f, 0.99f);
+            else if (u.AttackReleaseTimer > 0f)
+                AttackProgress = 1.0f + Math.Clamp(1.0f - u.AttackReleaseTimer / 0.36f, 0.0f, 0.99f);
+            else
+                AttackProgress = 0.0f;
+            GarrisonedInId = u.GarrisonedInId;
 
             uint flags = 0;
             if (u.GarrisonedInId >= 0) flags |= FlagGarrisoned;
@@ -1159,6 +1312,15 @@ namespace KamisOfSengoku.Sim
             if (u.StunTimer > 0f) flags |= FlagStunned;
             if (u.EyesAwakened) flags |= FlagEyesAwakened;
             if (u.Selected) flags |= FlagSelected;
+            if (u.IsSquadCommander) flags |= FlagSquadCommander;
+            if (u.CommanderAuraTimer > 0f) flags |= FlagCommanderAura;
+            if (u.IsCaptiveTied) flags |= FlagCaptiveTied;
+            if (u.Kind == UnitKind.Villager && u.GatherTool == VillagerTool.Spear) flags |= FlagHuntingSpear;
+            if (u.Stance == Stance.Defensive) flags |= FlagStanceDefensive;
+            if (u.Stance == Stance.StandGround) flags |= FlagStanceStandGround;
+            if (u.HasCarryKind && u.CarryKind == ResourceKind.Food) flags |= FlagCarryFood;
+            if (u.HasCarryKind && (u.CarryKind == ResourceKind.Gold || u.CarryKind == ResourceKind.Stone)) flags |= FlagCarryMineral;
+            if (u.RegenOrbTimer > 0f) flags |= FlagRegenOrb;
             StatusFlags = flags;
         }
     }
@@ -1187,6 +1349,14 @@ namespace KamisOfSengoku.Sim
         public readonly float FrontQueueProgress;
         public readonly float FrontQueueTotal;
         public readonly int GarrisonCount;
+        public readonly bool TownBellActive;
+        public readonly int EnterpriseId;
+        public readonly byte VisualUpgradeMask;
+        public readonly bool IsStormDamaged;
+        public readonly bool HasRallyPoint;
+        public readonly float RallyX;
+        public readonly float RallyZ;
+        public readonly RallyTargetKind RallyTargetKind;
 
         public BuildingSnap(BuildingEntity b)
         {
@@ -1209,6 +1379,12 @@ namespace KamisOfSengoku.Sim
             GateLocked = b.GateLocked;
             GateOpenProgress = b.GateOpenProgress;
             QueueCount = b.Queue.Count;
+            VisualUpgradeMask = b.VisualUpgradeMask;
+            IsStormDamaged = b.IsStormDamaged;
+            HasRallyPoint = b.HasRallyPoint;
+            RallyX = b.RallyPoint.X;
+            RallyZ = b.RallyPoint.Z;
+            RallyTargetKind = b.RallyTargetKind;
             if (b.Queue.Count > 0)
             {
                 FrontQueueProgress = b.Queue[0].Progress;
@@ -1220,6 +1396,8 @@ namespace KamisOfSengoku.Sim
                 FrontQueueTotal = 0f;
             }
             GarrisonCount = b.GarrisonedUnitIds.Count;
+            TownBellActive = b.TownBellActive;
+            EnterpriseId = b.EnterpriseId;
         }
     }
 
@@ -1375,6 +1553,9 @@ namespace KamisOfSengoku.Sim
     {
         public readonly int Id;
         public readonly TreasureKind Kind;
+        public readonly string Name;
+        public readonly string RewardSummary;
+        public readonly int GuardiansAlive;
         public readonly float X;
         public readonly float Y;
         public readonly float Z;
@@ -1382,10 +1563,13 @@ namespace KamisOfSengoku.Sim
         public readonly bool Claimed;
         public readonly int ClaimedBy;
 
-        public TreasureSnap(TreasureEntity t)
+        public TreasureSnap(TreasureEntity t, string? rewardSummary = null, int guardiansAlive = 0)
         {
             Id = t.Id;
             Kind = t.Kind;
+            Name = t.Name ?? "";
+            RewardSummary = rewardSummary ?? t.RewardSummary ?? "";
+            GuardiansAlive = guardiansAlive;
             X = t.X;
             Y = t.Y;
             Z = t.Z;
@@ -1481,17 +1665,22 @@ namespace KamisOfSengoku.Sim
         public readonly int Population;
         public readonly int PopCap;
         public readonly int MaxPopCap;
+        public readonly int DemonCount;
+        public readonly int DemonCap;
         public readonly float Alignment;
         public readonly float AltarPrayerCooldown;
         public readonly float TownGuardCooldown;
+        public readonly float CommanderCooldown;
+        public readonly bool HasActiveCommander;
         public readonly bool SunmoGiftUnlocked;
         public readonly float SunmoGiftCooldown;
         public readonly bool Defeated;
         public readonly int ResearchedTechCount;
         public readonly int EnemiesKilled;
         public readonly int UnitsLost;
+        public readonly float MarketFee;
 
-        public PlayerSnap(PlayerState p)
+        public PlayerSnap(PlayerState p, bool hasActiveCommander = false)
         {
             Team = p.Team;
             Civ = p.Civ;
@@ -1508,15 +1697,20 @@ namespace KamisOfSengoku.Sim
             Population = p.Population;
             PopCap = p.PopCap;
             MaxPopCap = p.MaxPopCap;
+            DemonCount = p.DemonCount;
+            DemonCap = p.DemonCap;
             Alignment = p.Alignment;
             AltarPrayerCooldown = p.AltarPrayerCooldown;
             TownGuardCooldown = p.TownGuardCooldown;
+            CommanderCooldown = p.CommanderCooldown;
+            HasActiveCommander = hasActiveCommander;
             SunmoGiftUnlocked = p.SunmoGiftUnlocked;
             SunmoGiftCooldown = p.SunmoGiftCooldown;
             Defeated = p.Defeated;
             ResearchedTechCount = p.ResearchedTechs.Count;
             EnemiesKilled = p.Stats.EnemiesKilled;
             UnitsLost = p.Stats.UnitsLost;
+            MarketFee = RtsSimulation.ComputePlayerMarketFee(p);
         }
 
         public PlayerSnap(
@@ -1524,7 +1718,9 @@ namespace KamisOfSengoku.Sim
             float spirit, float maxSpirit, float bloomCd, float thunderCd, float galeCd, float sunriseCd,
             int population, int popCap, int maxPopCap, float alignment,
             float altarPrayerCooldown, float townGuardCooldown, bool sunmoGiftUnlocked, float sunmoGiftCooldown,
-            bool defeated, int researchedTechCount, int enemiesKilled, int unitsLost)
+            bool defeated, int researchedTechCount, int enemiesKilled, int unitsLost,
+            int demonCount = 0, int demonCap = 15, float marketFee = RtsSimulation.BaseMarketCommission,
+            float commanderCooldown = 0f, bool hasActiveCommander = false)
         {
             Team = team;
             Civ = civ;
@@ -1541,15 +1737,135 @@ namespace KamisOfSengoku.Sim
             Population = population;
             PopCap = popCap;
             MaxPopCap = maxPopCap;
+            DemonCount = demonCount;
+            DemonCap = demonCap;
             Alignment = alignment;
             AltarPrayerCooldown = altarPrayerCooldown;
             TownGuardCooldown = townGuardCooldown;
+            CommanderCooldown = commanderCooldown;
+            HasActiveCommander = hasActiveCommander;
             SunmoGiftUnlocked = sunmoGiftUnlocked;
             SunmoGiftCooldown = sunmoGiftCooldown;
             Defeated = defeated;
             ResearchedTechCount = researchedTechCount;
             EnemiesKilled = enemiesKilled;
             UnitsLost = unitsLost;
+            MarketFee = age >= 4 ? 0f : marketFee;
+        }
+    }
+
+    public readonly struct TeamDialogSnap
+    {
+        public readonly int Id;
+        public readonly int Team;
+        public readonly string Speaker;
+        public readonly string Title;
+        public readonly string Text;
+        public readonly string QuestKind;
+        public readonly float TargetX;
+        public readonly float TargetZ;
+        public readonly bool HasTarget;
+        public readonly int QuestId;
+        public readonly string AcceptLabel;
+        public readonly string DeclineLabel;
+        public readonly bool CanAccept;
+
+        public bool HasDialog => Id > 0 && (!string.IsNullOrEmpty(Title) || !string.IsNullOrEmpty(Text));
+
+        public TeamDialogSnap(QuestDialogPrompt p, int fallbackTeam)
+        {
+            Id = p.Id;
+            Team = p.Team >= 0 ? p.Team : fallbackTeam;
+            Speaker = p.Speaker ?? "";
+            Title = p.Title ?? "";
+            Text = p.Text ?? "";
+            QuestKind = p.QuestKind ?? "";
+            TargetX = p.TargetPos.X;
+            TargetZ = p.TargetPos.Z;
+            HasTarget = p.HasTargetPos;
+            QuestId = p.QuestId >= 0 ? p.QuestId : p.PeasantQuestId;
+            AcceptLabel = p.AcceptLabel ?? "";
+            DeclineLabel = p.DeclineLabel ?? "";
+            CanAccept = p.CanAccept;
+        }
+    }
+
+    public readonly struct EnterpriseSnap
+    {
+        public readonly int Id;
+        public readonly EnterpriseKind Kind;
+        public readonly string Name;
+        public readonly string Description;
+        public readonly float X;
+        public readonly float Z;
+        public readonly int BuildingId;
+        public readonly byte Status;
+        public readonly int AlliedTeam;
+        public readonly float ResourceRemaining;
+        public readonly float MaxResource;
+        public readonly string TaskKind;
+        public readonly int ReqWood;
+        public readonly int ReqFood;
+        public readonly int ReqStone;
+        public readonly int ReqGold;
+        public readonly int ThreatsAlive;
+        public readonly bool ThreatsAreBandits;
+        public readonly float ThreatX;
+        public readonly float ThreatZ;
+        public readonly byte DiscoveredMask;
+        public readonly int WorkersCount;
+        public readonly int MaxWorkers;
+
+        public EnterpriseSnap(NeutralEnterpriseEntity e)
+        {
+            Id = e.Id;
+            Kind = e.Kind;
+            Name = e.Name ?? "";
+            Description = e.Description ?? "";
+            X = e.X;
+            Z = e.Z;
+            BuildingId = e.MainBuildingId;
+            Status = e.Status;
+            AlliedTeam = e.AlliedTeam;
+            ResourceRemaining = e.ResourceRemaining;
+            MaxResource = e.MaxResource;
+            TaskKind = e.TaskKind ?? "hunt";
+            ReqWood = e.ReqWood;
+            ReqFood = e.ReqFood;
+            ReqStone = e.ReqStone;
+            ReqGold = e.ReqGold;
+            ThreatsAlive = e.ThreatsAlive;
+            ThreatsAreBandits = e.ThreatUnitIds.Count > 0;
+            ThreatX = e.ThreatCenter.X;
+            ThreatZ = e.ThreatCenter.Z;
+            byte mask = 0;
+            for (int t = 0; t < 5 && t < e.DiscoveredByTeam.Length; t++)
+                if (e.DiscoveredByTeam[t]) mask |= (byte)(1 << t);
+            DiscoveredMask = mask;
+            WorkersCount = e.WorkersCount;
+            MaxWorkers = NeutralEnterpriseEntity.MaxWorkersPerEnterprise;
+        }
+    }
+
+    public readonly struct QuestHintSnap
+    {
+        public readonly string Id;
+        public readonly string Kind;
+        public readonly float X;
+        public readonly float Z;
+        public readonly bool Active;
+        public readonly bool Completed;
+        public readonly byte DiscoveredMask;
+
+        public QuestHintSnap(string id, string kind, float x, float z, bool active, bool completed, byte discoveredMask = 0)
+        {
+            Id = id;
+            Kind = kind;
+            X = x;
+            Z = z;
+            Active = active;
+            Completed = completed;
+            DiscoveredMask = discoveredMask;
         }
     }
 
@@ -1571,10 +1887,17 @@ namespace KamisOfSengoku.Sim
         public int SacredVictoryTeam = -1;
         public float SacredVictoryTimer;
         public string VictoryReason = "";
+        public float MarketWoodPrice = 100f;
+        public float MarketFoodPrice = 100f;
+        public float MarketStonePrice = 100f;
         public SamuraiQuestPhase SamuraiQuestPhase;
         public EdoiaQuestPhase EdoiaQuestPhase;
         public string ActiveDialogTitle = "";
         public string ActiveDialogText = "";
+
+        public TeamDialogSnap[] TeamDialogs = new TeamDialogSnap[5];
+        public EnterpriseSnap[] Enterprises = Array.Empty<EnterpriseSnap>();
+        public QuestHintSnap[] QuestHints = Array.Empty<QuestHintSnap>();
 
         public PlayerSnap[] Players = Array.Empty<PlayerSnap>();
         public UnitSnap[] Units = Array.Empty<UnitSnap>();
@@ -2012,7 +2335,7 @@ namespace KamisOfSengoku.Sim
         private static readonly string[] NatureNames =
         {
             "tree_sakura", "tree_bamboo", "tree_maple", "tree_pine", "gold_mine", "stone_mine", "berry_bush",
-            "deer", "fox", "amaterasu_wolf", "oni", "tengu", "kitsune", "kappa",
+            "deer", "fox", "amaterasu_wolf", "oni", "tengu", "kitsune", "kappa", "wolf",
         };
 
         private static readonly Dictionary<string, TechId> TechMap = new(StringComparer.OrdinalIgnoreCase);
@@ -2042,7 +2365,7 @@ namespace KamisOfSengoku.Sim
         {
             "Idle", "Walk", "Run", "Fly", "Attack", "Attack2", "Chop", "Mine", "Farm", "Forage",
             "Butcher", "Build", "Carry", "CastSlam", "CastSummon", "CastDevour", "Emerge", "Statue",
-            "Awaken", "Transform", "Eat", "DanceSpin", "Leap", "Death",
+            "Awaken", "Transform", "Eat", "DanceSpin", "Leap", "Death", "ThrowBomb",
         };
 
         private static readonly string[] ProjectileNames =
@@ -2050,6 +2373,7 @@ namespace KamisOfSengoku.Sim
             "none", "arrow", "shuriken", "boulder", "musket_ball", "spirit_bolt", "oni_magma_rock",
             "tengu_wind_blade", "tengu_cyclone", "kitsune_foxfire", "kitsune_curse_orb",
             "kappa_water_orb", "solar_orb", "dragon_fireball", "shiro_arrow", "hunting_spear",
+            "fire_bomb",
         };
 
         private static readonly string[] EventNames =

@@ -4,14 +4,14 @@ using System.Collections.Generic;
 namespace KamisOfSengoku.Sim
 {
     /// <summary>
-    /// Zero-allocation spatial hash grid over the 300m x 300m world (40x40 buckets of 7.5m)
+    /// Zero-allocation spatial hash grid over the 450m x 450m world (60x60 buckets of 7.5m)
     /// for O(1) unit neighborhood queries, separation, auras, and target scans at 400+ units.
     /// </summary>
     public sealed class UnitSpatialHash
     {
-        private const int GridRes = 40;
-        private const float CellSize = 7.5f; // 40 * 7.5 = 300m
-        private const float HalfWorld = 150f;
+        private const int GridRes = 60;
+        private const float CellSize = MapData.MapWorldSize / GridRes; // 450m / 60 = 7.5m
+        private const float HalfWorld = MapData.MapHalf;
 
         private readonly int[] _head = new int[GridRes * GridRes];
         private int[] _next = new int[1024];
@@ -68,7 +68,7 @@ namespace KamisOfSengoku.Sim
             }
         }
 
-        public Vec2 ComputeSeparationVelocity(UnitEntity unit, List<UnitEntity> allUnits, float separationStrength = 2.6f)
+        public Vec2 ComputeSeparationVelocity(UnitEntity unit, List<UnitEntity> allUnits, float separationStrength = 2.6f, int ignoreUnitId = -1)
         {
             const float minComfortFactor = 2.15f;
             float maxSearch = (unit.Radius + 1.2f) * minComfortFactor;
@@ -91,7 +91,7 @@ namespace KamisOfSengoku.Sim
                     {
                         var other = allUnits[idx];
                         idx = _next[idx];
-                        if (other.Id == unit.Id || other.Hp <= 0f || other.GarrisonedInId >= 0) continue;
+                        if (other.Id == unit.Id || other.Id == ignoreUnitId || other.Hp <= 0f || other.GarrisonedInId >= 0) continue;
 
                         float dx = unit.X - other.X;
                         float dz = unit.Z - other.Z;
@@ -126,6 +126,77 @@ namespace KamisOfSengoku.Sim
                 sz /= mag;
             }
             return new Vec2(sx * separationStrength, sz * separationStrength);
+        }
+    }
+
+    /// <summary>
+    /// Zero-allocation spatial hash grid over the 450m x 450m world for O(1) solid resource
+    /// (tree trunk / gold & stone mine) collision & slide queries across 1300+ trees & 400+ units.
+    /// Rebuilt only when the obstacle grid changes (startup or tree/mine depletion).
+    /// </summary>
+    public sealed class ResourceSpatialHash
+    {
+        private const int GridRes = 60;
+        private const float CellSize = MapData.MapWorldSize / GridRes;
+        private const float HalfWorld = MapData.MapHalf;
+
+        private readonly int[] _head = new int[GridRes * GridRes];
+        private int[] _next = new int[1536];
+        private int _count;
+
+        public void Rebuild(List<ResourceNode> resources)
+        {
+            Array.Fill(_head, -1);
+            int n = resources.Count;
+            if (_next.Length < n) _next = new int[Math.Max(n * 2, 1536)];
+            _count = n;
+
+            for (int i = 0; i < n; i++)
+            {
+                var r = resources[i];
+                if (r.Depleted || r.Amount <= 0f || r.Kind == NatureKind.BerryBush || r.Kind == NatureKind.Deer)
+                {
+                    _next[i] = -1;
+                    continue;
+                }
+                int bx = Math.Clamp((int)((r.X + HalfWorld) / CellSize), 0, GridRes - 1);
+                int bz = Math.Clamp((int)((r.Z + HalfWorld) / CellSize), 0, GridRes - 1);
+                int bIdx = bz * GridRes + bx;
+                _next[i] = _head[bIdx];
+                _head[bIdx] = i;
+            }
+        }
+
+        public void QueryRadius(float x, float z, float radius, List<ResourceNode> resources, List<int> results)
+        {
+            results.Clear();
+            int minX = Math.Clamp((int)((x - radius + HalfWorld) / CellSize), 0, GridRes - 1);
+            int maxX = Math.Clamp((int)((x + radius + HalfWorld) / CellSize), 0, GridRes - 1);
+            int minZ = Math.Clamp((int)((z - radius + HalfWorld) / CellSize), 0, GridRes - 1);
+            int maxZ = Math.Clamp((int)((z + radius + HalfWorld) / CellSize), 0, GridRes - 1);
+            float rSq = radius * radius;
+            int n = Math.Min(_count, resources.Count);
+
+            for (int bz = minZ; bz <= maxZ; bz++)
+            {
+                int row = bz * GridRes;
+                for (int bx = minX; bx <= maxX; bx++)
+                {
+                    int idx = _head[row + bx];
+                    while (idx >= 0 && idx < n)
+                    {
+                        var r = resources[idx];
+                        if (!r.Depleted && r.Amount > 0f)
+                        {
+                            float dx = r.X - x;
+                            float dz = r.Z - z;
+                            if (dx * dx + dz * dz <= rSq)
+                                results.Add(idx);
+                        }
+                        idx = _next[idx];
+                    }
+                }
+            }
         }
     }
 
@@ -197,6 +268,25 @@ namespace KamisOfSengoku.Sim
             return IsCellWalkable(cx, cz);
         }
 
+        public bool HasWalkablePerimeter(float targetX, float targetZ, float standRadius)
+        {
+            float r0 = MathF.Max(0.85f, standRadius);
+            float r1 = r0 + 0.6f;
+            for (int ring = 0; ring < 2; ring++)
+            {
+                float r = ring == 0 ? r0 : r1;
+                for (int i = 0; i < 8; i++)
+                {
+                    float ang = i * (MathF.PI * 0.25f);
+                    float cx = targetX + MathF.Cos(ang) * r;
+                    float cz = targetZ + MathF.Sin(ang) * r;
+                    if (MathF.Abs(cx) < HalfWorld - 2f && MathF.Abs(cz) < HalfWorld - 2f && IsWorldWalkable(cx, cz))
+                        return true;
+                }
+            }
+            return false;
+        }
+
         public void MarkCircle(float x, float z, float radius, bool blocked)
         {
             int minCx = Math.Max(0, (int)MathF.Floor((x - radius + HalfWorld) / CellSize));
@@ -231,6 +321,44 @@ namespace KamisOfSengoku.Sim
             }
         }
 
+        public void MarkOrientedBox(float cxWorld, float czWorld, float halfW, float halfD, float rotY, bool blocked)
+        {
+            float cosR = MathF.Cos(rotY);
+            float sinR = MathF.Sin(rotY);
+            float aabbHalfX = MathF.Abs(cosR) * halfW + MathF.Abs(sinR) * halfD;
+            float aabbHalfZ = MathF.Abs(sinR) * halfW + MathF.Abs(cosR) * halfD;
+            int minCx = Math.Max(0, (int)MathF.Floor((cxWorld - aabbHalfX + HalfWorld) / CellSize));
+            int maxCx = Math.Min(GridSize - 1, (int)MathF.Ceiling((cxWorld + aabbHalfX + HalfWorld) / CellSize));
+            int minCz = Math.Max(0, (int)MathF.Floor((czWorld - aabbHalfZ + HalfWorld) / CellSize));
+            int maxCz = Math.Min(GridSize - 1, (int)MathF.Ceiling((czWorld + aabbHalfZ + HalfWorld) / CellSize));
+
+            for (int cz = minCz; cz <= maxCz; cz++)
+            {
+                float wz = -HalfWorld + (cz + 0.5f) * CellSize;
+                float dz = wz - czWorld;
+                int row = cz * GridSize;
+                for (int cx = minCx; cx <= maxCx; cx++)
+                {
+                    float wx = -HalfWorld + (cx + 0.5f) * CellSize;
+                    float dx = wx - cxWorld;
+                    float lx = dx * cosR - dz * sinR;
+                    float lz = dx * sinR + dz * cosR;
+                    if (MathF.Abs(lx) <= halfW && MathF.Abs(lz) <= halfD)
+                    {
+                        int idx = row + cx;
+                        if (blocked)
+                        {
+                            if (StaticGrid[idx] == 0) Grid[idx] = 2;
+                        }
+                        else
+                        {
+                            Grid[idx] = StaticGrid[idx];
+                        }
+                    }
+                }
+            }
+        }
+
         public void RebuildObstacles(List<BuildingEntity> buildings, List<ResourceNode> resources)
         {
             Array.Copy(StaticGrid, Grid, _totalCells);
@@ -243,24 +371,26 @@ namespace KamisOfSengoku.Sim
                 if (stats.IsFarm) continue;
                 if (b.Kind == BuildingKind.Gate && b.IsConstructed && !b.GateLocked) continue;
 
-                if (b.Kind == BuildingKind.Wall || (b.Kind == BuildingKind.Gate && b.GateLocked))
+                if (b.Kind == BuildingKind.Wall)
                 {
-                    float dirX = MathF.Cos(b.Rotation);
-                    float dirZ = -MathF.Sin(b.Rotation);
-                    MarkCircle(b.X, b.Z, 1.35f, true);
-                    MarkCircle(b.X + dirX * 1.35f, b.Z + dirZ * 1.35f, 1.35f, true);
-                    MarkCircle(b.X - dirX * 1.35f, b.Z - dirZ * 1.35f, 1.35f, true);
+                    MarkOrientedBox(b.X, b.Z, 4.30f, 1.12f, b.Rotation, true);
                     continue;
                 }
-                float blockRadius = stats.FootprintRadius + 0.35f;
-                MarkCircle(b.X, b.Z, blockRadius, true);
+                if (b.Kind == BuildingKind.Gate && b.GateLocked)
+                {
+                    MarkOrientedBox(b.X, b.Z, 2.85f, 1.45f, b.Rotation, true);
+                    continue;
+                }
+                // Oriented square footprint + unit clearance margin so A* routes cleanly around all 4 building corners!
+                float halfExtent = stats.FootprintRadius * 0.96f + 0.45f;
+                MarkOrientedBox(b.X, b.Z, halfExtent, halfExtent, b.Rotation, true);
             }
 
             for (int i = 0; i < resources.Count; i++)
             {
                 var r = resources[i];
                 if (r.Depleted || r.Amount <= 0f) continue;
-                if (r.Kind == NatureKind.BerryBush) continue;
+                if (r.Kind == NatureKind.BerryBush || r.Kind == NatureKind.Deer) continue;
                 float blockRadius = MathF.Max(0.65f, r.Radius * 0.78f);
                 MarkCircle(r.X, r.Z, blockRadius, true);
             }

@@ -254,6 +254,7 @@ namespace KamisOfSengoku.Sim
         public float TowerAttackBonus;
         public int TowerExtraArrows;
         public float MarketRateBonus;
+        public float MarketCommissionReduction;
         public float MarketGoldPerSec;
         public float BushidoAttackBonus;
         public float BushidoMoveMultiplier = 1f;
@@ -362,8 +363,8 @@ namespace KamisOfSengoku.Sim
                 new HeroSkillMeta
                 {
                     Slot = 3, Hotkey = "4", Name = "УЛЬТ: Демонический Легион", NameEn = "Demonic Legion", Kanji = "魔軍",
-                    ShortLabel = "Легион", IconPath = "icons/skill_demon_legion.png", ManaCost = 110f, Cooldown = 48f, IsUltimate = true,
-                    Desc = "Воскрешает 10 случайных павших юнитов (как вражеских, так и союзных) в виде красных рогатых демонических копий с аурой огня и полным иммунитетом к огню (32с)."
+                    ShortLabel = "Легион", IconPath = "icons/skill_demon_legion.png", ManaCost = 110f, Cooldown = 100f, IsUltimate = true,
+                    Desc = "Воскрешает 10 случайных павших юнитов (как вражеских, так и союзных) в виде красных рогатых демонических копий с аурой огня и полным иммунитетом к огню (32с, КД 100с)."
                 },
             };
 
@@ -390,8 +391,8 @@ namespace KamisOfSengoku.Sim
                 new HeroSkillMeta
                 {
                     Slot = 3, Hotkey = "4", Name = "УЛЬТ: Призыв Солнца", NameEn = "Summon the Sun", Kanji = "天照",
-                    ShortLabel = "Солнце", IconPath = "icons/skill_solar_zenith.png", ManaCost = 105f, Cooldown = 45f, IsUltimate = true,
-                    Desc = "Над головой Дзумамото рождается Солнце: испепеляет 10 случайных врагов (кроме командиров и героев) и даёт союзникам +40% скорости атаки и +40% урона на 8с!"
+                    ShortLabel = "Солнце", IconPath = "icons/skill_solar_zenith.png", ManaCost = 105f, Cooldown = 120f, IsUltimate = true,
+                    Desc = "Над головой Дзумамото рождается Солнце (КД 120с): испепеляет 10 случайных врагов (кроме командиров и героев) и даёт союзникам +40% скорости атаки и +40% урона на 8с!"
                 },
             };
 
@@ -407,13 +408,13 @@ namespace KamisOfSengoku.Sim
                 {
                     Slot = 1, Hotkey = "2", Name = "Пламя Кансая", NameEn = "Kansai Fireball", Kanji = "龍炎球",
                     ShortLabel = "Файрбол", IconPath = "icons/skill_dragon_fireball.png", ManaCost = 55f, Cooldown = 14f,
-                    Desc = "Кансай плюётся направленным огненным шаром (дальность 17м), который взрывается по области (3.5м) и поджигает всех врагов в зоне поражения."
+                    Desc = "Кансай выпускает мощный огненный шар (дальность 17м, 135+18/ур. урона, +48 по зданиям), который взрывается по области 4.6м с отбрасыванием и сильным горением на 6.5с (16 урона/с)."
                 },
                 new HeroSkillMeta
                 {
                     Slot = 2, Hotkey = "3", Name = "Град Стрел", NameEn = "Hail of Arrows", Kanji = "矢雨",
                     ShortLabel = "Град стрел", IconPath = "icons/skill_arrow_hail.png", ManaCost = 50f, Cooldown = 15f,
-                    Desc = "Широ выпускает в область (4.4м) залп из 5 стрел + по 1 стреле за каждого союзного лучника рядом (до 15м, макс. 15 стрел). Каждая стрела усиливает сплеш-урон!"
+                    Desc = "Дальнобойный залп (до 38м, область 5.35м): Широ и все союзные лучники в радиусе 24м выпускают в небо до 36 стрел, накрывающих врагов сплеш-уроном!"
                 },
                 new HeroSkillMeta
                 {
@@ -429,6 +430,7 @@ namespace KamisOfSengoku.Sim
         public static BuildingStats GetBuilding(BuildingKind kind) => Buildings[(int)kind];
         public static TechDef GetTech(TechId id) => Techs[(int)id];
         public static BrushPowerDef GetBrush(BrushPowerId id) => BrushPowers[(int)id];
+        public static int GetTownCenterCap(int age) => age >= 4 ? 3 : (age >= 2 ? 2 : 1);
 
         public static AgeTechDef? GetNextAgeTech(int currentAge) => currentAge switch
         {
@@ -492,15 +494,15 @@ namespace KamisOfSengoku.Sim
 
         private static void InitTeamColors()
         {
-            TeamColors[0] = new TeamColorInfo { Team = 0, Label = "Индиго Айзоме (Клан 1)", Primary = "#2458a8", Secondary = "#6ba0eb", Hex = 0x2458a8, EmissiveHex = 0x16386e };
-            TeamColors[1] = new TeamColorInfo { Team = 1, Label = "Алый Вермильон (Клан 2)", Primary = "#c93126", Secondary = "#f07167", Hex = 0xc93126, EmissiveHex = 0x7c1b14 };
-            TeamColors[2] = new TeamColorInfo { Team = 2, Label = "Нефритовый Изумруд (Клан 3)", Primary = "#1d9458", Secondary = "#59e09b", Hex = 0x1d9458, EmissiveHex = 0x0f5432 };
-            TeamColors[3] = new TeamColorInfo { Team = 3, Label = "Императорское Золото (Клан 4)", Primary = "#cf8f14", Secondary = "#ffd25a", Hex = 0xcf8f14, EmissiveHex = 0x784f08 };
-            TeamColors[4] = new TeamColorInfo { Team = 4, Label = "Королевский Аметист (Клан 5)", Primary = "#7e38c9", Secondary = "#c28aff", Hex = 0x7e38c9, EmissiveHex = 0x451a75 };
-            TeamColors[5] = new TeamColorInfo { Team = 5, Label = "Племя Эдуя · Пацифисты Суньмо", Primary = "#18b8a8", Secondary = "#7df7eb", Hex = 0x18b8a8, EmissiveHex = 0x0e6b62 };
-            TeamColors[6] = new TeamColorInfo { Team = 6, Label = "Кочевники Шумоны и Бандиты", Primary = "#7a4518", Secondary = "#d48d44", Hex = 0x7a4518, EmissiveHex = 0x4a280a };
-            TeamColors[7] = new TeamColorInfo { Team = 7, Label = "Усадьба Самурая (Квест)", Primary = "#d4b46a", Secondary = "#fff0c2", Hex = 0xd4b46a, EmissiveHex = 0x735c2c };
-            TeamColors[8] = new TeamColorInfo { Team = 8, Label = "Мирные жители", Primary = "#d4b47c", Secondary = "#edd4a1", Hex = 0xd4b47c, EmissiveHex = 0x6e5a34 };
+            TeamColors[0] = new TeamColorInfo { Team = 0, Label = "Индиго Айзоме (Клан 1)", Primary = "#2f6fd0", Secondary = "#7cb4ff", Hex = 0x2f6fd0, EmissiveHex = 0x1d4a91 };
+            TeamColors[1] = new TeamColorInfo { Team = 1, Label = "Алый Вермильон (Клан 2)", Primary = "#e83b36", Secondary = "#ff7d73", Hex = 0xe83b36, EmissiveHex = 0x9c221d };
+            TeamColors[2] = new TeamColorInfo { Team = 2, Label = "Нефритовый Изумруд (Клан 3)", Primary = "#24b56c", Secondary = "#6cf2ad", Hex = 0x24b56c, EmissiveHex = 0x157343 };
+            TeamColors[3] = new TeamColorInfo { Team = 3, Label = "Императорское Золото (Клан 4)", Primary = "#ebb024", Secondary = "#ffe07a", Hex = 0xebb024, EmissiveHex = 0x996d0f };
+            TeamColors[4] = new TeamColorInfo { Team = 4, Label = "Королевский Аметист (Клан 5)", Primary = "#9b52e8", Secondary = "#d4a6ff", Hex = 0x9b52e8, EmissiveHex = 0x5d2a99 };
+            TeamColors[5] = new TeamColorInfo { Team = 5, Label = "Племя Эдуя · Пацифисты Суньмо", Primary = "#22ccb8", Secondary = "#8ffaf0", Hex = 0x22ccb8, EmissiveHex = 0x137d72 };
+            TeamColors[6] = new TeamColorInfo { Team = 6, Label = "Кочевники Шумоны и Бандиты", Primary = "#b86c2c", Secondary = "#f0a960", Hex = 0xb86c2c, EmissiveHex = 0x733f14 };
+            TeamColors[7] = new TeamColorInfo { Team = 7, Label = "Усадьба Самурая (Квест)", Primary = "#e0c072", Secondary = "#fff2c9", Hex = 0xe0c072, EmissiveHex = 0x876c34 };
+            TeamColors[8] = new TeamColorInfo { Team = 8, Label = "Мирные жители", Primary = "#e0c088", Secondary = "#f7e0b2", Hex = 0xe0c088, EmissiveHex = 0x826b3f };
         }
 
         private static void InitBrushPowers()
@@ -508,8 +510,8 @@ namespace KamisOfSengoku.Sim
             BrushPowers[(int)BrushPowerId.Bloom] = new BrushPowerDef
             {
                 Id = BrushPowerId.Bloom, Name = "Цветение Сакуры", NameEn = "Bloom", Kanji = "桜花",
-                Description = "Кисть Жизни пробуждает лепестки сакуры: мгновенно исцеляет союзные отряды и снимает усталость в области.",
-                SpiritCost = 40f, Cooldown = 18f, Radius = 12f, Hotkey = "5", IconPath = "icons/brush_bloom.png", Color = "#f2799b"
+                Description = "Кисть Жизни пробуждает лепестки сакуры (откат 40с): мгновенно восстанавливает +150 HP союзным отрядам и снимает усталость в области.",
+                SpiritCost = 40f, Cooldown = 40f, Radius = 12f, Hotkey = "5", IconPath = "icons/brush_bloom.png", Color = "#f2799b"
             };
             BrushPowers[(int)BrushPowerId.Thunder] = new BrushPowerDef
             {
@@ -646,7 +648,7 @@ namespace KamisOfSengoku.Sim
             {
                 Kind = UnitKind.Villager, Name = "Крестьянин", NameEn = "Villager (Nomin)",
                 Description = "Труженик деревни. Добывает лес, бамбук, рис, золото и камень, возводит и чинит постройки клана.",
-                Hp = 30f, Attack = 4f, DamageType = DamageType.Melee, ArmorClasses = ArmorClass.Villager,
+                Hp = 35f, Attack = 4f, DamageType = DamageType.Melee, ArmorClasses = ArmorClass.Villager,
                 Range = 0.9f, AttackRate = 2.0f, HitTiming = 0.45f, MoveSpeed = 3.3f, Los = 12f,
                 Cost = new Resources(0, 50, 0, 0), TrainTime = 18f, AgeReq = 1, TrainedAt = BuildingKind.TownCenter, PopCost = 1,
                 ModelName = "unit_villager", IconPath = "icons/unit_villager.png", Scale = 1.0f, Radius = 0.45f,
@@ -657,8 +659,8 @@ namespace KamisOfSengoku.Sim
             {
                 Kind = UnitKind.Ashigaru, Name = "Асигару", NameEn = "Yari Ashigaru",
                 Description = "Копейщик с длинным яри и шляпой дзингаса. «Стена копий» останавливает конный натиск с разгона.",
-                Hp = 70f, Attack = 6f, DamageType = DamageType.Melee, ArmorClasses = ArmorClass.Infantry,
-                MeleeArmor = 0f, PierceArmor = 1f, Range = 1.4f, AttackRate = 1.9f, HitTiming = 0.4f, MoveSpeed = 3.9f, Los = 14f,
+                Hp = 75f, Attack = 7f, DamageType = DamageType.Melee, ArmorClasses = ArmorClass.Infantry,
+                MeleeArmor = 0f, PierceArmor = 1f, Range = 1.4f, AttackRate = 1.85f, HitTiming = 0.4f, MoveSpeed = 3.9f, Los = 14f,
                 Cost = new Resources(25, 35, 0, 0), TrainTime = 16f, AgeReq = 1, TrainedAt = BuildingKind.Dojo, PopCost = 1,
                 ModelName = "unit_ashigaru", IconPath = "icons/unit_ashigaru.png", Scale = 1.05f, Radius = 0.5f
             }.WithBonus(BonusTarget.Cavalry, 16f));
@@ -667,40 +669,40 @@ namespace KamisOfSengoku.Sim
             {
                 Kind = UnitKind.Samurai, Name = "Самурай", NameEn = "Katana Samurai",
                 Description = "Элитный мастер катаны в доспехе о-ёрой. Каждый 3-й удар — Иайдзюцу-крит с рассечением.",
-                Hp = 105f, Attack = 12f, DamageType = DamageType.Melee, ArmorClasses = ArmorClass.Infantry,
-                MeleeArmor = 2f, PierceArmor = 2f, Range = 1.15f, AttackRate = 1.5f, HitTiming = 0.38f, MoveSpeed = 3.8f, Los = 15f,
-                Cost = new Resources(0, 65, 35, 0), TrainTime = 22f, AgeReq = 2, TrainedAt = BuildingKind.Dojo, PopCost = 1,
+                Hp = 115f, Attack = 13f, DamageType = DamageType.Melee, ArmorClasses = ArmorClass.Infantry,
+                MeleeArmor = 2f, PierceArmor = 2f, Range = 1.15f, AttackRate = 1.48f, HitTiming = 0.38f, MoveSpeed = 3.85f, Los = 15f,
+                Cost = new Resources(0, 65, 35, 0), TrainTime = 21f, AgeReq = 2, TrainedAt = BuildingKind.Dojo, PopCost = 1,
                 ModelName = "unit_samurai", IconPath = "icons/unit_samurai.png", Scale = 1.08f, Radius = 0.52f
-            }.WithBonus(BonusTarget.Building, 4f).WithBonus(BonusTarget.Infantry, 3f));
+            }.WithBonus(BonusTarget.Building, 4f).WithBonus(BonusTarget.Infantry, 4f));
 
             SetU(new UnitStats
             {
                 Kind = UnitKind.Yumi, Name = "Лучник Юми", NameEn = "Yumi Archer",
                 Description = "Меткий стрелок с асимметричным луком юми. С III эпохи осыпает врагов огненными стрелами.",
-                Hp = 45f, Attack = 6f, DamageType = DamageType.Pierce, ArmorClasses = ArmorClass.Archer,
-                Range = 12f, AttackRate = 1.7f, HitTiming = 0.45f, MoveSpeed = 3.6f, Los = 17f,
-                Cost = new Resources(30, 0, 40, 0), TrainTime = 22f, AgeReq = 2, TrainedAt = BuildingKind.Archery, PopCost = 1,
+                Hp = 50f, Attack = 7f, DamageType = DamageType.Pierce, ArmorClasses = ArmorClass.Archer,
+                Range = 12.5f, AttackRate = 1.65f, HitTiming = 0.45f, MoveSpeed = 3.65f, Los = 17f,
+                Cost = new Resources(35, 0, 30, 0), TrainTime = 20f, AgeReq = 2, TrainedAt = BuildingKind.Archery, PopCost = 1,
                 ModelName = "unit_yumi", IconPath = "icons/unit_yumi.png", Scale = 1.0f, Radius = 0.45f,
                 ProjectileKind = ProjectileKind.Arrow, ProjectileSpeed = 29f
-            }.WithBonus(BonusTarget.Ashigaru, 3f).WithBonus(BonusTarget.Monk, 3f));
+            }.WithBonus(BonusTarget.Ashigaru, 4f).WithBonus(BonusTarget.Monk, 4f));
 
             SetU(new UnitStats
             {
                 Kind = UnitKind.Cavalry, Name = "Конный самурай", NameEn = "Kiba Samurai Cavalry",
                 Description = "Стремительный всадник в рогатом кабуто. Набирает разгон для сокрушительного натиска.",
-                Hp = 140f, Attack = 12f, DamageType = DamageType.Melee, ArmorClasses = ArmorClass.Cavalry,
-                MeleeArmor = 2f, PierceArmor = 2f, Range = 1.35f, AttackRate = 1.65f, HitTiming = 0.42f, MoveSpeed = 5.6f, Los = 16f,
-                Cost = new Resources(0, 65, 70, 0), TrainTime = 26f, AgeReq = 2, TrainedAt = BuildingKind.Stable, PopCost = 1,
+                Hp = 150f, Attack = 14f, DamageType = DamageType.Melee, ArmorClasses = ArmorClass.Cavalry,
+                MeleeArmor = 2f, PierceArmor = 2f, Range = 1.35f, AttackRate = 1.60f, HitTiming = 0.42f, MoveSpeed = 5.65f, Los = 16f,
+                Cost = new Resources(0, 70, 65, 0), TrainTime = 25f, AgeReq = 2, TrainedAt = BuildingKind.Stable, PopCost = 2,
                 ModelName = "unit_cavalry", IconPath = "icons/unit_cavalry.png", Scale = 1.25f, Radius = 0.75f
-            }.WithBonus(BonusTarget.Archer, 5f).WithBonus(BonusTarget.Siege, 6f));
+            }.WithBonus(BonusTarget.Archer, 6f).WithBonus(BonusTarget.Siege, 8f));
 
             SetU(new UnitStats
             {
                 Kind = UnitKind.Shinobi, Name = "Синоби", NameEn = "Shinobi Ninja",
                 Description = "Мастер тени с широким обзором. Невидимость (+65% удар из тени), дымовой рывок и двойной залп сюрикэнов.",
-                Hp = 78f, Attack = 10f, DamageType = DamageType.Pierce, ArmorClasses = ArmorClass.Infantry,
+                Hp = 82f, Attack = 10f, DamageType = DamageType.Pierce, ArmorClasses = ArmorClass.Infantry,
                 MeleeArmor = 1f, PierceArmor = 1f, Range = 6.5f, AttackRate = 1.25f, HitTiming = 0.36f, BurstCount = 2, MoveSpeed = 5.2f, Los = 21f,
-                Cost = new Resources(0, 50, 65, 0), TrainTime = 24f, AgeReq = 3, TrainedAt = BuildingKind.Dojo, PopCost = 1,
+                Cost = new Resources(0, 45, 65, 0), TrainTime = 23f, AgeReq = 3, TrainedAt = BuildingKind.Dojo, PopCost = 1,
                 ModelName = "unit_shinobi", IconPath = "icons/unit_shinobi.png", Scale = 1.02f, Radius = 0.46f,
                 ProjectileKind = ProjectileKind.Shuriken, ProjectileSpeed = 34f
             }.WithBonus(BonusTarget.Villager, 8f).WithBonus(BonusTarget.Archer, 6f).WithBonus(BonusTarget.Monk, 8f));
@@ -708,21 +710,21 @@ namespace KamisOfSengoku.Sim
             SetU(new UnitStats
             {
                 Kind = UnitKind.Sohei, Name = "Монах Сохэй", NameEn = "Sohei Warrior Monk",
-                Description = "Храмовый воин с нагинатой. Исцеляет союзников и наносит сильно повышенный урон демонам.",
-                Hp = 110f, Attack = 10f, DamageType = DamageType.Spirit, ArmorClasses = ArmorClass.Monk | ArmorClass.Infantry,
-                MeleeArmor = 1f, PierceArmor = 2f, Range = 1.4f, AttackRate = 1.75f, HitTiming = 0.42f, MoveSpeed = 3.9f, Los = 16f,
-                Cost = new Resources(0, 45, 80, 0), TrainTime = 26f, AgeReq = 3, TrainedAt = BuildingKind.Shrine, PopCost = 1,
+                Description = "Храмовый воин с нагинатой. Исцеляет союзников и наносит сокрушительный урон Духом демонам (+18).",
+                Hp = 120f, Attack = 12f, DamageType = DamageType.Spirit, ArmorClasses = ArmorClass.Monk | ArmorClass.Infantry,
+                MeleeArmor = 2f, PierceArmor = 2f, Range = 1.45f, AttackRate = 1.65f, HitTiming = 0.42f, MoveSpeed = 4.0f, Los = 16f,
+                Cost = new Resources(0, 50, 75, 0), TrainTime = 24f, AgeReq = 3, TrainedAt = BuildingKind.Shrine, PopCost = 1,
                 ModelName = "unit_sohei", IconPath = "icons/unit_sohei.png", Scale = 1.06f, Radius = 0.5f,
-                RegenPerSec = 1.5f, HealRadius = 6.5f, HealRate = 3.5f
-            }.WithBonus(BonusTarget.Cavalry, 6f).WithBonus(BonusTarget.Demon, 14f));
+                RegenPerSec = 1.8f, HealRadius = 6.8f, HealRate = 4.2f
+            }.WithBonus(BonusTarget.Cavalry, 6f).WithBonus(BonusTarget.Demon, 18f));
 
             SetU(new UnitStats
             {
                 Kind = UnitKind.Teppo, Name = "Стрелок Тэппо", NameEn = "Teppo Arquebusier",
                 Description = "Пехотинец с фитильной аркебузой тэппо. Бронебойный пороховой залп прошивает броню.",
-                Hp = 72f, Attack = 17f, DamageType = DamageType.Gunpowder, ArmorClasses = ArmorClass.Gunpowder | ArmorClass.Infantry,
-                MeleeArmor = 1f, PierceArmor = 1f, Range = 13.5f, AttackRate = 2.2f, HitTiming = 0.35f, MoveSpeed = 3.6f, Los = 18f,
-                Cost = new Resources(25, 35, 65, 0), TrainTime = 24f, AgeReq = 4, TrainedAt = BuildingKind.Archery,
+                Hp = 76f, Attack = 18f, DamageType = DamageType.Gunpowder, ArmorClasses = ArmorClass.Gunpowder | ArmorClass.Infantry,
+                MeleeArmor = 1f, PierceArmor = 1f, Range = 13.5f, AttackRate = 2.15f, HitTiming = 0.35f, MoveSpeed = 3.6f, Los = 18f,
+                Cost = new Resources(30, 35, 60, 0), TrainTime = 23f, AgeReq = 4, TrainedAt = BuildingKind.Archery,
                 AlsoTrainedAt = new[] { BuildingKind.Dojo }, PopCost = 1,
                 ModelName = "unit_teppo", IconPath = "icons/unit_teppo.png", Scale = 1.04f, Radius = 0.48f,
                 ProjectileKind = ProjectileKind.MusketBall, ProjectileSpeed = 48f
@@ -732,9 +734,9 @@ namespace KamisOfSengoku.Sim
             {
                 Kind = UnitKind.Daimyo, Name = "Даймё", NameEn = "Daimyo Warlord",
                 Description = "Могущественный полководец клана (макс. 3). Аура Бусидо усиливает союзников (+20% урона).",
-                MaxCount = 3, Hp = 360f, Attack = 29f, DamageType = DamageType.Melee, ArmorClasses = ArmorClass.Hero | ArmorClass.Infantry,
+                MaxCount = 3, Hp = 380f, Attack = 30f, DamageType = DamageType.Melee, ArmorClasses = ArmorClass.Hero | ArmorClass.Infantry,
                 MeleeArmor = 6f, PierceArmor = 5f, Range = 1.6f, AttackRate = 1.25f, HitTiming = 0.36f, MoveSpeed = 4.9f, Los = 22f,
-                Cost = new Resources(0, 300, 450, 120), TrainTime = 44f, AgeReq = 3, TrainedAt = BuildingKind.Castle, PopCost = 3,
+                Cost = new Resources(0, 240, 340, 90), TrainTime = 40f, AgeReq = 3, TrainedAt = BuildingKind.Castle, PopCost = 3,
                 ModelName = "unit_daimyo", IconPath = "icons/unit_daimyo.png", Scale = 1.42f, Radius = 0.76f,
                 RegenPerSec = 3.5f, AuraRadius = 12f
             }.WithBonus(BonusTarget.Infantry, 8f).WithBonus(BonusTarget.Cavalry, 8f).WithBonus(BonusTarget.Archer, 6f).WithBonus(BonusTarget.Building, 12f));
@@ -744,8 +746,8 @@ namespace KamisOfSengoku.Sim
                 Kind = UnitKind.Ozutsu, Name = "Орудие Одзуцу", NameEn = "Ozutsu Siege Cannon",
                 Description = "Тяжёлая осадная мортира Сэнгоку. Разрывает каменные замки взрывной волной.",
                 Hp = 185f, Attack = 65f, DamageType = DamageType.Siege, ArmorClasses = ArmorClass.Siege | ArmorClass.Gunpowder,
-                MeleeArmor = 1f, PierceArmor = 7f, Range = 24f, MinRange = 5f, AttackRate = 5.5f, HitTiming = 0.5f, MoveSpeed = 2.1f, Los = 26f,
-                Cost = new Resources(160, 0, 190, 0), TrainTime = 40f, AgeReq = 4, TrainedAt = BuildingKind.Castle, PopCost = 3,
+                MeleeArmor = 1f, PierceArmor = 7f, Range = 24f, MinRange = 5f, AttackRate = 5.4f, HitTiming = 0.5f, MoveSpeed = 2.15f, Los = 26f,
+                Cost = new Resources(150, 0, 180, 0), TrainTime = 38f, AgeReq = 4, TrainedAt = BuildingKind.Castle, PopCost = 3,
                 ModelName = "unit_ozutsu", IconPath = "icons/unit_ozutsu.png", Scale = 1.4f, Radius = 1.1f,
                 ProjectileKind = ProjectileKind.Boulder, ProjectileSpeed = 22f, SplashRadius = 2.4f
             }.WithBonus(BonusTarget.Building, 145f));
@@ -758,7 +760,7 @@ namespace KamisOfSengoku.Sim
                 Hp = 84f, Attack = 14f, DamageType = DamageType.Gunpowder, ArmorClasses = ArmorClass.Gunpowder | ArmorClass.Infantry,
                 MeleeArmor = 1f, PierceArmor = 2f, Range = 14.2f, AttackRate = 2.15f, HitTiming = 0.34f, BurstCount = 2, MoveSpeed = 3.7f, Los = 19f,
                 Cost = new Resources(30, 40, 75, 0), TrainTime = 24f, AgeReq = 3, TrainedAt = BuildingKind.Archery,
-                AlsoTrainedAt = new[] { BuildingKind.Castle }, PopCost = 1,
+                AlsoTrainedAt = new[] { BuildingKind.Castle }, PopCost = 2,
                 ModelName = "unit_oda_tanegashima", IconPath = "icons/unit_oda_tanegashima.png", Scale = 1.1f, Radius = 0.5f,
                 ProjectileKind = ProjectileKind.MusketBall, ProjectileSpeed = 50f
             }.WithBonus(BonusTarget.Infantry, 6f).WithBonus(BonusTarget.Cavalry, 6f));
@@ -770,7 +772,7 @@ namespace KamisOfSengoku.Sim
                 Hp = 175f, Attack = 16f, DamageType = DamageType.Melee, ArmorClasses = ArmorClass.Cavalry,
                 MeleeArmor = 3f, PierceArmor = 3f, Range = 1.45f, AttackRate = 1.5f, HitTiming = 0.4f, MoveSpeed = 6.0f, Los = 18f,
                 Cost = new Resources(0, 80, 90, 0), TrainTime = 28f, AgeReq = 3, TrainedAt = BuildingKind.Stable,
-                AlsoTrainedAt = new[] { BuildingKind.Castle }, PopCost = 1,
+                AlsoTrainedAt = new[] { BuildingKind.Castle }, PopCost = 2,
                 ModelName = "unit_takeda_akazonae", IconPath = "icons/unit_takeda_akazonae.png", Scale = 1.34f, Radius = 0.8f
             }.WithBonus(BonusTarget.Archer, 7f).WithBonus(BonusTarget.Infantry, 4f).WithBonus(BonusTarget.Siege, 8f));
 
@@ -781,7 +783,7 @@ namespace KamisOfSengoku.Sim
                 Hp = 165f, Attack = 15f, DamageType = DamageType.Melee, ArmorClasses = ArmorClass.Infantry,
                 MeleeArmor = 5f, PierceArmor = 5f, Range = 1.3f, AttackRate = 1.45f, HitTiming = 0.38f, MoveSpeed = 3.7f, Los = 16f,
                 Cost = new Resources(0, 75, 80, 0), TrainTime = 26f, AgeReq = 3, TrainedAt = BuildingKind.Dojo,
-                AlsoTrainedAt = new[] { BuildingKind.Castle }, PopCost = 1,
+                AlsoTrainedAt = new[] { BuildingKind.Castle }, PopCost = 2,
                 ModelName = "unit_tokugawa_hatamoto", IconPath = "icons/unit_tokugawa_hatamoto.png", Scale = 1.22f, Radius = 0.58f,
                 AuraRadius = 6.0f
             }.WithBonus(BonusTarget.Infantry, 5f).WithBonus(BonusTarget.Cavalry, 5f).WithBonus(BonusTarget.Building, 5f));
@@ -793,7 +795,7 @@ namespace KamisOfSengoku.Sim
                 Hp = 96f, Attack = 9f, DamageType = DamageType.Pierce, ArmorClasses = ArmorClass.Infantry,
                 MeleeArmor = 2f, PierceArmor = 2f, Range = 7.5f, AttackRate = 1.2f, HitTiming = 0.34f, BurstCount = 3, MoveSpeed = 5.5f, Los = 23f,
                 Cost = new Resources(0, 55, 80, 0), TrainTime = 25f, AgeReq = 3, TrainedAt = BuildingKind.Dojo,
-                AlsoTrainedAt = new[] { BuildingKind.Castle }, PopCost = 1,
+                AlsoTrainedAt = new[] { BuildingKind.Castle }, PopCost = 2,
                 ModelName = "unit_iga_jonin", IconPath = "icons/unit_iga_jonin.png", Scale = 1.12f, Radius = 0.5f,
                 ProjectileKind = ProjectileKind.Shuriken, ProjectileSpeed = 36f
             }.WithBonus(BonusTarget.Archer, 7f).WithBonus(BonusTarget.Monk, 9f).WithBonus(BonusTarget.Hero, 8f).WithBonus(BonusTarget.Villager, 10f));
@@ -805,7 +807,7 @@ namespace KamisOfSengoku.Sim
                 Hp = 125f, Attack = 16f, DamageType = DamageType.Spirit, ArmorClasses = ArmorClass.Monk | ArmorClass.Infantry,
                 MeleeArmor = 2f, PierceArmor = 3f, Range = 10.5f, AttackRate = 1.75f, HitTiming = 0.4f, MoveSpeed = 4.0f, Los = 19f,
                 Cost = new Resources(0, 55, 95, 0), TrainTime = 27f, AgeReq = 3, TrainedAt = BuildingKind.Shrine,
-                AlsoTrainedAt = new[] { BuildingKind.Castle }, PopCost = 1,
+                AlsoTrainedAt = new[] { BuildingKind.Castle }, PopCost = 2,
                 ModelName = "unit_uesugi_yamabushi", IconPath = "icons/unit_uesugi_yamabushi.png", Scale = 1.14f, Radius = 0.54f,
                 ProjectileKind = ProjectileKind.SpiritBolt, ProjectileSpeed = 24f, SplashRadius = 1.85f,
                 RegenPerSec = 2.0f, HealRadius = 7.5f, HealRate = 4.8f
@@ -818,9 +820,9 @@ namespace KamisOfSengoku.Sim
                 Kind = UnitKind.HeroOnijutsu, IsAltarHero = true, HeroPrimaryAttr = HeroPrimaryAttr.Fire,
                 Name = "Демон Онидзюцу", NameEn = "Demon Onijutsu (Fire Titan)",
                 Description = "Дорогой Повелитель Пламени (макс. 1 Герой). Мощное огненное рассечение в ближнем бою. Скиллы: Огненный Разлом, Орда Терракоты (КД 120с), Пожирание, Демонический Легион.",
-                Hp = 660f, Attack = 38f, DamageType = DamageType.Spirit, ArmorClasses = ArmorClass.Hero | ArmorClass.Infantry | ArmorClass.Demon,
+                Hp = 640f, Attack = 36f, DamageType = DamageType.Spirit, ArmorClasses = ArmorClass.Hero | ArmorClass.Infantry | ArmorClass.Demon,
                 MeleeArmor = 5f, PierceArmor = 4f, Range = 2.1f, AttackRate = 1.45f, HitTiming = 0.38f, MoveSpeed = 4.05f, Los = 20f,
-                Cost = new Resources(0, 420, 580, 120), TrainTime = 26f, AgeReq = 2, TrainedAt = BuildingKind.HeroAltar, PopCost = 3,
+                Cost = new Resources(0, 360, 480, 100), TrainTime = 26f, AgeReq = 2, TrainedAt = BuildingKind.HeroAltar, PopCost = 3,
                 ModelName = "unit_hero_onijutsu", IconPath = "icons/unit_hero_onijutsu.png", Scale = 1.55f, Radius = 0.92f,
                 RegenPerSec = 2.5f, AuraRadius = 6.5f
             }.WithBonus(BonusTarget.Building, 12f).WithBonus(BonusTarget.Infantry, 6f));
@@ -829,66 +831,66 @@ namespace KamisOfSengoku.Sim
             {
                 Kind = UnitKind.HeroDzumamoto, IsAltarHero = true, HeroPrimaryAttr = HeroPrimaryAttr.Spirit,
                 Name = "Дзумамото · Посланник Солнца", NameEn = "Dzumamoto (Solar Sage)",
-                Description = "Небесный Посланник Солнца Аматэрасу (макс. 1 Герой). Опора армии и целитель. Скиллы: Сферы Гармонии, Солнечная Неуязвимость, Проклятие Затмения, Призыв Солнца.",
+                Description = "Небесный Посланник Солнца Аматэрасу (макс. 1 Герой). Парящий мудрец-целитель (+24 Духом против демонов). Скиллы: Сферы Гармонии, Солнечная Неуязвимость, Проклятие Затмения, Призыв Солнца.",
                 Hp = 490f, Attack = 24f, DamageType = DamageType.Spirit, ArmorClasses = ArmorClass.Hero | ArmorClass.Monk,
-                MeleeArmor = 3f, PierceArmor = 4f, Range = 9.5f, AttackRate = 1.25f, HitTiming = 0.32f, MoveSpeed = 4.3f, Los = 22f,
-                Cost = new Resources(0, 220, 300, 0), TrainTime = 20f, AgeReq = 2, TrainedAt = BuildingKind.HeroAltar, PopCost = 3,
+                MeleeArmor = 3f, PierceArmor = 4f, Range = 9.5f, AttackRate = 1.25f, HitTiming = 0.32f, MoveSpeed = 4.35f, Los = 22f,
+                Cost = new Resources(0, 200, 280, 0), TrainTime = 20f, AgeReq = 2, TrainedAt = BuildingKind.HeroAltar, PopCost = 3,
                 ModelName = "unit_hero_dzumamoto", IconPath = "icons/unit_hero_dzumamoto.png", Scale = 1.38f, Radius = 0.78f,
                 ProjectileKind = ProjectileKind.SolarOrb, ProjectileSpeed = 21.0f, RegenPerSec = 3.0f, AuraRadius = 9.0f
-            }.WithBonus(BonusTarget.Infantry, 4f).WithBonus(BonusTarget.Cavalry, 4f).WithBonus(BonusTarget.Demon, 22f));
+            }.WithBonus(BonusTarget.Infantry, 4f).WithBonus(BonusTarget.Cavalry, 4f).WithBonus(BonusTarget.Demon, 24f));
 
             SetU(new UnitStats
             {
                 Kind = UnitKind.HeroShiro, IsAltarHero = true, HeroPrimaryAttr = HeroPrimaryAttr.Steel,
                 Name = "Широ · Всадник Дракона", NameEn = "Shiro & Dragon Kansai",
                 Description = "Мобильный воин-лучник верхом на драконе Кансае (макс. 1 Герой, III эпоха). Высокий взрывной урон. Скиллы: Небесный Взлёт, Пламя Кансая, Град Стрел, Разъединение с Драконом.",
-                Hp = 540f, Attack = 36f, DamageType = DamageType.Pierce, ArmorClasses = ArmorClass.Hero | ArmorClass.Archer | ArmorClass.Cavalry,
+                Hp = 540f, Attack = 34f, DamageType = DamageType.Pierce, ArmorClasses = ArmorClass.Hero | ArmorClass.Archer | ArmorClass.Cavalry,
                 MeleeArmor = 4f, PierceArmor = 4f, Range = 7.4f, AttackRate = 1.35f, HitTiming = 0.36f, MoveSpeed = 4.8f, Los = 22f,
-                Cost = new Resources(0, 280, 380, 0), TrainTime = 22f, AgeReq = 3, TrainedAt = BuildingKind.HeroAltar, PopCost = 3,
+                Cost = new Resources(0, 260, 340, 0), TrainTime = 22f, AgeReq = 3, TrainedAt = BuildingKind.HeroAltar, PopCost = 3,
                 ModelName = "unit_hero_shiro", IconPath = "icons/unit_hero_shiro.png", Scale = 1.02f, Radius = 1.15f,
                 ProjectileKind = ProjectileKind.ShiroArrow, ProjectileSpeed = 28.0f, RegenPerSec = 2.2f, AuraRadius = 8.5f
             }.WithBonus(BonusTarget.Infantry, 6f).WithBonus(BonusTarget.Archer, 6f));
 
-            // ==================== 4 PLAYABLE DEMONS (MAX 5 EACH) ====================
+            // ==================== 4 PLAYABLE DEMONS (BALANCED 0-POP SPECIALISTS, CAP 15 -> 20) ====================
             SetU(new UnitStats
             {
                 Kind = UnitKind.DemonAkuryo, MaxCount = 5, Name = "Злой Дух Акрё", NameEn = "Possessing Evil Spirit",
-                Description = "Злобный дух (лимит: 5). 1 раз вселяется в врага на 15с и заставляет бить своих; затем выживает сам.",
-                Hp = 155f, Attack = 17f, DamageType = DamageType.Spirit, ArmorClasses = ArmorClass.Demon,
-                MeleeArmor = 1f, PierceArmor = 3f, Range = 1.8f, AttackRate = 1.35f, HitTiming = 0.38f, MoveSpeed = 5.5f, Los = 16f,
-                Cost = new Resources(0, 40, 135, 0), TrainTime = 22f, AgeReq = 1, TrainedAt = BuildingKind.DemonBarracks, PopCost = 1,
+                Description = "Злобный дух (лимит: 5; +2 на Они 500). 1 раз вселяется во врага на 15с и заставляет бить своих; затем выживает сам.",
+                Hp = 145f, Attack = 15f, DamageType = DamageType.Spirit, ArmorClasses = ArmorClass.Demon,
+                MeleeArmor = 1f, PierceArmor = 2f, Range = 1.8f, AttackRate = 1.38f, HitTiming = 0.38f, MoveSpeed = 5.4f, Los = 16f,
+                Cost = new Resources(0, 45, 145, 0), TrainTime = 24f, AgeReq = 1, TrainedAt = BuildingKind.DemonBarracks, PopCost = 0,
                 ModelName = "demon_akuryo", IconPath = "icons/demon_akuryo.png", Scale = 1.15f, Radius = 0.52f
             });
 
             SetU(new UnitStats
             {
                 Kind = UnitKind.DemonJorogumo, MaxCount = 5, Name = "Дзёрогумо", NameEn = "Spider-Demoness Jorogumo",
-                Description = "Мутирует в женщину-паука (макс. 5). Протыкает и отравляет до 5 целей, пожирает павших.",
-                Hp = 270f, Attack = 22f, DamageType = DamageType.Melee, ArmorClasses = ArmorClass.Demon | ArmorClass.Infantry,
-                MeleeArmor = 2f, PierceArmor = 2f, Range = 3.1f, AttackRate = 1.45f, HitTiming = 0.38f, MoveSpeed = 4.6f, Los = 16f,
-                Cost = new Resources(0, 85, 125, 0), TrainTime = 26f, AgeReq = 1, TrainedAt = BuildingKind.DemonBarracks, PopCost = 2,
+                Description = "Мутирует в женщину-паука (макс. 5; +2 на Они 500). Протыкает и отравляет до 5 целей, пожирает павших.",
+                Hp = 225f, Attack = 18f, DamageType = DamageType.Melee, ArmorClasses = ArmorClass.Demon | ArmorClass.Infantry,
+                MeleeArmor = 2f, PierceArmor = 2f, Range = 3.0f, AttackRate = 1.50f, HitTiming = 0.38f, MoveSpeed = 4.5f, Los = 16f,
+                Cost = new Resources(0, 90, 145, 0), TrainTime = 27f, AgeReq = 1, TrainedAt = BuildingKind.DemonBarracks, PopCost = 0,
                 ModelName = "demon_jorogumo", IconPath = "icons/demon_jorogumo.png", Scale = 1.0f, Radius = 0.58f
-            }.WithBonus(BonusTarget.Infantry, 5f).WithBonus(BonusTarget.Archer, 5f));
+            }.WithBonus(BonusTarget.Infantry, 4f).WithBonus(BonusTarget.Archer, 4f));
 
             SetU(new UnitStats
             {
                 Kind = UnitKind.DemonOndeko, MaxCount = 5, Name = "Ондэко · Танцор", NameEn = "Dancing Soul-Drain Demon Ondeko",
-                Description = "Танцующий демон (макс. 5). Заставляет до 3 врагов танцевать и высасывает души, крутясь с AoE ударами.",
-                Hp = 255f, Attack = 9f, DamageType = DamageType.Spirit, ArmorClasses = ArmorClass.Demon | ArmorClass.Infantry,
-                MeleeArmor = 2f, PierceArmor = 3f, Range = 2.7f, AttackRate = 0.9f, HitTiming = 0.36f, MoveSpeed = 4.5f, Los = 16f,
-                Cost = new Resources(25, 65, 135, 0), TrainTime = 25f, AgeReq = 1, TrainedAt = BuildingKind.DemonBarracks, PopCost = 2,
+                Description = "Танцующий демон (макс. 5; +2 на Они 500). Заставляет до 3 врагов танцевать и высасывает души, крутясь с AoE ударами.",
+                Hp = 220f, Attack = 8f, DamageType = DamageType.Spirit, ArmorClasses = ArmorClass.Demon | ArmorClass.Infantry,
+                MeleeArmor = 2f, PierceArmor = 2f, Range = 2.7f, AttackRate = 0.95f, HitTiming = 0.36f, MoveSpeed = 4.45f, Los = 16f,
+                Cost = new Resources(30, 70, 150, 0), TrainTime = 26f, AgeReq = 1, TrainedAt = BuildingKind.DemonBarracks, PopCost = 0,
                 ModelName = "demon_ondeko", IconPath = "icons/demon_ondeko.png", Scale = 1.18f, Radius = 0.58f
             });
 
             SetU(new UnitStats
             {
                 Kind = UnitKind.DemonSuuiba, MaxCount = 5, Name = "Сууиба · Демон Крови", NameEn = "Blood-Magic Predator Suuiba",
-                Description = "Кровожадный демон (макс. 5). Прыгает в тыл на лучников и артиллерию, AoE удар кровью + 55% вампиризм.",
-                Hp = 250f, Attack = 27f, DamageType = DamageType.Melee, ArmorClasses = ArmorClass.Demon | ArmorClass.Cavalry,
-                MeleeArmor = 2f, PierceArmor = 4f, Range = 2.0f, AttackRate = 1.15f, HitTiming = 0.36f, MoveSpeed = 7.4f, Los = 18f,
-                Cost = new Resources(30, 75, 145, 0), TrainTime = 26f, AgeReq = 1, TrainedAt = BuildingKind.DemonBarracks, PopCost = 2,
+                Description = "Кровожадный демон (макс. 5; +2 на Они 500). Прыгает в тыл на лучников и артиллерию, AoE удар кровью + 35% вампиризм.",
+                Hp = 215f, Attack = 20f, DamageType = DamageType.Melee, ArmorClasses = ArmorClass.Demon | ArmorClass.Cavalry,
+                MeleeArmor = 2f, PierceArmor = 3f, Range = 2.0f, AttackRate = 1.25f, HitTiming = 0.36f, MoveSpeed = 6.9f, Los = 18f,
+                Cost = new Resources(35, 85, 165, 0), TrainTime = 28f, AgeReq = 1, TrainedAt = BuildingKind.DemonBarracks, PopCost = 0,
                 ModelName = "demon_suuiba", IconPath = "icons/demon_suuiba.png", Scale = 1.22f, Radius = 0.56f
-            }.WithBonus(BonusTarget.Archer, 14f).WithBonus(BonusTarget.Siege, 18f));
+            }.WithBonus(BonusTarget.Archer, 10f).WithBonus(BonusTarget.Siege, 12f));
 
             // ==================== SUMMONS & NEUTRAL/QUEST UNITS ====================
             SetU(new UnitStats
@@ -945,7 +947,7 @@ namespace KamisOfSengoku.Sim
             SetU(new UnitStats
             {
                 Kind = UnitKind.EdoiaVillager, Name = "Житель племени Эдуя", NameEn = "Edoia Pacifist (Sunmo Shield)",
-                Description = "Мирный житель племени Эдуя под щитом Суньмо.",
+                Description = "Убеждённый пацифист племени Эдуя. Богиня Суньмо даровала им нерушимый щит от любых атак, но кочевники Шумоны постоянно нападают на их земли.",
                 Hp = 9999f, Attack = 0f, DamageType = DamageType.Melee, ArmorClasses = ArmorClass.Villager,
                 MeleeArmor = 99f, PierceArmor = 99f, Range = 1.0f, AttackRate = 2.0f, HitTiming = 0.4f, MoveSpeed = 3.4f, Los = 12f,
                 Cost = default, TrainTime = 1f, AgeReq = 1, TrainedAt = BuildingKind.TownCenter, PopCost = 0,
@@ -967,7 +969,7 @@ namespace KamisOfSengoku.Sim
                 Kind = UnitKind.PeacefulPeasant, Name = "Мирный житель · 農民", NameEn = "Peaceful Valley Peasant",
                 Description = "Миролюбивый крестьянин долины.",
                 Hp = 45f, Attack = 0f, DamageType = DamageType.Melee, ArmorClasses = ArmorClass.Infantry | ArmorClass.Villager,
-                Range = 0f, AttackRate = 99f, HitTiming = 0.45f, MoveSpeed = 3.7f, Los = 10f,
+                Range = 0f, AttackRate = 99f, HitTiming = 0.45f, MoveSpeed = 3.05f, Los = 10f,
                 Cost = default, TrainTime = 1f, AgeReq = 1, TrainedAt = BuildingKind.TownCenter, PopCost = 0,
                 ModelName = "unit_villager", IconPath = "icons/unit_villager.png", Scale = 1.0f, Radius = 0.44f
             });
@@ -980,14 +982,14 @@ namespace KamisOfSengoku.Sim
             SetB(new BuildingStats
             {
                 Kind = BuildingKind.TownCenter, Name = "Главная усадьба", NameEn = "Town Center (Yashiki)",
-                Description = "Сердце владения клана. Принимает все ресурсы, обучает крестьян, открывает эпохи и укрывает гарнизон.",
-                Hp = 2400f, MeleeArmor = 3f, PierceArmor = 6f, FootprintRadius = 4.5f, GridW = 4, GridH = 4,
+                Description = "Сердце владения клана. Принимает все ресурсы, обучает крестьян, открывает эпохи и укрывает гарнизон. Лимит: 1 в I эпохе, до 2 со II эпохи, до 3 в IV эпохе.",
+                Hp = 2400f, MeleeArmor = 3f, PierceArmor = 6f, FootprintRadius = 3.45f, GridW = 3, GridH = 3,
                 Cost = new Resources(275, 0, 0, 100), BuildTime = 85f, AgeReq = 1, PopProvide = 8,
-                Attack = 6f, Range = 14f, AttackRate = 2.0f, ArrowCount = 3, GarrisonCap = 15,
+                Attack = 6f, Range = 18.5f, AttackRate = 2.0f, ArrowCount = 3, GarrisonCap = 15,
                 DropoffKinds = new[] { ResourceKind.Wood, ResourceKind.Food, ResourceKind.Gold, ResourceKind.Stone },
                 TrainableUnits = new[] { UnitKind.Villager },
                 ResearchableTechs = new[] { TechId.StrawSandals, TechId.TcVillageWatch, TechId.TcClanBanner, TechId.TcImperialEdict },
-                ModelKey = "tc", ModelName = "bldg_jp_tc", IconPath = "icons/bldg_jp_tc.png", DecalRadius = 6.2f, Los = 20f, SpiritRate = 0.4f
+                ModelKey = "tc", ModelName = "bldg_jp_tc", IconPath = "icons/bldg_jp_tc.png", DecalRadius = 4.9f, Los = 20f, SpiritRate = 0.08f
             });
 
             SetB(new BuildingStats
@@ -1096,7 +1098,7 @@ namespace KamisOfSengoku.Sim
                 TrainableUnits = new[] { UnitKind.Sohei, UnitKind.UesugiYamabushi },
                 ResearchableTechs = new[] { TechId.ShrinePurification, TechId.ShintoBlessing, TechId.ShrineCelestialGrace },
                 ModelKey = "shrine", ModelName = "bldg_jp_shrine", IconPath = "icons/bldg_jp_shrine.png", DecalRadius = 4.6f, Los = 16f,
-                SpiritRate = 1.2f, HealRadius = 11f, HealRate = 2.8f
+                SpiritRate = 0.55f, HealRadius = 11f, HealRate = 2.8f
             });
 
             SetB(new BuildingStats
@@ -1115,7 +1117,7 @@ namespace KamisOfSengoku.Sim
                 Description = "Дозорная башня, обстреливающая врагов на подступах.",
                 Hp = 1100f, MeleeArmor = 2f, PierceArmor = 8f, FootprintRadius = 1.8f, GridW = 2, GridH = 2,
                 Cost = new Resources(25, 0, 0, 125), BuildTime = 42f, AgeReq = 2,
-                Attack = 8f, Range = 18f, MinRange = 2.5f, AttackRate = 1.75f, ArrowCount = 1, GarrisonCap = 5,
+                Attack = 8f, Range = 19f, MinRange = 2.5f, AttackRate = 1.75f, ArrowCount = 1, GarrisonCap = 5,
                 ResearchableTechs = new[] { TechId.TowerWatchfire, TechId.TowerStoneBase, TechId.TowerMatchlockPosts },
                 ModelKey = "tower", ModelName = "bldg_jp_tower", IconPath = "icons/bldg_jp_tower.png", DecalRadius = 2.6f, Los = 24f
             });
@@ -1125,7 +1127,7 @@ namespace KamisOfSengoku.Sim
                 Kind = BuildingKind.Wall, Name = "Стена Исигаки", NameEn = "Ishigaki Wall",
                 Description = "Каменная кладка исигаки, сдерживающая набеги.",
                 Hp = 1900f, MeleeArmor = 4f, PierceArmor = 10f, FootprintRadius = 1.4f, GridW = 1, GridH = 1,
-                Cost = new Resources(0, 0, 0, 10), BuildTime = 10f, AgeReq = 2,
+                Cost = new Resources(0, 0, 0, 10), BuildTime = 10f, AgeReq = 1,
                 ResearchableTechs = new[] { TechId.WallPlasterCoat, TechId.WallFortifiedIshigaki, TechId.WallShogunBastion },
                 ModelKey = "wall", ModelName = "bldg_jp_wall", IconPath = "icons/bldg_jp_wall.png", DecalRadius = 1.8f, Los = 8f, IsWall = true
             });
@@ -1145,7 +1147,7 @@ namespace KamisOfSengoku.Sim
                 Description = "Многоярусный замок тэнсюкаку. Обстреливает врагов, обучает Даймё, Одзуцу и элиту клана.",
                 Hp = 5000f, MeleeArmor = 8f, PierceArmor = 11f, FootprintRadius = 4.8f, GridW = 4, GridH = 4,
                 Cost = new Resources(0, 0, 0, 650), BuildTime = 115f, AgeReq = 3, PopProvide = 20,
-                Attack = 13f, Range = 20f, MinRange = 3.0f, AttackRate = 1.45f, ArrowCount = 4, GarrisonCap = 20,
+                Attack = 13f, Range = 22f, MinRange = 3.0f, AttackRate = 1.45f, ArrowCount = 4, GarrisonCap = 20,
                 TrainableUnits = new[]
                 {
                     UnitKind.Daimyo, UnitKind.Ozutsu, UnitKind.OdaTanegashima, UnitKind.TakedaAkazonae,
@@ -1164,7 +1166,7 @@ namespace KamisOfSengoku.Sim
                 TrainableUnits = new[] { UnitKind.HeroDzumamoto, UnitKind.HeroShiro, UnitKind.HeroOnijutsu },
                 ResearchableTechs = new[] { TechId.HeroVitality1, TechId.HeroMastery1, TechId.HeroAscension2 },
                 ModelKey = "hero_altar", ModelName = "bldg_jp_hero_altar", IconPath = "icons/bldg_jp_hero_altar.png", DecalRadius = 4.8f, Los = 18f,
-                SpiritRate = 0.9f, HealRadius = 9.0f, HealRate = 2.5f
+                SpiritRate = 0.28f, HealRadius = 9.0f, HealRate = 2.5f
             });
 
             SetB(new BuildingStats
@@ -1257,13 +1259,13 @@ namespace KamisOfSengoku.Sim
             SetT(new TechDef { Id = TechId.ForgeFoldedSteel, Name = "Ковка в сто слоёв", NameEn = "Folded Damascus Steel", Description = "+2 ближний бой, +1 стрелкам.", Cost = new Resources(60, 180, 140, 0), ResearchTime = 32f, AgeReq = 3, ResearchedAt = BuildingKind.Forge, IconPath = "icons/tech_tamahagane.png", Effects = new TechEffects { MeleeAttackBonus = 2f, RangedAttackBonus = 1f } });
             SetT(new TechDef { Id = TechId.ForgeToseiGusoku, Name = "Доспехи Тосэй-гусоку", NameEn = "Tosei-Gusoku Plate Armor", Description = "+2/+2 броня всем боевым отрядам.", Cost = new Resources(0, 220, 220, 0), ResearchTime = 36f, AgeReq = 4, ResearchedAt = BuildingKind.Forge, IconPath = "icons/tech_oyoroi_armor.png", Effects = new TechEffects { AllCombatMeleeArmorBonus = 2f, AllCombatPierceArmorBonus = 2f } });
 
-            SetT(new TechDef { Id = TechId.ShrinePurification, Name = "Обряд Мисоги", NameEn = "Misogi Purification Rite", Description = "+25% Дух и +25% исцеление святилищ.", Cost = new Resources(60, 80, 90, 0), ResearchTime = 24f, AgeReq = 2, ResearchedAt = BuildingKind.Shrine, IconPath = "icons/tech_shinto_blessing.png", Effects = new TechEffects { SpiritGenMultiplier = 1.25f, ShrineHealMultiplier = 1.25f } });
-            SetT(new TechDef { Id = TechId.ShintoBlessing, Name = "Благословение Ками", NameEn = "Kami Shrine Blessing", Description = "+50% Дух и +50% исцеление.", Cost = new Resources(0, 140, 160, 0), ResearchTime = 35f, AgeReq = 3, ResearchedAt = BuildingKind.Shrine, IconPath = "icons/tech_shinto_blessing.png", Effects = new TechEffects { SpiritGenMultiplier = 1.5f, ShrineHealMultiplier = 1.5f } });
-            SetT(new TechDef { Id = TechId.ShrineCelestialGrace, Name = "Милость Аматэрасу", NameEn = "Amaterasu Celestial Grace", Description = "+40% Дух, +25 HP и +3 атака сохэям.", Cost = new Resources(0, 160, 220, 0), ResearchTime = 34f, AgeReq = 4, ResearchedAt = BuildingKind.Shrine, IconPath = "icons/age_heian.png", Effects = new TechEffects { SpiritGenMultiplier = 1.4f, SoheiHpBonus = 25f, SoheiAttackBonus = 3f } });
+            SetT(new TechDef { Id = TechId.ShrinePurification, Name = "Обряд Мисоги", NameEn = "Misogi Purification Rite", Description = "+45% приток Духа и +25% исцеление святилищ.", Cost = new Resources(60, 80, 90, 0), ResearchTime = 24f, AgeReq = 2, ResearchedAt = BuildingKind.Shrine, IconPath = "icons/tech_shinto_blessing.png", Effects = new TechEffects { SpiritGenMultiplier = 1.45f, ShrineHealMultiplier = 1.25f } });
+            SetT(new TechDef { Id = TechId.ShintoBlessing, Name = "Благословение Ками", NameEn = "Kami Shrine Blessing", Description = "+65% приток Духа и +50% исцеление святилищ.", Cost = new Resources(0, 140, 160, 0), ResearchTime = 35f, AgeReq = 3, ResearchedAt = BuildingKind.Shrine, IconPath = "icons/tech_shinto_blessing.png", Effects = new TechEffects { SpiritGenMultiplier = 1.65f, ShrineHealMultiplier = 1.5f } });
+            SetT(new TechDef { Id = TechId.ShrineCelestialGrace, Name = "Милость Аматэрасу", NameEn = "Amaterasu Celestial Grace", Description = "+75% приток Духа, +30 HP и +4 атака сохэям.", Cost = new Resources(0, 160, 220, 0), ResearchTime = 34f, AgeReq = 4, ResearchedAt = BuildingKind.Shrine, IconPath = "icons/age_heian.png", Effects = new TechEffects { SpiritGenMultiplier = 1.75f, SoheiHpBonus = 30f, SoheiAttackBonus = 4f } });
 
-            SetT(new TechDef { Id = TechId.MarketCaravans, Name = "Торговые тракты", NameEn = "Tokaido Trade Roads", Description = "+15% курс рынка, +10% скорость крестьян.", Cost = new Resources(80, 80, 60, 0), ResearchTime = 24f, AgeReq = 2, ResearchedAt = BuildingKind.Market, IconPath = "icons/tech_straw_sandals.png", Effects = new TechEffects { MarketRateBonus = 0.15f, VillagerMoveMultiplier = 1.1f } });
-            SetT(new TechDef { Id = TechId.MarketZaGuilds, Name = "Гильдии купцов Дза", NameEn = "Za Merchant Guilds", Description = "+15% курс, +1.8 золота/сек за каждый Рынок.", Cost = new Resources(110, 120, 120, 0), ResearchTime = 28f, AgeReq = 3, ResearchedAt = BuildingKind.Market, IconPath = "icons/tech_market_koban.png", Effects = new TechEffects { MarketRateBonus = 0.15f, MarketGoldPerSec = 1.8f } });
-            SetT(new TechDef { Id = TechId.MarketShogunMint, Name = "Монетный двор Кобан", NameEn = "Koban Imperial Mint", Description = "+3.5 золота/сек за каждый Рынок.", Cost = new Resources(140, 150, 180, 60), ResearchTime = 32f, AgeReq = 4, ResearchedAt = BuildingKind.Market, IconPath = "icons/tech_market_koban.png", Effects = new TechEffects { MarketGoldPerSec = 3.5f } });
+            SetT(new TechDef { Id = TechId.MarketCaravans, Name = "Торговые тракты", NameEn = "Tokaido Trade Roads", Description = "−5% комиссия рынка, +10% скорость крестьян.", Cost = new Resources(80, 80, 60, 0), ResearchTime = 24f, AgeReq = 2, ResearchedAt = BuildingKind.Market, IconPath = "icons/tech_straw_sandals.png", Effects = new TechEffects { MarketCommissionReduction = 0.05f, VillagerMoveMultiplier = 1.1f } });
+            SetT(new TechDef { Id = TechId.MarketZaGuilds, Name = "Гильдии купцов Дза", NameEn = "Za Merchant Guilds", Description = "Снижает комиссию рынка вдвое (30% → 15%), +1.8 золота/сек за каждый Рынок.", Cost = new Resources(110, 120, 120, 0), ResearchTime = 28f, AgeReq = 3, ResearchedAt = BuildingKind.Market, IconPath = "icons/tech_market_koban.png", Effects = new TechEffects { MarketCommissionReduction = 0.15f, MarketGoldPerSec = 1.8f } });
+            SetT(new TechDef { Id = TechId.MarketShogunMint, Name = "Монетный двор Кобан", NameEn = "Koban Imperial Mint", Description = "+3.5 золота/сек за каждый Рынок. В Эпохе Сэнгоку комиссия рынка равна 0%.", Cost = new Resources(140, 150, 180, 60), ResearchTime = 32f, AgeReq = 4, ResearchedAt = BuildingKind.Market, IconPath = "icons/tech_market_koban.png", Effects = new TechEffects { MarketGoldPerSec = 3.5f } });
 
             SetT(new TechDef { Id = TechId.TowerWatchfire, Name = "Сигнальные огни", NameEn = "Signal Watchfires", Description = "+2 дальность башен, +3 обзор зданий.", Cost = new Resources(70, 0, 45, 60), ResearchTime = 22f, AgeReq = 2, ResearchedAt = BuildingKind.WatchTower, IconPath = "icons/tech_castle_archers.png", Effects = new TechEffects { TowerRangeBonus = 2f, BuildingLosBonus = 3f } });
             SetT(new TechDef { Id = TechId.TowerStoneBase, Name = "Каменный цоколь башни", NameEn = "Stone Tower Masonry", Description = "+35% HP башен, +1 стрела в залп.", Cost = new Resources(80, 0, 80, 120), ResearchTime = 28f, AgeReq = 3, ResearchedAt = BuildingKind.WatchTower, IconPath = "icons/tech_stone_base.png", Effects = new TechEffects { TowerHpMultiplier = 1.35f, TowerExtraArrows = 1 } });

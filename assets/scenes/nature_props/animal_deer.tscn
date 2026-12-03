@@ -882,11 +882,11 @@ transitions = ["Start", "Idle", SubResource("AnimationNodeStateMachineTransition
 radius = 0.6721909
 height = 1.8228935
 
-[node name="animal_deer" type="Node3D" unique_id=1045369634]
+[node name="animal_deer" type="Node3D" unique_id=139685261]
 
-[node name="Deer_Armature" type="Node3D" parent="." unique_id=160370916]
+[node name="Deer_Armature" type="Node3D" parent="." unique_id=1308988634]
 
-[node name="Skeleton3D" type="Skeleton3D" parent="Deer_Armature" unique_id=68307042]
+[node name="Skeleton3D" type="Skeleton3D" parent="Deer_Armature" unique_id=1246209599]
 bones/0/name = "Root"
 bones/0/parent = -1
 bones/0/rest = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -0.08)
@@ -1056,23 +1056,23 @@ bones/23/position = Vector3(1.1894524e-09, 0.30066592, -3.197224e-08)
 bones/23/rotation = Quaternion(-0.16337566, 1.1485111e-09, 1.9019424e-10, 0.986564)
 bones/23/scale = Vector3(1, 0.99999994, 0.99999994)
 
-[node name="SikaDeer_Mesh" type="MeshInstance3D" parent="Deer_Armature/Skeleton3D" unique_id=1311425775]
+[node name="SikaDeer_Mesh" type="MeshInstance3D" parent="Deer_Armature/Skeleton3D" unique_id=1734558516]
 mesh = SubResource("ArrayMesh_4yhau")
 skin = SubResource("Skin_kun4x")
 skeleton = NodePath("..")
 
-[node name="AnimationPlayer" type="AnimationPlayer" parent="." unique_id=523273618]
+[node name="AnimationPlayer" type="AnimationPlayer" parent="." unique_id=765895702]
 libraries/ = SubResource("AnimationLibrary_quecb")
 
-[node name="AnimationTree" type="AnimationTree" parent="." unique_id=1868029928]
+[node name="AnimationTree" type="AnimationTree" parent="." unique_id=381449917]
 active = false
 tree_root = SubResource("AnimationNodeStateMachine_lq3tt")
 anim_player = NodePath("../AnimationPlayer")
 
-[node name="PickCollider" type="StaticBody3D" parent="." unique_id=465305610]
+[node name="PickCollider" type="StaticBody3D" parent="." unique_id=1378605489]
 collision_layer = 2
 collision_mask = 0
 
-[node name="Shape" type="CollisionShape3D" parent="PickCollider" unique_id=76706389]
+[node name="Shape" type="CollisionShape3D" parent="PickCollider" unique_id=1692279204]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.91144675, 0.12577277)
 shape = SubResource("CapsuleShape3D_j14u2")

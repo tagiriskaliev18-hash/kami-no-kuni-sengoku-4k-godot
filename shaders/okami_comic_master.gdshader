@@ -38,6 +38,7 @@ uniform float canopy_glow_strength : hint_range(0.0, 1.5) = 0.0;
 uniform bool wind_sway = false;
 uniform float wind_amp : hint_range(0.0, 0.35) = 0.06;
 uniform float wind_speed : hint_range(0.1, 6.0) = 2.0;
+uniform bool allow_chop_shake = false;
 
 group_uniforms comic_shading;
 uniform vec3 shadow_tint_color : source_color = vec3(0.36, 0.44, 0.68); // Luminous Miyazaki cobalt-indigo shadow (never muddy!)
@@ -79,64 +80,100 @@ vec2 triplanar_uv(vec3 wp, vec3 wn) {
 	return wp.zy * w.x + wp.xz * w.y + wp.xy * w.z;
 }
 
+// True planar stroke evaluation (eliminates uneven diagonal stretching/bunching on 45-deg pitched roofs!)
+float _planar_hatch_lines(vec2 p, float deep_factor) {
+	vec2 d1 = vec2(p.x * 0.7880 + p.y * 0.6157, -p.x * 0.6157 + p.y * 0.7880);
+	float n1 = vnoise(vec2(d1.x * 0.85, d1.y * 1.25));
+	float ph1 = d1.y * 2.85 + (n1 - 0.5) * 0.30;
+	float fw1 = clamp(fwidth(ph1), 0.014, 0.55);
+	float aa1 = 1.0 - smoothstep(0.24, 0.46, fw1);
+	float r1 = abs(fract(ph1) - 0.5) * 2.0;
+	float id1 = floor(ph1);
+	float press1 = vnoise(vec2(d1.x * 0.68, id1 * 1.73 + 2.1));
+	float w1 = mix(0.14, 0.30, smoothstep(0.22, 0.80, press1));
+	float line1 = (1.0 - smoothstep(max(0.02, w1 - fw1 * 0.60), w1 + 0.10 + fw1 * 0.85, r1))
+		* smoothstep(0.22, 0.58, vnoise(vec2(d1.x * 1.45, id1 * 2.41)) + press1 * 0.44) * aa1;
+
+	float line2 = 0.0;
+	if (deep_factor > 0.14) {
+		vec2 d2 = vec2(p.x * 0.6157 - p.y * 0.7880, p.x * 0.7880 + p.y * 0.6157);
+		float n2 = vnoise(vec2(d2.x * 0.92, d2.y * 1.35) + vec2(4.7, 9.2));
+		float ph2 = d2.y * 2.60 + (n2 - 0.5) * 0.28;
+		float fw2 = clamp(fwidth(ph2), 0.014, 0.55);
+		float aa2 = 1.0 - smoothstep(0.24, 0.46, fw2);
+		float r2 = abs(fract(ph2) - 0.5) * 2.0;
+		float id2 = floor(ph2);
+		float press2 = vnoise(vec2(d2.x * 0.72, id2 * 1.91 + 5.3));
+		float w2 = mix(0.13, 0.28, smoothstep(0.24, 0.80, press2));
+		line2 = (1.0 - smoothstep(max(0.02, w2 - fw2 * 0.60), w2 + 0.10 + fw2 * 0.85, r2))
+			* smoothstep(0.24, 0.62, vnoise(vec2(d2.x * 1.55, id2 * 2.27)) + press2 * 0.40) * aa2 * deep_factor;
+	}
+	return clamp(max(line1, line2 * 0.86), 0.0, 1.0);
+}
+
 float sumi_crosshatch(vec3 wp, vec3 wn, float deep_factor, float dist_fade) {
 	if (dist_fade <= 0.01) {
 		return 0.0;
 	}
-	vec2 p = triplanar_uv(wp, wn);
-	// Primary Vagabond Takehiko Inoue 38-deg G-Pen diagonal hatching with per-stroke pressure taper
-	vec2 d1 = vec2(p.x * 0.7880 + p.y * 0.6157, -p.x * 0.6157 + p.y * 0.7880);
-	float n1 = vnoise(vec2(d1.x * 0.95, d1.y * 1.45));
-	float ph1 = d1.y * 3.15 + (n1 - 0.5) * 0.38;
-	float fw1 = clamp(fwidth(ph1), 0.012, 0.55);
-	float aa1 = 1.0 - smoothstep(0.26, 0.48, fw1);
-	float r1 = abs(fract(ph1) - 0.5) * 2.0;
-	float id1 = floor(ph1);
-	float press1 = vnoise(vec2(d1.x * 0.72, id1 * 1.73 + 2.1));
-	float w1 = mix(0.14, 0.34, smoothstep(0.20, 0.82, press1));
-	float line1 = (1.0 - smoothstep(max(0.02, w1 - fw1 * 0.55), w1 + 0.09 + fw1 * 0.80, r1))
-		* smoothstep(0.20, 0.60, vnoise(vec2(d1.x * 1.65, id1 * 2.41)) + press1 * 0.42) * aa1;
+	// Proper triplanar VALUE blending (not UV coordinate mixing!) so pitched roofs & curved eaves
+	// receive uniform, evenly-spaced hand-inked G-Pen strokes from EVERY camera angle!
+	vec3 w = pow(max(abs(wn), vec3(0.001)), vec3(4.0));
+	w /= max(0.0001, w.x + w.y + w.z);
+	float h = 0.0;
+	if (w.x > 0.04) h += _planar_hatch_lines(wp.zy, deep_factor) * w.x;
+	if (w.y > 0.04) h += _planar_hatch_lines(wp.xz, deep_factor) * w.y;
+	if (w.z > 0.04) h += _planar_hatch_lines(wp.xy, deep_factor) * w.z;
+	return clamp(h, 0.0, 1.0) * dist_fade;
+}
 
-	// Secondary crossed G-Pen strokes in deep shadows (authentic double crosshatching!)
-	float line2 = 0.0;
-	if (deep_factor > 0.12) {
-		vec2 d2 = vec2(p.x * 0.6157 - p.y * 0.7880, p.x * 0.7880 + p.y * 0.6157);
-		float n2 = vnoise(vec2(d2.x * 1.05, d2.y * 1.55) + vec2(4.7, 9.2));
-		float ph2 = d2.y * 2.85 + (n2 - 0.5) * 0.36;
-		float fw2 = clamp(fwidth(ph2), 0.012, 0.55);
-		float aa2 = 1.0 - smoothstep(0.26, 0.48, fw2);
-		float r2 = abs(fract(ph2) - 0.5) * 2.0;
-		float id2 = floor(ph2);
-		float press2 = vnoise(vec2(d2.x * 0.78, id2 * 1.91 + 5.3));
-		float w2 = mix(0.13, 0.32, smoothstep(0.22, 0.82, press2));
-		line2 = (1.0 - smoothstep(max(0.02, w2 - fw2 * 0.55), w2 + 0.09 + fw2 * 0.80, r2))
-			* smoothstep(0.22, 0.64, vnoise(vec2(d2.x * 1.80, id2 * 2.27)) + press2 * 0.38) * aa2 * deep_factor;
-	}
-	return clamp(max(line1, line2 * 0.90), 0.0, 1.0) * dist_fade;
+float _planar_benday(vec2 p) {
+	vec2 rp = vec2(p.x * 0.70710678 + p.y * 0.70710678, -p.x * 0.70710678 + p.y * 0.70710678) * 3.6;
+	float fw = max(0.04, length(fwidth(rp)));
+	float aa = 1.0 - smoothstep(0.20, 0.48, fw);
+	float d = length(fract(rp) - 0.5);
+	return (1.0 - smoothstep(0.18 - fw * 0.5, 0.18 + fw * 0.5, d)) * aa;
 }
 
 float benday_dots(vec3 wp, vec3 wn, float dist_fade) {
 	if (dist_fade <= 0.01) {
 		return 0.0;
 	}
-	vec2 p = triplanar_uv(wp, wn);
-	vec2 rp = vec2(p.x * 0.70710678 + p.y * 0.70710678, -p.x * 0.70710678 + p.y * 0.70710678) * 3.8;
-	float fw = max(0.04, length(fwidth(rp)));
-	float aa = 1.0 - smoothstep(0.20, 0.48, fw);
-	float d = length(fract(rp) - 0.5);
-	return (1.0 - smoothstep(0.19 - fw * 0.5, 0.19 + fw * 0.5, d)) * aa * dist_fade;
+	vec3 w = pow(max(abs(wn), vec3(0.001)), vec3(4.0));
+	w /= max(0.0001, w.x + w.y + w.z);
+	float d = 0.0;
+	if (w.x > 0.04) d += _planar_benday(wp.zy) * w.x;
+	if (w.y > 0.04) d += _planar_benday(wp.xz) * w.y;
+	if (w.z > 0.04) d += _planar_benday(wp.xy) * w.z;
+	return clamp(d, 0.0, 1.0) * dist_fade;
 }
 
 void vertex() {
 	vec4 wp = MODEL_MATRIX * vec4(VERTEX, 1.0);
 	if (wind_sway) {
-		float h = max(0.0, VERTEX.y - 0.35);
-		float ph = wp.x * 0.42 + wp.z * 0.34;
-		float t = TIME * wind_speed;
-		float gust = 0.75 + 0.25 * sin(wp.x * 0.08 - t * 0.45);
-		float sway = (sin(t + ph) * wind_amp + cos(t * 1.7 + ph * 1.6) * (wind_amp * 0.35)) * gust;
+		// Gentle Miyazaki valley breeze: clamped height lever so 7m Sakura/Maple crowns glide gracefully without shaking!
+		float h = clamp(max(0.0, VERTEX.y - 0.55) * 0.22, 0.0, 1.35);
+		float ph = wp.x * 0.18 + wp.z * 0.15;
+		float t = TIME * (wind_speed * 0.56);
+		float gust = 0.78 + 0.22 * sin(wp.x * 0.06 - t * 0.42);
+		float sway = (sin(t + ph) * (wind_amp * 0.52) + cos(t * 1.45 + ph * 1.2) * (wind_amp * 0.16)) * gust;
 		VERTEX.x += sway * h;
-		VERTEX.z += sway * 0.6 * h;
+		VERTEX.z += sway * 0.58 * h;
+		wp = MODEL_MATRIX * vec4(VERTEX, 1.0);
+	}
+	if (allow_chop_shake && INSTANCE_CUSTOM.r > 0.001) {
+		float ch = max(0.0, VERTEX.y - 0.55);
+		float crown_w = clamp(pow(ch * 0.22, 1.20), 0.0, 1.35);
+		float amp = clamp(INSTANCE_CUSTOM.r, 0.0, 1.0);
+		float sh_ph = INSTANCE_CUSTOM.a;
+		vec2 sh_dir = vec2(INSTANCE_CUSTOM.g, INSTANCE_CUSTOM.b);
+		vec2 sh_perp = vec2(-sh_dir.y, sh_dir.x);
+		// Cohesive low-frequency branch tremor on axe impact (zero leaf-card tearing!)
+		float whip = sin(sh_ph) * amp * crown_w * 0.18;
+		float leaf_mul = use_alpha_scissor ? 0.65 : 0.45;
+		float flutter = sin(sh_ph * 1.85 + VERTEX.x * 0.55 + VERTEX.z * 0.50) * amp * crown_w * 0.055 * leaf_mul;
+		VERTEX.x += sh_dir.x * whip + sh_perp.x * flutter;
+		VERTEX.z += sh_dir.y * whip + sh_perp.y * flutter;
+		VERTEX.y += cos(sh_ph * 1.65 + VERTEX.x * 0.45 + VERTEX.z * 0.45) * amp * crown_w * 0.025 * leaf_mul;
 		wp = MODEL_MATRIX * vec4(VERTEX, 1.0);
 	}
 	v_world_pos = wp.xyz;
@@ -154,9 +191,12 @@ void fragment() {
 
 	// 0 A.D. team-color alpha masking (alpha=0 -> player color, alpha=1 -> neutral material)
 	if (use_player_color && !use_alpha_scissor) {
-		// Gentle lift so colored lacquered armor & sashes stay vibrant rather than dark
-		vec3 team_tint = mix(u_player_color.rgb, vec3(1.0), alb.a);
-		base_col *= team_tint;
+		// Preserve fabric/armor shading luminance while applying luminous, never-blackened clan dye!
+		float tc_mask = 1.0 - alb.a;
+		float base_l = clamp(dot(base_col, vec3(0.299, 0.587, 0.114)), 0.0, 1.0);
+		vec3 lifted_team = clamp(u_player_color.rgb * 1.24 + vec3(0.06), vec3(0.0), vec3(1.0));
+		vec3 dyed = lifted_team * (0.48 + base_l * 0.88);
+		base_col = mix(base_col, dyed, tc_mask);
 	}
 
 	// Foliage alpha-scissor cutout + gentle soft ink leaf rim + warm canopy luminescence
@@ -175,9 +215,9 @@ void fragment() {
 	float lum = dot(base_col, vec3(0.299, 0.587, 0.114));
 	base_col = max(vec3(0.0), mix(vec3(lum), base_col, pigment_vibrance));
 
-	// Lift extremely dark baked textures gently so dark armor/woodwork details stay readable
-	float dark_lift = (1.0 - smoothstep(0.02, 0.18, lum)) * 0.052;
-	base_col += vec3(dark_lift * 0.92, dark_lift * 0.94, dark_lift * 1.12);
+	// Lift extremely dark baked textures gently so dark armor/woodwork details stay readable (never crushed black!)
+	float dark_lift = (1.0 - smoothstep(0.02, 0.24, lum)) * 0.078;
+	base_col += vec3(dark_lift * 0.94, dark_lift * 0.96, dark_lift * 1.10);
 
 	// Anti-bloom white robe clamp: gently cap diffuse ALBEDO luminance above 0.88 (prevents milky bloom halo!)
 	float clamped_lum = dot(base_col, vec3(0.299, 0.587, 0.114));
@@ -209,8 +249,8 @@ void fragment() {
 	base_col = mix(base_col, vec3(0.018, 0.014, 0.028), clamp(ink_crease, 0.0, 0.64));
 
 	if (!use_alpha_scissor) {
-		// 1. Bold Vagabond / Takehiko Inoue G-Pen interior crease inking across armor plates, robes, woodwork & stone
-		float g_pen = smoothstep(0.17, 0.46, length(fwidth(NORMAL)) * 1.62) * mix(0.68, 0.30, far_blend) * dark_guard;
+		// 1. Balanced Vagabond G-Pen interior creases (smooth threshold so ribbed roof tiles never shimmer unevenly!)
+		float g_pen = smoothstep(0.24, 0.58, length(fwidth(NORMAL)) * 1.40) * mix(0.60, 0.24, far_blend) * dark_guard;
 
 		// 2. Bold Sumi-e calligraphy ink rim along grazing silhouettes (fwidth-stabilized)
 		float rim = 1.0 - clamp(abs(dot(NORMAL, VIEW)), 0.0, 1.0);
@@ -218,7 +258,7 @@ void fragment() {
 		float ink_rim = smoothstep(0.57 - rim_fw * 0.5, 0.82 + rim_fw * 0.7, rim)
 			* (1.0 - smoothstep(0.10, 0.16, rim_fw) * 0.40) * 0.90 * dark_guard;
 
-		ink_total = clamp(max(g_pen, ink_rim), 0.0, 0.92);
+		ink_total = clamp(max(g_pen, ink_rim), 0.0, 0.90);
 		base_col = mix(base_col, vec3(0.018, 0.014, 0.028), ink_total);
 	}
 
@@ -229,8 +269,8 @@ void fragment() {
 		em += crimson_copy_color * (0.55 + 0.25 * sin(TIME * 4.8 + v_world_pos.y * 2.5));
 	}
 
-	// Zoom-reactive normal depth: full micro-relief close up, smooth painterly silhouette far away
-	float norm_dist = mix(1.0, 0.35, smoothstep(24.0, 78.0, v_cam_dist));
+	// Extended crisp normal depth across standard & far RTS zoom (48m..125m) so roofs & timber stay rich and tactile!
+	float norm_dist = mix(1.0, 0.52, smoothstep(48.0, 125.0, v_cam_dist));
 
 	ALBEDO = mix(base_col, vec3(1.0, 0.96, 0.88), hit_flash);
 	NORMAL_MAP = texture(tex_normal, UV).rgb;
@@ -289,17 +329,16 @@ void light() {
 		vec3 lit_band = mix(shadow_col, mid_col, band_mid);
 		lit_band = mix(lit_band, vec3(1.14, 1.10, 0.96), band_hi);
 
-		// Unmistakable Takehiko Inoue Vagabond G-Pen crosshatch (mid-shadow single strokes + deep-shadow double crosshatch!)
-		// Calibrated for baked .tscn prefabs (0.22 -> 0.62) while keeping alpha-scissor foliage airy & delicate!
+		// Delicate world-space hand-inked G-Pen crosshatch anchored strictly ON 3D models (subtle, never overbearing!)
 		float shadow_zone = 1.0 - band_mid;
 		float hatch_w = mask.b;
 		float eff_hatch = use_alpha_scissor
-			? clamp(hatch_strength * 1.35, 0.0, 0.24)
-			: clamp(hatch_strength * 2.82, 0.0, 0.70);
-		float eff_dots = use_alpha_scissor ? 0.0 : clamp(halftone_strength * 1.35, 0.0, 0.22);
+			? clamp(hatch_strength * 0.65, 0.0, 0.14)
+			: clamp(hatch_strength * 1.35, 0.0, 0.34);
+		float eff_dots = use_alpha_scissor ? 0.0 : clamp(halftone_strength * 0.85, 0.0, 0.14);
 		float hatch = sumi_crosshatch(v_world_pos, v_world_norm, deep_shadow, detail_fade) * eff_hatch * shadow_zone * hatch_w;
 		float dots = benday_dots(v_world_pos, v_world_norm, detail_fade) * eff_dots * (shadow_zone * (0.35 + 0.65 * deep_shadow)) * hatch_w;
-		float hatch_ink = clamp(hatch + dots * 0.45, 0.0, 0.66);
+		float hatch_ink = clamp(hatch + dots * 0.38, 0.0, 0.38);
 		lit_band = mix(lit_band, vec3(0.055, 0.048, 0.105), hatch_ink);
 
 		// Subsurface Scattering / Backlit translucency
@@ -315,16 +354,16 @@ void light() {
 
 		DIFFUSE_LIGHT += (ALBEDO * lit_band + sss_contrib + rim) * LIGHT_COLOR / PI;
 
-		// Stylized stepped comic specular highlight STRICTLY for steel blades, gold trim & lacquered armor (ROUGHNESS < 0.68)
-		// Completely suppressed on foliage, bark & matte surfaces (ZERO white plastic polka-dots on pine/maple/sakura canopies!)
-		if (!use_alpha_scissor && canopy_glow_strength <= 0.01 && ROUGHNESS < 0.68) {
+		// Stylized comic specular highlight STRICTLY for true metallic blades/gold trim & glossy lacquered armor
+		// Softened & gated so matte clay roof tiles and angled timber NEVER produce patchy white specular streaks!
+		if (!use_alpha_scissor && canopy_glow_strength <= 0.01 && (METALLIC > 0.22 || ROUGHNESS < 0.44)) {
 			vec3 half_vec = normalize(LIGHT + VIEW);
-			float glossy_mask = 1.0 - smoothstep(0.42, 0.66, ROUGHNESS);
-			float spec_pow = mix(24.0, 96.0, 1.0 - ROUGHNESS);
+			float glossy_mask = max(smoothstep(0.20, 0.45, METALLIC), 1.0 - smoothstep(0.22, 0.44, ROUGHNESS));
+			float spec_pow = mix(20.0, 72.0, 1.0 - ROUGHNESS);
 			float spec = pow(max(dot(NORMAL, half_vec), 0.0), spec_pow);
-			float spec_step = smoothstep(0.46, 0.56, spec) * glossy_mask * (1.0 - ink_rim_guard) * ATTENUATION;
-			vec3 spec_tint = mix(vec3(1.0), ALBEDO, METALLIC);
-			SPECULAR_LIGHT += LIGHT_COLOR * spec_tint * spec_step * (0.42 + METALLIC * 0.48);
+			float spec_step = smoothstep(0.42, 0.74, spec) * glossy_mask * (1.0 - ink_rim_guard) * ATTENUATION;
+			vec3 spec_tint = mix(vec3(1.0, 0.97, 0.90), ALBEDO, METALLIC);
+			SPECULAR_LIGHT += LIGHT_COLOR * spec_tint * spec_step * (0.28 + METALLIC * 0.44);
 		}
 	}
 }

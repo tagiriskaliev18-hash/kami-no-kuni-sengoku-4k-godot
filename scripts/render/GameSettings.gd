@@ -152,6 +152,7 @@ var player_count: int = 2
 var difficulty: String = "normal"
 var mode: String = "skirmish" # "skirmish" | "training" | "StressTest400"
 var seed: int = 1337
+var seed_explicit: bool = false
 var reveal_map: bool = false
 var start_at_night: bool = false
 var target_scene: String = "res://scenes/main_battlefield.tscn"
@@ -187,14 +188,41 @@ var _icon_cache: Dictionary = {}
 
 func _ready() -> void:
 	_parse_cmdline_args()
+	if not seed_explicit and screenshot_path.is_empty():
+		randomize_seed()
 	Engine.max_fps = 0
 	if DisplayServer.get_name() != "headless":
+		var icon_tex := load("res://assets/branding/app_icon.png") as Texture2D
+		if icon_tex != null:
+			var icon_img := icon_tex.get_image()
+			if icon_img != null and not icon_img.is_empty():
+				if icon_img.is_compressed():
+					icon_img.decompress()
+				DisplayServer.set_icon(icon_img)
+		var force_windowed: bool = "--windowed" in OS.get_cmdline_args() or "--windowed" in OS.get_cmdline_user_args()
+		if not force_windowed and screenshot_path.is_empty():
+			if DisplayServer.window_get_mode() != DisplayServer.WINDOW_MODE_FULLSCREEN and DisplayServer.window_get_mode() != DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN:
+				DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)
 		var win_mode := DisplayServer.window_get_mode()
 		if win_mode == DisplayServer.WINDOW_MODE_WINDOWED or win_mode == DisplayServer.WINDOW_MODE_MAXIMIZED or win_mode == DisplayServer.WINDOW_MODE_FULLSCREEN or win_mode == DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN:
 			DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ENABLED)
 	var vp := get_viewport()
 	if vp != null:
 		RenderingServer.viewport_set_measure_render_time(vp.get_viewport_rid(), true)
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	if event is InputEventKey and event.pressed and not event.echo:
+		var ke := event as InputEventKey
+		if ke.keycode == KEY_F11 or (ke.keycode == KEY_ENTER and ke.alt_pressed):
+			var cur := DisplayServer.window_get_mode()
+			if cur == DisplayServer.WINDOW_MODE_FULLSCREEN or cur == DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN:
+				DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_MAXIMIZED)
+			else:
+				DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)
+			get_viewport().set_input_as_handled()
 
 
 func _process(_delta: float) -> void:
@@ -246,6 +274,7 @@ func _parse_cmdline_args() -> void:
 			difficulty = arg.substr(13)
 		elif arg.begins_with("--seed="):
 			seed = int(arg.substr(7))
+			seed_explicit = true
 		elif arg == "--reveal":
 			reveal_map = true
 		elif arg == "--night":
@@ -273,6 +302,13 @@ func _parse_cmdline_args() -> void:
 				if win != null:
 					win.mode = Window.MODE_WINDOWED
 					win.size = Vector2i(rw, rh)
+
+
+func randomize_seed() -> int:
+	var rng := RandomNumberGenerator.new()
+	rng.randomize()
+	seed = rng.randi_range(1000, 9999999)
+	return seed
 
 
 func configure_stress_test() -> void:

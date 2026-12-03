@@ -24,32 +24,123 @@ uniform float fade_start : hint_range(20.0, 200.0) = 88.0;
 uniform float fade_end : hint_range(40.0, 300.0) = 175.0;
 
 group_uniforms washi_and_grading;
-uniform float washi_grain_strength : hint_range(0.0, 0.12) = 0.048;
+uniform float washi_grain_strength : hint_range(0.0, 0.12) = 0.0;
 uniform bool enable_color_grading = true;
 uniform vec3 shadow_indigo_tint : source_color = vec3(0.16, 0.22, 0.42);
 uniform vec3 highlight_warm_tint : source_color = vec3(1.045, 1.005, 0.935);
 uniform float grading_strength : hint_range(0.0, 1.0) = 0.28;
 uniform float vibrance_boost : hint_range(0.8, 1.5) = 1.08;
 
+group_uniforms volumetric_fog_of_war;
+uniform bool use_fog_map = false;
+uniform sampler2D fog_map : hint_default_white, filter_linear, repeat_disable;
+uniform float world_size = 220.0;
+uniform float fog_value_scale = 255.0;
+
 void vertex() {
 	POSITION = vec4(VERTEX.xy, 1.0, 1.0);
 }
 
 float hash21(vec2 p) {
-	p = fract(p * vec2(127.1, 311.7));
-	p += dot(p, p + 34.23);
-	return fract(p.x * p.y);
+	// Bit-exact integer PCG2D hash: immune to GPU FMA rounding at cell borders (ZERO triangular/grid discontinuities!)
+	uvec2 q = uvec2(ivec2(floor(p)) + ivec2(1048576));
+	uint h = q.x * 374761393u + q.y * 668265263u;
+	h = (h ^ (h >> 13u)) * 1274126177u;
+	h = h ^ (h >> 16u);
+	return float(h & 0x00ffffffu) * (1.0 / 16777216.0);
 }
 
 float value_noise(vec2 p) {
 	vec2 i = floor(p);
 	vec2 f = fract(p);
-	vec2 u = f * f * (3.0 - 2.0 * f);
+	// C2-continuous quintic Hermite curve for velvety smooth cloud billows
+	vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
 	return mix(
 		mix(hash21(i), hash21(i + vec2(1.0, 0.0)), u.x),
 		mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), u.x),
 		u.y
 	);
+}
+
+float cloud_fbm4(vec2 p) {
+	float v = 0.0;
+	float a = 0.52;
+	mat2 rot = mat2(vec2(0.80, -0.60), vec2(0.60, 0.80));
+	for (int i = 0; i < 4; i++) {
+		v += a * value_noise(p);
+		p = rot * p * 2.04 + vec2(11.3, 7.1);
+		a *= 0.50;
+	}
+	return v;
+}
+
+// Sculpted 3D Parallax Multi-Color Ukiyo-e / Byobu Sea-of-Clouds (Unkai) in true Linear HDR RGB space!
+vec3 eval_volumetric_unkai_clouds(vec3 world_pos, vec3 ray_dir, out float out_cloud_height) {
+	// True 3D camera-ray parallax across 3 cloud deck altitudes!
+	vec2 ray_xz = ray_dir.xz / max(abs(ray_dir.y), 0.34);
+	float t = TIME;
+
+	vec2 p_low  = (world_pos.xz - ray_xz * 1.40) * 0.046 + vec2(t * 0.015, -t * 0.009);
+	vec2 p_high = (world_pos.xz - ray_xz * 4.10) * 0.062 + vec2(t * 0.026, -t * 0.015) + vec2(4.7, 9.2);
+	vec2 p_wisp = (world_pos.xz - ray_xz * 6.80) * 0.098 + vec2(t * 0.038, -t * 0.020) + vec2(13.1, 3.4);
+
+	// Domain-warped organic Ukiyo-e cloud billows
+	float w0 = cloud_fbm4(p_low * 0.72);
+	vec2 swirl = vec2(w0 - 0.5, cloud_fbm4(p_low * 0.72 + vec2(5.2, 1.3)) - 0.5) * 1.55;
+	float h_low  = cloud_fbm4(p_low + swirl * 0.68);
+	float h_high = cloud_fbm4(p_high + swirl * 0.96);
+	float h_wisp = cloud_fbm4(p_wisp - swirl * 0.52);
+
+	float cloud_h = h_low * 0.42 + h_high * 0.44 + h_wisp * 0.14;
+	out_cloud_height = cloud_h;
+
+	// Directional 3D self-shadowing across the volumetric cloud tops (sun from upper-left!)
+	vec2 sun_off = normalize(vec2(-0.68, -0.73)) * 0.28;
+	float h_sun = cloud_fbm4(p_low + swirl * 0.68 + sun_off) * 0.42
+				+ cloud_fbm4(p_high + swirl * 0.96 + sun_off * 1.35) * 0.44
+				+ h_wisp * 0.14;
+	float slope_lit = clamp(0.48 + (cloud_h - h_sun) * 4.40 + (h_high - 0.48) * 0.72, 0.0, 1.0);
+
+	// Broad chromatic atmosphere bands so the sea of clouds shimmers with vivid Ghibli / Ukiyo-e color richness!
+	float macro_a = cloud_fbm4(world_pos.xz * 0.026 + vec2(t * 0.004, -t * 0.003));
+	float macro_b = cloud_fbm4(world_pos.xz * 0.034 + vec2(-t * 0.003, t * 0.005) + vec2(19.4, 6.8));
+
+	// NOTE: spatial unshaded ALBEDO is in LINEAR HDR space (AgX tonemapped)!
+	// Deep shaded cloud valleys: rich Prussian indigo, misty mountain teal-jade & twilight plum
+	vec3 deep_indigo  = vec3(0.026, 0.036, 0.155);
+	vec3 deep_teal    = vec3(0.018, 0.102, 0.165);
+	vec3 deep_plum    = vec3(0.115, 0.038, 0.185);
+	vec3 shadow_base  = mix(deep_indigo, deep_teal, smoothstep(0.28, 0.70, macro_a));
+	shadow_base       = mix(shadow_base, deep_plum, smoothstep(0.32, 0.72, macro_b) * 0.72);
+
+	// Mid-volume swirling cloud banks: vivid wisteria-lavender, mountain azure & sakura-sunset rose
+	vec3 mid_wisteria = vec3(0.220, 0.140, 0.455);
+	vec3 mid_azure    = vec3(0.082, 0.270, 0.450);
+	vec3 mid_sakura   = vec3(0.560, 0.155, 0.275);
+	vec3 mid_band     = mix(mid_wisteria, mid_azure, smoothstep(0.26, 0.72, macro_a));
+	mid_band          = mix(mid_band, mid_sakura, smoothstep(0.34, 0.74, macro_b) * 0.74);
+
+	// Sunlit upper cloud puffs: warm pearl-ivory kissed with apricot-gold & sakura sunset light!
+	vec3 crest_pearl  = vec3(0.84, 0.74, 0.58);
+	vec3 crest_gold   = vec3(0.92, 0.50, 0.16);
+	vec3 crest_rose   = vec3(0.88, 0.40, 0.44);
+	vec3 crest_col    = mix(crest_pearl, crest_gold, smoothstep(0.34, 0.76, h_wisp) * 0.58);
+	crest_col         = mix(crest_col, crest_rose, smoothstep(0.42, 0.78, macro_b) * 0.46);
+
+	// Compose 3-tier volumetric light ramp (deep valley -> sculpted mid billow -> sunlit crest!)
+	vec3 col = mix(shadow_base, mid_band, smoothstep(0.16, 0.55, slope_lit));
+	col      = mix(col, crest_col, smoothstep(0.48, 0.88, slope_lit));
+
+	// Soft layered parallax puff separation (upper deck catching extra warm sunlit glow over deeper deck)
+	float puff_rim = smoothstep(0.54, 0.82, h_high) * smoothstep(0.38, 0.72, slope_lit);
+	col = mix(col, crest_pearl * vec3(1.06, 1.00, 0.90), puff_rim * 0.36);
+
+	// Delicate Edo Byobu Kinpaku (gold-leaf) silk currents gliding across high cloud ridges
+	float silk_wave = sin((p_wisp.x * 2.1 + p_wisp.y * 1.4) + swirl.x * 3.4);
+	float gold_ribbon = smoothstep(0.85, 0.97, silk_wave) * smoothstep(0.46, 0.76, h_wisp);
+	col = mix(col, vec3(0.96, 0.58, 0.12), gold_ribbon * 0.48);
+
+	return col;
 }
 
 float linearize_depth(vec2 uv, mat4 inv_proj, float far_clamp) {
@@ -76,9 +167,55 @@ void fragment() {
 	float eff_fade_start = max(fade_start, 72.0);
 	float eff_fade_end = max(fade_end, 155.0);
 	float far_clamp = eff_fade_end * 2.2;
+	float raw_d = texture(depth_texture, uv).r;
 	float center_depth = linearize_depth(uv, INV_PROJECTION_MATRIX, far_clamp);
 
-	if (enable_ink_pass && center_depth < eff_fade_end) {
+	// Reconstruct exact 3D world position for world-space volumetric Fog of War (covers terrain, partial buildings, bridges, lanterns & grass!)
+	float fog_explored_t = 1.0;
+	float fog_visible_t = 1.0;
+	bool fog_active_pixel = false;
+	vec3 world_pos = vec3(0.0);
+	vec3 ray_dir = vec3(0.0, -1.0, 0.0);
+	if (use_fog_map && raw_d > 0.00001 && center_depth < far_clamp * 0.96) {
+		vec3 ndc_p = vec3(uv * 2.0 - 1.0, raw_d);
+		vec4 view_p4 = INV_PROJECTION_MATRIX * vec4(ndc_p, 1.0);
+		vec3 view_p3 = view_p4.xyz / view_p4.w;
+		world_pos = (INV_VIEW_MATRIX * vec4(view_p3, 1.0)).xyz;
+		ray_dir = normalize(world_pos - CAMERA_POSITION_WORLD);
+
+		float half_w = world_size * 0.5;
+		float border_d = max(abs(world_pos.x), abs(world_pos.z));
+		// Playable battlefield gets full 3D volumetric clouds; distant Japanese Alps & Mt. Fuji stay unobstructed!
+		if (border_d < half_w + 14.0) {
+			vec2 map_uv = clamp((world_pos.xz + half_w) / max(world_size, 1.0), vec2(0.003), vec2(0.997));
+			// Organic slow-drifting cloud warp dissolves fog grid into billowing Ukiyo-e cloud edges
+			vec2 w_sc = world_pos.xz * 0.042 + vec2(TIME * 0.014, -TIME * 0.008);
+			float wn1 = value_noise(w_sc + vec2(3.1, 7.4));
+			float wn2 = value_noise(w_sc * 2.15 + vec2(wn1 * 1.7 + 9.2, -wn1 * 1.5 + 4.3));
+			vec2 warp_uv = vec2(wn1 - 0.5, wn2 - 0.5) * 0.036;
+			vec2 w_uv = clamp(map_uv + warp_uv, vec2(0.004), vec2(0.996));
+
+			// Smooth 9-tap filter eliminates jagged grid steps across half-revealed buildings & bridges
+			float fe = 0.0068;
+			float f_c = texture(fog_map, w_uv).r;
+			float f_card = texture(fog_map, clamp(w_uv + vec2(-fe, 0.0), vec2(0.004), vec2(0.996))).r
+						 + texture(fog_map, clamp(w_uv + vec2( fe, 0.0), vec2(0.004), vec2(0.996))).r
+						 + texture(fog_map, clamp(w_uv + vec2(0.0, -fe), vec2(0.004), vec2(0.996))).r
+						 + texture(fog_map, clamp(w_uv + vec2(0.0,  fe), vec2(0.004), vec2(0.996))).r;
+			float f_diag = texture(fog_map, clamp(w_uv + vec2(-fe, -fe), vec2(0.004), vec2(0.996))).r
+						 + texture(fog_map, clamp(w_uv + vec2( fe, -fe), vec2(0.004), vec2(0.996))).r
+						 + texture(fog_map, clamp(w_uv + vec2(-fe,  fe), vec2(0.004), vec2(0.996))).r
+						 + texture(fog_map, clamp(w_uv + vec2( fe,  fe), vec2(0.004), vec2(0.996))).r;
+			float fog_raw = (f_c * 0.34 + f_card * 0.115 + f_diag * 0.05) * fog_value_scale;
+
+			float border_fade = 1.0 - smoothstep(half_w - 2.0, half_w + 14.0, border_d);
+			fog_explored_t = mix(1.0, smoothstep(0.22, 0.88, fog_raw), border_fade);
+			fog_visible_t = mix(1.0, smoothstep(1.12, 1.88, fog_raw), border_fade);
+			fog_active_pixel = border_fade > 0.01;
+		}
+	}
+
+	if (enable_ink_pass && center_depth < eff_fade_end && fog_explored_t > 0.04) {
 		// Resolution-invariant crisp fude calligraphy lineweight at both 1080p and 4K
 		float res_scale = clamp(VIEWPORT_SIZE.y / 1440.0, 0.78, 1.55);
 		float close_taper = mix(1.06, 1.24, smoothstep(8.0, 28.0, center_depth));
@@ -140,36 +277,11 @@ void fragment() {
 				* flat_ground_suppress * normal_dist_fade * 0.90;
 		}
 
-		// 3. Delicate screen-space Vagabond diagonal sumi-e pen hatching in deep cast shadows (luma < 0.22)
-		float ss_hatch_fade = 1.0 - smoothstep(36.0, 88.0, center_depth);
-		float pre_luma = dot(scene_col, vec3(0.299, 0.587, 0.114));
-		float deep_cast_mask = (1.0 - smoothstep(0.08, 0.225, pre_luma)) * smoothstep(0.012, 0.052, pre_luma);
-		if (ss_hatch_fade > 0.01 && deep_cast_mask > 0.01) {
-			float ss_scale = clamp(1080.0 / max(VIEWPORT_SIZE.y, 1.0), 0.45, 1.25);
-			vec2 sp = uv * VIEWPORT_SIZE * ss_scale;
-			vec2 sd = vec2(sp.x * 0.7880 + sp.y * 0.6157, -sp.x * 0.6157 + sp.y * 0.7880);
-			float jitter = (value_noise(vec2(sd.x * 0.025, sd.y * 0.055)) - 0.5) * 0.36;
-			float ph = sd.y * 0.155 + jitter;
-			float rib = abs(fract(ph) - 0.5) * 2.0;
-			float pen_press = value_noise(vec2(sd.x * 0.032, floor(ph) * 1.91));
-			float stroke_w = mix(0.14, 0.30, pen_press);
-			float ss_line = (1.0 - smoothstep(stroke_w * 0.45, stroke_w + 0.14, rib))
-				* smoothstep(0.20, 0.62, value_noise(vec2(sd.x * 0.058, floor(ph) * 2.71)) + 0.24);
-			float very_deep = 1.0 - smoothstep(0.045, 0.135, pre_luma);
-			if (very_deep > 0.05) {
-				vec2 sd2 = vec2(sp.x * 0.6157 - sp.y * 0.7880, sp.x * 0.7880 + sp.y * 0.6157);
-				float ph2 = sd2.y * 0.142 + (value_noise(sd2 * 0.028 + vec2(4.2, 8.7)) - 0.5) * 0.34;
-				float rib2 = abs(fract(ph2) - 0.5) * 2.0;
-				float ss_line2 = (1.0 - smoothstep(0.10, 0.28, rib2)) * very_deep * 0.72;
-				ss_line = max(ss_line, ss_line2);
-			}
-			scene_col = mix(scene_col, ink_color, ss_line * deep_cast_mask * ss_hatch_fade * 0.44);
-		}
-
-		// Smooth atmospheric fade with distance
+		// Smooth atmospheric fade with distance AND suppress ink completely BEFORE clouds veil border fronds/roofs!
 		float dist_fade = 1.0 - smoothstep(eff_fade_start, eff_fade_end, center_depth);
 		float fude_var = 0.84 + 0.16 * value_noise(uv * vec2(170.0, 96.0));
-		float edge_mask = clamp(max(depth_edge, normal_edge), 0.0, 1.0) * dist_fade * ink_opacity * fude_var;
+		float fog_ink_mask = smoothstep(0.52, 0.92, fog_explored_t);
+		float edge_mask = clamp(max(depth_edge, normal_edge), 0.0, 1.0) * dist_fade * ink_opacity * fude_var * fog_ink_mask;
 
 		// Protect BOTH bright HDR spirit-fire/lanterns AND deep lacquer from over-darkening
 		float hdr_luma = dot(scene_col, vec3(0.299, 0.587, 0.114));
@@ -193,27 +305,27 @@ void fragment() {
 		scene_col = graded;
 	}
 
-	// Tactile Okami HD handmade Washi rice-paper weave (kozo mulberry fibers + warm watercolor pigment tooth)
-	if (washi_grain_strength > 0.001) {
-		float p_scale = clamp(1080.0 / max(VIEWPORT_SIZE.y, 1.0), 0.45, 1.2);
-		vec2 px = uv * VIEWPORT_SIZE * p_scale;
-		// 1. Laid bamboo-screen horizontal & vertical kozo paper fibers
-		float fiber_h = value_noise(vec2(px.x * 0.045, px.y * 0.34));
-		float fiber_v = value_noise(vec2(px.x * 0.28, px.y * 0.052) + vec2(19.3, 7.1));
-		// 2. Organic fine cold-press watercolor pigment tooth
-		float tooth = value_noise(px * 0.42 + vec2(3.7, 11.9));
-		// 3. Delicate long organic mulberry cellulose strands (signature Okami HD parchment feel)
-		float strand_a = value_noise(vec2(px.x * 0.018 + px.y * 0.010, px.y * 0.19 - px.x * 0.05) + vec2(27.4, 5.2));
-		float strand_b = value_noise(vec2(px.x * 0.16 + px.y * 0.04, px.y * 0.022 - px.x * 0.012) + vec2(8.1, 31.6));
-		float kozo_strand = smoothstep(0.77, 0.93, max(strand_a, strand_b));
+	// Unified 3D Volumetric Multi-Color Ukiyo-e Cloud Sea Fog of War (hides unexplored terrain, partial buildings, bridges, lanterns & foliage!)
+	if (fog_active_pixel && fog_visible_t < 0.999) {
+		float cloud_h = 0.5;
+		vec3 cloud_col = eval_volumetric_unkai_clouds(world_pos, ray_dir, cloud_h);
 
-		float paper_val = (fiber_h * 0.40 + fiber_v * 0.32 + tooth * 0.28) - 0.5;
-		float sky_soften = mix(1.0, 0.65, smoothstep(eff_fade_end * 0.8, eff_fade_end * 1.4, center_depth));
-		float eff_washi = washi_grain_strength * sky_soften;
+		// Organic 3D billow edge modulation so clouds curl softly around half-revealed roofs & bridges
+		float organic_exp = clamp(fog_explored_t + (cloud_h - 0.50) * 0.34 * (1.0 - abs(fog_explored_t * 2.0 - 1.0)), 0.0, 1.0);
 
-		vec3 paper_tint = mix(vec3(0.96, 0.95, 0.97), vec3(1.032, 1.012, 0.968), clamp(paper_val + 0.5, 0.0, 1.0));
-		scene_col *= mix(vec3(1.0), paper_tint * (1.0 + paper_val * 1.85), clamp(eff_washi * 1.75, 0.0, 0.22));
-		scene_col += vec3(0.028, 0.024, 0.016) * kozo_strand * eff_washi * 13.5;
+		// Explored-but-not-currently-visible (fog == 1): cohesive twilight indigo-wisteria memory veil (linear HDR!)
+		float s_luma = dot(scene_col, vec3(0.299, 0.587, 0.114));
+		vec3 memory_wash = mix(vec3(s_luma) * vec3(0.24, 0.30, 0.52), scene_col * vec3(0.30, 0.36, 0.58), 0.55);
+		// Faint drifting high mist veil across explored fogged territory
+		memory_wash = mix(memory_wash, cloud_col * 0.55, 0.12 * smoothstep(0.32, 0.85, cloud_h));
+
+		vec3 explored_scene = mix(memory_wash, scene_col, fog_visible_t);
+		// Soft sunlit pearl-gold + wisteria mist rim right where clouds part to reveal land & buildings
+		float frontier_band = organic_exp * (1.0 - organic_exp) * 4.0;
+		vec3 frontier_mist = mix(cloud_col * 1.12, vec3(0.82, 0.66, 0.42), smoothstep(0.42, 0.82, cloud_h) * 0.42);
+
+		vec3 fogged_col = mix(cloud_col, explored_scene, organic_exp);
+		scene_col = mix(fogged_col, frontier_mist, frontier_band * 0.36);
 	}
 
 	ALBEDO = scene_col;

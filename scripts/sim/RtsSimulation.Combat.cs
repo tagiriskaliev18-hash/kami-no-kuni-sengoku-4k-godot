@@ -1,12 +1,17 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 
 namespace KamisOfSengoku.Sim
 {
     public sealed partial class RtsSimulation
     {
+        private static readonly float[] DeerFleeSteerAngles = { 0f, 0.6f, -0.6f, 1.25f, -1.25f, 2.0f, -2.0f };
         private readonly List<(UnitEntity unit, float dist)> _sortScratch = new(16);
         private readonly Dictionary<int, float> _unitStuckTimers = new(128);
+        private readonly Dictionary<int, int> _unitStuckCount = new(128);
+        private readonly Dictionary<int, (float x, float z, float time)> _unitProgressCheck = new(128);
+        private readonly Dictionary<(int unitId, int nodeId), float> _unitBlockedNodes = new(64);
 
         private void UpdateUnits(float dt)
         {
@@ -43,12 +48,33 @@ namespace KamisOfSengoku.Sim
                 if (u.TranscendenceTimer > 0f) u.TranscendenceTimer = MathF.Max(0f, u.TranscendenceTimer - dt);
                 if (u.CurseTimer > 0f) u.CurseTimer = MathF.Max(0f, u.CurseTimer - dt);
                 if (u.SolarBuffTimer > 0f) u.SolarBuffTimer = MathF.Max(0f, u.SolarBuffTimer - dt);
+                if (u.CommanderAuraTimer > 0f) u.CommanderAuraTimer = MathF.Max(0f, u.CommanderAuraTimer - dt);
+                if (u.IsSquadCommander && u.Hp > 0f && u.GarrisonedInId < 0)
+                {
+                    u.CommanderAuraTimer = MathF.Max(u.CommanderAuraTimer, 0.45f);
+                    // Project Clan Sashimono Commander Aura (10.5m) to ALL nearby friendly military units!
+                    _spatial.QueryRadius(u.X, u.Z, 10.5f, Units, _hatamotoAuraScratch);
+                    int uc = Units.Count;
+                    for (int k = 0; k < _hatamotoAuraScratch.Count; k++)
+                    {
+                        int idx = _hatamotoAuraScratch[k];
+                        if ((uint)idx >= (uint)uc) continue;
+                        var ally = Units[idx];
+                        if (ally.Team == u.Team && ally.Hp > 0f && ally.GarrisonedInId < 0 &&
+                            ally.Kind != UnitKind.Villager && ally.Kind != UnitKind.PeacefulPeasant)
+                            ally.CommanderAuraTimer = MathF.Max(ally.CommanderAuraTimer, 0.55f);
+                    }
+                }
                 if (u.SmokeDashCooldown > 0f) u.SmokeDashCooldown = MathF.Max(0f, u.SmokeDashCooldown - dt);
                 if (u.WarCryCooldown > 0f) u.WarCryCooldown = MathF.Max(0f, u.WarCryCooldown - dt);
                 if (u.StealthTimer > 0f) u.StealthTimer = MathF.Max(0f, u.StealthTimer - dt);
                 if (u.StealthCooldown > 0f) u.StealthCooldown = MathF.Max(0f, u.StealthCooldown - dt);
+                if (u.FireBombCooldown > 0f) u.FireBombCooldown = MathF.Max(0f, u.FireBombCooldown - dt);
                 if (u.HurtTimer > 0f) u.HurtTimer = MathF.Max(0f, u.HurtTimer - dt);
                 if (u.FleeTimer > 0f) u.FleeTimer = MathF.Max(0f, u.FleeTimer - dt);
+                if (u.ProvokedTimer > 0f) u.ProvokedTimer = MathF.Max(0f, u.ProvokedTimer - dt);
+                if (u.AttackReleaseTimer > 0f) u.AttackReleaseTimer = MathF.Max(0f, u.AttackReleaseTimer - dt);
+                if (u.ManualOrderGraceTimer > 0f) u.ManualOrderGraceTimer = MathF.Max(0f, u.ManualOrderGraceTimer - dt);
 
                 // Flying & Shiro dismount timers
                 if (u.FlyingTimer > 0f && u.Kind != UnitKind.KansaiDragon)
@@ -104,7 +130,7 @@ namespace KamisOfSengoku.Sim
                     }
                 }
 
-                // Burn DoT (never blame Team 0 when unknown burn ticks on NeutralPeasants!)
+                // Burn DoT with proper caster/DPS attribution (never blame Team 0 when unknown burn ticks on NeutralPeasants!)
                 if (u.BurnTimer > 0f)
                 {
                     u.BurnTimer = MathF.Max(0f, u.BurnTimer - dt);
@@ -112,11 +138,20 @@ namespace KamisOfSengoku.Sim
                     if (u.BurnTickTimer <= 0f)
                     {
                         u.BurnTickTimer = 0.5f;
-                        int burnSrc = u.Team == TeamConstants.NeutralPeasants
-                            ? TeamConstants.NeutralShumon
-                            : (u.Team == 0 ? 1 : 0);
-                        ApplyDamageToUnit(u, 4f, DamageType.Spirit, burnSrc, 0.14f, true);
+                        int burnSrc = u.BurnSourceTeam >= 0
+                            ? u.BurnSourceTeam
+                            : (u.Team == TeamConstants.NeutralPeasants
+                                ? TeamConstants.NeutralShumon
+                                : (u.Team == 0 ? 1 : 0));
+                        float tickDmg = MathF.Max(1f, MathF.Round(MathF.Max(4f, u.BurnDps) * 0.5f));
+                        ApplyDamageToUnit(u, tickDmg, DamageType.Spirit, burnSrc, 0.14f, true, u.BurnSourceUnitId);
                         if (u.Hp <= 0f) continue;
+                    }
+                    if (u.BurnTimer <= 0f)
+                    {
+                        u.BurnDps = 8f;
+                        u.BurnSourceTeam = -1;
+                        u.BurnSourceUnitId = -1;
                     }
                 }
 
@@ -152,7 +187,7 @@ namespace KamisOfSengoku.Sim
                             if (AreTeamsHostile(u.Team, enemy.Team) && enemy.Hp > 0f && !enemy.FireImmune)
                             {
                                 ApplyDamageToUnit(enemy, 5f, DamageType.Spirit, u.Team, 0.14f, true, u.Id);
-                                IgniteUnit(enemy, 4.0f);
+                                IgniteUnit(enemy, 4.0f, 8f, u.Team, u.Id);
                             }
                         }
                     }
@@ -260,6 +295,7 @@ namespace KamisOfSengoku.Sim
                         u.Hp = MathF.Min(u.MaxHp, u.Hp + heal);
                         vic.DevouredByHeroId = -1;
                         vic.InvulnerableTimer = 0f;
+                        vic.CorpseConsumed = true; // Prevent nearby regular demons from double-eating Onijutsu's victim
                         ApplyDamageToUnit(vic, vic.Hp + 9999f, DamageType.Spirit, u.Team, 0.25f, false, u.Id);
                         vic.DeathTimer = DeathDespawnSeconds + 0.5f;
                         GrantHeroXpNear(u.Team, u.X, u.Z, 22f);
@@ -289,10 +325,26 @@ namespace KamisOfSengoku.Sim
                     continue;
                 }
 
-                // 0.5-second Demon Feast after every mortal kill (ALL Demons)
+                // 1.15s cinematic Demon Feast after mortal kill (strictly ONE regular demon per corpse; Hero Onijutsu uses Skill 3)
                 if (u.DemonFeastTimer > 0f)
                 {
                     u.DemonFeastTimer = MathF.Max(0f, u.DemonFeastTimer - dt);
+                    u.FeastProgress = MathF.Min(1.0f, u.FeastProgress + dt / 1.15f);
+                    if (u.FeastProgress >= 0.72f && !u.FeastHealed)
+                    {
+                        u.FeastHealed = true;
+                        float heal = MathF.Round(24f + MathF.Min(26f, u.MaxHp * 0.08f));
+                        u.Hp = MathF.Min(u.MaxHp, u.Hp + heal);
+                        EmitEvent(SimEventType.DemonFeastKill, u.Team,
+                            u.X + MathF.Sin(u.Rotation) * 0.55f, u.Y + 1.15f, u.Z + MathF.Cos(u.Rotation) * 0.55f,
+                            u.Id, $"+{heal}");
+                    }
+                    if (u.DemonFeastTimer <= 0f)
+                    {
+                        u.FeastVictimId = -1;
+                        u.FeastProgress = 0f;
+                        u.FeastHealed = false;
+                    }
                     CancelPendingAttack(u);
                     u.Vx = 0f;
                     u.Vz = 0f;
@@ -354,13 +406,29 @@ namespace KamisOfSengoku.Sim
                 // Apply knockback decay
                 if (MathF.Abs(u.KnockVx) > 0.05f || MathF.Abs(u.KnockVz) > 0.05f)
                 {
-                    float nx = Math.Clamp(u.X + u.KnockVx * dt, -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
-                    float nz = Math.Clamp(u.Z + u.KnockVz * dt, -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
-                    if (IsUnitFlying(u) || Nav.IsWorldWalkable(nx, nz)) { u.X = nx; u.Z = nz; }
-                    ResolveSolidBuildingCollision(u);
-                    float decay = MathF.Exp(-8.5f * dt);
-                    u.KnockVx *= decay;
-                    u.KnockVz *= decay;
+                    if (!float.IsFinite(u.KnockVx) || !float.IsFinite(u.KnockVz))
+                    {
+                        u.KnockVx = 0f; u.KnockVz = 0f;
+                    }
+                    else
+                    {
+                        float nx = Math.Clamp(u.X + u.KnockVx * dt, -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
+                        float nz = Math.Clamp(u.Z + u.KnockVz * dt, -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
+                        if (IsUnitFlying(u) || (Nav.IsWorldWalkable(nx, nz) && IsSpotClearOfSolidBuildings(nx, nz, u.Radius + 0.24f)))
+                        {
+                            u.X = nx; u.Z = nz;
+                        }
+                        else
+                        {
+                            u.KnockVx *= 0.2f;
+                            u.KnockVz *= 0.2f;
+                        }
+                        ResolveSolidBuildingCollision(u);
+                        ResolveSolidResourceCollision(u);
+                        float decay = MathF.Exp(-8.5f * dt);
+                        u.KnockVx *= decay;
+                        u.KnockVz *= decay;
+                    }
                 }
 
                 // Hero cast animation lock
@@ -376,6 +444,75 @@ namespace KamisOfSengoku.Sim
                     u.Vx = 0f; u.Vz = 0f;
                     CancelPendingAttack(u);
                     continue;
+                }
+
+                // Tied captive villagers bound to wooden stakes MUST NEVER walk, flee, or perform orders until freed!
+                if (u.IsCaptiveTied)
+                {
+                    u.Vx = 0f;
+                    u.Vz = 0f;
+                    u.Waypoints.Clear();
+                    u.QueuedOrders.Clear();
+                    u.FleeToBuildingId = -1;
+                    u.Order = new UnitOrder { Kind = OrderKind.Idle };
+                    u.AnimState = UnitAnimState.Idle;
+                    u.GatherTool = VillagerTool.None;
+                    u.Y = Map.SampleHeight(u.X, u.Z);
+                    continue;
+                }
+
+                // Peaceful peasants fleeing into their home building when village is attacked
+                if (u.Kind == UnitKind.PeacefulPeasant && u.FleeToBuildingId >= 0)
+                {
+                    if (_buildingById.TryGetValue(u.FleeToBuildingId, out var shelter) && shelter.Hp > 0f && shelter.IsConstructed)
+                    {
+                        float dSh = Hypot(shelter.X - u.X, shelter.Z - u.Z);
+                        if (dSh <= shelter.Radius + u.Radius + 1.05f)
+                        {
+                            u.GarrisonedInId = shelter.Id;
+                            if (!shelter.GarrisonedUnitIds.Contains(u.Id))
+                                shelter.GarrisonedUnitIds.Add(u.Id);
+                            u.FleeToBuildingId = -1;
+                            u.Selected = false;
+                            u.Vx = 0f; u.Vz = 0f;
+                            u.Waypoints.Clear();
+                            u.Order = new UnitOrder { Kind = OrderKind.Idle };
+                            continue;
+                        }
+                        if (u.Waypoints.Count == 0 || (Tick + u.Id) % 12 == 0)
+                            AssignUnitPath(u, shelter.X, shelter.Z, false);
+                        if (!MoveAlongWaypoints(u, stats, dt))
+                        {
+                            float dirX = (shelter.X - u.X) / MathF.Max(0.05f, dSh);
+                            float dirZ = (shelter.Z - u.Z) / MathF.Max(0.05f, dSh);
+                            float spd = GetEffectiveUnitSpeed(u, stats);
+                            u.X = Math.Clamp(u.X + dirX * spd * dt, -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
+                            u.Z = Math.Clamp(u.Z + dirZ * spd * dt, -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
+                            u.Y = Map.SampleHeight(u.X, u.Z);
+                            u.Rotation = MathF.Atan2(dirX, dirZ);
+                            u.AnimState = UnitAnimState.Run;
+                        }
+                        continue;
+                    }
+                    u.FleeToBuildingId = -1;
+                }
+
+                // Smart Villager Self-Preservation: periodic threat awareness & smooth return-to-work after fleeing
+                if (u.Kind == UnitKind.Villager && TeamConstants.IsPlayableTeam(u.Team) && SunmoPeaceTimer <= 0f)
+                {
+                    if (u.FleeTimer <= 0f && (u.PreFleeGatherNodeId >= 0 || u.PreFleeEnterpriseId > 0) && u.Order.Kind == OrderKind.Idle)
+                    {
+                        if (!HasVillagerThreatNearby(u, 11.5f, out _, out _))
+                            ResumeVillagerPreFleeWork(u);
+                    }
+                    else if (u.ManualOrderGraceTimer <= 0f && u.FleeTimer <= 0.8f && (Tick + u.Id) % 9 == 0 &&
+                             (u.Order.Kind == OrderKind.Idle || u.Order.Kind == OrderKind.Gather ||
+                              u.Order.Kind == OrderKind.ReturnResource || u.Order.Kind == OrderKind.Build ||
+                              u.Order.Kind == OrderKind.Repair))
+                    {
+                        if (HasVillagerThreatNearby(u, 6.8f, out float thX, out float thZ))
+                            TriggerVillagerSelfPreservation(u, thX, thZ);
+                    }
                 }
 
                 // Sohei / Yamabushi healing pulse
@@ -404,10 +541,43 @@ namespace KamisOfSengoku.Sim
                 // Pending attack windup resolution
                 if (u.PendingAttackTimer > 0f)
                 {
-                    u.PendingAttackTimer -= dt;
-                    if (u.PendingAttackTimer <= 0f)
-                        ResolvePendingAttack(u);
-                    continue;
+                    bool pendingValid = false;
+                    if (u.PendingAttackTargetType == PendingTargetType.Unit &&
+                        _unitById.TryGetValue(u.PendingAttackTargetId, out var ptu) &&
+                        ptu.Hp > 0f && ptu.GarrisonedInId < 0 && ptu.StealthTimer <= 0f)
+                    {
+                        pendingValid = true;
+                        u.Rotation = MathF.Atan2(ptu.X - u.X, ptu.Z - u.Z);
+                    }
+                    else if (u.PendingAttackTargetType == PendingTargetType.Building &&
+                             _buildingById.TryGetValue(u.PendingAttackTargetId, out var ptb) &&
+                             ptb.Hp > 0f)
+                    {
+                        pendingValid = true;
+                        u.Rotation = MathF.Atan2(ptb.X - u.X, ptb.Z - u.Z);
+                    }
+                    else if (u.PendingAttackTargetType == PendingTargetType.Animal &&
+                             _animalById.TryGetValue(u.PendingAttackTargetId, out var pta) &&
+                             !pta.Dead)
+                    {
+                        pendingValid = true;
+                        u.Rotation = MathF.Atan2(pta.X - u.X, pta.Z - u.Z);
+                    }
+
+                    if (!pendingValid)
+                    {
+                        CancelPendingAttack(u);
+                        // Fall through so attacker immediately re-acquires or advances on the same tick!
+                    }
+                    else
+                    {
+                        if (u.PendingBombThrow)
+                            u.AnimState = UnitAnimState.ThrowBomb;
+                        u.PendingAttackTimer -= dt;
+                        if (u.PendingAttackTimer <= 0f)
+                            ResolvePendingAttack(u);
+                        continue;
+                    }
                 }
 
                 // Devour chase trigger
@@ -430,9 +600,14 @@ namespace KamisOfSengoku.Sim
                 // Process current unit order
                 ProcessUnitOrder(u, stats, dt);
 
-                // Every-tick anti-trap guard: guarantee NO grounded unit is ever trapped inside a solid building!
+                // Every-tick anti-trap guard: guarantee NO grounded unit is ever trapped inside a solid building or tree/mine!
                 if (!IsUnitFlying(u) && u.GarrisonedInId < 0)
+                {
                     ResolveSolidBuildingCollision(u);
+                    ResolveSolidResourceCollision(u);
+                    if (u.Team == TeamConstants.NeutralShumon)
+                        UpdateShumonStuckWatchdog(u, dt);
+                }
 
                 // Update ground/flight altitude
                 float groundH = Map.SampleHeight(u.X, u.Z);
@@ -481,8 +656,11 @@ namespace KamisOfSengoku.Sim
                         if (next.HasTargetPos)
                         {
                             u.IsAutoAcquireOrder = false;
+                            u.GatherTool = VillagerTool.None;
                             u.GuardPos = next.TargetPos;
                             u.HasGuardPos = true;
+                            u.HasFinalFacing = next.HasFinalFacing;
+                            u.FinalFacing = next.FinalFacing;
                             u.Order = next;
                             AssignUnitPath(u, next.TargetPos.X, next.TargetPos.Z, false);
                             return true;
@@ -490,23 +668,41 @@ namespace KamisOfSengoku.Sim
                         break;
 
                     case OrderKind.Gather:
-                        if (_buildingById.TryGetValue(next.TargetId, out var farm) && farm.Kind == BuildingKind.Farm && farm.Hp > 0f)
+                        if (_buildingById.TryGetValue(next.TargetId, out var tgtBldg) && tgtBldg.Hp > 0f)
                         {
-                            bool occupied = false;
-                            for (int j = 0; j < Units.Count; j++)
+                            if (tgtBldg.EnterpriseId > 0 && IsAlliedEnterpriseForTeam(tgtBldg.EnterpriseId, u.Team) &&
+                                _enterpriseById.TryGetValue(tgtBldg.EnterpriseId, out var qEnt) &&
+                                qEnt.Status == 2 && qEnt.ResourceRemaining > 0.05f &&
+                                CountEnterpriseWorkers(qEnt.Id, u.Id) < NeutralEnterpriseEntity.MaxWorkersPerEnterprise)
                             {
-                                var o = Units[j];
-                                if (o.Id != u.Id && o.Hp > 0f && o.Order.Kind == OrderKind.Gather && o.Order.TargetId == farm.Id)
-                                { occupied = true; break; }
-                            }
-                            if (!occupied)
-                            {
+                                var entMain = _buildingById.TryGetValue(qEnt.MainBuildingId, out var mb) ? mb : tgtBldg;
                                 u.HasTargetGatherKind = true;
-                                u.TargetGatherKind = ResourceKind.Food;
-                                u.LastGatherNodeId = farm.Id;
-                                u.Order = new UnitOrder { Kind = OrderKind.Gather, TargetId = farm.Id, HasTargetPos = true, TargetPos = new Vec2(farm.X, farm.Z) };
-                                AssignUnitPath(u, farm.X, farm.Z, false);
+                                u.TargetGatherKind = qEnt.YieldKind;
+                                u.LastGatherNodeId = entMain.Id;
+                                u.Order = new UnitOrder { Kind = OrderKind.Gather, TargetId = entMain.Id, HasTargetPos = true, TargetPos = new Vec2(entMain.X, entMain.Z) };
+                                int slot = GetEnterpriseWorkerSlot(qEnt, u.Id);
+                                if (qEnt.HasWorkSpots)
+                                {
+                                    Vec2 wp = GetEnterpriseWorkPos(qEnt, entMain, slot);
+                                    AssignUnitPath(u, wp.X, wp.Z, false);
+                                }
+                                else
+                                {
+                                    AssignApproachPath(u, entMain.X, entMain.Z, entMain.Radius + u.Radius + 0.65f, false);
+                                }
                                 return true;
+                            }
+                            if (tgtBldg.Kind == BuildingKind.Farm && tgtBldg.FoodRemaining > 0.05f)
+                            {
+                                if (!IsFarmOccupiedByAnother(tgtBldg.Id, u.Id))
+                                {
+                                    u.HasTargetGatherKind = true;
+                                    u.TargetGatherKind = ResourceKind.Food;
+                                    u.LastGatherNodeId = tgtBldg.Id;
+                                    u.Order = new UnitOrder { Kind = OrderKind.Gather, TargetId = tgtBldg.Id, HasTargetPos = true, TargetPos = new Vec2(tgtBldg.X, tgtBldg.Z) };
+                                    AssignApproachPath(u, tgtBldg.X, tgtBldg.Z, 1.15f, false);
+                                    return true;
+                                }
                             }
                         }
                         else if (_resourceById.TryGetValue(next.TargetId, out var node) && !node.Depleted && node.Amount > 0f)
@@ -539,13 +735,26 @@ namespace KamisOfSengoku.Sim
                         break;
 
                     case OrderKind.AttackAnimal:
-                        if (_animalById.TryGetValue(next.TargetId, out var ta) && !ta.Dead && !ta.IsSacred)
+                        if (_animalById.TryGetValue(next.TargetId, out var ta) && !ta.IsSacred)
                         {
-                            u.IsAutoAcquireOrder = false;
-                            u.HasGuardPos = false;
-                            u.Order = new UnitOrder { Kind = OrderKind.AttackAnimal, TargetId = ta.Id, HasTargetPos = true, TargetPos = new Vec2(ta.X, ta.Z) };
-                            AssignUnitPath(u, ta.X, ta.Z, false);
-                            return true;
+                            if (!ta.Dead)
+                            {
+                                u.IsAutoAcquireOrder = false;
+                                u.HasGuardPos = false;
+                                u.HasFinalFacing = false;
+                                u.FormationMoveSpeedCap = 0f;
+                                if (u.Kind == UnitKind.Villager && ta.Kind == NatureKind.Deer)
+                                    u.GatherTool = VillagerTool.Spear;
+                                u.Order = new UnitOrder { Kind = OrderKind.AttackAnimal, TargetId = ta.Id, HasTargetPos = true, TargetPos = new Vec2(ta.X, ta.Z) };
+                                AssignUnitPath(u, ta.X, ta.Z, false);
+                                return true;
+                            }
+                            if (ta.Kind == NatureKind.Deer && ta.CarcassNodeId >= 0 && GameData.GetUnit(u.Kind).CanGather &&
+                                _resourceById.TryGetValue(ta.CarcassNodeId, out var cNode) && !cNode.Depleted && cNode.Amount > 0.05f)
+                            {
+                                AssignGatherNode(u, cNode);
+                                return true;
+                            }
                         }
                         break;
                 }
@@ -560,6 +769,7 @@ namespace KamisOfSengoku.Sim
                 case OrderKind.Idle:
                     if (u.QueuedOrders.Count > 0 && TryAdvanceQueuedOrder(u)) break;
                     u.Vx = 0f; u.Vz = 0f;
+                    u.FormationMoveSpeedCap = 0f;
                     if (u.Kind == UnitKind.PeacefulPeasant || u.Kind == UnitKind.EdoiaVillager)
                     {
                         UpdatePeasantAmbientIdle(u, dt);
@@ -576,6 +786,7 @@ namespace KamisOfSengoku.Sim
 
                 case OrderKind.Move:
                 case OrderKind.AttackMove:
+                    u.GatherTool = VillagerTool.None;
                     if (u.Order.Kind == OrderKind.AttackMove && stats.Attack > 0f && SunmoPeaceTimer <= 0f && (Tick + u.Id) % 4 == 0)
                     {
                         if (TryAutoAcquireTarget(u, stats)) return;
@@ -583,13 +794,20 @@ namespace KamisOfSengoku.Sim
                     if (!MoveAlongWaypoints(u, stats, dt))
                     {
                         if (TryAdvanceQueuedOrder(u)) break;
+                        if (u.HasFinalFacing)
+                        {
+                            u.Rotation = u.FinalFacing;
+                            u.HasFinalFacing = false;
+                        }
+                        u.FormationMoveSpeedCap = 0f;
                         u.Order = new UnitOrder { Kind = OrderKind.Idle };
                         if (u.Kind == UnitKind.PeacefulPeasant || u.Kind == UnitKind.EdoiaVillager)
                         {
                             _peasantAmbientTimers[u.Id] = 4.0f + _rng.NextFloat() * 5.0f;
-                            float roll = _rng.NextFloat();
-                            _peasantIdleTask[u.Id] = roll < 0.45f ? UnitAnimState.Farm : roll < 0.75f ? UnitAnimState.Forage : UnitAnimState.Idle;
-                            u.AnimState = _peasantIdleTask[u.Id];
+                            var (act, tool) = PickAuthenticPeasantIdleActivity(u);
+                            _peasantIdleTask[u.Id] = act;
+                            u.AnimState = act;
+                            u.GatherTool = tool;
                         }
                         else
                         {
@@ -639,6 +857,154 @@ namespace KamisOfSengoku.Sim
             }
         }
 
+        private static void GetBuildingObbHalfExtents(BuildingEntity b, out float halfW, out float halfD)
+        {
+            if (b.Kind == BuildingKind.Wall)
+            {
+                halfW = 4.20f;
+                halfD = 0.96f;
+            }
+            else if (b.Kind == BuildingKind.Gate && b.GateLocked)
+            {
+                halfW = 2.75f;
+                halfD = 1.38f;
+            }
+            else
+            {
+                float h = b.Radius * 0.94f;
+                halfW = h;
+                halfD = h;
+            }
+        }
+
+        private static float ComputeDistanceToBuildingSurface(BuildingEntity b, float x, float z)
+        {
+            GetBuildingObbHalfExtents(b, out float hw, out float hd);
+            float dx = x - b.X;
+            float dz = z - b.Z;
+            float cosR = MathF.Cos(b.Rotation);
+            float sinR = MathF.Sin(b.Rotation);
+            float lx = dx * cosR - dz * sinR;
+            float lz = dx * sinR + dz * cosR;
+            float cx = Math.Clamp(lx, -hw, hw);
+            float cz = Math.Clamp(lz, -hd, hd);
+            return Hypot(lx - cx, lz - cz);
+        }
+
+        private void UpdateShumonStuckWatchdog(UnitEntity u, float dt)
+        {
+            if (u.Hp <= 0f || u.GarrisonedInId >= 0) return;
+
+            // Immediate ejection if a Shumon nomad ever overlaps a solid building footprint
+            if (!IsSpotClearOfSolidBuildings(u.X, u.Z, u.Radius + 0.28f))
+            {
+                if (TryFindClearNonBuildingSpot(u.X, u.Z, u.Radius, 1.8f, out float fx, out float fz))
+                {
+                    u.X = fx;
+                    u.Z = fz;
+                    u.Y = Map.SampleHeight(fx, fz);
+                    u.ShumonLastX = fx;
+                    u.ShumonLastZ = fz;
+                    u.ShumonStuckTimer = 0f;
+                    u.Waypoints.Clear();
+                    if (u.Order.Kind != OrderKind.Idle)
+                        AssignTargetApproachPath(u, true, ((u.Id + Tick) % 2 == 0) ? 4 : -4);
+                }
+                return;
+            }
+
+            bool isTryingToMove =
+                u.Order.Kind == OrderKind.Move ||
+                u.Order.Kind == OrderKind.AttackMove ||
+                u.Order.Kind == OrderKind.Patrol ||
+                u.Order.Kind == OrderKind.AttackUnit ||
+                u.Order.Kind == OrderKind.AttackBuilding;
+
+            if (!isTryingToMove || u.PendingAttackTimer > 0f || u.AnimState == UnitAnimState.Attack || u.AnimState == UnitAnimState.Attack2)
+            {
+                u.ShumonStuckTimer = 0f;
+                u.ShumonLastX = u.X;
+                u.ShumonLastZ = u.Z;
+                return;
+            }
+
+            // Don't treat a Shumon nomad standing in melee range waiting for AttackCooldown as stuck!
+            if (u.Order.Kind == OrderKind.AttackUnit &&
+                _unitById.TryGetValue(u.Order.TargetId, out var tgtU) && tgtU.Hp > 0f)
+            {
+                float meleePad = IsMeleeOnlyAttacker(u.Kind) ? (u.Radius + 0.45f) : 0f;
+                if (Hypot(tgtU.X - u.X, tgtU.Z - u.Z) <= GetEffectiveUnitRange(u) + tgtU.Radius + meleePad + 0.35f)
+                {
+                    u.ShumonStuckTimer = 0f;
+                    u.ShumonLastX = u.X;
+                    u.ShumonLastZ = u.Z;
+                    return;
+                }
+            }
+            else if (u.Order.Kind == OrderKind.AttackBuilding &&
+                     _buildingById.TryGetValue(u.Order.TargetId, out var tgtB) && tgtB.Hp > 0f)
+            {
+                if (ComputeDistanceToBuildingSurface(tgtB, u.X, u.Z) <= GetEffectiveUnitRange(u) + u.Radius + 0.65f)
+                {
+                    u.ShumonStuckTimer = 0f;
+                    u.ShumonLastX = u.X;
+                    u.ShumonLastZ = u.Z;
+                    return;
+                }
+            }
+
+            float moved = Hypot(u.X - u.ShumonLastX, u.Z - u.ShumonLastZ);
+            if (moved >= 0.45f)
+            {
+                u.ShumonStuckTimer = 0f;
+                u.ShumonLastX = u.X;
+                u.ShumonLastZ = u.Z;
+                return;
+            }
+
+            u.ShumonStuckTimer += dt;
+            if (u.ShumonStuckTimer >= 1.4f)
+            {
+                u.ShumonStuckTimer = 0f;
+                float nudgedX = u.X, nudgedZ = u.Z;
+                bool nudged = false;
+                for (int attempt = 0; attempt < 8 && !nudged; attempt++)
+                {
+                    float ang = ((u.Id + Tick + attempt) % 8) * (MathF.PI * 0.25f);
+                    float candX = Math.Clamp(u.X + MathF.Cos(ang) * 3.0f, -MapData.MapHalf + 4f, MapData.MapHalf - 4f);
+                    float candZ = Math.Clamp(u.Z + MathF.Sin(ang) * 3.0f, -MapData.MapHalf + 4f, MapData.MapHalf - 4f);
+                    if (TryFindClearNonBuildingSpot(candX, candZ, u.Radius, 1.8f, out float cx, out float cz) &&
+                        Hypot(cx - u.X, cz - u.Z) >= 0.55f)
+                    {
+                        nudgedX = cx; nudgedZ = cz; nudged = true;
+                    }
+                }
+                if (!nudged && TryFindClearNonBuildingSpot(u.X, u.Z, u.Radius, 1.8f, out float fx, out float fz))
+                {
+                    nudgedX = fx; nudgedZ = fz;
+                }
+
+                u.X = nudgedX;
+                u.Z = nudgedZ;
+                u.Y = Map.SampleHeight(u.X, u.Z);
+                u.ShumonLastX = u.X;
+                u.ShumonLastZ = u.Z;
+                u.Waypoints.Clear();
+
+                if ((u.Order.Kind == OrderKind.Move || u.Order.Kind == OrderKind.AttackMove || u.Order.Kind == OrderKind.Patrol) &&
+                    u.Order.HasTargetPos && !IsSpotClearOfSolidBuildings(u.Order.TargetPos.X, u.Order.TargetPos.Z, u.Radius + 1.4f))
+                {
+                    if (TryFindClearNonBuildingSpot(u.Order.TargetPos.X, u.Order.TargetPos.Z, u.Radius, 1.8f, out float gx, out float gz))
+                    {
+                        var ord = u.Order;
+                        ord.TargetPos = new Vec2(gx, gz);
+                        u.Order = ord;
+                    }
+                }
+                AssignTargetApproachPath(u, true, ((u.Id + Tick) % 2 == 0) ? 4 : -4);
+            }
+        }
+
         private bool IsSpotClearOfSolidBuildings(float x, float z, float clearancePad)
         {
             for (int bi = 0; bi < Buildings.Count; bi++)
@@ -646,12 +1012,274 @@ namespace KamisOfSengoku.Sim
                 var b = Buildings[bi];
                 if (b.Hp <= 0f || b.Kind == BuildingKind.Farm) continue;
                 if (b.Kind == BuildingKind.Gate && b.IsConstructed && !b.GateLocked) continue;
-                float minD = b.Radius + clearancePad;
+
+                GetBuildingObbHalfExtents(b, out float hw, out float hd);
                 float dx = x - b.X;
                 float dz = z - b.Z;
-                if (dx * dx + dz * dz < minD * minD) return false;
+                float maxBound = MathF.Max(hw, hd) * 1.42f + clearancePad;
+                if (MathF.Abs(dx) > maxBound || MathF.Abs(dz) > maxBound) continue;
+
+                float cosR = MathF.Cos(b.Rotation);
+                float sinR = MathF.Sin(b.Rotation);
+                float lx = dx * cosR - dz * sinR;
+                float lz = dx * sinR + dz * cosR;
+                float cx = Math.Clamp(lx, -hw, hw);
+                float cz = Math.Clamp(lz, -hd, hd);
+                float ox = lx - cx;
+                float oz = lz - cz;
+                if (ox * ox + oz * oz < clearancePad * clearancePad)
+                    return false;
             }
             return true;
+        }
+
+        private bool IsSpotClearOfSolidResources(float x, float z, float clearancePad)
+        {
+            _resourceSpatial.QueryRadius(x, z, 3.2f, Resources, _resScratch);
+            int rCount = Resources.Count;
+            for (int k = 0; k < _resScratch.Count; k++)
+            {
+                int rIdx = _resScratch[k];
+                if ((uint)rIdx >= (uint)rCount) continue;
+                var r = Resources[rIdx];
+                if (r.Depleted || r.Amount <= 0f || r.Kind == NatureKind.BerryBush || r.Kind == NatureKind.Deer) continue;
+                float resRad = IsTreeKind(r.Kind) ? MathF.Max(0.55f, r.Radius * 0.58f) : (r.Radius * 0.78f);
+                float minDist = resRad + clearancePad;
+                float dx = x - r.X;
+                float dz = z - r.Z;
+                if (dx * dx + dz * dz < minDist * minDist)
+                    return false;
+            }
+            return true;
+        }
+
+        private bool IsSpotClearOfUnits(float x, float z, float uRad)
+        {
+            for (int i = 0; i < Units.Count; i++)
+            {
+                var o = Units[i];
+                if (o.Hp <= 0f || o.GarrisonedInId >= 0 || IsUnitFlying(o)) continue;
+                float minD = (uRad + o.Radius) * 1.18f;
+                float dx = o.X - x;
+                float dz = o.Z - z;
+                if (dx * dx + dz * dz < minD * minD)
+                    return false;
+            }
+            return true;
+        }
+
+        private bool IsUnitActiveForHardCollision(UnitEntity u) =>
+            u.Hp > 0f &&
+            u.GarrisonedInId < 0 &&
+            !IsUnitFlying(u) &&
+            u.DevouredByHeroId < 0 &&
+            u.BeingPossessedById < 0 &&
+            u.EmergeTimer <= 0f &&
+            u.AwakenDelay <= 0f &&
+            u.PossessingTargetId < 0 &&
+            u.SuuibaLeapTimer <= 0f;
+
+        private bool IsValidHardPushSpot(float px, float pz, float uRadius) =>
+            !Map.IsWater(px, pz) &&
+            Nav.IsWorldWalkable(px, pz) &&
+            IsSpotClearOfSolidBuildings(px, pz, uRadius + 0.12f);
+
+        private void ResolveHardUnitCollisions()
+        {
+            int uCount = Units.Count;
+            if (uCount < 2) return;
+
+            if (_hardColTouchedStamp.Length < uCount)
+            {
+                int newCap = Math.Max(uCount * 2, 512);
+                _hardColTouchedStamp = new int[newCap];
+                _hardColDirtyStamp = new int[newCap];
+            }
+
+            _hardColStamp++;
+            if (_hardColStamp <= 0)
+            {
+                Array.Clear(_hardColTouchedStamp, 0, _hardColTouchedStamp.Length);
+                _hardColStamp = 1;
+            }
+            int stamp = _hardColStamp;
+
+            _spatial.Rebuild(Units);
+            var currDirty = _hardColDirtyA;
+            var nextDirty = _hardColDirtyB;
+            currDirty.Clear();
+
+            for (int pass = 0; pass < 3; pass++)
+            {
+                nextDirty.Clear();
+                _hardColPassStamp++;
+                if (_hardColPassStamp <= 0)
+                {
+                    Array.Clear(_hardColDirtyStamp, 0, _hardColDirtyStamp.Length);
+                    _hardColPassStamp = 1;
+                }
+                int passStamp = _hardColPassStamp;
+
+                int iterCount = pass == 0 ? uCount : currDirty.Count;
+                if (iterCount == 0) break;
+
+                for (int idxIter = 0; idxIter < iterCount; idxIter++)
+                {
+                    int i = pass == 0 ? idxIter : currDirty[idxIter];
+                    var u = Units[i];
+                    if (!IsUnitActiveForHardCollision(u)) continue;
+
+                    _spatial.QueryRadius(u.X, u.Z, u.Radius + 1.6f, Units, _hardColScratch);
+                    int nCount = _hardColScratch.Count;
+                    for (int k = 0; k < nCount; k++)
+                    {
+                        int j = _hardColScratch[k];
+                        if ((uint)j >= (uint)uCount || j == i) continue;
+                        var o = Units[j];
+                        if (pass == 0 && o.Id <= u.Id) continue;
+                        if (!IsUnitActiveForHardCollision(o)) continue;
+
+                        bool enemyCombat = u.Team != o.Team &&
+                            (u.Order.Kind == OrderKind.AttackUnit || o.Order.Kind == OrderKind.AttackUnit);
+                        float minDist = (u.Radius + o.Radius) * (enemyCombat ? 1.06f : 1.18f);
+
+                        float dx = o.X - u.X;
+                        float dz = o.Z - u.Z;
+                        float distSq = dx * dx + dz * dz;
+                        if (distSq >= minDist * minDist) continue;
+
+                        float nx, nz, dist;
+                        if (distSq < 1e-6f)
+                        {
+                            float ang = ((unchecked((uint)(u.Id ^ o.Id) * 2654435761u)) % 360u) * (MathF.PI / 180f);
+                            nx = MathF.Cos(ang);
+                            nz = MathF.Sin(ang);
+                            dist = 0f;
+                        }
+                        else
+                        {
+                            dist = MathF.Sqrt(distSq);
+                            nx = dx / dist;
+                            nz = dz / dist;
+                        }
+
+                        float overlap = minDist - dist;
+                        float wU, wO;
+                        if (u.IsCaptiveTied && o.IsCaptiveTied)
+                        {
+                            continue;
+                        }
+                        else if (u.IsCaptiveTied)
+                        {
+                            wU = 0f;
+                            wO = 1f;
+                        }
+                        else if (o.IsCaptiveTied)
+                        {
+                            wU = 1f;
+                            wO = 0f;
+                        }
+                        else
+                        {
+                            bool uStat = (u.Vx * u.Vx + u.Vz * u.Vz) < 0.04f || u.PendingAttackTimer > 0f ||
+                                u.AnimState == UnitAnimState.Attack || u.AnimState == UnitAnimState.Attack2 ||
+                                u.AnimState == UnitAnimState.ThrowBomb || u.AnimState == UnitAnimState.Chop ||
+                                u.AnimState == UnitAnimState.Mine || u.AnimState == UnitAnimState.Farm ||
+                                u.AnimState == UnitAnimState.Forage || u.AnimState == UnitAnimState.Butcher ||
+                                u.AnimState == UnitAnimState.Build;
+                            bool oStat = (o.Vx * o.Vx + o.Vz * o.Vz) < 0.04f || o.PendingAttackTimer > 0f ||
+                                o.AnimState == UnitAnimState.Attack || o.AnimState == UnitAnimState.Attack2 ||
+                                o.AnimState == UnitAnimState.ThrowBomb || o.AnimState == UnitAnimState.Chop ||
+                                o.AnimState == UnitAnimState.Mine || o.AnimState == UnitAnimState.Farm ||
+                                o.AnimState == UnitAnimState.Forage || o.AnimState == UnitAnimState.Butcher ||
+                                o.AnimState == UnitAnimState.Build;
+
+                            float baseWU = uStat == oStat ? 0.5f : (uStat ? 0.35f : 0.65f);
+                            float baseWO = 1f - baseWU;
+                            float radSum = MathF.Max(0.1f, u.Radius + o.Radius);
+                            float radFactorU = o.Radius / radSum;
+                            wU = baseWU * (0.75f + 0.5f * radFactorU);
+                            wO = baseWO * (0.75f + 0.5f * (1f - radFactorU));
+                            float wSum = wU + wO;
+                            wU /= wSum;
+                            wO /= wSum;
+
+                            // Smooth right-hand-rule lateral pass ONLY when two moving units meet truly head-on (opposite velocities)
+                            if (!uStat && !oStat && (u.Vx * o.Vx + u.Vz * o.Vz) < -1.0f &&
+                                ((u.Vx - o.Vx) * nx + (u.Vz - o.Vz) * nz) > 0.5f)
+                            {
+                                float bx = nx - nz * 0.24f;
+                                float bz = nz + nx * 0.24f;
+                                float bInv = 1f / MathF.Sqrt(bx * bx + bz * bz);
+                                nx = bx * bInv;
+                                nz = bz * bInv;
+                            }
+                        }
+
+                        float ux = Math.Clamp(u.X - nx * (overlap * wU), -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
+                        float uz = Math.Clamp(u.Z - nz * (overlap * wU), -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
+                        float ox = Math.Clamp(o.X + nx * (overlap * wO), -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
+                        float oz = Math.Clamp(o.Z + nz * (overlap * wO), -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
+
+                        bool canU = wU > 0f && IsValidHardPushSpot(ux, uz, u.Radius);
+                        bool canO = wO > 0f && IsValidHardPushSpot(ox, oz, o.Radius);
+
+                        if (canU && canO)
+                        {
+                            u.X = ux; u.Z = uz;
+                            o.X = ox; o.Z = oz;
+                            _hardColTouchedStamp[i] = stamp;
+                            _hardColTouchedStamp[j] = stamp;
+                            if (_hardColDirtyStamp[i] != passStamp) { _hardColDirtyStamp[i] = passStamp; nextDirty.Add(i); }
+                            if (_hardColDirtyStamp[j] != passStamp) { _hardColDirtyStamp[j] = passStamp; nextDirty.Add(j); }
+                        }
+                        else if (canU)
+                        {
+                            float uxFull = Math.Clamp(u.X - nx * overlap, -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
+                            float uzFull = Math.Clamp(u.Z - nz * overlap, -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
+                            if (IsValidHardPushSpot(uxFull, uzFull, u.Radius))
+                            {
+                                u.X = uxFull; u.Z = uzFull;
+                            }
+                            else
+                            {
+                                u.X = ux; u.Z = uz;
+                            }
+                            _hardColTouchedStamp[i] = stamp;
+                            if (_hardColDirtyStamp[i] != passStamp) { _hardColDirtyStamp[i] = passStamp; nextDirty.Add(i); }
+                        }
+                        else if (canO)
+                        {
+                            float oxFull = Math.Clamp(o.X + nx * overlap, -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
+                            float ozFull = Math.Clamp(o.Z + nz * overlap, -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
+                            if (IsValidHardPushSpot(oxFull, ozFull, o.Radius))
+                            {
+                                o.X = oxFull; o.Z = ozFull;
+                            }
+                            else
+                            {
+                                o.X = ox; o.Z = oz;
+                            }
+                            _hardColTouchedStamp[j] = stamp;
+                            if (_hardColDirtyStamp[j] != passStamp) { _hardColDirtyStamp[j] = passStamp; nextDirty.Add(j); }
+                        }
+                    }
+                }
+
+                if (nextDirty.Count == 0) break;
+                var tmp = currDirty;
+                currDirty = nextDirty;
+                nextDirty = tmp;
+            }
+
+            for (int i = 0; i < uCount; i++)
+            {
+                if (_hardColTouchedStamp[i] != stamp) continue;
+                var u = Units[i];
+                ResolveSolidBuildingCollision(u);
+                ResolveSolidResourceCollision(u);
+                u.Y = Map.SampleHeight(u.X, u.Z);
+            }
         }
 
         private void ResolveSolidBuildingCollision(UnitEntity u)
@@ -660,7 +1288,7 @@ namespace KamisOfSengoku.Sim
             int skipGarrisonId = u.Order.Kind == OrderKind.Garrison ? u.Order.TargetId : -1;
             bool pushed = false;
 
-            for (int pass = 0; pass < 2; pass++)
+            for (int pass = 0; pass < 3; pass++)
             {
                 bool passHit = false;
                 for (int bi = 0; bi < Buildings.Count; bi++)
@@ -669,18 +1297,117 @@ namespace KamisOfSengoku.Sim
                     if (b.Hp <= 0f || b.Id == skipGarrisonId || b.Kind == BuildingKind.Farm) continue;
                     if (b.Kind == BuildingKind.Gate && b.IsConstructed && !b.GateLocked) continue;
 
-                    float minDist = b.Radius + u.Radius + 0.25f;
+                    GetBuildingObbHalfExtents(b, out float hw, out float hd);
+                    float pad = u.Radius + 0.24f;
                     float bdx = u.X - b.X;
                     float bdz = u.Z - b.Z;
-                    float distSq = bdx * bdx + bdz * bdz;
+                    // Fast broadphase rejection
+                    float maxBound = MathF.Max(hw, hd) * 1.42f + pad;
+                    if (MathF.Abs(bdx) > maxBound || MathF.Abs(bdz) > maxBound) continue;
+
+                    float cosR = MathF.Cos(b.Rotation);
+                    float sinR = MathF.Sin(b.Rotation);
+                    float lx = bdx * cosR - bdz * sinR;
+                    float lz = bdx * sinR + bdz * cosR;
+
+                    float cx = Math.Clamp(lx, -hw, hw);
+                    float cz = Math.Clamp(lz, -hd, hd);
+                    float ox = lx - cx;
+                    float oz = lz - cz;
+                    float dSq = ox * ox + oz * oz;
+                    if (dSq >= pad * pad) continue;
+
+                    float targetLx, targetLz;
+                    if (dSq > 1e-6f)
+                    {
+                        float d = MathF.Sqrt(dSq);
+                        targetLx = cx + (ox / d) * pad;
+                        targetLz = cz + (oz / d) * pad;
+                    }
+                    else
+                    {
+                        // Unit center is inside the OBB — eject out the shallowest side cleanly!
+                        float penX = hw - MathF.Abs(lx);
+                        float penZ = hd - MathF.Abs(lz);
+                        if (penX < penZ)
+                        {
+                            targetLx = (lx >= 0f ? hw + pad : -(hw + pad));
+                            targetLz = lz;
+                        }
+                        else
+                        {
+                            targetLx = lx;
+                            targetLz = (lz >= 0f ? hd + pad : -(hd + pad));
+                        }
+                    }
+
+                    // Rotate local resolved point back into world space
+                    float wx = b.X + targetLx * cosR + targetLz * sinR;
+                    float wz = b.Z - targetLx * sinR + targetLz * cosR;
+                    u.X = Math.Clamp(wx, -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
+                    u.Z = Math.Clamp(wz, -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
+                    passHit = true;
+                    pushed = true;
+                }
+                if (!passHit) break;
+            }
+
+            // If boxed in between adjacent buildings or pushed onto a blocked nav cell, eject cleanly to nearest walkable clear cell!
+            if (pushed && (!IsSpotClearOfSolidBuildings(u.X, u.Z, u.Radius + 0.20f) || !Nav.IsWorldWalkable(u.X, u.Z)))
+            {
+                if (TryFindClearNonBuildingSpot(u.X, u.Z, u.Radius, 0.55f, out float cx, out float cz))
+                {
+                    u.X = cx;
+                    u.Z = cz;
+                }
+                else
+                {
+                    var cell = Map.WorldToCell(u.X, u.Z);
+                    if (Nav.TryFindNearestWalkableCell(cell.cx, cell.cz, out int wcx, out int wcz, 12))
+                    {
+                        var w = Map.CellToWorld(wcx, wcz);
+                        if (IsSpotClearOfSolidBuildings(w.X, w.Z, u.Radius + 0.15f))
+                        {
+                            u.X = Math.Clamp(w.X, -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
+                            u.Z = Math.Clamp(w.Z, -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
+                        }
+                    }
+                }
+            }
+        }
+
+        private void ResolveSolidResourceCollision(UnitEntity u)
+        {
+            if (IsUnitFlying(u) || u.GarrisonedInId >= 0) return;
+            int skipGatherId = u.Order.Kind == OrderKind.Gather ? u.Order.TargetId : -1;
+
+            _resourceSpatial.QueryRadius(u.X, u.Z, 3.6f, Resources, _resScratch);
+            if (_resScratch.Count == 0) return;
+
+            int rCount = Resources.Count;
+            for (int pass = 0; pass < 2; pass++)
+            {
+                bool passHit = false;
+                for (int k = 0; k < _resScratch.Count; k++)
+                {
+                    int rIdx = _resScratch[k];
+                    if ((uint)rIdx >= (uint)rCount) continue;
+                    var r = Resources[rIdx];
+                    if (r.Depleted || r.Amount <= 0f || r.Id == skipGatherId || r.Kind == NatureKind.BerryBush || r.Kind == NatureKind.Deer) continue;
+
+                    float resRad = IsTreeKind(r.Kind) ? MathF.Max(0.55f, r.Radius * 0.58f) : (r.Radius * 0.78f);
+                    float minDist = resRad + u.Radius + 0.08f;
+                    float rdx = u.X - r.X;
+                    float rdz = u.Z - r.Z;
+                    float distSq = rdx * rdx + rdz * rdz;
                     if (distSq >= minDist * minDist) continue;
 
                     float dist = MathF.Sqrt(distSq);
                     float nx, nz;
                     if (dist > 1e-4f)
                     {
-                        nx = bdx / dist;
-                        nz = bdz / dist;
+                        nx = rdx / dist;
+                        nz = rdz / dist;
                     }
                     else
                     {
@@ -688,32 +1415,301 @@ namespace KamisOfSengoku.Sim
                         nx = MathF.Cos(ang);
                         nz = MathF.Sin(ang);
                     }
-                    u.X = Math.Clamp(b.X + nx * minDist, -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
-                    u.Z = Math.Clamp(b.Z + nz * minDist, -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
-                    passHit = true;
-                    pushed = true;
+                    float candX = Math.Clamp(r.X + nx * minDist, -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
+                    float candZ = Math.Clamp(r.Z + nz * minDist, -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
+                    if (!Map.IsWater(candX, candZ) && IsSpotClearOfSolidBuildings(candX, candZ, u.Radius + 0.15f))
+                    {
+                        u.X = candX;
+                        u.Z = candZ;
+                        passHit = true;
+                    }
                 }
                 if (!passHit) break;
             }
+        }
 
-            // If boxed in between adjacent buildings or pushed onto a blocked nav cell, eject cleanly to nearest walkable cell!
-            if (pushed && (!IsSpotClearOfSolidBuildings(u.X, u.Z, u.Radius + 0.20f) || !Nav.IsWorldWalkable(u.X, u.Z)))
+        private bool TryFindOpenApproachSlot(
+            float targetX, float targetZ, float standRadius, float fromX, float fromZ,
+            out float slotX, out float slotZ, int angleOffsetStep = 0, int excludeUnitId = -1)
+        {
+            float baseAng = MathF.Atan2(fromZ - targetZ, fromX - targetX) + angleOffsetStep * (MathF.PI / 8f);
+            float bestScore = float.PositiveInfinity;
+            float bestX = targetX;
+            float bestZ = targetZ;
+            bool found = false;
+
+            float r0 = MathF.Max(0.85f, standRadius);
+            float r1 = r0 + 0.55f;
+
+            for (int ring = 0; ring < 2; ring++)
             {
-                var cell = Map.WorldToCell(u.X, u.Z);
-                if (Nav.TryFindNearestWalkableCell(cell.cx, cell.cz, out int wcx, out int wcz, 12))
+                float r = ring == 0 ? r0 : r1;
+                for (int s = 0; s < 16; s++)
                 {
-                    var w = Map.CellToWorld(wcx, wcz);
-                    if (IsSpotClearOfSolidBuildings(w.X, w.Z, u.Radius + 0.15f))
+                    int signedStep = s == 0 ? 0 : (s % 2 == 1 ? (s + 1) / 2 : -(s / 2));
+                    float ang = baseAng + signedStep * (MathF.PI / 8f);
+                    float cx = Math.Clamp(targetX + MathF.Cos(ang) * r, -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
+                    float cz = Math.Clamp(targetZ + MathF.Sin(ang) * r, -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
+
+                    if (!Nav.IsWorldWalkable(cx, cz) || !IsSpotClearOfSolidBuildings(cx, cz, 0.50f))
+                        continue;
+
+                    // Crowding penalty spreads villagers naturally around trees, mines, enterprises & dropoffs
+                    int nearbyCount = 0;
+                    _spatial.QueryRadius(cx, cz, 1.05f, Units, _spatialScratch);
+                    int uCount = Units.Count;
+                    for (int k = 0; k < _spatialScratch.Count; k++)
                     {
-                        u.X = Math.Clamp(w.X, -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
-                        u.Z = Math.Clamp(w.Z, -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
+                        int idx = _spatialScratch[k];
+                        if ((uint)idx >= (uint)uCount) continue;
+                        var o = Units[idx];
+                        if (o.Id != excludeUnitId && o.Hp > 0f && o.GarrisonedInId < 0)
+                            nearbyCount++;
                     }
+
+                    float distFrom = Hypot(cx - fromX, cz - fromZ);
+                    float score = distFrom + ring * 1.4f + Math.Abs(signedStep) * 0.35f + nearbyCount * 3.8f;
+                    if (score < bestScore)
+                    {
+                        bestScore = score;
+                        bestX = cx;
+                        bestZ = cz;
+                        found = true;
+                    }
+                }
+                if (found && bestScore < 20f) break;
+            }
+
+            if (found)
+            {
+                slotX = bestX;
+                slotZ = bestZ;
+                return true;
+            }
+
+            var tCell = Map.WorldToCell(targetX, targetZ);
+            var fCell = Map.WorldToCell(fromX, fromZ);
+            if (Nav.TryFindNearestWalkableCellToward(tCell.cx, tCell.cz, fCell.cx, fCell.cz, out int wcx, out int wcz, 12))
+            {
+                var w = Map.CellToWorld(wcx, wcz);
+                slotX = Math.Clamp(w.X, -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
+                slotZ = Math.Clamp(w.Z, -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
+                return true;
+            }
+
+            slotX = targetX;
+            slotZ = targetZ;
+            return false;
+        }
+
+        private void AssignApproachPath(UnitEntity u, float targetX, float targetZ, float standRadius, bool forceNow, int angleOffsetStep = 0)
+        {
+            if (IsUnitFlying(u))
+            {
+                AssignUnitPath(u, targetX, targetZ, forceNow);
+                return;
+            }
+            if (TryFindOpenApproachSlot(targetX, targetZ, standRadius, u.X, u.Z, out float sx, out float sz, angleOffsetStep, u.Id))
+                AssignUnitPath(u, sx, sz, forceNow);
+            else
+                AssignUnitPath(u, targetX, targetZ, forceNow);
+        }
+
+        private void HandleUnreachableApproachTick(UnitEntity u, float dt)
+        {
+            float stuck = (_unitStuckTimers.TryGetValue(u.Id, out float s0) ? s0 : 0f) + dt;
+            _unitStuckTimers[u.Id] = stuck;
+            int stage = _unitStuckCount.TryGetValue(u.Id, out int sc) ? sc : 0;
+
+            if (stage == 0 && stuck >= 0.45f)
+            {
+                _unitStuckCount[u.Id] = 1;
+                int altAngle = (u.Id % 2 == 0) ? 3 : -3;
+                AssignTargetApproachPath(u, true, altAngle);
+            }
+            else if (stage == 1 && stuck >= 1.05f)
+            {
+                _unitStuckCount[u.Id] = 2;
+                AssignTargetApproachPath(u, true, 8);
+            }
+            else if (stage >= 2 && stuck >= 1.65f)
+            {
+                _unitStuckTimers[u.Id] = 0f;
+                _unitStuckCount[u.Id] = 0;
+                _unitProgressCheck[u.Id] = (u.X, u.Z, ElapsedSeconds);
+
+                if (u.Order.Kind == OrderKind.Gather)
+                {
+                    _unitBlockedNodes[(u.Id, u.Order.TargetId)] = ElapsedSeconds + 8.0f;
+                    var desiredKind = u.HasTargetGatherKind ? u.TargetGatherKind : ResourceKind.Wood;
+                    if (desiredKind == ResourceKind.Food)
+                    {
+                        ReassignVillagerAfterFarmDepleted(u, u.Order.TargetId);
+                        return;
+                    }
+                    var altNode = FindNearestResourceNodeForUnit(u, desiredKind, false);
+                    if (altNode != null)
+                        AssignGatherNode(u, altNode);
+                    else
+                        u.Order = new UnitOrder { Kind = OrderKind.Idle };
+                }
+                else if (u.Order.Kind == OrderKind.ReturnResource)
+                {
+                    var drop = FindNearestDropoff(u.Team, u.CarryKind, u.X, u.Z);
+                    if (drop != null)
+                        AssignApproachPath(u, drop.X, drop.Z, drop.Radius + u.Radius + 0.85f, true, 5);
+                }
+                else if (u.Order.Kind == OrderKind.Build || u.Order.Kind == OrderKind.Repair)
+                {
+                    if (_buildingById.TryGetValue(u.Order.TargetId, out var tb) && tb.Hp > 0f)
+                        AssignApproachPath(u, tb.X, tb.Z, tb.Radius * 1.15f + u.Radius + 0.70f, true, 5);
                 }
             }
         }
 
+        private void AssignTargetApproachPath(UnitEntity u, bool forceNow, int angleOffsetStep)
+        {
+            if (u.Order.Kind == OrderKind.Gather)
+            {
+                if (_buildingById.TryGetValue(u.Order.TargetId, out var gb) && gb.Hp > 0f)
+                {
+                    float sr = gb.Kind == BuildingKind.Farm ? 1.15f : (gb.Radius + u.Radius + 0.65f);
+                    AssignApproachPath(u, gb.X, gb.Z, sr, forceNow, angleOffsetStep);
+                    return;
+                }
+                if (_resourceById.TryGetValue(u.Order.TargetId, out var rn) && !rn.Depleted)
+                {
+                    float sr = rn.Kind == NatureKind.BerryBush ? 0.82f : rn.Kind == NatureKind.Deer ? 1.02f : (rn.Radius + u.Radius + 0.45f);
+                    AssignApproachPath(u, rn.X, rn.Z, sr, forceNow, angleOffsetStep);
+                    return;
+                }
+            }
+            else if (u.Order.Kind == OrderKind.ReturnResource || u.Order.Kind == OrderKind.Build ||
+                     u.Order.Kind == OrderKind.Repair || u.Order.Kind == OrderKind.AttackBuilding)
+            {
+                if (_buildingById.TryGetValue(u.Order.TargetId, out var b) && b.Hp > 0f)
+                {
+                    AssignApproachPath(u, b.X, b.Z, b.Radius * 1.15f + u.Radius + 0.65f, forceNow, angleOffsetStep);
+                    return;
+                }
+            }
+
+            var finalGoal = u.Order.HasTargetPos ? u.Order.TargetPos
+                : (u.Waypoints.Count > 0 ? u.Waypoints[u.Waypoints.Count - 1] : new Vec2(u.X, u.Z));
+            AssignUnitPath(u, finalGoal.X, finalGoal.Z, forceNow);
+        }
+
+        private bool IsNodeBlockedForUnit(int unitId, int nodeId)
+        {
+            if (_unitBlockedNodes.TryGetValue((unitId, nodeId), out float until))
+            {
+                if (until > ElapsedSeconds) return true;
+                _unitBlockedNodes.Remove((unitId, nodeId));
+            }
+            return false;
+        }
+
+        private ResourceNode? FindNearestResourceNodeForUnit(UnitEntity u, ResourceKind kind, bool fallbackAny, float maxDist = 36.0f)
+        {
+            ResourceNode? bestOpen = null;
+            float bestOpenDist = maxDist;
+            ResourceNode? bestAny = null;
+            float bestAnyDist = maxDist;
+
+            for (int i = 0; i < Resources.Count; i++)
+            {
+                var r = Resources[i];
+                if (r.Depleted || r.Amount <= 0f || r.ResourceKind != kind) continue;
+                if (IsNodeBlockedForUnit(u.Id, r.Id)) continue;
+
+                float d = Hypot(r.X - u.X, r.Z - u.Z);
+                if (d > maxDist) continue;
+                if (d < bestAnyDist) { bestAnyDist = d; bestAny = r; }
+
+                // Prefer nodes with open walkable perimeter so villagers harvest forests from outside-in!
+                if (d < bestOpenDist)
+                {
+                    float sr = r.Kind == NatureKind.BerryBush ? 0.82f : r.Kind == NatureKind.Deer ? 1.02f : (r.Radius + u.Radius + 0.45f);
+                    if (Nav.HasWalkablePerimeter(r.X, r.Z, sr))
+                    {
+                        bestOpenDist = d;
+                        bestOpen = r;
+                    }
+                }
+            }
+
+            if (bestOpen != null) return bestOpen;
+            if (bestAny != null) return bestAny;
+            if (!fallbackAny) return null;
+
+            bestAnyDist = maxDist;
+            for (int i = 0; i < Resources.Count; i++)
+            {
+                var r = Resources[i];
+                if (r.Depleted || r.Amount <= 0f) continue;
+                if (IsNodeBlockedForUnit(u.Id, r.Id)) continue;
+                float d = Hypot(r.X - u.X, r.Z - u.Z);
+                if (d > maxDist) continue;
+                if (d < bestAnyDist) { bestAnyDist = d; bestAny = r; }
+            }
+            return bestAny;
+        }
+
+        /// <summary>
+        /// Peaceful villagers ONLY play work animations (Farm/Mine/Chop/Forage) when physically standing
+        /// right next to an actual Farm, Gold/Stone deposit, Tree, or BerryBush — NEVER digging thin air!
+        /// </summary>
+        private (UnitAnimState anim, VillagerTool tool) PickAuthenticPeasantIdleActivity(UnitEntity u)
+        {
+            for (int i = 0; i < Buildings.Count; i++)
+            {
+                var b = Buildings[i];
+                if (b.Hp <= 0f || !b.IsConstructed || b.Kind != BuildingKind.Farm) continue;
+                if (Hypot(b.X - u.X, b.Z - u.Z) <= b.Radius + 0.65f)
+                {
+                    u.Rotation = MathF.Atan2(b.X - u.X, b.Z - u.Z);
+                    return (UnitAnimState.Farm, VillagerTool.Hoe);
+                }
+            }
+
+            _resourceSpatial.QueryRadius(u.X, u.Z, 3.2f, Resources, _resScratch);
+            int resCount = Resources.Count;
+            for (int k = 0; k < _resScratch.Count; k++)
+            {
+                int idx = _resScratch[k];
+                if ((uint)idx >= (uint)resCount) continue;
+                var r = Resources[idx];
+                if (r.Depleted || r.Amount <= 0.05f) continue;
+                float d = Hypot(r.X - u.X, r.Z - u.Z);
+                if ((r.Kind == NatureKind.GoldMine || r.Kind == NatureKind.StoneMine) && d <= r.Radius + 1.6f)
+                {
+                    u.Rotation = MathF.Atan2(r.X - u.X, r.Z - u.Z);
+                    return (UnitAnimState.Mine, VillagerTool.Pick);
+                }
+                if (IsTreeKind(r.Kind) && d <= 2.2f)
+                {
+                    u.Rotation = MathF.Atan2(r.X - u.X, r.Z - u.Z);
+                    return (UnitAnimState.Chop, VillagerTool.Axe);
+                }
+                if (r.Kind == NatureKind.BerryBush && d <= 2.0f)
+                {
+                    u.Rotation = MathF.Atan2(r.X - u.X, r.Z - u.Z);
+                    return (UnitAnimState.Forage, VillagerTool.Basket);
+                }
+            }
+
+            return (UnitAnimState.Idle, VillagerTool.None);
+        }
+
         private void UpdatePeasantAmbientIdle(UnitEntity u, float dt)
         {
+            if (u.IsCaptiveTied)
+            {
+                u.Vx = 0f; u.Vz = 0f;
+                u.AnimState = UnitAnimState.Idle;
+                u.GatherTool = VillagerTool.None;
+                return;
+            }
             if (!u.HasHomePos)
             {
                 u.HasHomePos = true;
@@ -724,24 +1720,48 @@ namespace KamisOfSengoku.Sim
             if (!_peasantAmbientTimers.TryGetValue(u.Id, out float timer))
             {
                 timer = 1.4f + _rng.NextFloat() * 4.8f;
-                float r0 = _rng.NextFloat();
-                _peasantIdleTask[u.Id] = r0 < 0.45f ? UnitAnimState.Farm : r0 < 0.75f ? UnitAnimState.Forage : UnitAnimState.Idle;
+                var (initAnim, _) = PickAuthenticPeasantIdleActivity(u);
+                _peasantIdleTask[u.Id] = initAnim;
             }
 
             timer -= dt;
             if (timer > 0f)
             {
                 _peasantAmbientTimers[u.Id] = timer;
-                var task = _peasantIdleTask.TryGetValue(u.Id, out var t) ? t : UnitAnimState.Idle;
-                u.AnimState = task;
-                u.GatherTool = task == UnitAnimState.Farm ? VillagerTool.Hoe
-                    : task == UnitAnimState.Forage ? VillagerTool.Basket : VillagerTool.None;
+                var (authAnim, authTool) = PickAuthenticPeasantIdleActivity(u);
+                _peasantIdleTask[u.Id] = authAnim;
+                u.AnimState = authAnim;
+                u.GatherTool = authTool;
                 return;
             }
 
             // Pick a peaceful stroll destination 2.5-6.5m around HomePos strictly clear of houses/mills
             // and route around buildings using A* pathfinding!
             _peasantAmbientTimers[u.Id] = 4.0f + _rng.NextFloat() * 5.0f;
+
+            // 40% chance: stroll over to an authentic nearby Farm within 9m of HomePos if one exists
+            if (_rng.NextFloat() < 0.40f)
+            {
+                for (int i = 0; i < Buildings.Count; i++)
+                {
+                    var b = Buildings[i];
+                    if (b.Hp <= 0f || !b.IsConstructed || b.Kind != BuildingKind.Farm) continue;
+                    if (Hypot(b.X - u.HomePos.X, b.Z - u.HomePos.Z) > 9.5f) continue;
+                    float angF = _rng.NextFloat() * MathF.PI * 2f;
+                    float tx = Math.Clamp(b.X + MathF.Cos(angF) * (b.Radius * 0.65f), -MapData.MapHalf + 4f, MapData.MapHalf - 4f);
+                    float tz = Math.Clamp(b.Z + MathF.Sin(angF) * (b.Radius * 0.65f), -MapData.MapHalf + 4f, MapData.MapHalf - 4f);
+                    if (Nav.IsWorldWalkable(tx, tz) && Hypot(tx - u.X, tz - u.Z) >= 1.2f)
+                    {
+                        u.GatherTool = VillagerTool.None;
+                        _unitStuckTimers[u.Id] = 0f;
+                        u.Order = new UnitOrder { Kind = OrderKind.Move, HasTargetPos = true, TargetPos = new Vec2(tx, tz), TargetId = -1 };
+                        AssignUnitPath(u, tx, tz, false);
+                        if (u.Waypoints.Count == 0) u.Waypoints.Add(new Vec2(tx, tz));
+                        return;
+                    }
+                }
+            }
+
             float baseAng = _rng.NextFloat() * MathF.PI * 2f;
             for (int attempt = 0; attempt < 12; attempt++)
             {
@@ -760,14 +1780,176 @@ namespace KamisOfSengoku.Sim
                 return;
             }
 
-            // Stay and tend crops if surrounded
-            u.AnimState = UnitAnimState.Farm;
-            u.GatherTool = VillagerTool.Hoe;
+            // Stand peacefully if surrounded (never pantomime farming thin air!)
+            var (fallbackAnim, fallbackTool) = PickAuthenticPeasantIdleActivity(u);
+            u.AnimState = fallbackAnim;
+            u.GatherTool = fallbackTool;
+        }
+
+        private bool HasVillagerThreatNearby(UnitEntity v, float radius, out float threatX, out float threatZ)
+        {
+            threatX = v.X;
+            threatZ = v.Z;
+            float bestD2 = radius * radius;
+            bool found = false;
+
+            _spatial.QueryRadius(v.X, v.Z, radius, Units, _retaliateScratch);
+            int uCount = Units.Count;
+            for (int k = 0; k < _retaliateScratch.Count; k++)
+            {
+                int idx = _retaliateScratch[k];
+                if ((uint)idx >= (uint)uCount) continue;
+                var cand = Units[idx];
+                if (cand.Hp <= 0f || cand.GarrisonedInId >= 0 || cand.StealthTimer > 0f || cand.Team == v.Team) continue;
+                if (cand.Team == TeamConstants.NeutralPeasants || cand.Team == TeamConstants.NeutralEdoia || cand.Team == TeamConstants.NeutralQuest) continue;
+                if (!AreTeamsHostile(v.Team, cand.Team)) continue;
+                if (cand.Kind == UnitKind.Villager && cand.Order.Kind != OrderKind.AttackUnit) continue;
+                if (GameData.GetUnit(cand.Kind).Attack <= 0f) continue;
+                float dx = cand.X - v.X, dz = cand.Z - v.Z;
+                float d2 = dx * dx + dz * dz;
+                if (d2 < bestD2)
+                {
+                    bestD2 = d2;
+                    threatX = cand.X;
+                    threatZ = cand.Z;
+                    found = true;
+                }
+            }
+
+            for (int i = 0; i < Animals.Count; i++)
+            {
+                var a = Animals[i];
+                if (a.Dead || !a.IsHostile) continue;
+                float dx = a.X - v.X, dz = a.Z - v.Z;
+                float d2 = dx * dx + dz * dz;
+                if (d2 < bestD2)
+                {
+                    bestD2 = d2;
+                    threatX = a.X;
+                    threatZ = a.Z;
+                    found = true;
+                }
+            }
+
+            return found;
+        }
+
+        private void TriggerVillagerSelfPreservation(UnitEntity v, float threatX, float threatZ)
+        {
+            if (v.Kind != UnitKind.Villager || v.Hp <= 0f || v.GarrisonedInId >= 0 || SunmoPeaceTimer > 0f) return;
+            if (v.ManualOrderGraceTimer > 0f) return;
+
+            // Remember what the villager was gathering so they can smoothly return once safe
+            SaveVillagerPreFleeWork(v);
+            v.FleeTimer = 3.6f;
+            v.GatherTool = VillagerTool.None;
+            v.IsAutoAcquireOrder = false;
+            CancelPendingAttack(v);
+
+            float thDx = v.X - threatX;
+            float thDz = v.Z - threatZ;
+            float thDist = Hypot(thDx, thDz);
+            float awayX = thDist > 0.05f ? thDx / thDist : MathF.Sin(v.Rotation);
+            float awayZ = thDist > 0.05f ? thDz / thDist : MathF.Cos(v.Rotation);
+
+            // 1. Look for nearest friendly defensive shelter (TC / Castle / WatchTower) within 28m
+            BuildingEntity? bestShelter = null;
+            float bestShelterDist = 28.0f;
+            BuildingEntity? homeTc = null;
+            float bestTcDist = float.PositiveInfinity;
+            for (int i = 0; i < Buildings.Count; i++)
+            {
+                var b = Buildings[i];
+                if (b.Team != v.Team || b.Hp <= 0f || !b.IsConstructed) continue;
+                float d = Hypot(b.X - v.X, b.Z - v.Z);
+                if (b.Kind == BuildingKind.TownCenter && d < bestTcDist) { bestTcDist = d; homeTc = b; }
+                if (b.Kind == BuildingKind.TownCenter || b.Kind == BuildingKind.Castle || b.Kind == BuildingKind.WatchTower)
+                {
+                    var bs = GameData.GetBuilding(b.Kind);
+                    if (d <= 24.0f && d < bestShelterDist && b.GarrisonedUnitIds.Count < bs.GarrisonCap)
+                    {
+                        bestShelterDist = d;
+                        bestShelter = b;
+                    }
+                }
+            }
+
+            // If a defensive shelter is nearby: duck inside if threat is right behind us at the door & we're hurt,
+            // otherwise sprint to its safe arrow-covered side!
+            if (bestShelter != null)
+            {
+                if (thDist < 5.5f && bestShelterDist <= bestShelter.Radius + v.Radius + 2.2f && v.Hp < v.MaxHp * 0.65f)
+                {
+                    v.GarrisonedInId = bestShelter.Id;
+                    if (!bestShelter.GarrisonedUnitIds.Contains(v.Id))
+                        bestShelter.GarrisonedUnitIds.Add(v.Id);
+                    v.Selected = false;
+                    v.Vx = 0f; v.Vz = 0f;
+                    v.Waypoints.Clear();
+                    v.Order = new UnitOrder { Kind = OrderKind.Idle };
+                    return;
+                }
+
+                // Compute safe side of the shelter away from the threat
+                float sdx = bestShelter.X - threatX;
+                float sdz = bestShelter.Z - threatZ;
+                float sLen = Hypot(sdx, sdz);
+                float safeDirX = sLen > 0.1f ? sdx / sLen : awayX;
+                float safeDirZ = sLen > 0.1f ? sdz / sLen : awayZ;
+                float safeDist = bestShelter.Radius + v.Radius + 1.55f;
+                float sx = Math.Clamp(bestShelter.X + safeDirX * safeDist, -MapData.MapHalf + 3f, MapData.MapHalf - 3f);
+                float sz = Math.Clamp(bestShelter.Z + safeDirZ * safeDist, -MapData.MapHalf + 3f, MapData.MapHalf - 3f);
+
+                // Make sure fleeing toward shelter actually moves away from threat (or doesn't run straight into threat!)
+                if (Hypot(sx - threatX, sz - threatZ) >= thDist + 2.0f &&
+                    Nav.IsWorldWalkable(sx, sz) && IsSpotClearOfSolidBuildings(sx, sz, v.Radius + 0.35f))
+                {
+                    v.Order = new UnitOrder { Kind = OrderKind.Move, HasTargetPos = true, TargetPos = new Vec2(sx, sz), TargetId = -1 };
+                    AssignUnitPath(v, sx, sz, true);
+                    return;
+                }
+            }
+
+            // 2. Compute clean walkable retreat point 13..16m away along normalize(awayFromThreat * 0.65 + towardHomeTc * 0.35)
+            float dirX = awayX;
+            float dirZ = awayZ;
+            if (homeTc != null)
+            {
+                float hdx = homeTc.X - v.X;
+                float hdz = homeTc.Z - v.Z;
+                float hLen = Hypot(hdx, hdz);
+                if (hLen > 1.0f)
+                {
+                    dirX = awayX * 0.65f + (hdx / hLen) * 0.35f;
+                    dirZ = awayZ * 0.65f + (hdz / hLen) * 0.35f;
+                    float nLen = Hypot(dirX, dirZ);
+                    if (nLen > 0.05f) { dirX /= nLen; dirZ /= nLen; }
+                    else { dirX = awayX; dirZ = awayZ; }
+                }
+            }
+
+            float baseAng = MathF.Atan2(dirZ, dirX);
+            float[] radii = { 15.0f, 13.0f, 10.0f };
+            for (int ri = 0; ri < radii.Length; ri++)
+            {
+                float rad = radii[ri];
+                for (int attempt = 0; attempt < 9; attempt++)
+                {
+                    float ang = baseAng + (attempt == 0 ? 0f : (attempt % 2 == 1 ? 0.38f : -0.38f) * ((attempt + 1) / 2));
+                    float fx = Math.Clamp(v.X + MathF.Cos(ang) * rad, -MapData.MapHalf + 4f, MapData.MapHalf - 4f);
+                    float fz = Math.Clamp(v.Z + MathF.Sin(ang) * rad, -MapData.MapHalf + 4f, MapData.MapHalf - 4f);
+                    if (!Nav.IsWorldWalkable(fx, fz) || !IsSpotClearOfSolidBuildings(fx, fz, 1.2f)) continue;
+                    v.Order = new UnitOrder { Kind = OrderKind.Move, HasTargetPos = true, TargetPos = new Vec2(fx, fz), TargetId = -1 };
+                    AssignUnitPath(v, fx, fz, true);
+                    if (v.Waypoints.Count == 0) v.Waypoints.Add(new Vec2(fx, fz));
+                    return;
+                }
+            }
         }
 
         private void TriggerPeasantFlee(UnitEntity peasant, int attackerTeam)
         {
-            if (peasant.Hp <= 0f || peasant.FleeTimer > 1.2f) return;
+            if (peasant.Hp <= 0f || peasant.IsCaptiveTied || peasant.FleeTimer > 1.2f) return;
             peasant.FleeTimer = 3.2f;
             peasant.GatherTool = VillagerTool.None;
 
@@ -838,6 +2020,8 @@ namespace KamisOfSengoku.Sim
                     u.HasGuardPos = true;
                 }
                 u.IsAutoAcquireOrder = true;
+                u.HasFinalFacing = false;
+                u.FormationMoveSpeedCap = 0f;
                 u.Order = new UnitOrder { Kind = OrderKind.AttackUnit, TargetId = enemy.Id, HasTargetPos = true, TargetPos = new Vec2(enemy.X, enemy.Z) };
                 if (u.Stance != Stance.StandGround) AssignUnitPath(u, enemy.X, enemy.Z, false);
                 return true;
@@ -853,6 +2037,8 @@ namespace KamisOfSengoku.Sim
                     u.HasGuardPos = true;
                 }
                 u.IsAutoAcquireOrder = true;
+                u.HasFinalFacing = false;
+                u.FormationMoveSpeedCap = 0f;
                 u.Order = new UnitOrder { Kind = OrderKind.AttackBuilding, TargetId = enemyBldg.Id, HasTargetPos = true, TargetPos = new Vec2(enemyBldg.X, enemyBldg.Z) };
                 if (u.Stance != Stance.StandGround) AssignUnitPath(u, enemyBldg.X, enemyBldg.Z, false);
                 return true;
@@ -866,6 +2052,7 @@ namespace KamisOfSengoku.Sim
                 target.Hp <= 0f || target.GarrisonedInId >= 0 || !AreTeamsHostile(u.Team, target.Team) ||
                 (target.StealthTimer > 0f && target.Team != u.Team))
             {
+                CancelPendingAttack(u);
                 u.IsAutoAcquireOrder = false;
                 if (TryAdvanceQueuedOrder(u)) return;
                 u.Order = new UnitOrder { Kind = OrderKind.Idle };
@@ -875,6 +2062,7 @@ namespace KamisOfSengoku.Sim
             }
             if (IsAirborneUnit(target) && IsMeleeOnlyAttacker(u.Kind))
             {
+                CancelPendingAttack(u);
                 u.IsAutoAcquireOrder = false;
                 u.Order = new UnitOrder { Kind = OrderKind.Idle };
                 return;
@@ -882,15 +2070,19 @@ namespace KamisOfSengoku.Sim
             if (u.Kind == UnitKind.DemonAkuryo && !u.PossessionUsed &&
                 target.BeingPossessedById >= 0 && target.BeingPossessedById != u.Id)
             {
+                CancelPendingAttack(u);
                 u.IsAutoAcquireOrder = false;
                 u.Order = new UnitOrder { Kind = OrderKind.Idle };
                 return;
             }
 
-            // Auto-acquired targets respect leash distance around GuardPos so armies never chase across the map
+            // Auto-acquired targets respect leash distance around GuardPos so armies never chase across the map,
+            // while provoked units (shot by archers/fireballs) extend leash up to 26-30m to prevent ranged cheesing!
             if (u.IsAutoAcquireOrder && u.HasGuardPos && u.Stance != Stance.StandGround)
             {
-                float leash = u.Stance == Stance.Defensive ? 10f : 15f;
+                float leash = u.ProvokedTimer > 0f
+                    ? (u.Team == TeamConstants.NeutralShumon ? 30.0f : 26.0f)
+                    : (u.Stance == Stance.Defensive ? 10f : 15f);
                 if (Hypot(u.X - u.GuardPos.X, u.Z - u.GuardPos.Z) > leash)
                 {
                     CancelPendingAttack(u);
@@ -910,7 +2102,7 @@ namespace KamisOfSengoku.Sim
                 return;
             }
 
-            // Shinobi / Iga Jonin Smoke Dash gap closer
+            // Shinobi / Iga Jonin Smoke Dash gap closer (strictly walkable & clear of solid buildings!)
             if ((u.Kind == UnitKind.Shinobi || u.Kind == UnitKind.IgaJonin) && u.SmokeDashCooldown <= 0f && dist > 6.5f && dist < 13.5f)
             {
                 float cd = Players[u.Team].Civ == CivId.Iga ? 7.8f : 12.0f;
@@ -919,7 +2111,11 @@ namespace KamisOfSengoku.Sim
                 float dz = (target.Z - u.Z) / dist;
                 float nx = Math.Clamp(u.X + dx * 4.5f, -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
                 float nz = Math.Clamp(u.Z + dz * 4.5f, -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
-                if (Nav.IsWorldWalkable(nx, nz)) { u.X = nx; u.Z = nz; }
+                if (Nav.IsWorldWalkable(nx, nz) && IsSpotClearOfSolidBuildings(nx, nz, u.Radius + 0.24f))
+                {
+                    u.X = nx; u.Z = nz;
+                    ResolveSolidBuildingCollision(u);
+                }
                 EmitEvent(SimEventType.SmokeDash, u.Team, u.X, u.Y + 0.6f, u.Z, u.Id);
             }
 
@@ -939,9 +2135,29 @@ namespace KamisOfSengoku.Sim
                 EmitEvent(SimEventType.WarCry, u.Team, u.X, u.Y + 1.5f, u.Z, u.Id);
             }
 
-            // Give melee fighters comfortable crowd-reach padding so separation forces in dense
-            // Samurai/Cavalry brawls never hold them 0.1m outside strike range!
-            float meleeEngagePad = IsMeleeOnlyAttacker(u.Kind) ? (u.Radius + 0.45f) : 0f;
+            // Takeda Akazonae Firebomb throw while closing in (3.4m..11.8m) against enemy ground units!
+            if (u.Kind == UnitKind.TakedaAkazonae && u.FireBombCooldown <= 0f && u.PendingAttackTimer <= 0f &&
+                !IsAirborneUnit(target) && dist >= 3.4f && dist <= 11.8f)
+            {
+                u.Vx = 0f;
+                u.Vz = 0f;
+                u.Rotation = MathF.Atan2(target.X - u.X, target.Z - u.Z);
+                u.PendingBombThrow = true;
+                u.PendingAttackDuration = 0.46f;
+                u.PendingAttackTimer = 0.46f;
+                u.PendingAttackTargetId = target.Id;
+                u.PendingAttackTargetType = PendingTargetType.Unit;
+                u.AnimState = UnitAnimState.ThrowBomb;
+                u.AnimTime = 0f;
+                u.FireBombCooldown = 11.0f;
+                return;
+            }
+
+            // Give melee fighters comfortable crowd-reach padding in brawls, while closing tighter on moving
+            // retreating targets so windups never whiff behind a fleeing enemy!
+            bool isMelee = IsMeleeOnlyAttacker(u.Kind);
+            bool targetRetreating = isMelee && (target.Vx * target.Vx + target.Vz * target.Vz) > 0.25f;
+            float meleeEngagePad = isMelee ? (targetRetreating ? (u.Radius * 0.45f) : (u.Radius + 0.45f)) : 0f;
             float range = GetEffectiveUnitRange(u) + target.Radius + meleeEngagePad;
             if (dist <= range && dist >= stats.MinRange)
             {
@@ -954,8 +2170,16 @@ namespace KamisOfSengoku.Sim
             }
             else if (u.Stance != Stance.StandGround)
             {
-                if (u.Waypoints.Count == 0 || (Tick + u.Id) % 10 == 0)
+                if (isMelee && dist <= range + 3.0f && (IsUnitFlying(u) || Nav.HasWalkableLine(u.X, u.Z, target.X, target.Z)))
+                {
+                    // Direct close-range pursuit waypoint updated every tick so melee duelists never orbit or lag behind moving targets!
+                    u.Waypoints.Clear();
+                    u.Waypoints.Add(new Vec2(target.X, target.Z));
+                }
+                else if (u.Waypoints.Count == 0 || (Tick + u.Id) % 10 == 0)
+                {
                     AssignUnitPath(u, target.X, target.Z, false);
+                }
                 MoveAlongWaypoints(u, stats, dt);
             }
         }
@@ -965,14 +2189,37 @@ namespace KamisOfSengoku.Sim
             if (SunmoPeaceTimer > 0f || !_buildingById.TryGetValue(u.Order.TargetId, out var b) ||
                 b.Hp <= 0f || !AreTeamsHostile(u.Team, b.Team))
             {
+                CancelPendingAttack(u);
                 u.IsAutoAcquireOrder = false;
                 if (!TryAdvanceQueuedOrder(u))
                     u.Order = new UnitOrder { Kind = OrderKind.Idle };
                 return;
             }
+            float effRange = GetEffectiveUnitRange(u);
             float dist = Hypot(b.X - u.X, b.Z - u.Z);
-            float range = GetEffectiveUnitRange(u) + b.Radius;
-            if (dist <= range)
+
+            // Takeda Akazonae Firebomb throw while closing in (3.8m..12.2m) against enemy buildings!
+            if (u.Kind == UnitKind.TakedaAkazonae && u.FireBombCooldown <= 0f && u.PendingAttackTimer <= 0f &&
+                dist >= 3.8f && dist <= 12.2f)
+            {
+                u.Vx = 0f;
+                u.Vz = 0f;
+                u.Rotation = MathF.Atan2(b.X - u.X, b.Z - u.Z);
+                u.PendingBombThrow = true;
+                u.PendingAttackDuration = 0.46f;
+                u.PendingAttackTimer = 0.46f;
+                u.PendingAttackTargetId = b.Id;
+                u.PendingAttackTargetType = PendingTargetType.Building;
+                u.AnimState = UnitAnimState.ThrowBomb;
+                u.AnimTime = 0f;
+                u.FireBombCooldown = 11.0f;
+                return;
+            }
+
+            bool inRange = IsMeleeOnlyAttacker(u.Kind)
+                ? (ComputeDistanceToBuildingSurface(b, u.X, u.Z) <= effRange + u.Radius + 0.45f || dist <= effRange + b.Radius)
+                : (dist <= effRange + b.Radius);
+            if (inRange)
             {
                 u.Vx = 0f; u.Vz = 0f;
                 u.Rotation = MathF.Atan2(b.X - u.X, b.Z - u.Z);
@@ -981,7 +2228,8 @@ namespace KamisOfSengoku.Sim
             }
             else if (u.Stance != Stance.StandGround)
             {
-                if (u.Waypoints.Count == 0) AssignUnitPath(u, b.X, b.Z, false);
+                if (u.Waypoints.Count == 0)
+                    AssignApproachPath(u, b.X, b.Z, b.Radius * 1.15f + u.Radius + 0.65f, false);
                 MoveAlongWaypoints(u, stats, dt);
             }
         }
@@ -990,38 +2238,43 @@ namespace KamisOfSengoku.Sim
         {
             if (!_animalById.TryGetValue(u.Order.TargetId, out var a) || a.Dead || a.IsSacred)
             {
+                if (a != null && a.Dead && a.Kind == NatureKind.Deer && a.CarcassNodeId >= 0 &&
+                    u.Kind == UnitKind.Villager &&
+                    _resourceById.TryGetValue(a.CarcassNodeId, out var cNode) && !cNode.Depleted && cNode.Amount > 0.05f)
+                {
+                    u.IsAutoAcquireOrder = false;
+                    AssignGatherNode(u, cNode);
+                    return;
+                }
                 u.IsAutoAcquireOrder = false;
+                u.GatherTool = VillagerTool.None;
                 if (!TryAdvanceQueuedOrder(u))
                     u.Order = new UnitOrder { Kind = OrderKind.Idle };
                 return;
             }
             if (u.IsAutoAcquireOrder && u.HasGuardPos && u.Stance != Stance.StandGround)
             {
-                float leash = u.Stance == Stance.Defensive ? 10f : 15f;
+                float leash = u.ProvokedTimer > 0f ? 26.0f : (u.Stance == Stance.Defensive ? 10f : 15f);
                 if (Hypot(u.X - u.GuardPos.X, u.Z - u.GuardPos.Z) > leash)
                 {
                     CancelPendingAttack(u);
                     u.IsAutoAcquireOrder = false;
+                    u.GatherTool = VillagerTool.None;
                     u.Order = new UnitOrder { Kind = OrderKind.Move, HasTargetPos = true, TargetPos = u.GuardPos, TargetId = -1 };
                     AssignUnitPath(u, u.GuardPos.X, u.GuardPos.Z, false);
                     return;
                 }
             }
+            bool isVillagerDeerHunt = u.Kind == UnitKind.Villager && a.Kind == NatureKind.Deer;
+            if (isVillagerDeerHunt)
+                u.GatherTool = VillagerTool.Spear;
+
             float dist = Hypot(a.X - u.X, a.Z - u.Z);
-            float range = GetEffectiveUnitRange(u) + a.Radius;
+            float range = isVillagerDeerHunt ? (6.8f + a.Radius) : (GetEffectiveUnitRange(u) + a.Radius);
             if (dist <= range)
             {
                 u.Vx = 0f; u.Vz = 0f;
                 u.Rotation = MathF.Atan2(a.X - u.X, a.Z - u.Z);
-                if (!a.IsHostile && !a.IsSacred)
-                {
-                    u.GatherTimer += dt;
-                    if (u.GatherTimer >= 0.95f)
-                    {
-                        u.GatherTimer -= 0.95f;
-                        EmitEvent(SimEventType.ButcherGather, u.Team, a.X, a.Y + 0.6f, a.Z, u.Id, EnumCodec.ToKey(a.Kind));
-                    }
-                }
                 if (u.AttackCooldown <= 0f)
                     StartAttackWindup(u, stats, a.Id, PendingTargetType.Animal);
             }
@@ -1057,10 +2310,35 @@ namespace KamisOfSengoku.Sim
                     return;
                 }
 
+                // Hard invariant: never allow 2 villagers to farm the same rice field simultaneously!
+                for (int oi = 0; oi < Units.Count; oi++)
+                {
+                    var o = Units[oi];
+                    if (o.Id >= u.Id || o.Hp <= 0f || o.GarrisonedInId >= 0) continue;
+                    if ((o.Order.Kind == OrderKind.Gather && o.Order.TargetId == farm.Id) ||
+                        (o.Order.Kind == OrderKind.ReturnResource && o.LastGatherNodeId == farm.Id))
+                    {
+                        var altFarm = FindNearestFreeFarm(u.Team, farm.X, farm.Z, 16.0f, farm.Id, u.Id);
+                        if (altFarm != null)
+                        {
+                            u.LastGatherNodeId = altFarm.Id;
+                            u.HasTargetGatherKind = true;
+                            u.TargetGatherKind = ResourceKind.Food;
+                            u.Order = new UnitOrder { Kind = OrderKind.Gather, TargetId = altFarm.Id, HasTargetPos = true, TargetPos = new Vec2(altFarm.X, altFarm.Z) };
+                            AssignApproachPath(u, altFarm.X, altFarm.Z, 1.15f, false);
+                        }
+                        else
+                        {
+                            u.Order = new UnitOrder { Kind = OrderKind.Idle };
+                        }
+                        return;
+                    }
+                }
+
                 float dist = Hypot(farm.X - u.X, farm.Z - u.Z);
                 if (dist > farm.Radius + 1.1f)
                 {
-                    if (u.Waypoints.Count == 0) AssignUnitPath(u, farm.X, farm.Z, false);
+                    if (u.Waypoints.Count == 0) AssignApproachPath(u, farm.X, farm.Z, 1.15f, false);
                     MoveAlongWaypoints(u, stats, dt);
                     return;
                 }
@@ -1097,6 +2375,121 @@ namespace KamisOfSengoku.Sim
                 return;
             }
 
+            // Check Allied Neutral Enterprise direct gathering (+35% bonus speed & auto-deposit!)
+            if (_buildingById.TryGetValue(u.Order.TargetId, out var entBldg) && entBldg.EnterpriseId > 0)
+            {
+                if (!_enterpriseById.TryGetValue(entBldg.EnterpriseId, out var ent) ||
+                    entBldg.Hp <= 0f || ent.Status != 2 || ent.AlliedTeam != u.Team || ent.ResourceRemaining <= 0.05f)
+                {
+                    if (u.HasCarryKind && u.CarryAmount > 0.05f)
+                    {
+                        var pDep = Players[u.Team];
+                        pDep.Resources.Add(u.CarryKind, u.CarryAmount);
+                        pDep.Stats.ResourcesGathered.Add(u.CarryKind, u.CarryAmount);
+                        EmitEvent(SimEventType.ResourceDropoff, u.Team, entBldg.X, entBldg.Y + 1.2f, entBldg.Z, u.Id,
+                            $"{EnumCodec.ToKey(u.CarryKind)}:{MathF.Round(u.CarryAmount)}");
+                        u.CarryAmount = 0f;
+                    }
+                    if (!TryAdvanceQueuedOrder(u))
+                    {
+                        var fallback = FindNearestResourceNodeForUnit(u, ent?.YieldKind ?? ResourceKind.Wood, false);
+                        if (fallback != null) AssignGatherNode(u, fallback);
+                        else u.Order = new UnitOrder { Kind = OrderKind.Idle };
+                    }
+                    return;
+                }
+
+                // Hard invariant: strictly max 2 villagers per enterprise!
+                int workerSlot = GetEnterpriseWorkerSlot(ent, u.Id);
+                if (workerSlot >= NeutralEnterpriseEntity.MaxWorkersPerEnterprise)
+                {
+                    u.Order = new UnitOrder { Kind = OrderKind.Idle };
+                    u.Waypoints.Clear();
+                    return;
+                }
+
+                if (ent.HasWorkSpots)
+                {
+                    Vec2 wp = GetEnterpriseWorkPos(ent, entBldg, workerSlot);
+                    float dSlot = Hypot(wp.X - u.X, wp.Z - u.Z);
+                    if (dSlot > 1.35f)
+                    {
+                        if (u.Waypoints.Count == 0)
+                            AssignUnitPath(u, wp.X, wp.Z, false);
+                        if (!MoveAlongWaypoints(u, stats, dt))
+                            HandleUnreachableApproachTick(u, dt);
+                        return;
+                    }
+                    u.Vx = 0f; u.Vz = 0f;
+                    u.Rotation = MathF.Atan2(ent.WorkFacePos.X - u.X, ent.WorkFacePos.Z - u.Z);
+                }
+                else
+                {
+                    float dEnt = Hypot(entBldg.X - u.X, entBldg.Z - u.Z);
+                    if (dEnt > entBldg.Radius + u.Radius + 1.45f)
+                    {
+                        if (u.Waypoints.Count == 0)
+                            AssignApproachPath(u, entBldg.X, entBldg.Z, entBldg.Radius + u.Radius + 0.65f, false);
+                        if (!MoveAlongWaypoints(u, stats, dt))
+                            HandleUnreachableApproachTick(u, dt);
+                        return;
+                    }
+                    u.Vx = 0f; u.Vz = 0f;
+                    u.Rotation = MathF.Atan2(entBldg.X - u.X, entBldg.Z - u.Z);
+                }
+                var yieldKind = ent.YieldKind;
+                u.LastGatherNodeId = entBldg.Id;
+                u.HasTargetGatherKind = true;
+                u.TargetGatherKind = yieldKind;
+                if (!u.HasCarryKind || u.CarryKind != yieldKind)
+                {
+                    u.HasCarryKind = true;
+                    u.CarryKind = yieldKind;
+                    u.CarryAmount = 0f;
+                }
+
+                if (ent.Kind == EnterpriseKind.Sawmill) { u.AnimState = UnitAnimState.Chop; u.GatherTool = VillagerTool.Axe; }
+                else if (ent.Kind == EnterpriseKind.GoldMine) { u.AnimState = UnitAnimState.Mine; u.GatherTool = VillagerTool.Pick; }
+                else { u.AnimState = UnitAnimState.Farm; u.GatherTool = VillagerTool.Hoe; }
+
+                float entRate = ComputeGatherRate(u.Team, yieldKind, ent.Kind == EnterpriseKind.Pasture) * 1.35f;
+                float taken = MathF.Min(ent.ResourceRemaining, MathF.Min(entRate * dt, MathF.Max(0f, carryCap - u.CarryAmount)));
+                ent.ResourceRemaining = MathF.Max(0f, ent.ResourceRemaining - taken);
+                u.CarryAmount += taken;
+                u.GatherTimer += dt;
+                if (u.GatherTimer >= 1.15f)
+                {
+                    u.GatherTimer = 0f;
+                    var evType = ent.Kind == EnterpriseKind.Sawmill ? SimEventType.WoodChop
+                        : ent.Kind == EnterpriseKind.GoldMine ? SimEventType.MineHit : SimEventType.FarmGather;
+                    float fx = ent.HasWorkSpots ? ent.WorkFacePos.X : entBldg.X;
+                    float fz = ent.HasWorkSpots ? ent.WorkFacePos.Z : entBldg.Z;
+                    EmitEvent(evType, u.Team, fx, Map.SampleHeight(fx, fz) + 0.8f, fz, u.Id);
+                }
+
+                if (u.CarryAmount >= carryCap - 0.05f || ent.ResourceRemaining <= 0.05f)
+                {
+                    var p = Players[u.Team];
+                    p.Resources.Add(yieldKind, u.CarryAmount);
+                    p.Stats.ResourcesGathered.Add(yieldKind, u.CarryAmount);
+                    EmitEvent(SimEventType.ResourceDropoff, u.Team, entBldg.X, entBldg.Y + 1.2f, entBldg.Z, u.Id,
+                        $"{EnumCodec.ToKey(yieldKind)}:{MathF.Round(u.CarryAmount)}");
+                    u.CarryAmount = 0f;
+
+                    if (ent.ResourceRemaining <= 0.05f)
+                    {
+                        ent.ResourceRemaining = 0f;
+                        if (!TryAdvanceQueuedOrder(u))
+                        {
+                            var next = FindNearestResourceNodeForUnit(u, yieldKind, false);
+                            if (next != null) AssignGatherNode(u, next);
+                            else u.Order = new UnitOrder { Kind = OrderKind.Idle };
+                        }
+                    }
+                }
+                return;
+            }
+
             // Regular resource node
             if (!_resourceById.TryGetValue(u.Order.TargetId, out var node) || node.Depleted || node.Amount <= 0f)
             {
@@ -1106,46 +2499,110 @@ namespace KamisOfSengoku.Sim
                     ReassignVillagerAfterFarmDepleted(u, u.Order.TargetId);
                     return;
                 }
-                var next = FindNearestResourceNode(u.X, u.Z, u.HasTargetGatherKind ? u.TargetGatherKind : ResourceKind.Wood, false);
+                var next = FindNearestResourceNodeForUnit(u, u.HasTargetGatherKind ? u.TargetGatherKind : ResourceKind.Wood, false);
                 if (next != null) AssignGatherNode(u, next);
                 else u.Order = new UnitOrder { Kind = OrderKind.Idle };
                 return;
             }
 
             float dNode = Hypot(node.X - u.X, node.Z - u.Z);
-            if (dNode > node.Radius + u.Radius + 1.0f)
+            bool isCloseFoodNode = node.Kind == NatureKind.BerryBush || node.Kind == NatureKind.Deer;
+            bool alreadyWorkingNode = !isCloseFoodNode && (u.AnimState == UnitAnimState.Chop || u.AnimState == UnitAnimState.Mine);
+            float gatherReach = isCloseFoodNode
+                ? (node.Radius + u.Radius + 0.35f)
+                : (node.Radius + u.Radius + (alreadyWorkingNode ? 1.40f : 1.15f));
+            if (dNode > gatherReach)
             {
-                if (u.Waypoints.Count == 0) AssignUnitPath(u, node.X, node.Z, false);
-                MoveAlongWaypoints(u, stats, dt);
+                if (u.Waypoints.Count == 0)
+                {
+                    if (isCloseFoodNode)
+                    {
+                        float standRad = node.Kind == NatureKind.BerryBush ? 0.82f : 1.02f;
+                        float angle = (u.Id * 2.39996f) % (MathF.PI * 2f);
+                        float sx = Math.Clamp(node.X + MathF.Cos(angle) * standRad, -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
+                        float sz = Math.Clamp(node.Z + MathF.Sin(angle) * standRad, -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
+                        if (Hypot(sx - u.X, sz - u.Z) < 0.72f)
+                        {
+                            sx = Math.Clamp(node.X + MathF.Cos(angle) * 0.65f, -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
+                            sz = Math.Clamp(node.Z + MathF.Sin(angle) * 0.65f, -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
+                        }
+                        if (Nav.IsWorldWalkable(sx, sz) && IsSpotClearOfSolidBuildings(sx, sz, u.Radius + 0.15f))
+                            AssignUnitPath(u, sx, sz, false);
+                        else
+                            AssignApproachPath(u, node.X, node.Z, standRad, false);
+                    }
+                    else
+                    {
+                        float sr = node.Radius + u.Radius + 0.45f;
+                        AssignApproachPath(u, node.X, node.Z, sr, false);
+                    }
+                }
+                if (!MoveAlongWaypoints(u, stats, dt))
+                    HandleUnreachableApproachTick(u, dt);
                 return;
             }
 
             u.Vx = 0f; u.Vz = 0f;
             u.Rotation = MathF.Atan2(node.X - u.X, node.Z - u.Z);
+            if (u.HasCarryKind && u.CarryKind != node.ResourceKind)
+                u.CarryAmount = 0f;
             u.HasCarryKind = true;
             u.CarryKind = node.ResourceKind;
 
-            if (node.ResourceKind == ResourceKind.Wood) { u.AnimState = UnitAnimState.Chop; u.GatherTool = VillagerTool.Axe; }
+            if (node.Kind == NatureKind.Deer) { u.AnimState = UnitAnimState.Butcher; u.GatherTool = VillagerTool.Knife; }
+            else if (node.ResourceKind == ResourceKind.Wood) { u.AnimState = UnitAnimState.Chop; u.GatherTool = VillagerTool.Axe; }
             else if (node.ResourceKind == ResourceKind.Food) { u.AnimState = UnitAnimState.Forage; u.GatherTool = VillagerTool.Basket; }
             else { u.AnimState = UnitAnimState.Mine; u.GatherTool = VillagerTool.Pick; }
 
             float gatherRate = ComputeGatherRate(u.Team, node.ResourceKind, false);
+            if (node.Kind == NatureKind.Deer) gatherRate *= 1.40f;
             float amount = MathF.Min(node.Amount, MathF.Min(gatherRate * dt, MathF.Max(0f, carryCap - u.CarryAmount)));
             node.Amount -= amount;
             u.CarryAmount += amount;
+
+            AnimalEntity? linkedDeer = null;
+            if (node.Kind == NatureKind.Deer)
+            {
+                for (int ai = 0; ai < Animals.Count; ai++)
+                {
+                    if (Animals[ai].CarcassNodeId == node.Id)
+                    {
+                        linkedDeer = Animals[ai];
+                        linkedDeer.FoodRemaining = MathF.Max(0f, node.Amount);
+                        break;
+                    }
+                }
+            }
+
             u.GatherTimer += dt;
             if (u.GatherTimer >= 1.2f)
             {
                 u.GatherTimer = 0f;
-                var evType = node.ResourceKind == ResourceKind.Wood ? SimEventType.WoodChop
+                var evType = node.Kind == NatureKind.Deer ? SimEventType.ButcherGather
+                    : node.ResourceKind == ResourceKind.Wood ? SimEventType.WoodChop
                     : node.ResourceKind == ResourceKind.Food ? SimEventType.ForageGather : SimEventType.MineHit;
-                EmitEvent(evType, u.Team, node.X, node.Y + 0.8f, node.Z, u.Id);
+                if (evType == SimEventType.WoodChop)
+                {
+                    // Pass exact tree node.Id + villager strike origin so the canopy whips away from the axe!
+                    string hitOrigin = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{u.X:F2},{u.Z:F2}");
+                    EmitEvent(evType, u.Team, node.X, node.Y + 0.8f, node.Z, node.Id, hitOrigin);
+                }
+                else if (evType == SimEventType.ButcherGather)
+                {
+                    EmitEvent(evType, u.Team, node.X, node.Y + 0.6f, node.Z, u.Id, "deer");
+                }
+                else
+                {
+                    EmitEvent(evType, u.Team, node.X, node.Y + 0.8f, node.Z, u.Id);
+                }
             }
 
             if (node.Amount <= 0.05f)
             {
                 node.Amount = 0f;
                 node.Depleted = true;
+                if (linkedDeer != null)
+                    linkedDeer.FoodRemaining = 0f;
                 _navDirty = true;
                 if (IsTreeKind(node.Kind))
                     EmitEvent(SimEventType.TreeFell, u.Team, node.X, node.Y, node.Z, node.Id);
@@ -1157,10 +2614,11 @@ namespace KamisOfSengoku.Sim
 
         private void SendToDropoff(UnitEntity u)
         {
+            u.GatherTool = VillagerTool.None;
             var drop = FindNearestDropoff(u.Team, u.CarryKind, u.X, u.Z);
             if (drop == null) { u.Order = new UnitOrder { Kind = OrderKind.Idle }; return; }
             u.Order = new UnitOrder { Kind = OrderKind.ReturnResource, TargetId = drop.Id, HasTargetPos = true, TargetPos = new Vec2(drop.X, drop.Z) };
-            AssignUnitPath(u, drop.X, drop.Z, false);
+            AssignApproachPath(u, drop.X, drop.Z, drop.Radius + u.Radius + 0.65f, false);
         }
 
         private void ProcessReturnResourceOrder(UnitEntity u, UnitStats stats, float dt)
@@ -1173,8 +2631,9 @@ namespace KamisOfSengoku.Sim
             float dist = Hypot(drop.X - u.X, drop.Z - u.Z);
             if (dist > drop.Radius + u.Radius + 1.55f)
             {
-                if (u.Waypoints.Count == 0) AssignUnitPath(u, drop.X, drop.Z, false);
-                MoveAlongWaypoints(u, stats, dt);
+                if (u.Waypoints.Count == 0) AssignApproachPath(u, drop.X, drop.Z, drop.Radius + u.Radius + 0.65f, false);
+                if (!MoveAlongWaypoints(u, stats, dt))
+                    HandleUnreachableApproachTick(u, dt);
                 u.AnimState = UnitAnimState.Carry;
                 return;
             }
@@ -1195,14 +2654,22 @@ namespace KamisOfSengoku.Sim
             // Resume gathering previous or nearest node of same resource kind
             if (u.LastGatherNodeId >= 0)
             {
-                if (_buildingById.TryGetValue(u.LastGatherNodeId, out var farm) &&
-                    farm.Kind == BuildingKind.Farm && farm.Hp > 0f && farm.IsConstructed && farm.FoodRemaining > 0.05f)
+                if (_buildingById.TryGetValue(u.LastGatherNodeId, out var prevB) && prevB.Hp > 0f && prevB.IsConstructed)
                 {
-                    u.Order = new UnitOrder { Kind = OrderKind.Gather, TargetId = farm.Id, HasTargetPos = true, TargetPos = new Vec2(farm.X, farm.Z) };
-                    AssignUnitPath(u, farm.X, farm.Z, false);
-                    return;
+                    if (prevB.EnterpriseId > 0 && IsAlliedEnterpriseForTeam(prevB.EnterpriseId, u.Team))
+                    {
+                        u.Order = new UnitOrder { Kind = OrderKind.Gather, TargetId = prevB.Id, HasTargetPos = true, TargetPos = new Vec2(prevB.X, prevB.Z) };
+                        AssignApproachPath(u, prevB.X, prevB.Z, prevB.Radius + u.Radius + 0.65f, false);
+                        return;
+                    }
+                    if (prevB.Kind == BuildingKind.Farm && prevB.FoodRemaining > 0.05f && !IsFarmOccupiedByAnother(prevB.Id, u.Id))
+                    {
+                        u.Order = new UnitOrder { Kind = OrderKind.Gather, TargetId = prevB.Id, HasTargetPos = true, TargetPos = new Vec2(prevB.X, prevB.Z) };
+                        AssignApproachPath(u, prevB.X, prevB.Z, 1.15f, false);
+                        return;
+                    }
                 }
-                if (_resourceById.TryGetValue(u.LastGatherNodeId, out var node) && !node.Depleted && node.Amount > 0f)
+                if (_resourceById.TryGetValue(u.LastGatherNodeId, out var node) && !node.Depleted && node.Amount > 0f && !IsNodeBlockedForUnit(u.Id, node.Id))
                 {
                     AssignGatherNode(u, node);
                     return;
@@ -1216,7 +2683,7 @@ namespace KamisOfSengoku.Sim
                 return;
             }
 
-            var next = FindNearestResourceNode(u.X, u.Z, desiredKind, false);
+            var next = FindNearestResourceNodeForUnit(u, desiredKind, false);
             if (next != null) AssignGatherNode(u, next);
             else u.Order = new UnitOrder { Kind = OrderKind.Idle };
         }
@@ -1225,43 +2692,18 @@ namespace KamisOfSengoku.Sim
         {
             if (TryAdvanceQueuedOrder(u)) return;
 
-            BuildingEntity? bestFreeFarm = null;
-            float bestFreeDist = float.PositiveInfinity;
-            BuildingEntity? bestAnyFarm = null;
-            float bestAnyDist = float.PositiveInfinity;
-
-            for (int i = 0; i < Buildings.Count; i++)
-            {
-                var b = Buildings[i];
-                if (b.Id == excludedFarmId || b.Team != u.Team || b.Kind != BuildingKind.Farm ||
-                    b.Hp <= 0f || !b.IsConstructed || b.FoodRemaining <= 0.05f)
-                    continue;
-                float d = Hypot(b.X - u.X, b.Z - u.Z);
-                if (d < bestAnyDist) { bestAnyDist = d; bestAnyFarm = b; }
-
-                bool occupied = false;
-                for (int ui = 0; ui < Units.Count; ui++)
-                {
-                    var o = Units[ui];
-                    if (o.Id == u.Id || o.Team != u.Team || o.Hp <= 0f) continue;
-                    if (o.Order.Kind == OrderKind.Gather && o.Order.TargetId == b.Id) { occupied = true; break; }
-                    if (o.Order.Kind == OrderKind.ReturnResource && o.LastGatherNodeId == b.Id) { occupied = true; break; }
-                }
-                if (!occupied && d < bestFreeDist) { bestFreeDist = d; bestFreeFarm = b; }
-            }
-
-            var chosenFarm = bestFreeFarm ?? bestAnyFarm;
+            var chosenFarm = FindNearestFreeFarm(u.Team, u.X, u.Z, 38.0f, excludedFarmId, u.Id);
             if (chosenFarm != null)
             {
                 u.LastGatherNodeId = chosenFarm.Id;
                 u.HasTargetGatherKind = true;
                 u.TargetGatherKind = ResourceKind.Food;
                 u.Order = new UnitOrder { Kind = OrderKind.Gather, TargetId = chosenFarm.Id, HasTargetPos = true, TargetPos = new Vec2(chosenFarm.X, chosenFarm.Z) };
-                AssignUnitPath(u, chosenFarm.X, chosenFarm.Z, false);
+                AssignApproachPath(u, chosenFarm.X, chosenFarm.Z, 1.15f, false);
                 return;
             }
 
-            var nextFood = FindNearestResourceNode(u.X, u.Z, ResourceKind.Food, false);
+            var nextFood = FindNearestResourceNodeForUnit(u, ResourceKind.Food, false);
             if (nextFood != null) AssignGatherNode(u, nextFood);
             else u.Order = new UnitOrder { Kind = OrderKind.Idle };
         }
@@ -1282,10 +2724,11 @@ namespace KamisOfSengoku.Sim
             }
 
             float dist = Hypot(b.X - u.X, b.Z - u.Z);
-            if (dist > b.Radius + u.Radius + 1.55f)
+            if (dist > b.Radius * 1.38f + u.Radius + 1.35f)
             {
-                if (u.Waypoints.Count == 0) AssignUnitPath(u, b.X, b.Z, false);
-                MoveAlongWaypoints(u, stats, dt);
+                if (u.Waypoints.Count == 0) AssignApproachPath(u, b.X, b.Z, b.Radius * 1.15f + u.Radius + 0.70f, false);
+                if (!MoveAlongWaypoints(u, stats, dt))
+                    HandleUnreachableApproachTick(u, dt);
                 return;
             }
 
@@ -1297,7 +2740,14 @@ namespace KamisOfSengoku.Sim
             if (u.GatherTimer >= 0.95f)
             {
                 u.GatherTimer -= 0.95f;
-                EmitEvent(SimEventType.BuildHammer, u.Team, b.X, b.Y + 0.9f, b.Z, b.Id, EnumCodec.ToKey(b.Kind));
+                // Emit hammer impact at villager's contact edge toward the building so sparks & sawdust erupt right where the hammer strikes!
+                float dx = b.X - u.X;
+                float dz = b.Z - u.Z;
+                float dl = MathF.Max(0.01f, MathF.Sqrt(dx * dx + dz * dz));
+                float hitX = u.X + (dx / dl) * MathF.Min(dl * 0.55f, u.Radius + 0.55f);
+                float hitZ = u.Z + (dz / dl) * MathF.Min(dl * 0.55f, u.Radius + 0.55f);
+                float hitY = Map.SampleHeight(hitX, hitZ) + 0.95f;
+                EmitEvent(SimEventType.BuildHammer, u.Team, hitX, hitY, hitZ, b.Id, EnumCodec.ToKey(b.Kind));
             }
 
             var bStats = GameData.GetBuilding(b.Kind);
@@ -1317,20 +2767,64 @@ namespace KamisOfSengoku.Sim
                         return;
                     if (b.Kind == BuildingKind.Farm)
                     {
-                        u.LastGatherNodeId = b.Id;
-                        u.HasTargetGatherKind = true;
-                        u.TargetGatherKind = ResourceKind.Food;
-                        u.Order = new UnitOrder { Kind = OrderKind.Gather, TargetId = b.Id, HasTargetPos = true, TargetPos = new Vec2(b.X, b.Z) };
-                        return;
+                        if (!IsFarmOccupiedByAnother(b.Id, u.Id))
+                        {
+                            u.LastGatherNodeId = b.Id;
+                            u.HasTargetGatherKind = true;
+                            u.TargetGatherKind = ResourceKind.Food;
+                            u.Order = new UnitOrder { Kind = OrderKind.Gather, TargetId = b.Id, HasTargetPos = true, TargetPos = new Vec2(b.X, b.Z) };
+                            return;
+                        }
+                        var freeFarm = FindNearestFreeFarm(u.Team, b.X, b.Z, 12.0f, b.Id, u.Id);
+                        if (freeFarm != null)
+                        {
+                            u.LastGatherNodeId = freeFarm.Id;
+                            u.HasTargetGatherKind = true;
+                            u.TargetGatherKind = ResourceKind.Food;
+                            u.Order = new UnitOrder { Kind = OrderKind.Gather, TargetId = freeFarm.Id, HasTargetPos = true, TargetPos = new Vec2(freeFarm.X, freeFarm.Z) };
+                            AssignApproachPath(u, freeFarm.X, freeFarm.Z, 1.15f, false);
+                            return;
+                        }
+                    }
+                    else if (b.Kind == BuildingKind.LumberCamp || b.Kind == BuildingKind.MiningCamp || b.Kind == BuildingKind.Mill)
+                    {
+                        // Auto-assign drop-off camp builder to nearest matching resource within 16m so they don't stand falsely idle!
+                        ResourceNode? autoNode = null;
+                        float bestD = 16.0f;
+                        for (int ri = 0; ri < Resources.Count; ri++)
+                        {
+                            var rn = Resources[ri];
+                            if (rn.Depleted || rn.Amount <= 0.05f) continue;
+                            bool matches = b.Kind == BuildingKind.LumberCamp ? rn.ResourceKind == ResourceKind.Wood
+                                : b.Kind == BuildingKind.Mill ? rn.ResourceKind == ResourceKind.Food
+                                : (rn.ResourceKind == ResourceKind.Gold || rn.ResourceKind == ResourceKind.Stone);
+                            if (!matches) continue;
+                            float rd = Hypot(rn.X - b.X, rn.Z - b.Z);
+                            if (rd < bestD) { bestD = rd; autoNode = rn; }
+                        }
+                        if (autoNode != null)
+                        {
+                            AssignGatherNode(u, autoNode);
+                            return;
+                        }
                     }
                     u.Order = new UnitOrder { Kind = OrderKind.Idle };
                 }
             }
             else
             {
-                b.Hp = MathF.Min(b.MaxHp, b.Hp + 28f * dt);
+                bool isNeutralStorm = b.Team == TeamConstants.NeutralPeasants && b.IsStormDamaged;
+                float repRate = isNeutralStorm ? 42f : 28f;
+                if (isNeutralStorm) b.LastRepairerTeam = u.Team;
+                b.Hp = MathF.Min(b.MaxHp, b.Hp + repRate * dt);
                 if (b.Hp >= b.MaxHp)
                 {
+                    if (isNeutralStorm)
+                    {
+                        b.IsStormDamaged = false;
+                        EmitEvent(SimEventType.BuildingComplete, u.Team, b.X, b.Y + 1.4f, b.Z, b.Id, EnumCodec.ToKey(b.Kind));
+                        OnNeutralStormBuildingRepaired(b, u.Team);
+                    }
                     if (!TryAdvanceQueuedOrder(u))
                         u.Order = new UnitOrder { Kind = OrderKind.Idle };
                 }
@@ -1353,16 +2847,28 @@ namespace KamisOfSengoku.Sim
                 return;
             }
             float dist = Hypot(b.X - u.X, b.Z - u.Z);
-            if (dist <= b.Radius + u.Radius + 1.35f)
+            if (dist <= b.Radius + u.Radius + 2.25f || ComputeDistanceToBuildingSurface(b, u.X, u.Z) <= u.Radius + 1.65f)
             {
                 u.GarrisonedInId = b.Id;
                 b.GarrisonedUnitIds.Add(u.Id);
                 u.Selected = false;
+                u.Vx = 0f; u.Vz = 0f;
+                u.Waypoints.Clear();
                 u.Order = new UnitOrder { Kind = OrderKind.Idle };
                 return;
             }
-            if (u.Waypoints.Count == 0) AssignUnitPath(u, b.X, b.Z, false);
-            MoveAlongWaypoints(u, stats, dt);
+            if (u.Waypoints.Count == 0) AssignApproachPath(u, b.X, b.Z, b.Radius + u.Radius + 0.45f, false);
+            if (!MoveAlongWaypoints(u, stats, dt) && dist > 0.1f)
+            {
+                float dirX = (b.X - u.X) / dist;
+                float dirZ = (b.Z - u.Z) / dist;
+                float spd = GetEffectiveUnitSpeed(u, stats);
+                u.X = Math.Clamp(u.X + dirX * spd * dt, -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
+                u.Z = Math.Clamp(u.Z + dirZ * spd * dt, -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
+                u.Y = Map.SampleHeight(u.X, u.Z);
+                u.Rotation = MathF.Atan2(dirX, dirZ);
+                u.AnimState = UnitAnimState.Walk;
+            }
         }
 
         private bool MoveAlongWaypoints(UnitEntity u, UnitStats stats, float dt)
@@ -1382,7 +2888,13 @@ namespace KamisOfSengoku.Sim
                 dz = wp.Z - u.Z;
                 dist = Hypot(dx, dz);
             }
-            if (u.Waypoints.Count == 1 && dist < 0.65f)
+            bool isCloseFoodGather = u.Order.Kind == OrderKind.Gather &&
+                _resourceById.TryGetValue(u.Order.TargetId, out var gNode) &&
+                (gNode.Kind == NatureKind.BerryBush || gNode.Kind == NatureKind.Deer);
+            float finalArrivalDist = isCloseFoodGather
+                ? 0.24f
+                : ((u.HasCustomFormation && (u.Order.Kind == OrderKind.Move || u.Order.Kind == OrderKind.AttackMove)) ? 0.28f : 0.65f);
+            if (u.Waypoints.Count == 1 && dist < finalArrivalDist)
             {
                 u.Waypoints.RemoveAt(0);
                 u.Vx = 0f; u.Vz = 0f;
@@ -1393,8 +2905,9 @@ namespace KamisOfSengoku.Sim
             float dirX = dist > 1e-4f ? dx / dist : 0f;
             float dirZ = dist > 1e-4f ? dz / dist : 0f;
 
-            var sep = IsUnitFlying(u) ? default : _spatial.ComputeSeparationVelocity(u, Units, 2.4f);
-            float sepScale = (u.Order.Kind == OrderKind.AttackUnit && IsMeleeOnlyAttacker(u.Kind)) ? 0.18f : 0.32f;
+            int ignoreSepUnitId = (u.Order.Kind == OrderKind.AttackUnit && IsMeleeOnlyAttacker(u.Kind)) ? u.Order.TargetId : -1;
+            var sep = IsUnitFlying(u) ? default : _spatial.ComputeSeparationVelocity(u, Units, 2.4f, ignoreSepUnitId);
+            float sepScale = (u.Order.Kind == OrderKind.AttackUnit && IsMeleeOnlyAttacker(u.Kind)) ? 0.24f : 0.42f;
             float vx = dirX * spd + sep.X * sepScale;
             float vz = dirZ * spd + sep.Z * sepScale;
 
@@ -1402,12 +2915,18 @@ namespace KamisOfSengoku.Sim
             float prevZ = u.Z;
             float nx = Math.Clamp(u.X + vx * dt, -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
             float nz = Math.Clamp(u.Z + vz * dt, -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
+            if (!float.IsFinite(nx) || !float.IsFinite(nz))
+            {
+                nx = u.X;
+                nz = u.Z;
+            }
 
-            // Tangential perimeter slide: if candidate step enters a solid building's perimeter,
-            // deflect smoothly along the tangent around that building toward the waypoint!
+            // Tangential perimeter slide: if candidate step enters a solid building or tree/mine perimeter,
+            // deflect smoothly along the tangent around that obstacle toward the waypoint!
             if (!IsUnitFlying(u))
             {
                 int skipGarrisonId = u.Order.Kind == OrderKind.Garrison ? u.Order.TargetId : -1;
+                bool slid = false;
                 for (int bi = 0; bi < Buildings.Count; bi++)
                 {
                     var b = Buildings[bi];
@@ -1435,7 +2954,45 @@ namespace KamisOfSengoku.Sim
                     vz = tanZ * spd + rnZ * (spd * 0.25f);
                     nx = Math.Clamp(u.X + vx * dt, -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
                     nz = Math.Clamp(u.Z + vz * dt, -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
+                    slid = true;
                     break;
+                }
+
+                if (!slid)
+                {
+                    int skipGatherId = u.Order.Kind == OrderKind.Gather ? u.Order.TargetId : -1;
+                    _resourceSpatial.QueryRadius(nx, nz, 3.2f, Resources, _resScratch);
+                    int rCount = Resources.Count;
+                    for (int k = 0; k < _resScratch.Count; k++)
+                    {
+                        int rIdx = _resScratch[k];
+                        if ((uint)rIdx >= (uint)rCount) continue;
+                        var r = Resources[rIdx];
+                        if (r.Depleted || r.Amount <= 0f || r.Id == skipGatherId || r.Kind == NatureKind.BerryBush || r.Kind == NatureKind.Deer) continue;
+
+                        float resRad = IsTreeKind(r.Kind) ? MathF.Max(0.55f, r.Radius * 0.58f) : (r.Radius * 0.78f);
+                        float minDist = resRad + u.Radius + 0.12f;
+                        float cdx = nx - r.X;
+                        float cdz = nz - r.Z;
+                        if (cdx * cdx + cdz * cdz >= minDist * minDist) continue;
+
+                        float rdx = u.X - r.X;
+                        float rdz = u.Z - r.Z;
+                        float rLen = Hypot(rdx, rdz);
+                        float rnX = rLen > 1e-4f ? rdx / rLen : 1f;
+                        float rnZ = rLen > 1e-4f ? rdz / rLen : 0f;
+
+                        float t1X = -rnZ, t1Z = rnX;
+                        float dot1 = t1X * dirX + t1Z * dirZ;
+                        float tanX = dot1 >= 0f ? t1X : -t1X;
+                        float tanZ = dot1 >= 0f ? t1Z : -t1Z;
+
+                        vx = tanX * spd + rnX * (spd * 0.22f);
+                        vz = tanZ * spd + rnZ * (spd * 0.22f);
+                        nx = Math.Clamp(u.X + vx * dt, -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
+                        nz = Math.Clamp(u.Z + vz * dt, -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
+                        break;
+                    }
                 }
             }
 
@@ -1458,8 +3015,9 @@ namespace KamisOfSengoku.Sim
                 u.X = nx; u.Z = nz;
             }
 
-            // Solid building push-out collision: no villager or soldier may ever clip into a house or wall!
+            // Solid building & resource push-out collision: no villager or soldier may ever clip into houses, walls, trees, or mines!
             ResolveSolidBuildingCollision(u);
+            ResolveSolidResourceCollision(u);
 
             float invDt = dt > 1e-4f ? 1f / dt : 0f;
             float actVx = (u.X - prevX) * invDt;
@@ -1490,22 +3048,89 @@ namespace KamisOfSengoku.Sim
             }
             else if (!IsUnitFlying(u))
             {
-                // Stuck re-path: if any active grounded unit makes < 0.12m progress over 0.5s (< 0.24 m/s),
-                // automatically re-route via A* around blocking buildings/obstacles!
-                if (actSpeed < 0.24f)
+                // 3-Stage Escalating Stuck Recovery (0.45s -> alternate perimeter angle; 1.05s -> walkable eject + opposite slot;
+                // 1.65s -> 8s temporary target blacklist & auto-switch to nearest reachable open resource node!)
+                if (!_unitProgressCheck.TryGetValue(u.Id, out var anchor))
+                {
+                    anchor = (u.X, u.Z, ElapsedSeconds);
+                    _unitProgressCheck[u.Id] = anchor;
+                }
+                float netMoved = Hypot(u.X - anchor.x, u.Z - anchor.z);
+                float sinceAnchor = ElapsedSeconds - anchor.time;
+
+                if (netMoved >= 0.90f)
+                {
+                    _unitProgressCheck[u.Id] = (u.X, u.Z, ElapsedSeconds);
+                    _unitStuckTimers[u.Id] = 0f;
+                    _unitStuckCount[u.Id] = 0;
+                }
+                else if (actSpeed < 0.35f || (sinceAnchor >= 0.45f && netMoved < 0.38f))
                 {
                     float stuck = (_unitStuckTimers.TryGetValue(u.Id, out float s0) ? s0 : 0f) + dt;
                     _unitStuckTimers[u.Id] = stuck;
-                    if (stuck >= 0.5f)
+                    int stage = _unitStuckCount.TryGetValue(u.Id, out int sc) ? sc : 0;
+
+                    if (stage == 0 && stuck >= 0.45f)
+                    {
+                        _unitStuckCount[u.Id] = 1;
+                        int altAngle = (u.Id % 2 == 0) ? 3 : -3;
+                        AssignTargetApproachPath(u, true, altAngle);
+                    }
+                    else if (stage == 1 && stuck >= 1.05f)
+                    {
+                        _unitStuckCount[u.Id] = 2;
+                        if (!Nav.IsWorldWalkable(u.X, u.Z))
+                        {
+                            var cell = Map.WorldToCell(u.X, u.Z);
+                            if (Nav.TryFindNearestWalkableCell(cell.cx, cell.cz, out int wcx, out int wcz, 8))
+                            {
+                                var w = Map.CellToWorld(wcx, wcz);
+                                if (IsSpotClearOfSolidBuildings(w.X, w.Z, u.Radius + 0.15f))
+                                {
+                                    u.X = Math.Clamp(w.X, -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
+                                    u.Z = Math.Clamp(w.Z, -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
+                                }
+                            }
+                        }
+                        AssignTargetApproachPath(u, true, 8); // opposite side perimeter slot
+                    }
+                    else if (stage >= 2 && stuck >= 1.65f)
                     {
                         _unitStuckTimers[u.Id] = 0f;
-                        var finalGoal = u.Order.HasTargetPos ? u.Order.TargetPos : u.Waypoints[u.Waypoints.Count - 1];
-                        AssignUnitPath(u, finalGoal.X, finalGoal.Z, true);
+                        _unitStuckCount[u.Id] = 0;
+                        _unitProgressCheck[u.Id] = (u.X, u.Z, ElapsedSeconds);
+
+                        if (u.Order.Kind == OrderKind.Gather)
+                        {
+                            // Blacklist congested/unreachable target node for 8 seconds and switch to nearest reachable open node!
+                            _unitBlockedNodes[(u.Id, u.Order.TargetId)] = ElapsedSeconds + 8.0f;
+                            var desiredKind = u.HasTargetGatherKind ? u.TargetGatherKind : ResourceKind.Wood;
+                            var altNode = FindNearestResourceNodeForUnit(u, desiredKind, false);
+                            if (altNode != null)
+                            {
+                                AssignGatherNode(u, altNode);
+                                return true;
+                            }
+                        }
+                        else if (u.Order.Kind == OrderKind.ReturnResource)
+                        {
+                            var drop = FindNearestDropoff(u.Team, u.CarryKind, u.X, u.Z);
+                            if (drop != null)
+                                AssignApproachPath(u, drop.X, drop.Z, drop.Radius + u.Radius + 0.85f, true, 5);
+                        }
+                        else if ((u.Order.Kind == OrderKind.Move || u.Order.Kind == OrderKind.AttackMove) && u.Order.HasTargetPos &&
+                                 Hypot(u.X - u.Order.TargetPos.X, u.Z - u.Order.TargetPos.Z) <= 2.2f)
+                        {
+                            u.Waypoints.Clear();
+                            u.Vx = 0f;
+                            u.Vz = 0f;
+                            return false;
+                        }
+                        else
+                        {
+                            AssignTargetApproachPath(u, true, 4);
+                        }
                     }
-                }
-                else
-                {
-                    _unitStuckTimers[u.Id] = 0f;
                 }
             }
 
@@ -1540,7 +3165,7 @@ namespace KamisOfSengoku.Sim
                         u.Order.Kind == OrderKind.AttackBuilding ||
                         u.Order.Kind == OrderKind.AttackAnimal ||
                         u.Order.Kind == OrderKind.AttackMove;
-                    u.AnimState = (isCombatOrder || spd >= 3.75f) ? UnitAnimState.Run : UnitAnimState.Walk;
+                    u.AnimState = (isCombatOrder || stats.MoveSpeed >= 4.7f) ? UnitAnimState.Run : UnitAnimState.Walk;
                 }
                 else if (u.Kind == UnitKind.Ozutsu)
                 {
@@ -1576,12 +3201,13 @@ namespace KamisOfSengoku.Sim
                 else if (kind == ResourceKind.Gold) rate *= ef.GoldGatherMultiplier;
                 else if (kind == ResourceKind.Stone) rate *= ef.StoneGatherMultiplier;
             }
+            if (p.Alignment >= 100f) rate *= 1.10f; // Kitsune +100 Peaceful Harmony gather boost
             if (!_humanTeams.Contains(team) && TeamConstants.IsPlayableTeam(team))
                 rate *= StrategicAi.GetDifficultyEcoMultiplier(Config.Difficulty);
             return rate;
         }
 
-        private float GetEffectiveUnitSpeed(UnitEntity u, UnitStats stats)
+        private float GetEffectiveUnitSpeed(UnitEntity u, UnitStats stats, bool ignoreFormationCap = false)
         {
             var p = Players[u.Team];
             var mods = GameData.GetCiv(p.Civ).Modifiers;
@@ -1589,6 +3215,8 @@ namespace KamisOfSengoku.Sim
 
             if (stats.HasClass(ArmorClass.Cavalry)) spd *= mods.CavalrySpeedMultiplier;
             if (stats.HasClass(ArmorClass.Infantry)) spd *= mods.InfantrySpeedMultiplier;
+            if (u.CommanderAuraTimer > 0f || u.IsSquadCommander) spd *= 1.10f;
+            if (IsDemonUnit(u) && p.Alignment <= -300f) spd *= 1.12f; // Oni -300 Demon Swiftness
 
             foreach (var tid in p.ResearchedTechs)
             {
@@ -1607,6 +3235,9 @@ namespace KamisOfSengoku.Sim
             if (u.FlyingTimer > 0f && u.Kind == UnitKind.HeroShiro) spd *= 1.42f;
             if (u.SlowTimer > 0f) spd *= 0.55f;
             if (u.Kind == UnitKind.DemonJorogumo && u.JorogumoMutated) spd *= 1.12f;
+            if (!ignoreFormationCap && u.FormationMoveSpeedCap > 0f &&
+                (u.Order.Kind == OrderKind.Move || u.Order.Kind == OrderKind.AttackMove))
+                spd = MathF.Min(spd, u.FormationMoveSpeedCap);
             return spd;
         }
 
@@ -1650,6 +3281,7 @@ namespace KamisOfSengoku.Sim
             float rate = ComputeEffectiveAttackRate(u, stats);
             float postWindup = rate * (1f - Math.Clamp(stats.HitTiming, 0.10f, 0.70f));
             u.AttackCooldown = MathF.Max(0.18f, postWindup);
+            u.AttackReleaseTimer = 0.36f;
         }
 
         private void StartAttackWindup(UnitEntity u, UnitStats stats, int targetId, PendingTargetType tType)
@@ -1658,7 +3290,9 @@ namespace KamisOfSengoku.Sim
             // SC2 Stutter-Step: only apply a tiny 0.12s windup-cancel guard here so kiting mid-windup
             // does NOT burn the entire attack cooldown; full post-hit cooldown applies on commit in ResolvePendingAttack!
             u.AttackCooldown = MathF.Max(u.AttackCooldown, 0.12f);
-            u.PendingAttackTimer = MathF.Max(0.08f, rate * stats.HitTiming);
+            float dur = MathF.Max(0.08f, rate * stats.HitTiming);
+            u.PendingAttackTimer = dur;
+            u.PendingAttackDuration = dur;
             u.PendingAttackTargetId = targetId;
             u.PendingAttackTargetType = tType;
             u.AttackSeq++;
@@ -1669,16 +3303,81 @@ namespace KamisOfSengoku.Sim
         private static void CancelPendingAttack(UnitEntity u)
         {
             u.PendingAttackTimer = 0f;
+            u.PendingAttackDuration = 0f;
             u.PendingAttackTargetId = -1;
             u.PendingAttackTargetType = PendingTargetType.None;
+            u.PendingBombThrow = false;
         }
 
         private void ResolvePendingAttack(UnitEntity u)
         {
             int targetId = u.PendingAttackTargetId;
             var targetType = u.PendingAttackTargetType;
+            bool isBombThrow = u.PendingBombThrow;
             CancelPendingAttack(u);
+            if (u.Hp <= 0f || u.GarrisonedInId >= 0) return;
             if (SunmoPeaceTimer > 0f && targetType != PendingTargetType.Animal) return;
+
+            if (isBombThrow)
+            {
+                float tx, ty, tz;
+                if (targetType == PendingTargetType.Unit &&
+                    _unitById.TryGetValue(targetId, out var bombTargetU) &&
+                    bombTargetU.Hp > 0f && bombTargetU.GarrisonedInId < 0)
+                {
+                    tx = bombTargetU.X;
+                    ty = bombTargetU.Y;
+                    tz = bombTargetU.Z;
+                }
+                else if (targetType == PendingTargetType.Building &&
+                         _buildingById.TryGetValue(targetId, out var bombTargetB) &&
+                         bombTargetB.Hp > 0f)
+                {
+                    tx = bombTargetB.X;
+                    ty = bombTargetB.Y;
+                    tz = bombTargetB.Z;
+                }
+                else
+                {
+                    return;
+                }
+
+                u.Rotation = MathF.Atan2(tx - u.X, tz - u.Z);
+                float fX = MathF.Sin(u.Rotation);
+                float fZ = MathF.Cos(u.Rotation);
+                float sx = u.X + fX * 0.35f;
+                float sy = u.Y + 2.05f;
+                float sz = u.Z + fZ * 0.35f;
+                SpawnProjectile(
+                    ProjectileKind.FireBomb,
+                    u.Team,
+                    24f,
+                    DamageType.Gunpowder,
+                    bonusVsBldg: 28f,
+                    splashRadius: 2.95f,
+                    startPos: new Vec3(sx, sy, sz),
+                    targetPos: new Vec3(tx, ty + 0.55f, tz),
+                    targetId: targetId,
+                    targetType: targetType,
+                    speed: 16.5f,
+                    arcHeight: 3.1f,
+                    isFlaming: true,
+                    effectBurn: 5.0f,
+                    sourceUnitId: u.Id);
+                u.AttackCooldown = 0.48f;
+                u.AttackReleaseTimer = 0.34f;
+                EmitEvent(SimEventType.FireArrowFired, u.Team, sx, sy, sz, u.Id, "fire_bomb_throw");
+                return;
+            }
+
+            // Shinobi / Iga Jonin shadow stealth MUST break on ANY attack target (Unit, Neutral, Yokai/Animal, Building)!
+            bool wasStealthAmbush = false;
+            if (u.StealthTimer > 0f)
+            {
+                wasStealthAmbush = true;
+                u.StealthTimer = 0f;
+                EmitEvent(SimEventType.IaidoCrit, u.Team, u.X, u.Y + 1.1f, u.Z, u.Id, "ambush");
+            }
 
             var stats = GameData.GetUnit(u.Kind);
             if (targetType == PendingTargetType.Animal)
@@ -1686,8 +3385,69 @@ namespace KamisOfSengoku.Sim
                 if (_animalById.TryGetValue(targetId, out var animal) && !animal.Dead)
                 {
                     ApplyCommitAttackCooldown(u, stats);
-                    var outA = ComputeUnitAttackOutput(u, null);
-                    ApplyDamageToAnimal(animal, outA.damage, u);
+                    if (u.Kind == UnitKind.Villager && animal.Kind == NatureKind.Deer)
+                    {
+                        u.GatherTool = VillagerTool.Spear;
+                        SpawnProjectile(
+                            ProjectileKind.HuntingSpear,
+                            u.Team,
+                            28f,
+                            DamageType.Pierce,
+                            0f,
+                            0f,
+                            new Vec3(u.X, u.Y + 1.35f, u.Z),
+                            new Vec3(animal.X, animal.Y + 0.75f, animal.Z),
+                            animal.Id,
+                            PendingTargetType.Animal,
+                            21f,
+                            0.85f,
+                            isFlaming: false,
+                            sourceUnitId: u.Id);
+                        EmitEvent(SimEventType.ArrowFired, u.Team, u.X, u.Y + 1.35f, u.Z, u.Id, "hunting_spear");
+                    }
+                    else if (stats.ProjectileKind != ProjectileKind.None)
+                    {
+                        var outA = ComputeUnitAttackOutput(u, null);
+                        bool isFlaming = (u.Kind == UnitKind.Yumi &&
+                            (Players[u.Team].Age >= 3 || Players[u.Team].ResearchedTechs.Contains(TechId.YumiArchery))) ||
+                            u.IsDemonCopy;
+                        float pDmg = isFlaming ? outA.damage + 2f : outA.damage;
+                        if (animal.IsMythic)
+                        {
+                            pDmg += stats.BonusVs[(int)BonusTarget.Demon];
+                            if (stats.HasClass(ArmorClass.Monk)) pDmg = MathF.Round(pDmg * 1.45f);
+                        }
+                        if (wasStealthAmbush) pDmg = MathF.Round(pDmg * 1.65f);
+                        SpawnProjectile(
+                            stats.ProjectileKind,
+                            u.Team,
+                            pDmg,
+                            stats.DamageType,
+                            0f,
+                            stats.SplashRadius,
+                            new Vec3(u.X, u.Y + 1.4f, u.Z),
+                            new Vec3(animal.X, animal.Y + 0.75f, animal.Z),
+                            animal.Id,
+                            PendingTargetType.Animal,
+                            stats.ProjectileSpeed > 0f ? stats.ProjectileSpeed : 24f,
+                            GetProjectileArcHeight(stats.ProjectileKind),
+                            isFlaming,
+                            sourceUnitId: u.Id);
+                        EmitEvent(isFlaming ? SimEventType.FireArrowFired : GetFireEventType(stats.ProjectileKind), u.Team, u.X, u.Y + 1.4f, u.Z, u.Id);
+                    }
+                    else
+                    {
+                        var outA = ComputeUnitAttackOutput(u, null);
+                        float aDmg = outA.damage;
+                        if (animal.IsMythic)
+                        {
+                            aDmg += stats.BonusVs[(int)BonusTarget.Demon];
+                            if (stats.HasClass(ArmorClass.Monk)) aDmg = MathF.Round(aDmg * 1.45f);
+                        }
+                        if (wasStealthAmbush) aDmg = MathF.Round(aDmg * 1.65f);
+                        ApplyDamageToAnimal(animal, aDmg, u);
+                        EmitEvent(SimEventType.MeleeHit, u.Team, animal.X, animal.Y + 0.7f, animal.Z, u.Id, EnumCodec.ToKey(u.Kind));
+                    }
                 }
                 return;
             }
@@ -1698,6 +3458,7 @@ namespace KamisOfSengoku.Sim
                 ApplyCommitAttackCooldown(u, stats);
                 var outB = ComputeUnitAttackOutput(u, null);
                 float dmg = outB.damage + outB.bonusVsBuilding;
+                if (wasStealthAmbush) dmg = MathF.Round(dmg * 1.65f);
                 if (stats.ProjectileKind != ProjectileKind.None)
                 {
                     SpawnProjectile(stats.ProjectileKind, u.Team, dmg, stats.DamageType, 0f, stats.SplashRadius,
@@ -1725,21 +3486,13 @@ namespace KamisOfSengoku.Sim
             if (stats.ProjectileKind == ProjectileKind.None)
             {
                 float hitRange = GetEffectiveUnitRange(u) + target.Radius + u.Radius;
-                if (Hypot(target.X - u.X, target.Z - u.Z) > hitRange + 1.15f)
+                if (Hypot(target.X - u.X, target.Z - u.Z) > hitRange + 1.35f)
                     return;
             }
 
             ApplyCommitAttackCooldown(u, stats);
             var outU = ComputeUnitAttackOutput(u, target);
-            float damage = outU.damage;
-
-            // Shinobi / Iga Jonin shadow ambush (+65%)
-            if (u.StealthTimer > 0f)
-            {
-                u.StealthTimer = 0f;
-                damage = MathF.Round(damage * 1.65f);
-                EmitEvent(SimEventType.IaidoCrit, u.Team, target.X, target.Y + 1f, target.Z, u.Id, "ambush");
-            }
+            float damage = wasStealthAmbush ? MathF.Round(outU.damage * 1.65f) : outU.damage;
 
             if (stats.ProjectileKind != ProjectileKind.None)
             {
@@ -1791,7 +3544,7 @@ namespace KamisOfSengoku.Sim
                 if (target.Kind == UnitKind.Ashigaru && !isAka)
                 {
                     ApplyDamageToUnit(target, damage + 4f, stats.DamageType, u.Team, 0.25f, false, u.Id);
-                    if (u.IsDemonCopy) IgniteUnit(target, 4.0f);
+                    if (u.IsDemonCopy) IgniteUnit(target, 4.0f, 8f, u.Team, u.Id);
                     ApplyKnockback(target, u.X, u.Z, 1.5f);
                     ApplyDamageToUnit(u, 11f, DamageType.Melee, target.Team, 0.28f, false, target.Id);
                     ApplyKnockback(u, target.X, target.Z, 2.5f);
@@ -1803,8 +3556,8 @@ namespace KamisOfSengoku.Sim
                     float splashRad = isAka ? 2.4f : 1.8f;
                     ApplyDamageToUnit(target, chargeDmg, stats.DamageType, u.Team, 0.32f, false, u.Id);
                     ApplyKnockback(target, u.X, u.Z, isAka ? 8.4f : 7.2f);
-                    if (isAka) { target.StunTimer = MathF.Max(target.StunTimer, 1.05f); IgniteUnit(target, 4.0f); }
-                    else if (u.IsDemonCopy) { IgniteUnit(target, 4.0f); }
+                    if (isAka) { target.StunTimer = MathF.Max(target.StunTimer, 1.05f); IgniteUnit(target, 4.0f, 8f, u.Team, u.Id); }
+                    else if (u.IsDemonCopy) { IgniteUnit(target, 4.0f, 8f, u.Team, u.Id); }
 
                     float splashDmg = MathF.Max(1f, MathF.Round(chargeDmg * (isAka ? 0.45f : 0.35f)));
                     _spatial.QueryRadius(target.X, target.Z, splashRad, Units, _cleaveScratch);
@@ -1815,8 +3568,8 @@ namespace KamisOfSengoku.Sim
                         if (o.Id == target.Id || o.Hp <= 0f || !AreTeamsHostile(u.Team, o.Team) || IsAirborneUnit(o)) continue;
                         ApplyDamageToUnit(o, splashDmg, stats.DamageType, u.Team, 0.24f, false, u.Id);
                         ApplyKnockback(o, u.X, u.Z, isAka ? 5.6f : 4.5f);
-                        if (isAka) { o.StunTimer = MathF.Max(o.StunTimer, 0.85f); IgniteUnit(o, 4.0f); }
-                        else if (u.IsDemonCopy) { IgniteUnit(o, 4.0f); }
+                        if (isAka) { o.StunTimer = MathF.Max(o.StunTimer, 0.85f); IgniteUnit(o, 4.0f, 8f, u.Team, u.Id); }
+                        else if (u.IsDemonCopy) { IgniteUnit(o, 4.0f, 8f, u.Team, u.Id); }
                     }
                     EmitEvent(SimEventType.ChargeImpact, u.Team, target.X, target.Y + 0.9f, target.Z, u.Id, target.Id.ToString());
                 }
@@ -1831,7 +3584,7 @@ namespace KamisOfSengoku.Sim
                 float mainDmg = isSlam ? MathF.Round(damage * 1.45f) : damage;
                 float cleaveRad = isSlam ? 3.2f : 2.1f;
                 ApplyDamageToUnit(target, mainDmg, stats.DamageType, u.Team, 0.32f, false, u.Id);
-                IgniteUnit(target, 4.0f);
+                IgniteUnit(target, 4.0f, 8f, u.Team, u.Id);
                 ApplyKnockback(target, u.X, u.Z, isSlam ? 6.8f : 3.2f);
 
                 _spatial.QueryRadius(target.X, target.Z, cleaveRad, Units, _cleaveScratch);
@@ -1841,7 +3594,7 @@ namespace KamisOfSengoku.Sim
                     var o = _cleaveTargets[k];
                     if (o.Id == target.Id || o.Hp <= 0f || !AreTeamsHostile(u.Team, o.Team) || IsAirborneUnit(o)) continue;
                     ApplyDamageToUnit(o, MathF.Round(mainDmg * 0.48f), stats.DamageType, u.Team, 0.24f, false, u.Id);
-                    IgniteUnit(o, 4.0f);
+                    IgniteUnit(o, 4.0f, 8f, u.Team, u.Id);
                     if (isSlam) ApplyKnockback(o, u.X, u.Z, 4.8f);
                 }
                 EmitEvent(isSlam ? SimEventType.YokaiOniSlam : SimEventType.IaidoCrit, u.Team, target.X, target.Y + 1f, target.Z, u.Id, isSlam ? "quake" : "onijutsu");
@@ -1855,7 +3608,7 @@ namespace KamisOfSengoku.Sim
                 if (u.ComboCount % 3 == 0)
                 {
                     ApplyDamageToUnit(target, MathF.Round(damage * 1.75f), stats.DamageType, u.Team, 0.32f, false, u.Id);
-                    if (u.IsDemonCopy) IgniteUnit(target, 4.0f);
+                    if (u.IsDemonCopy) IgniteUnit(target, 4.0f, 8f, u.Team, u.Id);
                     ApplyKnockback(target, u.X, u.Z, 4.6f);
                     _spatial.QueryRadius(target.X, target.Z, 2.1f, Units, _cleaveScratch);
                     CopySpatialUnits(_cleaveScratch, _cleaveTargets);
@@ -1866,7 +3619,7 @@ namespace KamisOfSengoku.Sim
                         var o = _cleaveTargets[k];
                         if (o.Id == target.Id || o.Hp <= 0f || !AreTeamsHostile(u.Team, o.Team) || IsAirborneUnit(o)) continue;
                         ApplyDamageToUnit(o, cleaveDmg, stats.DamageType, u.Team, 0.24f, false, u.Id);
-                        if (u.IsDemonCopy) IgniteUnit(o, 4.0f);
+                        if (u.IsDemonCopy) IgniteUnit(o, 4.0f, 8f, u.Team, u.Id);
                         ApplyKnockback(o, u.X, u.Z, 3.0f);
                         cleaved++;
                     }
@@ -1937,18 +3690,25 @@ namespace KamisOfSengoku.Sim
                         totalDealt += MathF.Max(0f, pH - o.Hp);
                     }
                 }
-                if (totalDealt > 0f) u.Hp = MathF.Min(u.MaxHp, u.Hp + MathF.Round(totalDealt * 0.55f));
+                if (totalDealt > 0f) u.Hp = MathF.Min(u.MaxHp, u.Hp + MathF.Round(totalDealt * 0.35f));
                 EmitEvent(SimEventType.DemonSuuibaBloodNova, u.Team, target.X, target.Y + 0.9f, target.Z, u.Id);
                 return;
             }
 
             // Standard melee hit
             ApplyDamageToUnit(target, damage, stats.DamageType, u.Team, 0.22f, false, u.Id);
-            if (u.IsDemonCopy) IgniteUnit(target, 4.0f);
+            if (u.IsDemonCopy) IgniteUnit(target, 4.0f, 8f, u.Team, u.Id);
             EmitEvent(SimEventType.MeleeHit, u.Team, target.X, target.Y + 0.9f, target.Z, u.Id, EnumCodec.ToKey(u.Kind));
         }
 
         private bool IsDemonUnit(UnitEntity u) => GameData.GetUnit(u.Kind).HasClass(ArmorClass.Demon) || u.IsDemonCopy;
+
+        private static bool IsRegularDemonUnit(UnitEntity u) =>
+            !u.IsDemonCopy && (
+                u.Kind == UnitKind.DemonAkuryo ||
+                u.Kind == UnitKind.DemonJorogumo ||
+                u.Kind == UnitKind.DemonOndeko ||
+                u.Kind == UnitKind.DemonSuuiba);
 
         private bool HasDaimyoAura(UnitEntity unit)
         {
@@ -1995,16 +3755,18 @@ namespace KamisOfSengoku.Sim
             }
 
             if (HasDaimyoAura(attacker)) atk = MathF.Round(atk * 1.2f);
+            if (attacker.IsSquadCommander || attacker.CommanderAuraTimer > 0f) atk = MathF.Round(atk * 1.15f);
             if (attacker.SolarBuffTimer > 0f) atk = MathF.Round(atk * 1.4f);
 
             bool isDemon = IsDemonUnit(attacker);
-            if (player.Alignment >= 400f && !isDemon) atk = MathF.Round(atk * 1.20f);
+            if (!isDemon && player.Alignment >= 400f) atk = MathF.Round(atk * 1.18f);
             else if (isDemon)
             {
                 float oniScore = MathF.Max(0f, -player.Alignment);
-                if (oniScore >= 400f) atk = MathF.Round(atk * 1.35f);
-                else if (oniScore >= 200f) atk = MathF.Round(atk * 1.15f);
+                if (oniScore >= 400f) atk = MathF.Round(atk * 1.22f);
+                else if (oniScore >= 200f) atk = MathF.Round(atk * 1.10f);
             }
+            if (player.Alignment <= -100f) bonusVsBuilding += MathF.Round(atk * 0.10f);
             if (attacker.CurseTimer > 0f) atk = MathF.Max(1f, MathF.Round(atk * 0.62f));
 
             float bonus = 0f;
@@ -2025,16 +3787,100 @@ namespace KamisOfSengoku.Sim
             }
 
             float totalDmg = atk + bonus;
-            if (target != null && stats.HasClass(ArmorClass.Monk) && IsDemonUnit(target))
-                totalDmg = MathF.Round(totalDmg * 1.45f);
+            if (target != null && IsDemonUnit(target))
+            {
+                if (stats.HasClass(ArmorClass.Monk))
+                    totalDmg = MathF.Round(totalDmg * 1.45f);
+                else if (!isDemon && player.Alignment >= 500f)
+                    totalDmg = MathF.Round(totalDmg * 1.35f);
+                else if (!isDemon && player.Alignment >= 300f)
+                    totalDmg = MathF.Round(totalDmg * 1.20f);
+            }
             return (totalDmg, bonusVsBuilding);
         }
 
-        private static void IgniteUnit(UnitEntity target, float duration = 4.0f)
+        private static void IgniteUnit(UnitEntity target, float duration = 4.0f, float dps = 8f, int sourceTeam = -1, int sourceUnitId = -1)
         {
             if (target.Hp <= 0f || target.FireImmune || target.IsDemonCopy || target.InvulnerableTimer > 0f) return;
             target.BurnTimer = MathF.Max(target.BurnTimer, duration);
+            target.BurnDps = MathF.Max(target.BurnDps, dps);
+            if (sourceTeam >= 0) target.BurnSourceTeam = sourceTeam;
+            if (sourceUnitId >= 0) target.BurnSourceUnitId = sourceUnitId;
             if (target.BurnTickTimer <= 0f) target.BurnTickTimer = 0.5f;
+        }
+
+        private void TriggerPeasantBuildingAlarm(BuildingEntity anchorBldg, int attackerTeam)
+        {
+            if (!TeamConstants.IsPlayableTeam(attackerTeam) || anchorBldg.Hp <= 0f) return;
+            int teamBit = 1 << attackerTeam;
+            bool firstAlert = (anchorBldg.HostileToTeamsMask & teamBit) == 0;
+            anchorBldg.HostileToTeamsMask |= teamBit;
+
+            for (int i = 0; i < Buildings.Count; i++)
+            {
+                var b = Buildings[i];
+                if (b.Hp <= 0f || !b.IsConstructed || b.Team != TeamConstants.NeutralPeasants || b.Kind == BuildingKind.Farm) continue;
+                if (Hypot(b.X - anchorBldg.X, b.Z - anchorBldg.Z) <= 22.0f)
+                    b.HostileToTeamsMask |= teamBit;
+            }
+
+            // All surviving untied peaceful villagers within 26m panic and sprint inside the home building!
+            for (int i = 0; i < Units.Count; i++)
+            {
+                var p = Units[i];
+                if (p.Hp <= 0f || p.GarrisonedInId >= 0 || p.Kind != UnitKind.PeacefulPeasant || p.Team != TeamConstants.NeutralPeasants) continue;
+                if (p.IsCaptiveTied) continue;
+                if (Hypot(p.X - anchorBldg.X, p.Z - anchorBldg.Z) <= 26.0f)
+                {
+                    p.FleeToBuildingId = anchorBldg.Id;
+                    p.FleeTimer = MathF.Max(p.FleeTimer, 8.0f);
+                    p.GatherTool = VillagerTool.None;
+                    p.Order = new UnitOrder { Kind = OrderKind.Move, HasTargetPos = true, TargetPos = new Vec2(anchorBldg.X, anchorBldg.Z), TargetId = anchorBldg.Id };
+                    AssignUnitPath(p, anchorBldg.X, anchorBldg.Z, false);
+                }
+            }
+
+            if (firstAlert)
+            {
+                EmitEvent(SimEventType.ToastNotice, attackerTeam, anchorBldg.X, anchorBldg.Y + 1.8f, anchorBldg.Z, anchorBldg.Id,
+                    "Жители хутора укрылись в здании и отстреливаются!");
+            }
+        }
+
+        private void TriggerPeasantVillageAlarm(UnitEntity victimPeasant, int attackerTeam)
+        {
+            if (!TeamConstants.IsPlayableTeam(attackerTeam)) return;
+            BuildingEntity? homeBldg = null;
+            if (victimPeasant.HomeEnterpriseId > 0 &&
+                _enterpriseById.TryGetValue(victimPeasant.HomeEnterpriseId, out var homeEnt) &&
+                _buildingById.TryGetValue(homeEnt.MainBuildingId, out var entMain) &&
+                entMain.Hp > 0f && entMain.IsConstructed && entMain.Team == TeamConstants.NeutralPeasants &&
+                entMain.Kind != BuildingKind.Farm)
+            {
+                homeBldg = entMain;
+            }
+            if (homeBldg == null)
+            {
+                float bestD = 28.0f;
+                for (int i = 0; i < Buildings.Count; i++)
+                {
+                    var b = Buildings[i];
+                    if (b.Hp <= 0f || !b.IsConstructed || b.Team != TeamConstants.NeutralPeasants || b.Kind == BuildingKind.Farm) continue;
+                    float d = Hypot(b.X - victimPeasant.X, b.Z - victimPeasant.Z);
+                    if (d < bestD) { bestD = d; homeBldg = b; }
+                }
+            }
+            if (homeBldg != null)
+                TriggerPeasantBuildingAlarm(homeBldg, attackerTeam);
+            else if (victimPeasant.Hp > 0f)
+                TriggerPeasantFlee(victimPeasant, attackerTeam);
+        }
+
+        private bool IsAlreadyFightingCloseFoe(UnitEntity u)
+        {
+            if (u.Order.Kind != OrderKind.AttackUnit || u.Order.TargetId < 0) return false;
+            if (!_unitById.TryGetValue(u.Order.TargetId, out var cur) || cur.Hp <= 0f || cur.GarrisonedInId >= 0) return false;
+            return Hypot(cur.X - u.X, cur.Z - u.Z) <= 4.5f;
         }
 
         private void ApplyDamageToUnit(UnitEntity target, float rawDamage, DamageType damageType, int attackerTeam, float flashDuration = 0.22f, bool isFire = false, int killerUnitId = -1)
@@ -2043,6 +3889,10 @@ namespace KamisOfSengoku.Sim
             if (target.Team == TeamConstants.NeutralEdoia || target.Team == TeamConstants.NeutralQuest || SunmoPeaceTimer > 0f) return;
             if (target.InvulnerableTimer > 0f || target.DevouredByHeroId >= 0 || target.EmergeTimer > 0f || target.AwakenDelay > 0f) return;
             if (isFire && (target.FireImmune || target.IsDemonCopy)) return;
+
+            // Defense-in-depth: force attacker stealth reveal before damage/retaliation checks
+            if (killerUnitId >= 0 && _unitById.TryGetValue(killerUnitId, out var killerUnit) && killerUnit.StealthTimer > 0f)
+                killerUnit.StealthTimer = 0f;
 
             if (attackerTeam == TeamConstants.NeutralShumon && target.Kind == UnitKind.Villager && TeamConstants.IsPlayableTeam(target.Team))
             {
@@ -2065,6 +3915,11 @@ namespace KamisOfSengoku.Sim
                 if (target.Kind != UnitKind.Villager) { meleeArmor += ef.AllCombatMeleeArmorBonus; pierceArmor += ef.AllCombatPierceArmorBonus; }
                 if (stats.IsAltarHero) { meleeArmor += ef.HeroMeleeArmorBonus; pierceArmor += ef.HeroPierceArmorBonus; }
             }
+            if (targetPlayer.Alignment >= 200f && !IsDemonUnit(target))
+            {
+                meleeArmor += 1f;
+                pierceArmor += 1f;
+            }
 
             // Tokugawa Hatamoto protective aura (-20% damage)
             float hatamotoMit = 1.0f;
@@ -2079,6 +3934,7 @@ namespace KamisOfSengoku.Sim
             }
 
             float heroArmorBonus = stats.IsAltarHero && target.HeroLevel > 1 ? MathF.Floor((target.HeroLevel - 1) * 0.6f) : 0f;
+            if (target.IsSquadCommander || target.CommanderAuraTimer > 0f) { meleeArmor += 1f; pierceArmor += 1f; }
             float armor = damageType switch
             {
                 DamageType.Melee => meleeArmor + heroArmorBonus,
@@ -2101,64 +3957,198 @@ namespace KamisOfSengoku.Sim
                 return;
             }
 
-            // Peaceful Miyazaki villagers briefly flee if attacked
+            // Peaceful villagers flee into their home building & open light self-defense when struck by a playable team
             if (target.Kind == UnitKind.PeacefulPeasant && attackerTeam != target.Team)
             {
-                TriggerPeasantFlee(target, attackerTeam);
+                if (!target.IsCaptiveTied)
+                {
+                    // Brief hit-stagger on the struck villager so an explicit attacker can finish the kill
+                    // while unharmed village neighbors safely sprint inside the building!
+                    target.SlowTimer = MathF.Max(target.SlowTimer, 2.4f);
+                    if (TeamConstants.IsPlayableTeam(attackerTeam))
+                        TriggerPeasantVillageAlarm(target, attackerTeam);
+                    else
+                        TriggerPeasantFlee(target, attackerTeam);
+                }
                 return;
             }
 
-            // Allow idle friendly military units to defend themselves if attacked first by NeutralShumon (bandits/nomads/shrine guardians),
-            // while keeping villagers from suicidally chasing samurai or raiders!
-            if (attackerTeam == TeamConstants.NeutralShumon &&
-                target.Order.Kind == OrderKind.Idle &&
-                TeamConstants.IsPlayableTeam(target.Team) &&
+            // Smart Villager Self-Preservation: playable villagers flee immediately when struck by hostile forces/predators!
+            if (target.Kind == UnitKind.Villager && TeamConstants.IsPlayableTeam(target.Team) &&
+                attackerTeam != target.Team && SunmoPeaceTimer <= 0f)
+            {
+                if (target.ManualOrderGraceTimer <= 0f)
+                {
+                    float thX = target.X - MathF.Sin(target.Rotation) * 4f;
+                    float thZ = target.Z - MathF.Cos(target.Rotation) * 4f;
+                    if (killerUnitId >= 0 && _unitById.TryGetValue(killerUnitId, out var kU) && kU.Hp > 0f)
+                    {
+                        thX = kU.X;
+                        thZ = kU.Z;
+                    }
+                    else if (HasVillagerThreatNearby(target, 16.0f, out float nearX, out float nearZ))
+                    {
+                        thX = nearX;
+                        thZ = nearZ;
+                    }
+                    TriggerVillagerSelfPreservation(target, thX, thZ);
+                }
+                return;
+            }
+
+            // Deep Combat Retaliation & Pack Alert:
+            // Any armed non-civilian unit (NeutralShumon bandits/raiders OR playable military) struck by a hostile team
+            // retaliates against the attacker (even at archer/fireball range!), alerts packmates/allies, and extends leash!
+            if (stats.Attack > 0f &&
                 target.Kind != UnitKind.Villager &&
                 target.Kind != UnitKind.PeacefulPeasant &&
                 target.Kind != UnitKind.EdoiaVillager &&
                 target.Kind != UnitKind.QuestWife &&
-                stats.Attack > 0f &&
-                SunmoPeaceTimer <= 0f)
+                !target.IsCaptiveTied &&
+                SunmoPeaceTimer <= 0f &&
+                attackerTeam >= 0 &&
+                AreTeamsHostile(target.Team, attackerTeam))
             {
-                float retRange = MathF.Max(GetEffectiveUnitRange(target) + 4f, 12.0f);
-                _spatial.QueryRadius(target.X, target.Z, retRange, Units, _retaliateScratch);
-                UnitEntity? shumonAttacker = null;
-                float bestDist = retRange;
-                int uCount = Units.Count;
-                for (int k = 0; k < _retaliateScratch.Count; k++)
+                bool targetMeleeOnly = IsMeleeOnlyAttacker(target.Kind);
+                UnitEntity? attacker = null;
+                if (killerUnitId >= 0 && _unitById.TryGetValue(killerUnitId, out var kCand) &&
+                    kCand.Hp > 0f && kCand.GarrisonedInId < 0 && kCand.StealthTimer <= 0f &&
+                    AreTeamsHostile(target.Team, kCand.Team) &&
+                    (!IsAirborneUnit(kCand) || !targetMeleeOnly))
                 {
-                    int idx = _retaliateScratch[k];
-                    if ((uint)idx >= (uint)uCount) continue;
-                    var cand = Units[idx];
-                    if (cand.Hp <= 0f || cand.GarrisonedInId >= 0 || cand.Team != TeamConstants.NeutralShumon || cand.StealthTimer > 0f)
-                        continue;
-                    float d = Hypot(cand.X - target.X, cand.Z - target.Z);
-                    if (d <= bestDist) { bestDist = d; shumonAttacker = cand; }
-                }
-                if (shumonAttacker != null)
-                {
-                    if (!target.HasGuardPos)
-                    {
-                        target.GuardPos = new Vec2(target.X, target.Z);
-                        target.HasGuardPos = true;
-                    }
-                    target.IsAutoAcquireOrder = true;
-                    target.Order = new UnitOrder { Kind = OrderKind.AttackUnit, TargetId = shumonAttacker.Id, HasTargetPos = true, TargetPos = new Vec2(shumonAttacker.X, shumonAttacker.Z) };
-                    if (target.Stance != Stance.StandGround) AssignUnitPath(target, shumonAttacker.X, shumonAttacker.Z, false);
+                    attacker = kCand;
                 }
                 else
                 {
-                    var hostileAnimal = FindNearestHostileAnimal(target.X, target.Z, retRange);
-                    if (hostileAnimal != null)
+                    float scanRange = MathF.Max(22.0f, GetEffectiveUnitRange(target) + 8.0f);
+                    _spatial.QueryRadius(target.X, target.Z, scanRange, Units, _retaliateScratch);
+                    float bestDist = scanRange;
+                    int uCount = Units.Count;
+                    for (int k = 0; k < _retaliateScratch.Count; k++)
                     {
-                        if (!target.HasGuardPos)
+                        int idx = _retaliateScratch[k];
+                        if ((uint)idx >= (uint)uCount) continue;
+                        var cand = Units[idx];
+                        if (cand.Hp <= 0f || cand.GarrisonedInId >= 0 || cand.StealthTimer > 0f) continue;
+                        if (cand.Team != attackerTeam || !AreTeamsHostile(target.Team, cand.Team)) continue;
+                        if (IsAirborneUnit(cand) && targetMeleeOnly) continue;
+                        float d = Hypot(cand.X - target.X, cand.Z - target.Z);
+                        if (d <= bestDist) { bestDist = d; attacker = cand; }
+                    }
+                }
+
+                if (target.Team == TeamConstants.NeutralShumon)
+                {
+                    if (attacker != null)
+                    {
+                        target.ProvokedTimer = MathF.Max(target.ProvokedTimer, 8.0f);
+                        if (target.Order.Kind == OrderKind.Idle || target.Order.Kind == OrderKind.Move || !IsAlreadyFightingCloseFoe(target))
                         {
-                            target.GuardPos = new Vec2(target.X, target.Z);
-                            target.HasGuardPos = true;
+                            if (!target.HasGuardPos)
+                            {
+                                target.GuardPos = new Vec2(target.X, target.Z);
+                                target.HasGuardPos = true;
+                            }
+                            target.IsAutoAcquireOrder = true;
+                            target.Order = new UnitOrder { Kind = OrderKind.AttackUnit, TargetId = attacker.Id, HasTargetPos = true, TargetPos = new Vec2(attacker.X, attacker.Z) };
+                            AssignUnitPath(target, attacker.X, attacker.Z, true);
                         }
-                        target.IsAutoAcquireOrder = true;
-                        target.Order = new UnitOrder { Kind = OrderKind.AttackAnimal, TargetId = hostileAnimal.Id, HasTargetPos = true, TargetPos = new Vec2(hostileAnimal.X, hostileAnimal.Z) };
-                        if (target.Stance != Stance.StandGround) AssignUnitPath(target, hostileAnimal.X, hostileAnimal.Z, false);
+
+                        // Pack Alert: nearby NeutralShumon campmates within 13.5m immediately charge the attacker!
+                        _spatial.QueryRadius(target.X, target.Z, 13.5f, Units, _retaliateScratch);
+                        int uCount = Units.Count;
+                        for (int k = 0; k < _retaliateScratch.Count; k++)
+                        {
+                            int idx = _retaliateScratch[k];
+                            if ((uint)idx >= (uint)uCount) continue;
+                            var mate = Units[idx];
+                            if (mate.Id == target.Id || mate.Hp <= 0f || mate.GarrisonedInId >= 0 || mate.Team != TeamConstants.NeutralShumon || mate.IsCaptiveTied) continue;
+                            if (GameData.GetUnit(mate.Kind).Attack <= 0f) continue;
+                            if (IsAirborneUnit(attacker) && IsMeleeOnlyAttacker(mate.Kind)) continue;
+                            mate.ProvokedTimer = MathF.Max(mate.ProvokedTimer, 8.0f);
+                            if (mate.Order.Kind == OrderKind.Idle || mate.Order.Kind == OrderKind.Move || !IsAlreadyFightingCloseFoe(mate))
+                            {
+                                if (!mate.HasGuardPos)
+                                {
+                                    mate.GuardPos = new Vec2(mate.X, mate.Z);
+                                    mate.HasGuardPos = true;
+                                }
+                                mate.IsAutoAcquireOrder = true;
+                                mate.Order = new UnitOrder { Kind = OrderKind.AttackUnit, TargetId = attacker.Id, HasTargetPos = true, TargetPos = new Vec2(attacker.X, attacker.Z) };
+                                AssignUnitPath(mate, attacker.X, attacker.Z, true);
+                            }
+                        }
+                    }
+                }
+                else if (TeamConstants.IsPlayableTeam(target.Team))
+                {
+                    if (attacker != null)
+                    {
+                        target.ProvokedTimer = MathF.Max(target.ProvokedTimer, 8.0f);
+                        if (target.Order.Kind == OrderKind.Idle)
+                        {
+                            if (target.Stance == Stance.StandGround)
+                            {
+                                float meleePad = targetMeleeOnly ? (target.Radius + 0.45f) : 0f;
+                                if (Hypot(attacker.X - target.X, attacker.Z - target.Z) <= GetEffectiveUnitRange(target) + attacker.Radius + meleePad)
+                                {
+                                    target.IsAutoAcquireOrder = true;
+                                    target.Order = new UnitOrder { Kind = OrderKind.AttackUnit, TargetId = attacker.Id, HasTargetPos = true, TargetPos = new Vec2(attacker.X, attacker.Z) };
+                                }
+                            }
+                            else
+                            {
+                                if (!target.HasGuardPos)
+                                {
+                                    target.GuardPos = new Vec2(target.X, target.Z);
+                                    target.HasGuardPos = true;
+                                }
+                                target.IsAutoAcquireOrder = true;
+                                target.Order = new UnitOrder { Kind = OrderKind.AttackUnit, TargetId = attacker.Id, HasTargetPos = true, TargetPos = new Vec2(attacker.X, attacker.Z) };
+                                AssignUnitPath(target, attacker.X, attacker.Z, false);
+                            }
+                        }
+
+                        // Nearby Ally Alert (8.5m) for AI teams or idle Aggressive allies
+                        _spatial.QueryRadius(target.X, target.Z, 8.5f, Units, _retaliateScratch);
+                        int uCount = Units.Count;
+                        for (int k = 0; k < _retaliateScratch.Count; k++)
+                        {
+                            int idx = _retaliateScratch[k];
+                            if ((uint)idx >= (uint)uCount) continue;
+                            var ally = Units[idx];
+                            if (ally.Id == target.Id || ally.Team != target.Team || ally.Hp <= 0f || ally.GarrisonedInId >= 0) continue;
+                            if (ally.Order.Kind != OrderKind.Idle || ally.Kind == UnitKind.Villager || ally.Stance == Stance.StandGround) continue;
+                            if (GameData.GetUnit(ally.Kind).Attack <= 0f) continue;
+                            if (_humanTeams.Contains(ally.Team) && ally.Stance != Stance.Aggressive) continue;
+                            if (IsAirborneUnit(attacker) && IsMeleeOnlyAttacker(ally.Kind)) continue;
+                            ally.ProvokedTimer = MathF.Max(ally.ProvokedTimer, 8.0f);
+                            if (!ally.HasGuardPos)
+                            {
+                                ally.GuardPos = new Vec2(ally.X, ally.Z);
+                                ally.HasGuardPos = true;
+                            }
+                            ally.IsAutoAcquireOrder = true;
+                            ally.Order = new UnitOrder { Kind = OrderKind.AttackUnit, TargetId = attacker.Id, HasTargetPos = true, TargetPos = new Vec2(attacker.X, attacker.Z) };
+                            AssignUnitPath(ally, attacker.X, attacker.Z, false);
+                        }
+                    }
+                    else if (attackerTeam == TeamConstants.NeutralShumon && target.Order.Kind == OrderKind.Idle)
+                    {
+                        float retRange = MathF.Max(GetEffectiveUnitRange(target) + 4f, 12.0f);
+                        var hostileAnimal = FindNearestHostileAnimal(target.X, target.Z, retRange);
+                        if (hostileAnimal != null)
+                        {
+                            if (!target.HasGuardPos)
+                            {
+                                target.GuardPos = new Vec2(target.X, target.Z);
+                                target.HasGuardPos = true;
+                            }
+                            target.ProvokedTimer = MathF.Max(target.ProvokedTimer, 8.0f);
+                            target.IsAutoAcquireOrder = true;
+                            target.Order = new UnitOrder { Kind = OrderKind.AttackAnimal, TargetId = hostileAnimal.Id, HasTargetPos = true, TargetPos = new Vec2(hostileAnimal.X, hostileAnimal.Z) };
+                            if (target.Stance != Stance.StandGround) AssignUnitPath(target, hostileAnimal.X, hostileAnimal.Z, false);
+                        }
                     }
                 }
             }
@@ -2173,9 +4163,107 @@ namespace KamisOfSengoku.Sim
 
             if (target.Kind == UnitKind.PeacefulPeasant && target.Team == TeamConstants.NeutralPeasants && TeamConstants.IsPlayableTeam(attackerTeam))
             {
-                AdjustAlignment(attackerTeam, -14f, "Убийство мирного жителя (+14 Они)");
-                Players[attackerTeam].Resources.Food += 20f;
-                Players[attackerTeam].Resources.Gold += 12f;
+                // Surviving villagers immediately shelter inside the home building & open light defensive fire!
+                TriggerPeasantVillageAlarm(target, attackerTeam);
+
+                // Annul Neutral Enterprise alliance/reward (check home enterprise -> nearest <= 26m -> any allied enterprise of attacker)
+                NeutralEnterpriseEntity? affectedEnt = null;
+                if (target.HomeEnterpriseId > 0 && _enterpriseById.TryGetValue(target.HomeEnterpriseId, out var homeEnt) && homeEnt.Status != 3)
+                {
+                    affectedEnt = homeEnt;
+                }
+                if (affectedEnt == null)
+                {
+                    float bestED = 26.0f;
+                    for (int ei = 0; ei < Enterprises.Count; ei++)
+                    {
+                        var e = Enterprises[ei];
+                        if (e.Status == 3) continue;
+                        float d = Hypot(e.X - target.X, e.Z - target.Z);
+                        if (d < bestED) { bestED = d; affectedEnt = e; }
+                    }
+                }
+                if (affectedEnt == null)
+                {
+                    float bestAlliedD = float.PositiveInfinity;
+                    for (int ei = 0; ei < Enterprises.Count; ei++)
+                    {
+                        var e = Enterprises[ei];
+                        if (e.Status == 2 && e.AlliedTeam == attackerTeam)
+                        {
+                            float d = Hypot(e.X - target.X, e.Z - target.Z);
+                            if (d < bestAlliedD) { bestAlliedD = d; affectedEnt = e; }
+                        }
+                    }
+                }
+
+                if (affectedEnt != null)
+                {
+                    if (affectedEnt.RewardGranted && affectedEnt.AlliedTeam == attackerTeam)
+                    {
+                        var ap = Players[attackerTeam];
+                        ap.Resources.Wood = MathF.Max(0f, ap.Resources.Wood - affectedEnt.GrantedReward.Wood);
+                        ap.Resources.Food = MathF.Max(0f, ap.Resources.Food - affectedEnt.GrantedReward.Food);
+                        ap.Resources.Gold = MathF.Max(0f, ap.Resources.Gold - affectedEnt.GrantedReward.Gold);
+                        ap.Resources.Stone = MathF.Max(0f, ap.Resources.Stone - affectedEnt.GrantedReward.Stone);
+                        affectedEnt.RewardGranted = false;
+                    }
+                    // Kick all villagers currently assigned to this enterprise back to Idle
+                    for (int ui = 0; ui < Units.Count; ui++)
+                    {
+                        var worker = Units[ui];
+                        if (worker.Hp <= 0f || worker.Order.Kind != OrderKind.Gather) continue;
+                        if (worker.Order.TargetId >= 0 && _buildingById.TryGetValue(worker.Order.TargetId, out var wb) &&
+                            wb.EnterpriseId == affectedEnt.Id)
+                        {
+                            worker.Order = new UnitOrder { Kind = OrderKind.Idle };
+                            worker.Waypoints.Clear();
+                            worker.CarryAmount = 0f;
+                            worker.GatherTool = VillagerTool.None;
+                        }
+                    }
+                    affectedEnt.Status = 3; // Razed / Betrayed
+                    affectedEnt.AlliedTeam = -1;
+                    affectedEnt.ResourceRemaining = 0f;
+                    affectedEnt.WorkersCount = 0;
+                    AdjustAlignment(attackerTeam, -35f, $"Убийство мирного жителя «{affectedEnt.Name}» (+35 Они)");
+                    EmitEvent(SimEventType.ToastNotice, attackerTeam, target.X, target.Y + 1.8f, target.Z, target.Id,
+                        $"Вы убили мирного жителя «{affectedEnt.Name}»! Союз разорван, бонусы задания аннулированы (+35 Они)!");
+                }
+                else
+                {
+                    // Check if peasant belonged to a completed storm-repair hamlet quest & revoke reward
+                    PeasantQuestState? affectedHamlet = null;
+                    for (int qi = 0; qi < _peasantQuests.Count; qi++)
+                    {
+                        var pq = _peasantQuests[qi];
+                        if (pq.Id == target.HomePeasantQuestId ||
+                            (pq.Status == 2 && pq.RewardGranted && pq.AcceptedByTeam == attackerTeam &&
+                             Hypot(pq.X - target.X, pq.Z - target.Z) <= 28.0f))
+                        {
+                            affectedHamlet = pq;
+                            break;
+                        }
+                    }
+                    if (affectedHamlet != null && affectedHamlet.RewardGranted && affectedHamlet.AcceptedByTeam == attackerTeam)
+                    {
+                        var ap = Players[attackerTeam];
+                        ap.Resources.Wood = MathF.Max(0f, ap.Resources.Wood - affectedHamlet.GrantedReward.Wood);
+                        ap.Resources.Food = MathF.Max(0f, ap.Resources.Food - affectedHamlet.GrantedReward.Food);
+                        ap.Resources.Gold = MathF.Max(0f, ap.Resources.Gold - affectedHamlet.GrantedReward.Gold);
+                        ap.Resources.Stone = MathF.Max(0f, ap.Resources.Stone - affectedHamlet.GrantedReward.Stone);
+                        affectedHamlet.RewardGranted = false;
+                        AdjustAlignment(attackerTeam, -35f, "Убийство мирного жителя (+35 Они)");
+                        EmitEvent(SimEventType.ToastNotice, attackerTeam, target.X, target.Y + 1.8f, target.Z, target.Id,
+                            "Вы убили мирного жителя! Бонусы задания аннулированы (+35 Они)!");
+                    }
+                    else
+                    {
+                        AdjustAlignment(attackerTeam, -20f, "Убийство мирного жителя (+20 Они)");
+                        EmitEvent(SimEventType.ToastNotice, attackerTeam, target.X, target.Y + 1.8f, target.Z, target.Id,
+                            "Вы убили мирного жителя! Карма сместилась к Они (+20 Они).");
+                    }
+                }
                 EmitEvent(SimEventType.PeasantPlunder, attackerTeam, target.X, target.Y + 1.1f, target.Z, target.Id);
             }
             else if (target.Kind == UnitKind.Villager && TeamConstants.IsPlayableTeam(attackerTeam) && attackerTeam != creditTeam)
@@ -2184,15 +4272,21 @@ namespace KamisOfSengoku.Sim
             }
 
             CancelPendingAttack(target);
+            target.Order = new UnitOrder { Kind = OrderKind.Idle };
+            target.Waypoints.Clear();
             target.QueuedOrders.Clear();
             _unitStuckTimers.Remove(target.Id);
+            _unitStuckCount.Remove(target.Id);
+            _unitProgressCheck.Remove(target.Id);
+            if (target.Team == TeamConstants.NeutralShumon && TeamConstants.IsPlayableTeam(attackerTeam))
+                NotifyEnterpriseThreatKilled(target.Id, isAnimal: false, attackerTeam);
             target.GatherTool = VillagerTool.None;
             target.AnimState = UnitAnimState.Death;
             target.DeathTimer = 0f;
             target.Vx = 0f; target.Vz = 0f; target.KnockVx = 0f; target.KnockVz = 0f;
             target.IsCharged = false; target.Selected = false;
 
-            // 1a. Release victim if a diving Akuryo died mid-possession
+            // 1a. Release victim if a diving Akuryo died mid-possession or Onijutsu died mid-devour
             if (target.PossessingTargetId >= 0)
             {
                 if (_unitById.TryGetValue(target.PossessingTargetId, out var possVic) && possVic.BeingPossessedById == target.Id)
@@ -2200,6 +4294,18 @@ namespace KamisOfSengoku.Sim
                 target.PossessingTargetId = -1;
                 target.PossessProgress = 0f;
             }
+            if (target.DevourVictimId >= 0)
+            {
+                if (_unitById.TryGetValue(target.DevourVictimId, out var devVic) && devVic.DevouredByHeroId == target.Id)
+                    devVic.DevouredByHeroId = -1;
+                target.DevourVictimId = -1;
+                target.DevourProgress = 0f;
+                target.DevourChomped = false;
+            }
+            target.FeastVictimId = -1;
+            target.FeastProgress = 0f;
+            target.FeastHealed = false;
+            target.DemonFeastTimer = 0f;
 
             // 1b. Akuryo emergence from dying possessed host
             if (target.PossessedByTeam >= 0)
@@ -2231,37 +4337,43 @@ namespace KamisOfSengoku.Sim
                 }
             }
 
-            // 3. 0.5-second Demon Feast after EVERY mortal kill (ALL Demons: Jorogumo, Akuryo, Ondeko, Suuiba, Onijutsu, Demon Copies)
-            if (!IsDemonUnit(target))
+            // 3. 1.15s cinematic Demon Feast after mortal kill (STRICTLY ONE regular demon per corpse; Hero Onijutsu uses Skill 3 only!)
+            if (!IsDemonUnit(target) && !target.CorpseConsumed && target.DevouredByHeroId < 0)
             {
                 UnitEntity? demonKiller = null;
                 if (killerUnitId >= 0 && _unitById.TryGetValue(killerUnitId, out var k) &&
-                    k.Hp > 0f && k.GarrisonedInId < 0 && IsDemonUnit(k))
+                    k.Hp > 0f && k.GarrisonedInId < 0 && IsRegularDemonUnit(k) &&
+                    k.DemonFeastTimer <= 0f && k.FeastVictimId < 0 && k.PossessingTargetId < 0 && k.JorogumoEatTimer <= 0f &&
+                    Hypot(k.X - target.X, k.Z - target.Z) <= 6.5f)
                 {
                     demonKiller = k;
                 }
                 else
                 {
-                    _spatial.QueryRadius(target.X, target.Z, 3.8f, Units, _deathFeastScratch);
-                    float bestD = 3.8f;
+                    _spatial.QueryRadius(target.X, target.Z, 5.0f, Units, _deathFeastScratch);
+                    float bestD = 5.0f;
                     int unitCount = Units.Count;
                     for (int idx = 0; idx < _deathFeastScratch.Count; idx++)
                     {
                         int uIdx = _deathFeastScratch[idx];
                         if ((uint)uIdx >= (uint)unitCount) continue;
                         var d = Units[uIdx];
-                        if (d.Hp <= 0f || d.GarrisonedInId >= 0 || d.Team != attackerTeam || !IsDemonUnit(d) || !AreTeamsHostile(d.Team, target.Team))
-                            continue;
+                        if (d.Hp <= 0f || d.GarrisonedInId >= 0 || !IsRegularDemonUnit(d)) continue;
+                        if (d.DemonFeastTimer > 0f || d.FeastVictimId >= 0 || d.PossessingTargetId >= 0 || d.JorogumoEatTimer > 0f) continue;
+                        if (d.Team != attackerTeam && !AreTeamsHostile(d.Team, target.Team)) continue;
                         float dist = Hypot(d.X - target.X, d.Z - target.Z);
                         if (dist <= bestD) { bestD = dist; demonKiller = d; }
                     }
                 }
 
-                if (demonKiller != null && demonKiller.DevourVictimId < 0 && demonKiller.PossessingTargetId < 0 && demonKiller.DemonFeastTimer <= 0f)
+                if (demonKiller != null)
                 {
+                    target.CorpseConsumed = true;
                     demonKiller.Rotation = MathF.Atan2(target.X - demonKiller.X, target.Z - demonKiller.Z);
-                    demonKiller.DemonFeastTimer = 0.5f;
-                    demonKiller.Hp = MathF.Min(demonKiller.MaxHp, demonKiller.Hp + 22f);
+                    demonKiller.DemonFeastTimer = 1.15f;
+                    demonKiller.FeastVictimId = target.Id;
+                    demonKiller.FeastProgress = 0.0f;
+                    demonKiller.FeastHealed = false;
                     CancelPendingAttack(demonKiller);
                     demonKiller.Vx = 0f;
                     demonKiller.Vz = 0f;
@@ -2272,7 +4384,6 @@ namespace KamisOfSengoku.Sim
                         demonKiller.JorogumoMutated = true;
                         demonKiller.JorogumoCombatCooldown = 7.0f;
                     }
-                    EmitEvent(SimEventType.DemonFeastKill, demonKiller.Team, target.X, target.Y + 0.65f, target.Z, demonKiller.Id, EnumCodec.ToKey(demonKiller.Kind));
                 }
             }
 
@@ -2329,6 +4440,7 @@ namespace KamisOfSengoku.Sim
         private void ApplyKnockback(UnitEntity target, float fromX, float fromZ, float impulse)
         {
             if (target.Hp <= 0f || target.GarrisonedInId >= 0 || target.InvulnerableTimer > 0f) return;
+            if (!float.IsFinite(fromX) || !float.IsFinite(fromZ) || !float.IsFinite(impulse)) return;
             float scale = target.Kind == UnitKind.Ozutsu ? 0.2f : 1.0f;
             float dx = target.X - fromX, dz = target.Z - fromZ;
             float dist = Hypot(dx, dz);
@@ -2359,6 +4471,8 @@ namespace KamisOfSengoku.Sim
             float armor = damageType == DamageType.Melee ? mArmor : damageType == DamageType.Pierce ? pArmor : damageType == DamageType.Gunpowder ? MathF.Floor(pArmor * 0.5f) : 0f;
             target.Hp = MathF.Max(0f, target.Hp - MathF.Max(1f, rawDamage - armor));
             MaybeEmitUnderAttack(target.Team, target.X, target.Y, target.Z, target.Id);
+            if (target.Hp > 0f && target.Team == TeamConstants.NeutralPeasants && TeamConstants.IsPlayableTeam(attackerTeam) && target.Kind != BuildingKind.Farm)
+                TriggerPeasantBuildingAlarm(target, attackerTeam);
             if (target.Hp <= 0f)
             {
                 target.Selected = false;
@@ -2696,7 +4810,7 @@ namespace KamisOfSengoku.Sim
                 float p = Math.Clamp(1f - u.SuuibaLeapTimer / dur, 0f, 1f);
                 u.X = u.SuuibaLeapStartX + (u.SuuibaLeapEndX - u.SuuibaLeapStartX) * p;
                 u.Z = u.SuuibaLeapStartZ + (u.SuuibaLeapEndZ - u.SuuibaLeapStartZ) * p;
-                u.Y = Map.SampleHeight(u.X, u.Z) + MathF.Sin(p * MathF.PI) * 4.4f;
+                u.Y = Map.SampleHeight(u.X, u.Z) + MathF.Sin(p * MathF.PI) * 5.2f;
                 u.Vx = 0f; u.Vz = 0f; u.AnimState = UnitAnimState.Leap;
                 CancelPendingAttack(u);
 
@@ -2704,35 +4818,56 @@ namespace KamisOfSengoku.Sim
                 {
                     u.X = u.SuuibaLeapEndX; u.Z = u.SuuibaLeapEndZ;
                     u.Y = Map.SampleHeight(u.X, u.Z);
+                    ResolveSolidBuildingCollision(u);
                     u.AnimState = UnitAnimState.Attack;
-                    u.AttackCooldown = 0.35f;
+                    u.AttackCooldown = 0.25f;
                     if (SunmoPeaceTimer <= 0f)
                     {
                         float totalDealt = 0f;
-                        _spatial.QueryRadius(u.X, u.Z, 3.8f, Units, _suuibaScratch);
+                        UnitEntity? bestLandedBackline = null;
+                        float bestLandedDist = float.PositiveInfinity;
+                        _spatial.QueryRadius(u.X, u.Z, 4.0f, Units, _suuibaScratch);
                         CopySpatialUnits(_suuibaScratch, _suuibaTargets);
                         for (int k = 0; k < _suuibaTargets.Count; k++)
                         {
                             var e = _suuibaTargets[k];
                             if (e.Hp <= 0f || !AreTeamsHostile(u.Team, e.Team) || e.Team == TeamConstants.NeutralPeasants || IsAirborneUnit(e)) continue;
                             float pHp = e.Hp;
-                            float slamDmg = MathF.Max(1f, MathF.Round(ComputeUnitAttackOutput(u, e).damage * 1.25f));
+                            float slamDmg = MathF.Max(1f, MathF.Round(ComputeUnitAttackOutput(u, e).damage * 1.15f));
                             ApplyDamageToUnit(e, slamDmg, DamageType.Melee, u.Team, 0.28f, false, u.Id);
-                            ApplyKnockback(e, u.X, u.Z, 3.6f);
+                            ApplyKnockback(e, u.X, u.Z, 3.4f);
                             totalDealt += MathF.Max(0f, pHp - e.Hp);
+                            if (e.Hp > 0f)
+                            {
+                                var eac = GameData.GetUnit(e.Kind).ArmorClasses;
+                                bool isB = (eac & (ArmorClass.Siege | ArmorClass.Archer | ArmorClass.Gunpowder)) != 0;
+                                float ed = Hypot(e.X - u.X, e.Z - u.Z) - (isB ? 4.0f : 0f);
+                                if (ed < bestLandedDist) { bestLandedDist = ed; bestLandedBackline = e; }
+                            }
                         }
-                        if (totalDealt > 0f) u.Hp = MathF.Min(u.MaxHp, u.Hp + MathF.Round(totalDealt * 0.55f));
+                        if (totalDealt > 0f) u.Hp = MathF.Min(u.MaxHp, u.Hp + MathF.Round(totalDealt * 0.35f));
+                        if (bestLandedBackline != null)
+                        {
+                            u.Order = new UnitOrder
+                            {
+                                Kind = OrderKind.AttackUnit,
+                                TargetId = bestLandedBackline.Id,
+                                HasTargetPos = true,
+                                TargetPos = new Vec2(bestLandedBackline.X, bestLandedBackline.Z)
+                            };
+                            u.Waypoints.Clear();
+                        }
                     }
                     EmitEvent(SimEventType.DemonSuuibaBloodNova, u.Team, u.X, u.Y + 0.9f, u.Z, u.Id);
                 }
                 return true;
             }
 
-            if (u.SuuibaLeapCooldown <= 0f && SunmoPeaceTimer <= 0f && u.Order.Kind != OrderKind.Move && u.Stance != Stance.StandGround)
+            if (u.SuuibaLeapCooldown <= 0f && SunmoPeaceTimer <= 0f && u.Stance != Stance.StandGround)
             {
-                _spatial.QueryRadius(u.X, u.Z, 13.5f, Units, _suuibaScratch);
+                _spatial.QueryRadius(u.X, u.Z, 18.5f, Units, _suuibaScratch);
                 UnitEntity? prey = null;
-                float bestDist = float.PositiveInfinity;
+                float bestScore = float.NegativeInfinity;
                 int unitCount = Units.Count;
                 for (int k = 0; k < _suuibaScratch.Count; k++)
                 {
@@ -2743,20 +4878,43 @@ namespace KamisOfSengoku.Sim
                         e.Team == TeamConstants.NeutralEdoia || e.Team == TeamConstants.NeutralQuest ||
                         e.Team == TeamConstants.NeutralShumon || IsAirborneUnit(e) || e.StealthTimer > 0f) continue;
                     float d = Hypot(e.X - u.X, e.Z - u.Z);
-                    if (d < 4.5f || d > 13.5f) continue;
+                    if (d < 3.2f || d > 18.5f) continue;
                     var ac = GameData.GetUnit(e.Kind).ArmorClasses;
-                    bool isBackline = (ac & (ArmorClass.Archer | ArmorClass.Siege | ArmorClass.Gunpowder)) != 0;
-                    if (isBackline && d < bestDist) { bestDist = d; prey = e; }
+                    bool isSiege = (ac & ArmorClass.Siege) != 0;
+                    bool isRanged = (ac & (ArmorClass.Archer | ArmorClass.Gunpowder)) != 0;
+                    bool isMonk = (ac & ArmorClass.Monk) != 0;
+                    if (!isSiege && !isRanged && !isMonk) continue;
+                    if (u.Order.Kind == OrderKind.Move && u.Order.HasTargetPos)
+                    {
+                        float toOrdX = u.Order.TargetPos.X - u.X;
+                        float toOrdZ = u.Order.TargetPos.Z - u.Z;
+                        float toPreyX = e.X - u.X;
+                        float toPreyZ = e.Z - u.Z;
+                        if (toOrdX * toPreyX + toOrdZ * toPreyZ <= 0f) continue;
+                    }
+                    float prio = isSiege ? 30f : isRanged ? 22f : 12f;
+                    float score = prio - d * 0.85f;
+                    if (score > bestScore) { bestScore = score; prey = e; }
                 }
                 if (prey != null)
                 {
+                    float ldx = prey.X - u.X;
+                    float ldz = prey.Z - u.Z;
+                    float lLen = MathF.Max(0.1f, MathF.Sqrt(ldx * ldx + ldz * ldz));
+                    float landX = Math.Clamp(prey.X + (ldx / lLen) * 1.15f, -MapData.MapHalf + 2.5f, MapData.MapHalf - 2.5f);
+                    float landZ = Math.Clamp(prey.Z + (ldz / lLen) * 1.15f, -MapData.MapHalf + 2.5f, MapData.MapHalf - 2.5f);
+                    if (!Nav.IsWorldWalkable(landX, landZ) || !IsSpotClearOfSolidBuildings(landX, landZ, u.Radius + 0.25f))
+                    {
+                        landX = Math.Clamp(prey.X, -MapData.MapHalf + 2.5f, MapData.MapHalf - 2.5f);
+                        landZ = Math.Clamp(prey.Z, -MapData.MapHalf + 2.5f, MapData.MapHalf - 2.5f);
+                    }
                     u.SuuibaLeapCooldown = 6.5f;
-                    u.SuuibaLeapDuration = 0.58f;
-                    u.SuuibaLeapTimer = 0.58f;
+                    u.SuuibaLeapDuration = 0.62f;
+                    u.SuuibaLeapTimer = 0.62f;
                     u.SuuibaLeapStartX = u.X; u.SuuibaLeapStartZ = u.Z;
-                    u.SuuibaLeapEndX = Math.Clamp(prey.X, -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
-                    u.SuuibaLeapEndZ = Math.Clamp(prey.Z, -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
-                    u.Rotation = MathF.Atan2(u.SuuibaLeapEndX - u.X, u.SuuibaLeapEndZ - u.Z);
+                    u.SuuibaLeapEndX = landX;
+                    u.SuuibaLeapEndZ = landZ;
+                    u.Rotation = MathF.Atan2(landX - u.X, landZ - u.Z);
                     u.AnimState = UnitAnimState.Leap;
                     CancelPendingAttack(u);
                     EmitEvent(SimEventType.DemonSuuibaLeap, u.Team, u.X, u.Y + 0.5f, u.Z, u.Id);
@@ -2777,7 +4935,7 @@ namespace KamisOfSengoku.Sim
             float effectSlow = 0f, float effectBurn = 0f, float effectStun = 0f, float knockback = 0f,
             int sourceUnitId = -1)
         {
-            bool flaming = isFlaming || kind == ProjectileKind.DragonFireball || kind == ProjectileKind.OniMagmaRock;
+            bool flaming = isFlaming || kind == ProjectileKind.DragonFireball || kind == ProjectileKind.OniMagmaRock || kind == ProjectileKind.FireBomb;
             Projectiles.Add(new ProjectileEntity
             {
                 Id = _nextId++, Kind = kind, Team = team, Damage = damage, DamageType = dmgType,
@@ -2796,6 +4954,8 @@ namespace KamisOfSengoku.Sim
                 var p = Projectiles[i];
                 if (p.TargetType == PendingTargetType.Unit && _unitById.TryGetValue(p.TargetId, out var tu) && tu.Hp > 0f)
                     p.TargetPos = new Vec3(tu.X, tu.Y + 0.9f, tu.Z);
+                else if (p.TargetType == PendingTargetType.Animal && _animalById.TryGetValue(p.TargetId, out var ta) && !ta.Dead)
+                    p.TargetPos = new Vec3(ta.X, ta.Y + 0.75f, ta.Z);
 
                 float dx = p.TargetPos.X - p.StartPos.X;
                 float dy = p.TargetPos.Y - p.StartPos.Y;
@@ -2828,7 +4988,8 @@ namespace KamisOfSengoku.Sim
 
         private void ResolveProjectileImpact(ProjectileEntity p)
         {
-            bool isFireProj = p.IsFlaming || p.Kind == ProjectileKind.DragonFireball || p.Kind == ProjectileKind.OniMagmaRock;
+            bool isFireProj = p.IsFlaming || p.Kind == ProjectileKind.DragonFireball || p.Kind == ProjectileKind.OniMagmaRock || p.Kind == ProjectileKind.FireBomb;
+            float burnDps = p.Kind == ProjectileKind.DragonFireball ? 16f : (p.Kind == ProjectileKind.FireBomb ? 11f : 8f);
             if (p.SplashRadius > 0.1f)
             {
                 _spatial.QueryRadius(p.TargetPos.X, p.TargetPos.Z, p.SplashRadius + 1.0f, Units, _projSplashScratch);
@@ -2836,15 +4997,17 @@ namespace KamisOfSengoku.Sim
                 for (int k = 0; k < _projSplashTargets.Count; k++)
                 {
                     var u = _projSplashTargets[k];
-                    if (u.Hp <= 0f || (p.Team >= 0 && !AreTeamsHostile(p.Team, u.Team))) continue;
+                    bool hostile = p.Team < 0 || AreTeamsHostile(p.Team, u.Team) ||
+                        (p.Team == TeamConstants.NeutralPeasants && TeamConstants.IsPlayableTeam(u.Team));
+                    if (u.Hp <= 0f || !hostile) continue;
                     float d = Hypot(u.X - p.TargetPos.X, u.Z - p.TargetPos.Z);
                     if (d <= p.SplashRadius + u.Radius)
                     {
                         float falloff = 1f - (d / (p.SplashRadius + u.Radius)) * 0.45f;
                         ApplyDamageToUnit(u, MathF.Max(1f, MathF.Round(p.Damage * falloff)), p.DamageType, p.Team, 0.22f, isFireProj, p.SourceUnitId);
                         if (p.EffectSlow > 0f) u.SlowTimer = MathF.Max(u.SlowTimer, p.EffectSlow);
-                        if (isFireProj) IgniteUnit(u, MathF.Max(4.0f, p.EffectBurn));
-                        else if (p.EffectBurn > 0f) IgniteUnit(u, p.EffectBurn);
+                        if (isFireProj) IgniteUnit(u, MathF.Max(4.0f, p.EffectBurn), burnDps, p.Team, p.SourceUnitId);
+                        else if (p.EffectBurn > 0f) IgniteUnit(u, p.EffectBurn, burnDps, p.Team, p.SourceUnitId);
                         if (p.EffectStun > 0f) u.StunTimer = MathF.Max(u.StunTimer, p.EffectStun);
                         if (p.KnockbackForce > 0f) ApplyKnockback(u, p.TargetPos.X, p.TargetPos.Z, p.KnockbackForce);
                     }
@@ -2856,13 +5019,18 @@ namespace KamisOfSengoku.Sim
                     if (Hypot(b.X - p.TargetPos.X, b.Z - p.TargetPos.Z) <= p.SplashRadius + b.Radius)
                         ApplyDamageToBuilding(b, p.Damage + p.BonusVsBuilding, p.DamageType, p.Team);
                 }
+                if (p.TargetType == PendingTargetType.Animal && _animalById.TryGetValue(p.TargetId, out var taSplash) && !taSplash.Dead)
+                {
+                    UnitEntity? srcSplash = (p.SourceUnitId >= 0 && _unitById.TryGetValue(p.SourceUnitId, out var suSplash)) ? suSplash : null;
+                    ApplyDamageToAnimal(taSplash, p.Damage, srcSplash);
+                }
             }
             else if (p.TargetType == PendingTargetType.Unit && _unitById.TryGetValue(p.TargetId, out var u) && u.Hp > 0f)
             {
                 ApplyDamageToUnit(u, p.Damage, p.DamageType, p.Team, 0.22f, isFireProj, p.SourceUnitId);
                 if (p.EffectSlow > 0f) u.SlowTimer = MathF.Max(u.SlowTimer, p.EffectSlow);
-                if (isFireProj) IgniteUnit(u, MathF.Max(4.0f, p.EffectBurn));
-                else if (p.EffectBurn > 0f) IgniteUnit(u, p.EffectBurn);
+                if (isFireProj) IgniteUnit(u, MathF.Max(4.0f, p.EffectBurn), burnDps, p.Team, p.SourceUnitId);
+                else if (p.EffectBurn > 0f) IgniteUnit(u, p.EffectBurn, burnDps, p.Team, p.SourceUnitId);
                 if (p.EffectStun > 0f) u.StunTimer = MathF.Max(u.StunTimer, p.EffectStun);
                 if (p.KnockbackForce > 0f) ApplyKnockback(u, p.StartPos.X, p.StartPos.Z, p.KnockbackForce);
             }
@@ -2870,15 +5038,39 @@ namespace KamisOfSengoku.Sim
             {
                 ApplyDamageToBuilding(b, p.Damage + p.BonusVsBuilding, p.DamageType, p.Team);
             }
-            string projDetail = isFireProj ? "fire:" + EnumCodec.ToKey(p.Kind) : EnumCodec.ToKey(p.Kind);
+            else if (p.TargetType == PendingTargetType.Animal && _animalById.TryGetValue(p.TargetId, out var ta) && !ta.Dead)
+            {
+                UnitEntity? src = (p.SourceUnitId >= 0 && _unitById.TryGetValue(p.SourceUnitId, out var su)) ? su : null;
+                ApplyDamageToAnimal(ta, p.Damage, src);
+            }
+            string projDetail = p.Kind == ProjectileKind.FireBomb
+                ? "fire_bomb"
+                : (isFireProj ? "fire:" + EnumCodec.ToKey(p.Kind) : EnumCodec.ToKey(p.Kind));
+            if (p.Kind == ProjectileKind.Arrow || p.Kind == ProjectileKind.ShiroArrow)
+            {
+                float fdx = p.TargetPos.X - p.StartPos.X;
+                float fdz = p.TargetPos.Z - p.StartPos.Z;
+                if (p.TargetType == PendingTargetType.Unit && p.TargetId >= 0)
+                {
+                    projDetail = string.Create(CultureInfo.InvariantCulture,
+                        $"{(isFireProj ? "fire_arrow_unit:" : "arrow_unit:")}{p.TargetId}:{fdx:F2},{fdz:F2}");
+                }
+                else
+                {
+                    projDetail = string.Create(CultureInfo.InvariantCulture,
+                        $"{(isFireProj ? "fire_arrow_ground:" : "arrow_ground:")}{fdx:F2},{fdz:F2}");
+                }
+            }
             EmitEvent(SimEventType.ProjectileHit, Math.Max(0, p.Team), p.TargetPos.X, p.TargetPos.Y, p.TargetPos.Z, p.Id, projDetail);
         }
 
         private static float GetProjectileArcHeight(ProjectileKind k) => k switch
         {
             ProjectileKind.Boulder => 4.5f,
+            ProjectileKind.FireBomb => 3.1f,
             ProjectileKind.MusketBall => 0.15f,
             ProjectileKind.Shuriken => 0.3f,
+            ProjectileKind.HuntingSpear => 0.85f,
             ProjectileKind.DragonFireball => 1.4f,
             _ => 1.8f,
         };
@@ -2898,26 +5090,114 @@ namespace KamisOfSengoku.Sim
         private void ApplyDamageToAnimal(AnimalEntity animal, float damage, UnitEntity? attacker)
         {
             if (animal.Dead || animal.IsSacred) return;
+            if (attacker != null && attacker.StealthTimer > 0f)
+                attacker.StealthTimer = 0f;
             animal.Hp = MathF.Max(0f, animal.Hp - damage);
             animal.HitFlashTimer = 0.22f;
-            if (animal.Hp > 0f && animal.IsMythic && animal.IsHostile && attacker != null && attacker.Hp > 0f &&
-                TeamConstants.IsPlayableTeam(attacker.Team) && Hypot(attacker.X - animal.HomePos.X, attacker.Z - animal.HomePos.Z) <= 12.0f)
+            if (animal.Hp > 0f && animal.Kind == NatureKind.Deer && attacker != null)
             {
-                animal.TargetUnitId = attacker.Id;
+                float fdx = animal.X - attacker.X;
+                float fdz = animal.Z - attacker.Z;
+                float fLen = Hypot(fdx, fdz);
+                Vec2 awayDir = fLen > 1e-4f
+                    ? new Vec2(fdx / fLen, fdz / fLen)
+                    : new Vec2(MathF.Sin(animal.Rotation), MathF.Cos(animal.Rotation));
+                animal.FleeTimer = 4.2f;
+                animal.FleeDir = awayDir;
+                animal.HasTargetPos = false;
+
+                for (int i = 0; i < Animals.Count; i++)
+                {
+                    var other = Animals[i];
+                    if (other.Id == animal.Id || other.Dead || other.Kind != NatureKind.Deer) continue;
+                    if (Hypot(other.X - animal.X, other.Z - animal.Z) <= 6.5f)
+                    {
+                        other.FleeTimer = MathF.Max(other.FleeTimer, 3.0f);
+                        other.FleeDir = awayDir;
+                        other.HasTargetPos = false;
+                    }
+                }
+            }
+            if (animal.Hp > 0f && animal.IsHostile && attacker != null && attacker.Hp > 0f &&
+                TeamConstants.IsPlayableTeam(attacker.Team))
+            {
+                animal.ProvokedTimer = 10.0f;
+                bool canHitAttacker = !IsAirborneUnit(attacker) || animal.Kind == NatureKind.Tengu || animal.Kind == NatureKind.Kitsune;
+                if (canHitAttacker && Hypot(attacker.X - animal.HomePos.X, attacker.Z - animal.HomePos.Z) <= 28.0f)
+                    animal.TargetUnitId = attacker.Id;
+
+                // Alert nearby hostile packmates within 12.5m so archers cannot free-pick a wolf pack one by one!
+                for (int i = 0; i < Animals.Count; i++)
+                {
+                    var mate = Animals[i];
+                    if (mate.Id == animal.Id || mate.Dead || !mate.IsHostile) continue;
+                    if (Hypot(mate.X - animal.X, mate.Z - animal.Z) <= 12.5f)
+                    {
+                        mate.ProvokedTimer = MathF.Max(mate.ProvokedTimer, 10.0f);
+                        bool mateCanHit = !IsAirborneUnit(attacker) || mate.Kind == NatureKind.Tengu || mate.Kind == NatureKind.Kitsune;
+                        if (mate.TargetUnitId < 0 && mateCanHit &&
+                            Hypot(attacker.X - mate.HomePos.X, attacker.Z - mate.HomePos.Z) <= 28.0f)
+                        {
+                            mate.TargetUnitId = attacker.Id;
+                        }
+                    }
+                }
             }
             if (animal.Hp <= 0f)
             {
                 animal.Dead = true;
                 animal.TargetUnitId = -1;
+                animal.FleeTimer = 0f;
+                animal.Vx = 0f;
+                animal.Vz = 0f;
                 animal.AnimState = UnitAnimState.Death;
                 if (animal.GrappleTargetId >= 0 && _unitById.TryGetValue(animal.GrappleTargetId, out var g))
                     g.GrappledByAnimalId = -1;
-                if (attacker != null && TeamConstants.IsPlayableTeam(attacker.Team))
+
+                if (animal.Kind == NatureKind.Deer)
                 {
-                    if (animal.Kind == NatureKind.Deer)
+                    animal.FoodRemaining = animal.FoodRemaining > 1f ? animal.FoodRemaining : 260f;
+                    var carcass = new ResourceNode
                     {
-                        Players[attacker.Team].Resources.Food += animal.FoodRemaining;
-                        EmitEvent(SimEventType.ButcherGather, attacker.Team, animal.X, animal.Y + 0.6f, animal.Z, attacker.Id, "deer_harvest");
+                        Id = _nextId++,
+                        Kind = NatureKind.Deer,
+                        ResourceKind = ResourceKind.Food,
+                        X = animal.X,
+                        Y = animal.Y,
+                        Z = animal.Z,
+                        Rotation = animal.Rotation,
+                        Scale = 1.0f,
+                        Amount = animal.FoodRemaining,
+                        MaxAmount = animal.FoodRemaining,
+                        Radius = 0.85f,
+                        Depleted = false,
+                    };
+                    Resources.Add(carcass);
+                    _resourceById[carcass.Id] = carcass;
+                    animal.CarcassNodeId = carcass.Id;
+
+                    if (attacker != null && attacker.Hp > 0f && attacker.Kind == UnitKind.Villager && TeamConstants.IsPlayableTeam(attacker.Team))
+                        AssignGatherNode(attacker, carcass);
+
+                    int attackerTeam = attacker != null ? attacker.Team : -1;
+                    for (int i = 0; i < Units.Count; i++)
+                    {
+                        var v = Units[i];
+                        if (v.Hp <= 0f || v.Kind != UnitKind.Villager) continue;
+                        if (attacker != null && v.Id == attacker.Id) continue;
+                        if (v.Order.Kind == OrderKind.AttackAnimal && v.Order.TargetId == animal.Id &&
+                            (attackerTeam < 0 || v.Team == attackerTeam))
+                        {
+                            AssignGatherNode(v, carcass);
+                        }
+                    }
+                }
+                else if (attacker != null && TeamConstants.IsPlayableTeam(attacker.Team))
+                {
+                    if (animal.Kind == NatureKind.Wolf)
+                    {
+                        GrantHeroXpNear(attacker.Team, animal.X, animal.Z, 25f);
+                        NotifyEnterpriseThreatKilled(animal.Id, isAnimal: true, attacker.Team);
                     }
                     if (animal.IsMythic)
                         GrantHeroXpNear(attacker.Team, animal.X, animal.Z, 85f);
@@ -2932,10 +5212,31 @@ namespace KamisOfSengoku.Sim
             for (int i = 0; i < Animals.Count; i++)
             {
                 var a = Animals[i];
-                if (a.Dead) continue;
+                if (a.Dead)
+                {
+                    // Classic AoE2 carcass rot: dead harvestable game gently loses 0.65 food/sec until despawn
+                    if (a.FoodRemaining > 0f)
+                    {
+                        a.FoodRemaining = MathF.Max(0f, a.FoodRemaining - 0.65f * dt);
+                        if (a.CarcassNodeId >= 0 && _resourceById.TryGetValue(a.CarcassNodeId, out var cNode) && !cNode.Depleted)
+                        {
+                            float nextAmt = MathF.Min(a.FoodRemaining, MathF.Max(0f, cNode.Amount - 0.65f * dt));
+                            cNode.Amount = nextAmt;
+                            a.FoodRemaining = nextAmt;
+                            if (cNode.Amount <= 0.05f)
+                            {
+                                cNode.Amount = 0f;
+                                cNode.Depleted = true;
+                                a.FoodRemaining = 0f;
+                            }
+                        }
+                    }
+                    continue;
+                }
                 if (a.HitFlashTimer > 0f) a.HitFlashTimer = MathF.Max(0f, a.HitFlashTimer - dt);
                 if (a.AttackCooldown > 0f) a.AttackCooldown = MathF.Max(0f, a.AttackCooldown - dt);
                 if (a.SpecialCooldown > 0f) a.SpecialCooldown = MathF.Max(0f, a.SpecialCooldown - dt);
+                if (a.ProvokedTimer > 0f) a.ProvokedTimer = MathF.Max(0f, a.ProvokedTimer - dt);
 
                 if (a.Kind == NatureKind.AmaterasuWolf && _amaterasuBlessingTimer <= 0f)
                 {
@@ -2956,9 +5257,171 @@ namespace KamisOfSengoku.Sim
                     continue;
                 }
 
-                if (a.IsMythic && a.IsHostile)
+                if (a.Kind == NatureKind.Deer)
                 {
-                    // Guard shrine with tight 7.5m trespass trigger & 12.0m leash around HomePos
+                    if (a.FleeTimer <= 0.1f)
+                    {
+                        _spatial.QueryRadius(a.X, a.Z, 5.8f, Units, _spatialScratch);
+                        int uCount = Units.Count;
+                        UnitEntity? spookUnit = null;
+                        float spookDist = 5.8f;
+                        for (int k = 0; k < _spatialScratch.Count; k++)
+                        {
+                            int idx = _spatialScratch[k];
+                            if ((uint)idx >= (uint)uCount) continue;
+                            var u = Units[idx];
+                            if (u.Hp <= 0f || u.GarrisonedInId >= 0 || u.StealthTimer > 0f) continue;
+                            float d = Hypot(u.X - a.X, u.Z - a.Z);
+                            if (d <= spookDist) { spookDist = d; spookUnit = u; }
+                        }
+                        if (spookUnit != null)
+                        {
+                            float dx = a.X - spookUnit.X;
+                            float dz = a.Z - spookUnit.Z;
+                            float len = Hypot(dx, dz);
+                            a.FleeDir = len > 1e-4f
+                                ? new Vec2(dx / len, dz / len)
+                                : new Vec2(MathF.Sin(a.Rotation), MathF.Cos(a.Rotation));
+                            a.FleeTimer = 2.6f;
+                            a.HasTargetPos = false;
+                        }
+                    }
+
+                    if (a.FleeTimer > 0f)
+                    {
+                        a.FleeTimer = MathF.Max(0f, a.FleeTimer - dt);
+                        float dirX = a.FleeDir.X;
+                        float dirZ = a.FleeDir.Z;
+                        float dLen = Hypot(dirX, dirZ);
+                        if (dLen < 1e-4f) { dirX = MathF.Sin(a.Rotation); dirZ = MathF.Cos(a.Rotation); }
+                        else { dirX /= dLen; dirZ /= dLen; }
+
+                        float hx = a.HomePos.X - a.X;
+                        float hz = a.HomePos.Z - a.Z;
+                        float dHome = Hypot(hx, hz);
+                        if (dHome > 28f)
+                        {
+                            dirX = dirX * 0.68f + (hx / dHome) * 0.32f;
+                            dirZ = dirZ * 0.68f + (hz / dHome) * 0.32f;
+                            float nLen = Hypot(dirX, dirZ);
+                            if (nLen > 1e-4f) { dirX /= nLen; dirZ /= nLen; }
+                        }
+
+                        float stepDist = 5.0f * dt;
+                        float baseAng = MathF.Atan2(dirX, dirZ);
+                        bool moved = false;
+                        for (int s = 0; s < DeerFleeSteerAngles.Length; s++)
+                        {
+                            float ang = baseAng + DeerFleeSteerAngles[s];
+                            float ux = MathF.Sin(ang);
+                            float uz = MathF.Cos(ang);
+                            float probeX = Math.Clamp(a.X + ux * MathF.Max(stepDist, 0.9f), -MapData.MapHalf + 4f, MapData.MapHalf - 4f);
+                            float probeZ = Math.Clamp(a.Z + uz * MathF.Max(stepDist, 0.9f), -MapData.MapHalf + 4f, MapData.MapHalf - 4f);
+                            float nx = Math.Clamp(a.X + ux * stepDist, -MapData.MapHalf + 4f, MapData.MapHalf - 4f);
+                            float nz = Math.Clamp(a.Z + uz * stepDist, -MapData.MapHalf + 4f, MapData.MapHalf - 4f);
+                            if (!Map.IsWater(probeX, probeZ) && Nav.IsWorldWalkable(probeX, probeZ) &&
+                                !Map.IsWater(nx, nz) && Nav.IsWorldWalkable(nx, nz))
+                            {
+                                float vx = ux * 5.0f;
+                                float vz = uz * 5.0f;
+                                a.X = nx;
+                                a.Z = nz;
+                                a.Y = Map.SampleHeight(a.X, a.Z);
+                                a.Vx = vx;
+                                a.Vz = vz;
+                                a.Rotation = MathF.Atan2(vx, vz);
+                                a.FleeDir = new Vec2(ux, uz);
+                                a.AnimState = UnitAnimState.Run;
+                                moved = true;
+                                break;
+                            }
+                        }
+                        if (!moved)
+                        {
+                            a.Vx = 0f;
+                            a.Vz = 0f;
+                            a.AnimState = UnitAnimState.Idle;
+                        }
+                        if (a.FleeTimer <= 0f)
+                            a.WanderTimer = 2.5f + _rng.NextFloat() * 3.5f;
+                        continue;
+                    }
+
+                    // Calm grazing / occasional short 2.5m calm wander
+                    if (a.HasTargetPos)
+                    {
+                        float wdx = a.TargetPos.X - a.X;
+                        float wdz = a.TargetPos.Z - a.Z;
+                        float wDist = Hypot(wdx, wdz);
+                        if (wDist <= 0.35f)
+                        {
+                            a.HasTargetPos = false;
+                            a.Vx = 0f; a.Vz = 0f;
+                            a.AnimState = UnitAnimState.Idle;
+                            a.WanderTimer = 3.0f + _rng.NextFloat() * 4.5f;
+                        }
+                        else
+                        {
+                            float vx = (wdx / wDist) * 1.3f;
+                            float vz = (wdz / wDist) * 1.3f;
+                            float nx = Math.Clamp(a.X + vx * dt, -MapData.MapHalf + 4f, MapData.MapHalf - 4f);
+                            float nz = Math.Clamp(a.Z + vz * dt, -MapData.MapHalf + 4f, MapData.MapHalf - 4f);
+                            if (!Map.IsWater(nx, nz) && Nav.IsWorldWalkable(nx, nz))
+                            {
+                                a.X = nx;
+                                a.Z = nz;
+                                a.Y = Map.SampleHeight(a.X, a.Z);
+                                a.Vx = vx;
+                                a.Vz = vz;
+                                a.Rotation = MathF.Atan2(vx, vz);
+                                a.AnimState = UnitAnimState.Walk;
+                            }
+                            else
+                            {
+                                a.HasTargetPos = false;
+                                a.Vx = 0f; a.Vz = 0f;
+                                a.AnimState = UnitAnimState.Idle;
+                                a.WanderTimer = 2.5f + _rng.NextFloat() * 3.5f;
+                            }
+                        }
+                    }
+                    else
+                    {
+                        a.Vx = 0f; a.Vz = 0f;
+                        a.AnimState = UnitAnimState.Idle;
+                        a.WanderTimer -= dt;
+                        if (a.WanderTimer <= 0f)
+                        {
+                            float ang = _rng.NextFloat() * MathF.PI * 2f;
+                            float rad = 1.4f + _rng.NextFloat() * 1.1f;
+                            float tx = Math.Clamp(a.X + MathF.Cos(ang) * rad, -MapData.MapHalf + 4f, MapData.MapHalf - 4f);
+                            float tz = Math.Clamp(a.Z + MathF.Sin(ang) * rad, -MapData.MapHalf + 4f, MapData.MapHalf - 4f);
+                            if (Hypot(tx - a.HomePos.X, tz - a.HomePos.Z) > 26f)
+                            {
+                                tx = a.X + (a.HomePos.X - a.X) * 0.15f;
+                                tz = a.Z + (a.HomePos.Z - a.Z) * 0.15f;
+                            }
+                            if (!Map.IsWater(tx, tz) && Nav.IsWorldWalkable(tx, tz))
+                            {
+                                a.TargetPos = new Vec2(tx, tz);
+                                a.HasTargetPos = true;
+                            }
+                            else
+                            {
+                                a.WanderTimer = 2.5f + _rng.NextFloat() * 3.5f;
+                            }
+                        }
+                    }
+                    continue;
+                }
+
+                if (a.IsHostile)
+                {
+                    // Guard territory: Mythic Yokai (7.5m aggro / 12m leash), Fierce Wild Wolves (8.5m aggro / 14m leash),
+                    // expanding to 28m leash when provoked by ranged/magic fire so archers cannot cheese them!
+                    float aggroRad = a.IsMythic ? 7.5f : 8.5f;
+                    float leashRad = a.ProvokedTimer > 0f ? 28.0f : (a.IsMythic ? 12.0f : 14.0f);
+                    bool canHitAir = a.Kind == NatureKind.Tengu || a.Kind == NatureKind.Kitsune;
                     UnitEntity? prey = null;
                     float bestD = float.PositiveInfinity;
 
@@ -2967,8 +5430,9 @@ namespace KamisOfSengoku.Sim
                         if (_unitById.TryGetValue(a.TargetUnitId, out var curTarget) &&
                             curTarget.Hp > 0f && curTarget.GarrisonedInId < 0 &&
                             TeamConstants.IsPlayableTeam(curTarget.Team) && curTarget.StealthTimer <= 0f &&
-                            Hypot(curTarget.X - a.HomePos.X, curTarget.Z - a.HomePos.Z) <= 12.0f &&
-                            Hypot(a.X - a.HomePos.X, a.Z - a.HomePos.Z) <= 12.0f)
+                            (!IsAirborneUnit(curTarget) || canHitAir) &&
+                            Hypot(curTarget.X - a.HomePos.X, curTarget.Z - a.HomePos.Z) <= leashRad &&
+                            Hypot(a.X - a.HomePos.X, a.Z - a.HomePos.Z) <= leashRad)
                         {
                             prey = curTarget;
                             bestD = Hypot(curTarget.X - a.X, curTarget.Z - a.Z);
@@ -2981,7 +5445,7 @@ namespace KamisOfSengoku.Sim
 
                     if (prey == null)
                     {
-                        _spatial.QueryRadius(a.HomePos.X, a.HomePos.Z, 7.5f, Units, _spatialScratch);
+                        _spatial.QueryRadius(a.HomePos.X, a.HomePos.Z, aggroRad, Units, _spatialScratch);
                         int uCount = Units.Count;
                         for (int k = 0; k < _spatialScratch.Count; k++)
                         {
@@ -2989,7 +5453,8 @@ namespace KamisOfSengoku.Sim
                             if ((uint)idx >= (uint)uCount) continue;
                             var u = Units[idx];
                             if (!TeamConstants.IsPlayableTeam(u.Team) || u.Hp <= 0f || u.GarrisonedInId >= 0 || u.StealthTimer > 0f) continue;
-                            if (Hypot(u.X - a.HomePos.X, u.Z - a.HomePos.Z) > 7.5f) continue;
+                            if (IsAirborneUnit(u) && !canHitAir) continue;
+                            if (Hypot(u.X - a.HomePos.X, u.Z - a.HomePos.Z) > aggroRad) continue;
                             float d = Hypot(u.X - a.X, u.Z - a.Z);
                             if (d < bestD) { bestD = d; prey = u; }
                         }
@@ -3004,9 +5469,14 @@ namespace KamisOfSengoku.Sim
                             a.AnimState = UnitAnimState.Attack;
                             if (a.AttackCooldown <= 0f)
                             {
-                                a.AttackCooldown = 1.65f;
+                                a.AttackCooldown = a.Kind == NatureKind.Wolf ? 1.35f : 1.65f;
                                 a.AttackCounter++;
-                                if (a.Kind == NatureKind.Oni)
+                                if (a.Kind == NatureKind.Wolf)
+                                {
+                                    ApplyDamageToUnit(prey, a.AttackDamage, DamageType.Melee, TeamConstants.NeutralShumon);
+                                    EmitEvent(SimEventType.MeleeHit, TeamConstants.NeutralShumon, prey.X, prey.Y + 0.7f, prey.Z, a.Id, "wolf_bite");
+                                }
+                                else if (a.Kind == NatureKind.Oni)
                                 {
                                     ApplyDamageToUnit(prey, a.AttackDamage, DamageType.Melee, TeamConstants.NeutralShumon);
                                     if (a.AttackCounter % 3 == 0)
@@ -3039,10 +5509,10 @@ namespace KamisOfSengoku.Sim
                         }
                         else
                         {
-                            float spd = 3.6f;
+                            float spd = a.Kind == NatureKind.Wolf ? 4.4f : 3.6f;
                             float nx = a.X + ((prey.X - a.X) / MathF.Max(0.01f, bestD)) * spd * dt;
                             float nz = a.Z + ((prey.Z - a.Z) / MathF.Max(0.01f, bestD)) * spd * dt;
-                            if (Hypot(nx - a.HomePos.X, nz - a.HomePos.Z) > 12.0f)
+                            if (Hypot(nx - a.HomePos.X, nz - a.HomePos.Z) > leashRad)
                             {
                                 a.TargetUnitId = -1;
                                 a.AnimState = UnitAnimState.Walk;
@@ -3113,7 +5583,7 @@ namespace KamisOfSengoku.Sim
                             SpawnUnitEntity(u.Team, tr.RewardUnit, tr.X + (r - 0.5f) * 1.5f, tr.Z + 1.5f, 0f);
                         RecomputePopulation(u.Team);
                     }
-                    EmitEvent(SimEventType.TreasureClaimed, u.Team, tr.X, tr.Y + 1.2f, tr.Z, tr.Id, tr.Name);
+                    EmitEvent(SimEventType.TreasureClaimed, u.Team, tr.X, tr.Y + 1.2f, tr.Z, tr.Id, $"{tr.Name}|{BuildTreasureRewardSummary(tr)}");
                     break;
                 }
             }

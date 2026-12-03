@@ -214,6 +214,7 @@ func instantiate_animal(nature_kind: int) -> Node3D:
 		11: "yokai_tengu",
 		12: "yokai_kitsune",
 		13: "yokai_kappa",
+		14: "animal_wolf",
 	}
 	var mname: String = str(map.get(nature_kind, "animal_deer"))
 	var packed := find_prefab(mname)
@@ -228,7 +229,18 @@ func instantiate_animal(nature_kind: int) -> Node3D:
 			root = _build_procedural_animal(nature_kind)
 	else:
 		root = _build_procedural_animal(nature_kind)
-	_ensure_pick_collider(root, 0.85, 1.8, false)
+
+	# Menacing silhouette presence on timber/dire wolves (14) and sacred Amaterasu wolf (9)
+	if nature_kind == 14:
+		root.scale = Vector3.ONE * 1.12
+	elif nature_kind == 9:
+		root.scale = Vector3.ONE * 1.08
+
+	var pick_r := 1.05 if (nature_kind == 14 or nature_kind == 9) else 0.85
+	var pick_h := 2.05 if (nature_kind == 14 or nature_kind == 9) else 1.8
+	_ensure_pick_collider(root, pick_r, pick_h, false)
+	if nature_kind == 14 or nature_kind == 9:
+		_expand_pick_collider_radius(root, pick_r, pick_h)
 	return root
 
 
@@ -490,7 +502,7 @@ func _get_or_bake_building_mesh(bldg_kind: int, radius: float) -> ArrayMesh:
 
 func _build_procedural_animal(nature_kind: int) -> Node3D:
 	var root := Node3D.new()
-	var is_mythic := nature_kind >= 9
+	var is_mythic := nature_kind >= 9 and nature_kind <= 13
 	var col := Color(0.68, 0.48, 0.30)
 	match nature_kind:
 		8: col = Color(0.92, 0.44, 0.16)
@@ -499,19 +511,20 @@ func _build_procedural_animal(nature_kind: int) -> Node3D:
 		11: col = Color(0.58, 0.14, 0.22)
 		12: col = Color(0.98, 0.84, 0.42)
 		13: col = Color(0.24, 0.66, 0.34)
-	var mat := make_comic_material(col, false, col, is_mythic, 0.62, 0.08, col if is_mythic else Color.BLACK, 0.45 if is_mythic else 0.0)
+		14: col = Color(0.28, 0.27, 0.32)
+	var mat := make_comic_material(col, false, col, is_mythic or nature_kind == 14, 0.62, 0.08, col if is_mythic else Color.BLACK, 0.45 if is_mythic else 0.0)
 	var mesh: Mesh
 	if _animal_mesh_cache.has(nature_kind):
 		mesh = _animal_mesh_cache[nature_kind]
 	else:
 		var cap := CapsuleMesh.new()
-		cap.radius = 0.35 if is_mythic else 0.26
-		cap.height = 1.25 if is_mythic else 0.95
+		cap.radius = 0.35 if (is_mythic or nature_kind == 14) else 0.26
+		cap.height = 1.25 if (is_mythic or nature_kind == 14) else 0.95
 		cap.radial_segments = 8; cap.rings = 4
 		_animal_mesh_cache[nature_kind] = cap
 		mesh = cap
 	var body := _add_mesh(root, "AnimalBody", mesh, mat, Vector3(0, 0.85, 0))
-	if nature_kind <= 9 or nature_kind == 12:
+	if nature_kind <= 9 or nature_kind == 12 or nature_kind == 14:
 		body.rotation_degrees.x = 85.0
 	return root
 
@@ -547,9 +560,12 @@ func _ensure_pick_collider(root: Node3D, radius: float, height: float, is_buildi
 		sb.collision_mask = 0
 		var cs := CollisionShape3D.new()
 		var box := BoxShape3D.new()
-		box.size = Vector3(radius * 1.8, height, radius * 1.8)
+		# Tight building collider: stays strictly inside the base footprint & lower eaves so soldiers walking
+		# behind or beside a Town Center / Castle can NEVER be shadowed from clicking!
+		var pick_h := clampf(height * 0.56, 1.5, 3.4)
+		box.size = Vector3(radius * 1.46, pick_h, radius * 1.46)
 		cs.shape = box
-		cs.position = Vector3(0.0, height * 0.5, 0.0)
+		cs.position = Vector3(0.0, pick_h * 0.5, 0.0)
 		sb.add_child(cs)
 		root.add_child(sb)
 	else:
@@ -567,3 +583,30 @@ func _ensure_pick_collider(root: Node3D, radius: float, height: float, is_buildi
 		cs.position = Vector3(0.0, height * 0.5, 0.0)
 		area.add_child(cs)
 		root.add_child(area)
+
+
+func _expand_pick_collider_radius(root: Node3D, min_radius: float, min_height: float) -> void:
+	var pc := root.get_node_or_null("PickCollider")
+	if pc == null:
+		return
+	for ch in pc.get_children():
+		if ch is CollisionShape3D:
+			var cs := ch as CollisionShape3D
+			var sh := cs.shape
+			if sh is CylinderShape3D:
+				var cyl := (sh as CylinderShape3D).duplicate() as CylinderShape3D
+				cyl.radius = maxf(cyl.radius, min_radius)
+				cyl.height = maxf(cyl.height, min_height)
+				cs.shape = cyl
+				cs.position.y = maxf(cs.position.y, cyl.height * 0.45)
+			elif sh is CapsuleShape3D:
+				var cap := (sh as CapsuleShape3D).duplicate() as CapsuleShape3D
+				cap.radius = maxf(cap.radius, min_radius)
+				cap.height = maxf(cap.height, min_height)
+				cs.shape = cap
+				cs.position.y = maxf(cs.position.y, cap.height * 0.45)
+			elif sh is BoxShape3D:
+				var box := (sh as BoxShape3D).duplicate() as BoxShape3D
+				box.size = Vector3(maxf(box.size.x, min_radius * 2.0), maxf(box.size.y, min_height), maxf(box.size.z, min_radius * 2.0))
+				cs.shape = box
+				cs.position.y = maxf(cs.position.y, box.size.y * 0.45)
