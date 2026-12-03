@@ -8616,12 +8616,12 @@ transitions = ["Start", "Idle", SubResource("AnimationNodeStateMachineTransition
 radius = 0.77050626
 height = 4.3757753
 
-[node name="unit_cavalry" type="Node3D" unique_id=1221859760]
+[node name="unit_cavalry" type="Node3D" unique_id=1118316429]
 
-[node name="Horse_Armature_Horse_root" type="Node3D" parent="." unique_id=870696645]
+[node name="Horse_Armature_Horse_root" type="Node3D" parent="." unique_id=362372928]
 transform = Transform3D(0.45, 0, 0, 0, 0.45, 0, 0, 0, 0.45, 0, 0, 0)
 
-[node name="Skeleton3D" type="Skeleton3D" parent="Horse_Armature_Horse_root" unique_id=1694629848]
+[node name="Skeleton3D" type="Skeleton3D" parent="Horse_Armature_Horse_root" unique_id=735481499]
 bones/0/name = "Horse_root"
 bones/0/parent = -1
 bones/0/rest = Transform3D(1, 1.14533535e-07, -9.342146e-08, -1.1503613e-07, 0.99998546, -0.005397805, 9.280187e-08, 0.005397805, 0.99998546, 0, -0.3295844, -0.001779079)
@@ -9890,98 +9890,98 @@ bones/180/position = Vector3(-0.35092643, 2.6807885, 1.6540842)
 bones/180/rotation = Quaternion(-0.7090125, 2.7132623e-09, 8.382285e-08, 0.7051959)
 bones/180/scale = Vector3(1, 1, 1)
 
-[node name="prop-helmet" type="BoneAttachment3D" parent="Horse_Armature_Horse_root/Skeleton3D" unique_id=1403575854]
+[node name="prop-helmet" type="BoneAttachment3D" parent="Horse_Armature_Horse_root/Skeleton3D" unique_id=661746371]
 transform = Transform3D(0.9999995, -7.937579e-08, 4.2066404e-08, -1.2481944e-08, 0.3409328, 0.94011503, -8.896081e-08, -0.9400895, 0.34092546, -1.374978e-07, 8.050987, 1.3116093)
 bone_name = "prop-helmet"
 bone_idx = 90
 
-[node name="Cav_Maedate" type="MeshInstance3D" parent="Horse_Armature_Horse_root/Skeleton3D/prop-helmet" unique_id=1442579202]
+[node name="Cav_Maedate" type="MeshInstance3D" parent="Horse_Armature_Horse_root/Skeleton3D/prop-helmet" unique_id=2093900487]
 transform = Transform3D(0.99990916, -0.013460742, 0.0007401204, 0.0028669548, 0.15867937, -0.98732865, 0.013172743, 0.987235, 0.1587045, -0.017457843, -0.005943209, -0.28937978)
 mesh = SubResource("ArrayMesh_qhyln")
 
-[node name="Cylinder_012" type="MeshInstance3D" parent="Horse_Armature_Horse_root/Skeleton3D/prop-helmet" unique_id=1598976782]
+[node name="Cylinder_012" type="MeshInstance3D" parent="Horse_Armature_Horse_root/Skeleton3D/prop-helmet" unique_id=930237036]
 transform = Transform3D(0.99990916, -0.013460742, 0.0007401204, 0.0028669548, 0.15867937, -0.98732865, 0.013172743, 0.987235, 0.1587045, -0.017457843, -0.005943209, -0.28937978)
 mesh = SubResource("ArrayMesh_ex2cp")
 
-[node name="prop-head" type="BoneAttachment3D" parent="Horse_Armature_Horse_root/Skeleton3D" unique_id=158036260]
+[node name="prop-head" type="BoneAttachment3D" parent="Horse_Armature_Horse_root/Skeleton3D" unique_id=1324788084]
 transform = Transform3D(0.9999996, -8.91543e-08, 1.0112435e-07, -6.466868e-08, 0.34093845, 0.94011295, -1.1828827e-07, -0.9400873, 0.34093148, -1.62455e-07, 8.120034, 1.3732429)
 bone_name = "prop-head"
 bone_idx = 91
 
-[node name="Cube_020" type="MeshInstance3D" parent="Horse_Armature_Horse_root/Skeleton3D/prop-head" unique_id=1432454827]
+[node name="Cube_020" type="MeshInstance3D" parent="Horse_Armature_Horse_root/Skeleton3D/prop-head" unique_id=1262297079]
 transform = Transform3D(0.99990916, -0.013460754, 0.00074014446, 0.0028669618, 0.15867798, -0.9873288, 0.013172752, 0.9872355, 0.1587031, -0.018589, 0.008124314, -0.28501612)
 mesh = SubResource("ArrayMesh_664qx")
 
-[node name="prop-back" type="BoneAttachment3D" parent="Horse_Armature_Horse_root/Skeleton3D" unique_id=15886842]
+[node name="prop-back" type="BoneAttachment3D" parent="Horse_Armature_Horse_root/Skeleton3D" unique_id=94800246]
 transform = Transform3D(0.9999997, -1.3488945e-07, 1.1790135e-08, -5.5030114e-09, 0.046491206, 0.9989451, -1.3529053e-07, -0.9989181, 0.04649216, -2.1240645e-07, 7.501884, 0.9594841)
 bone_name = "prop-back"
 bone_idx = 94
 
-[node name="Cav_Sashimono" type="MeshInstance3D" parent="Horse_Armature_Horse_root/Skeleton3D/prop-back" unique_id=1532321848]
+[node name="Cav_Sashimono" type="MeshInstance3D" parent="Horse_Armature_Horse_root/Skeleton3D/prop-back" unique_id=352009895]
 transform = Transform3D(0.99146855, -0.12997241, 0.010061397, 0.014642347, 0.034337725, -0.9993029, 0.12953697, 0.99092007, 0.035947897, 0.013255552, -0.12335276, -0.29223007)
 mesh = SubResource("ArrayMesh_d0sd8")
 
-[node name="prop-weapon_R" type="BoneAttachment3D" parent="Horse_Armature_Horse_root/Skeleton3D" unique_id=1675522958]
+[node name="prop-weapon_R" type="BoneAttachment3D" parent="Horse_Armature_Horse_root/Skeleton3D" unique_id=151600441]
 transform = Transform3D(0.99901295, 0.03248917, -0.030114487, -0.036088504, 0.99115777, -0.12788805, 0.025692439, 0.12884799, 0.9913305, -0.8378067, 6.499316, 1.2547337)
 bone_name = "prop-weapon_R"
 bone_idx = 135
 
-[node name="curved_dao" type="MeshInstance3D" parent="Horse_Armature_Horse_root/Skeleton3D/prop-weapon_R" unique_id=776844258]
-transform = Transform3D(0.99851066, 0.026540594, 0.047397494, 0.04336083, 0.13615635, -0.9897374, -0.03272164, 0.99032086, 0.13480589, 0.19047067, -0.19104446, 0.031747617)
+[node name="curved_dao" type="MeshInstance3D" parent="Horse_Armature_Horse_root/Skeleton3D/prop-weapon_R" unique_id=2072237764]
+transform = Transform3D(0.996868, 0.079084, 0, 0, 0, -1, -0.079084, 0.996868, 0, 0, 0, 0)
 mesh = SubResource("ArrayMesh_dn212")
 
-[node name="Cavalry_OYoroiArmor" type="MeshInstance3D" parent="Horse_Armature_Horse_root/Skeleton3D" unique_id=609730405]
+[node name="Cavalry_OYoroiArmor" type="MeshInstance3D" parent="Horse_Armature_Horse_root/Skeleton3D" unique_id=1948256806]
 mesh = SubResource("ArrayMesh_kgxca")
 skin = SubResource("Skin_bku5s")
 skeleton = NodePath("..")
 
-[node name="Cube_021" type="MeshInstance3D" parent="Horse_Armature_Horse_root/Skeleton3D" unique_id=616200173]
+[node name="Cube_021" type="MeshInstance3D" parent="Horse_Armature_Horse_root/Skeleton3D" unique_id=1209589239]
 mesh = SubResource("ArrayMesh_7dxs7")
 skin = SubResource("Skin_bku5s")
 skeleton = NodePath("..")
 
-[node name="Cubo_002" type="MeshInstance3D" parent="Horse_Armature_Horse_root/Skeleton3D" unique_id=1214772491]
+[node name="Cubo_002" type="MeshInstance3D" parent="Horse_Armature_Horse_root/Skeleton3D" unique_id=840373363]
 mesh = SubResource("ArrayMesh_edsl6")
 skin = SubResource("Skin_n3pn7")
 skeleton = NodePath("..")
 
-[node name="Cubo_003" type="MeshInstance3D" parent="Horse_Armature_Horse_root/Skeleton3D" unique_id=2008798100]
+[node name="Cubo_003" type="MeshInstance3D" parent="Horse_Armature_Horse_root/Skeleton3D" unique_id=24347072]
 mesh = SubResource("ArrayMesh_rgy70")
 skin = SubResource("Skin_n3pn7")
 skeleton = NodePath("..")
 
-[node name="Cubo_011" type="MeshInstance3D" parent="Horse_Armature_Horse_root/Skeleton3D" unique_id=1189445824]
+[node name="Cubo_011" type="MeshInstance3D" parent="Horse_Armature_Horse_root/Skeleton3D" unique_id=652688954]
 mesh = SubResource("ArrayMesh_kybx0")
 skin = SubResource("Skin_n3pn7")
 skeleton = NodePath("..")
 
-[node name="Cubo_017" type="MeshInstance3D" parent="Horse_Armature_Horse_root/Skeleton3D" unique_id=1352358344]
+[node name="Cubo_017" type="MeshInstance3D" parent="Horse_Armature_Horse_root/Skeleton3D" unique_id=578667465]
 mesh = SubResource("ArrayMesh_ajhi0")
 skin = SubResource("Skin_n3pn7")
 skeleton = NodePath("..")
 
-[node name="Cubo_054" type="MeshInstance3D" parent="Horse_Armature_Horse_root/Skeleton3D" unique_id=1898561089]
+[node name="Cubo_054" type="MeshInstance3D" parent="Horse_Armature_Horse_root/Skeleton3D" unique_id=273843751]
 mesh = SubResource("ArrayMesh_1iee7")
 skin = SubResource("Skin_n3pn7")
 skeleton = NodePath("..")
 
-[node name="Plano_006" type="MeshInstance3D" parent="Horse_Armature_Horse_root/Skeleton3D" unique_id=554047038]
+[node name="Plano_006" type="MeshInstance3D" parent="Horse_Armature_Horse_root/Skeleton3D" unique_id=2082118250]
 mesh = SubResource("ArrayMesh_d6b8q")
 skin = SubResource("Skin_n3pn7")
 skeleton = NodePath("..")
 
-[node name="AnimationPlayer" type="AnimationPlayer" parent="." unique_id=1209875694]
+[node name="AnimationPlayer" type="AnimationPlayer" parent="." unique_id=292251488]
 libraries/ = SubResource("AnimationLibrary_e0pho")
 
-[node name="AnimationTree" type="AnimationTree" parent="." unique_id=990623735]
+[node name="AnimationTree" type="AnimationTree" parent="." unique_id=2127904131]
 active = false
 tree_root = SubResource("AnimationNodeStateMachine_hcd46")
 anim_player = NodePath("../AnimationPlayer")
 
-[node name="PickCollider" type="StaticBody3D" parent="." unique_id=1443744376]
+[node name="PickCollider" type="StaticBody3D" parent="." unique_id=148522292]
 collision_layer = 2
 collision_mask = 0
 
-[node name="Shape" type="CollisionShape3D" parent="PickCollider" unique_id=1739606567]
+[node name="Shape" type="CollisionShape3D" parent="PickCollider" unique_id=152574210]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.06280148, 2.1878877, 0.37084848)
 shape = SubResource("CapsuleShape3D_7r0e1")

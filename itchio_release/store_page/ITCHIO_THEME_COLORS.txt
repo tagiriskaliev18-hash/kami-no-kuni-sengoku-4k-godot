@@ -1,0 +1,24 @@
+=== itch.io Store Page Metadata & Theme Settings ===
+
+Title:           Kami no Kuni: Sengoku Legends (4K Remaster)
+Kind of project: Downloadable
+Classification:  Game
+Pricing:         Free (or Paid / Name your own price)
+Genre:           Strategy
+Tags:            rts, real-time-strategy, samurai, japanese, fantasy, yokai, city-builder, tactical, 3d, stylized
+
+--- Edit Theme (Visual Appearance) ---
+Background Color:       #0b0a0d
+Text Color:             #f2e9d8
+Link Color:             #f7cf6c
+Button Color:           #b82924
+Button Border Color:    #f7cf6c
+Button Text Color:      #fff6e3
+Inner Background Color: #151218
+Font:                   Merriweather (or Alegreya / Cinzel)
+
+Cover Image:            store_page/cover_630x500.png
+Banner Image:           store_page/banner_1920x480.png (Upload under Edit Theme -> Header Banner!)
+Background Image:       store_page/bg_page_1920x1080.jpg (Upload under Edit Theme -> Page Background!)
+Gameplay Trailer:       KamiNoKuni_Sengoku_Trailer_1080p.mp4 (Upload to YouTube Unlisted/Public and paste URL into "Gameplay video / trailer", OR attach directly!)
+Screenshots (upload 8): store_page/01_main_menu_4k.png .. 08_tactical_rts_hud_overview.png

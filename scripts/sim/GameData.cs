@@ -539,15 +539,15 @@ namespace KamisOfSengoku.Sim
             {
                 Id = CivId.Oda, Name = "Клан Ода", NameEn = "Clan Oda", Kanji = "織田",
                 Subtitle = "Пять лепестков · сталь, строй асигару и залпы тэппо",
-                Description = "Смелые новаторы провинции Овари. Полагаются на дешёвые фаланги асигару и залповых аркебузиров Ода с тактикой стрельбы в три шеренги.",
+                Description = "Смелые новаторы провинции Овари. Полагаются на дешёвые фаланги асигару, огненные стрелы лучников юми и залповых аркебузиров Ода.",
                 AccentColor = "#c93126", BannerIcon = "icons/civ_oda.png", UniqueUnit = UnitKind.OdaTanegashima,
-                UniqueStrength = "Залповый стрелок Ода · Порох и фаланги",
+                UniqueStrength = "Залповый стрелок Ода · Огненные стрелы и порох",
                 Bonuses = new[]
                 {
                     "Уникальный юнит: Залповый стрелок Ода (двойной бронебойный залп тэппо с III эпохи)",
                     "Асигару стоят на 20% дешевле и обучаются на 15% быстрее",
                     "Пороховые отряды (Тэппо, Одзуцу, Залповые стрелки) наносят +15% урона",
-                    "Кузницы и додзё работают на 15% быстрее; лучники юми получают +1 к дальности",
+                    "Кузницы и додзё работают на 15% быстрее; лучники юми стреляют огненными стрелами (эксклюзив Ода) и получают +1 к дальности",
                 },
                 Modifiers = new CivModifiers
                 {
@@ -678,7 +678,7 @@ namespace KamisOfSengoku.Sim
             SetU(new UnitStats
             {
                 Kind = UnitKind.Yumi, Name = "Лучник Юми", NameEn = "Yumi Archer",
-                Description = "Меткий стрелок с асимметричным луком юми. С III эпохи осыпает врагов огненными стрелами.",
+                Description = "Меткий стрелок с асимметричным луком юми. Огненные стрелы — только у клана Ода.",
                 Hp = 50f, Attack = 7f, DamageType = DamageType.Pierce, ArmorClasses = ArmorClass.Archer,
                 Range = 12.5f, AttackRate = 1.65f, HitTiming = 0.45f, MoveSpeed = 3.65f, Los = 17f,
                 Cost = new Resources(35, 0, 30, 0), TrainTime = 20f, AgeReq = 2, TrainedAt = BuildingKind.Archery, PopCost = 1,
@@ -713,7 +713,7 @@ namespace KamisOfSengoku.Sim
                 Description = "Храмовый воин с нагинатой. Исцеляет союзников и наносит сокрушительный урон Духом демонам (+18).",
                 Hp = 120f, Attack = 12f, DamageType = DamageType.Spirit, ArmorClasses = ArmorClass.Monk | ArmorClass.Infantry,
                 MeleeArmor = 2f, PierceArmor = 2f, Range = 1.45f, AttackRate = 1.65f, HitTiming = 0.42f, MoveSpeed = 4.0f, Los = 16f,
-                Cost = new Resources(0, 50, 75, 0), TrainTime = 24f, AgeReq = 3, TrainedAt = BuildingKind.Shrine, PopCost = 1,
+                Cost = new Resources(0, 95, 135, 0), TrainTime = 28f, AgeReq = 3, TrainedAt = BuildingKind.Shrine, PopCost = 2,
                 ModelName = "unit_sohei", IconPath = "icons/unit_sohei.png", Scale = 1.06f, Radius = 0.5f,
                 RegenPerSec = 1.8f, HealRadius = 6.8f, HealRate = 4.2f
             }.WithBonus(BonusTarget.Cavalry, 6f).WithBonus(BonusTarget.Demon, 18f));
@@ -743,14 +743,14 @@ namespace KamisOfSengoku.Sim
 
             SetU(new UnitStats
             {
-                Kind = UnitKind.Ozutsu, Name = "Орудие Одзуцу", NameEn = "Ozutsu Siege Cannon",
-                Description = "Тяжёлая осадная мортира Сэнгоку. Разрывает каменные замки взрывной волной.",
-                Hp = 185f, Attack = 65f, DamageType = DamageType.Siege, ArmorClasses = ArmorClass.Siege | ArmorClass.Gunpowder,
-                MeleeArmor = 1f, PierceArmor = 7f, Range = 24f, MinRange = 5f, AttackRate = 5.4f, HitTiming = 0.5f, MoveSpeed = 2.15f, Los = 26f,
+                Kind = UnitKind.Ozutsu, Name = "Драконья пушка Одзуцу", NameEn = "Imperial Dragon Cannon",
+                Description = "Императорская тяжёлая пушка с драконьей пастью в стиле эпохи Сэнгоку. Стреляет разрывными чугунными ядрами, сносящими укрепления и отбрасывающими врагов.",
+                Hp = 210f, Attack = 72f, DamageType = DamageType.Siege, ArmorClasses = ArmorClass.Siege | ArmorClass.Gunpowder,
+                MeleeArmor = 2f, PierceArmor = 8f, Range = 24f, MinRange = 5f, AttackRate = 5.2f, HitTiming = 0.5f, MoveSpeed = 2.25f, Los = 26f,
                 Cost = new Resources(150, 0, 180, 0), TrainTime = 38f, AgeReq = 4, TrainedAt = BuildingKind.Castle, PopCost = 3,
-                ModelName = "unit_ozutsu", IconPath = "icons/unit_ozutsu.png", Scale = 1.4f, Radius = 1.1f,
-                ProjectileKind = ProjectileKind.Boulder, ProjectileSpeed = 22f, SplashRadius = 2.4f
-            }.WithBonus(BonusTarget.Building, 145f));
+                ModelName = "unit_ozutsu", IconPath = "icons/unit_ozutsu.png", Scale = 1.38f, Radius = 1.15f,
+                ProjectileKind = ProjectileKind.Boulder, ProjectileSpeed = 24f, SplashRadius = 3.6f
+            }.WithBonus(BonusTarget.Building, 155f).WithBonus(BonusTarget.Infantry, 18f));
 
             // ==================== 5 EXCLUSIVE CLAN UNIQUE UNITS (DEDICATED MODELS!) ====================
             SetU(new UnitStats
@@ -855,7 +855,7 @@ namespace KamisOfSengoku.Sim
             SetU(new UnitStats
             {
                 Kind = UnitKind.DemonAkuryo, MaxCount = 5, Name = "Злой Дух Акрё", NameEn = "Possessing Evil Spirit",
-                Description = "Злобный дух (лимит: 5; +2 на Они 500). 1 раз вселяется во врага на 15с и заставляет бить своих; затем выживает сам. Не может вселяться в командиров, героев и демонов.",
+                Description = "Злобный дух (лимит: 5; +2 если карма Они выше 500). 1 раз вселяется во врага на 15с и заставляет бить своих; затем выживает сам. Не может вселяться в командиров, героев и демонов.",
                 Hp = 145f, Attack = 15f, DamageType = DamageType.Spirit, ArmorClasses = ArmorClass.Demon,
                 MeleeArmor = 1f, PierceArmor = 2f, Range = 1.8f, AttackRate = 1.38f, HitTiming = 0.38f, MoveSpeed = 5.4f, Los = 16f,
                 Cost = new Resources(0, 45, 145, 0), TrainTime = 24f, AgeReq = 1, TrainedAt = BuildingKind.DemonBarracks, PopCost = 0,
@@ -865,7 +865,7 @@ namespace KamisOfSengoku.Sim
             SetU(new UnitStats
             {
                 Kind = UnitKind.DemonJorogumo, MaxCount = 5, Name = "Дзёрогумо", NameEn = "Spider-Demoness Jorogumo",
-                Description = "Мутирует в женщину-паука (макс. 5; +2 на Они 500). Протыкает и отравляет до 5 целей, пожирает павших.",
+                Description = "Мутирует в женщину-паука (макс. 5; +2 если карма Они выше 500). Протыкает и отравляет до 5 целей, пожирает павших.",
                 Hp = 225f, Attack = 18f, DamageType = DamageType.Melee, ArmorClasses = ArmorClass.Demon | ArmorClass.Infantry,
                 MeleeArmor = 2f, PierceArmor = 2f, Range = 3.0f, AttackRate = 1.50f, HitTiming = 0.38f, MoveSpeed = 4.5f, Los = 16f,
                 Cost = new Resources(0, 90, 145, 0), TrainTime = 27f, AgeReq = 1, TrainedAt = BuildingKind.DemonBarracks, PopCost = 0,
@@ -875,7 +875,7 @@ namespace KamisOfSengoku.Sim
             SetU(new UnitStats
             {
                 Kind = UnitKind.DemonOndeko, MaxCount = 5, Name = "Ондэко · Танцор", NameEn = "Dancing Soul-Drain Demon Ondeko",
-                Description = "Танцующий демон (макс. 5; +2 на Они 500). Заставляет до 3 врагов танцевать и высасывает души, крутясь с AoE ударами.",
+                Description = "Танцующий демон (макс. 5; +2 если карма Они выше 500). Заставляет до 3 врагов танцевать и высасывает души, крутясь с AoE ударами.",
                 Hp = 220f, Attack = 8f, DamageType = DamageType.Spirit, ArmorClasses = ArmorClass.Demon | ArmorClass.Infantry,
                 MeleeArmor = 2f, PierceArmor = 2f, Range = 2.7f, AttackRate = 0.95f, HitTiming = 0.36f, MoveSpeed = 4.45f, Los = 16f,
                 Cost = new Resources(30, 70, 150, 0), TrainTime = 26f, AgeReq = 1, TrainedAt = BuildingKind.DemonBarracks, PopCost = 0,
@@ -885,7 +885,7 @@ namespace KamisOfSengoku.Sim
             SetU(new UnitStats
             {
                 Kind = UnitKind.DemonSuuiba, MaxCount = 5, Name = "Сууиба · Демон Крови", NameEn = "Blood-Magic Predator Suuiba",
-                Description = "Кровожадный демон (макс. 5; +2 на Они 500). Прыгает в тыл на лучников и артиллерию, AoE удар кровью + 35% вампиризм.",
+                Description = "Кровожадный демон (макс. 5; +2 если карма Они выше 500). Прыгает в тыл на лучников и артиллерию, AoE удар кровью + 35% вампиризм.",
                 Hp = 215f, Attack = 20f, DamageType = DamageType.Melee, ArmorClasses = ArmorClass.Demon | ArmorClass.Cavalry,
                 MeleeArmor = 2f, PierceArmor = 3f, Range = 2.0f, AttackRate = 1.25f, HitTiming = 0.36f, MoveSpeed = 6.9f, Los = 18f,
                 Cost = new Resources(35, 85, 165, 0), TrainTime = 28f, AgeReq = 1, TrainedAt = BuildingKind.DemonBarracks, PopCost = 0,

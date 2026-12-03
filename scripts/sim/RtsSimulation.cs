@@ -1133,7 +1133,7 @@ namespace KamisOfSengoku.Sim
             for (int i = 0; i < Animals.Count; i++)
             {
                 var a = Animals[i];
-                if (a.Dead && a.Kind == NatureKind.Deer && a.FoodRemaining <= 0.05f) continue;
+                if (a.Dead && ((a.Kind == NatureKind.Deer && a.FoodRemaining <= 0.05f) || (a.Kind != NatureKind.Deer && a.DeathTimer >= 3.2f))) continue;
                 visibleAnimals++;
             }
 
@@ -1230,7 +1230,7 @@ namespace KamisOfSengoku.Sim
             for (int i = 0; i < Animals.Count; i++)
             {
                 var a = Animals[i];
-                if (a.Dead && a.Kind == NatureKind.Deer && a.FoodRemaining <= 0.05f) continue;
+                if (a.Dead && ((a.Kind == NatureKind.Deer && a.FoodRemaining <= 0.05f) || (a.Kind != NatureKind.Deer && a.DeathTimer >= 3.2f))) continue;
                 snap.Animals[animalOut++] = new AnimalSnap(a);
             }
             for (int i = 0; i < Projectiles.Count; i++) snap.Projectiles[i] = new ProjectileSnap(Projectiles[i]);
@@ -4332,7 +4332,6 @@ namespace KamisOfSengoku.Sim
                 for (int k = 0; k < Units.Count; k++)
                 {
                     var other = Units[k];
-                    if (other.FeastVictimId == u.Id) { other.FeastVictimId = -1; other.FeastProgress = 0f; }
                     if (other.DevourVictimId == u.Id) { other.DevourVictimId = -1; other.DevourProgress = 0f; other.DevourChomped = false; }
                 }
 

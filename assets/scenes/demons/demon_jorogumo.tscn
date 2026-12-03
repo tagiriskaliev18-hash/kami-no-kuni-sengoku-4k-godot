@@ -25,6 +25,7 @@ shader_parameter/custom_glow_boost = null
 shader_parameter/wind_sway = null
 shader_parameter/wind_amp = null
 shader_parameter/wind_speed = null
+shader_parameter/allow_chop_shake = null
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_bfwsw"]
 render_priority = 0
@@ -49,6 +50,7 @@ shader_parameter/canopy_glow_strength = null
 shader_parameter/wind_sway = false
 shader_parameter/wind_amp = null
 shader_parameter/wind_speed = null
+shader_parameter/allow_chop_shake = null
 shader_parameter/shadow_tint_color = null
 shader_parameter/rim_light_color = null
 shader_parameter/sss_color = null
@@ -76,6 +78,7 @@ shader_parameter/custom_glow_boost = null
 shader_parameter/wind_sway = null
 shader_parameter/wind_amp = null
 shader_parameter/wind_speed = null
+shader_parameter/allow_chop_shake = null
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_8ghoe"]
 render_priority = 0
@@ -102,6 +105,7 @@ shader_parameter/canopy_glow_strength = null
 shader_parameter/wind_sway = false
 shader_parameter/wind_amp = null
 shader_parameter/wind_speed = null
+shader_parameter/allow_chop_shake = null
 shader_parameter/shadow_tint_color = null
 shader_parameter/rim_light_color = null
 shader_parameter/sss_color = null
@@ -129,6 +133,7 @@ shader_parameter/custom_glow_boost = null
 shader_parameter/wind_sway = null
 shader_parameter/wind_amp = null
 shader_parameter/wind_speed = null
+shader_parameter/allow_chop_shake = null
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_tq22y"]
 render_priority = 0
@@ -155,6 +160,7 @@ shader_parameter/canopy_glow_strength = null
 shader_parameter/wind_sway = false
 shader_parameter/wind_amp = null
 shader_parameter/wind_speed = null
+shader_parameter/allow_chop_shake = null
 shader_parameter/shadow_tint_color = null
 shader_parameter/rim_light_color = null
 shader_parameter/sss_color = null
@@ -182,6 +188,7 @@ shader_parameter/custom_glow_boost = null
 shader_parameter/wind_sway = null
 shader_parameter/wind_amp = null
 shader_parameter/wind_speed = null
+shader_parameter/allow_chop_shake = null
 
 [sub_resource type="Image" id="Image_vduu2"]
 data = {
@@ -219,6 +226,7 @@ shader_parameter/canopy_glow_strength = null
 shader_parameter/wind_sway = false
 shader_parameter/wind_amp = null
 shader_parameter/wind_speed = null
+shader_parameter/allow_chop_shake = null
 shader_parameter/shadow_tint_color = null
 shader_parameter/rim_light_color = null
 shader_parameter/sss_color = null
@@ -246,6 +254,7 @@ shader_parameter/custom_glow_boost = null
 shader_parameter/wind_sway = null
 shader_parameter/wind_amp = null
 shader_parameter/wind_speed = null
+shader_parameter/allow_chop_shake = null
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_uan4v"]
 render_priority = 0
@@ -270,6 +279,7 @@ shader_parameter/canopy_glow_strength = null
 shader_parameter/wind_sway = false
 shader_parameter/wind_amp = null
 shader_parameter/wind_speed = null
+shader_parameter/allow_chop_shake = null
 shader_parameter/shadow_tint_color = null
 shader_parameter/rim_light_color = null
 shader_parameter/sss_color = null
@@ -297,6 +307,7 @@ shader_parameter/custom_glow_boost = null
 shader_parameter/wind_sway = null
 shader_parameter/wind_amp = null
 shader_parameter/wind_speed = null
+shader_parameter/allow_chop_shake = null
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_ccce7"]
 render_priority = 0
@@ -324,6 +335,7 @@ shader_parameter/canopy_glow_strength = null
 shader_parameter/wind_sway = false
 shader_parameter/wind_amp = null
 shader_parameter/wind_speed = null
+shader_parameter/allow_chop_shake = null
 shader_parameter/shadow_tint_color = null
 shader_parameter/rim_light_color = null
 shader_parameter/sss_color = null
@@ -351,6 +363,7 @@ shader_parameter/custom_glow_boost = null
 shader_parameter/wind_sway = null
 shader_parameter/wind_amp = null
 shader_parameter/wind_speed = null
+shader_parameter/allow_chop_shake = null
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_fqyc2"]
 render_priority = 0
@@ -375,6 +388,7 @@ shader_parameter/canopy_glow_strength = null
 shader_parameter/wind_sway = false
 shader_parameter/wind_amp = null
 shader_parameter/wind_speed = null
+shader_parameter/allow_chop_shake = null
 shader_parameter/shadow_tint_color = null
 shader_parameter/rim_light_color = null
 shader_parameter/sss_color = null
@@ -642,6 +656,7 @@ shader_parameter/custom_glow_boost = null
 shader_parameter/wind_sway = null
 shader_parameter/wind_amp = null
 shader_parameter/wind_speed = null
+shader_parameter/allow_chop_shake = null
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_blpbf"]
 render_priority = 0
@@ -668,6 +683,7 @@ shader_parameter/canopy_glow_strength = null
 shader_parameter/wind_sway = false
 shader_parameter/wind_amp = null
 shader_parameter/wind_speed = null
+shader_parameter/allow_chop_shake = null
 shader_parameter/shadow_tint_color = null
 shader_parameter/rim_light_color = null
 shader_parameter/sss_color = null
@@ -695,6 +711,7 @@ shader_parameter/custom_glow_boost = null
 shader_parameter/wind_sway = null
 shader_parameter/wind_amp = null
 shader_parameter/wind_speed = null
+shader_parameter/allow_chop_shake = null
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_6c3ps"]
 render_priority = 0
@@ -719,6 +736,7 @@ shader_parameter/canopy_glow_strength = null
 shader_parameter/wind_sway = false
 shader_parameter/wind_amp = null
 shader_parameter/wind_speed = null
+shader_parameter/allow_chop_shake = null
 shader_parameter/shadow_tint_color = null
 shader_parameter/rim_light_color = null
 shader_parameter/sss_color = null
@@ -746,6 +764,7 @@ shader_parameter/custom_glow_boost = null
 shader_parameter/wind_sway = null
 shader_parameter/wind_amp = null
 shader_parameter/wind_speed = null
+shader_parameter/allow_chop_shake = null
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_y86ds"]
 render_priority = 0
@@ -770,6 +789,7 @@ shader_parameter/canopy_glow_strength = null
 shader_parameter/wind_sway = false
 shader_parameter/wind_amp = null
 shader_parameter/wind_speed = null
+shader_parameter/allow_chop_shake = null
 shader_parameter/shadow_tint_color = null
 shader_parameter/rim_light_color = null
 shader_parameter/sss_color = null
@@ -847,6 +867,7 @@ shader_parameter/custom_glow_boost = null
 shader_parameter/wind_sway = null
 shader_parameter/wind_amp = null
 shader_parameter/wind_speed = null
+shader_parameter/allow_chop_shake = null
 
 [sub_resource type="Image" id="Image_brma0"]
 data = {
@@ -884,6 +905,7 @@ shader_parameter/canopy_glow_strength = null
 shader_parameter/wind_sway = false
 shader_parameter/wind_amp = null
 shader_parameter/wind_speed = null
+shader_parameter/allow_chop_shake = null
 shader_parameter/shadow_tint_color = null
 shader_parameter/rim_light_color = null
 shader_parameter/sss_color = null
@@ -911,6 +933,7 @@ shader_parameter/custom_glow_boost = null
 shader_parameter/wind_sway = null
 shader_parameter/wind_amp = null
 shader_parameter/wind_speed = null
+shader_parameter/allow_chop_shake = null
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_egrw3"]
 render_priority = 0
@@ -938,6 +961,7 @@ shader_parameter/canopy_glow_strength = null
 shader_parameter/wind_sway = false
 shader_parameter/wind_amp = null
 shader_parameter/wind_speed = null
+shader_parameter/allow_chop_shake = null
 shader_parameter/shadow_tint_color = null
 shader_parameter/rim_light_color = null
 shader_parameter/sss_color = null
@@ -965,6 +989,7 @@ shader_parameter/custom_glow_boost = null
 shader_parameter/wind_sway = null
 shader_parameter/wind_amp = null
 shader_parameter/wind_speed = null
+shader_parameter/allow_chop_shake = null
 
 [sub_resource type="Image" id="Image_ea0uo"]
 data = {
@@ -1002,6 +1027,7 @@ shader_parameter/canopy_glow_strength = null
 shader_parameter/wind_sway = false
 shader_parameter/wind_amp = null
 shader_parameter/wind_speed = null
+shader_parameter/allow_chop_shake = null
 shader_parameter/shadow_tint_color = null
 shader_parameter/rim_light_color = null
 shader_parameter/sss_color = null
@@ -1029,6 +1055,7 @@ shader_parameter/custom_glow_boost = null
 shader_parameter/wind_sway = null
 shader_parameter/wind_amp = null
 shader_parameter/wind_speed = null
+shader_parameter/allow_chop_shake = null
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_k3lmh"]
 render_priority = 0
@@ -1053,6 +1080,7 @@ shader_parameter/canopy_glow_strength = null
 shader_parameter/wind_sway = false
 shader_parameter/wind_amp = null
 shader_parameter/wind_speed = null
+shader_parameter/allow_chop_shake = null
 shader_parameter/shadow_tint_color = null
 shader_parameter/rim_light_color = null
 shader_parameter/sss_color = null
@@ -2543,11 +2571,11 @@ transitions = ["Start", "Idle", SubResource("AnimationNodeStateMachineTransition
 radius = 1.0606766
 height = 2.4516985
 
-[node name="demon_jorogumo" type="Node3D" unique_id=689585749]
+[node name="demon_jorogumo" type="Node3D" unique_id=2080721166]
 
-[node name="Jorogumo_Rig" type="Node3D" parent="." unique_id=1045316841]
+[node name="Jorogumo_Rig" type="Node3D" parent="." unique_id=1701333960]
 
-[node name="Skeleton3D" type="Skeleton3D" parent="Jorogumo_Rig" unique_id=244107035]
+[node name="Skeleton3D" type="Skeleton3D" parent="Jorogumo_Rig" unique_id=2079584005]
 bones/0/name = "Root"
 bones/0/parent = -1
 bones/0/rest = Transform3D(1, 2.9289838e-16, 3.422855e-08, -8.7869514e-16, 1, 1.7114274e-08, -3.422855e-08, -1.7114274e-08, 1, 0, 0, 0)
@@ -2843,33 +2871,33 @@ bones/41/position = Vector3(0, 0.7536574, 2.9802322e-08)
 bones/41/rotation = Quaternion(-0.15364411, 0.13476656, -0.1399846, 0.9688322)
 bones/41/scale = Vector3(0.99999994, 1, 1)
 
-[node name="Jorogumo_Body" type="MeshInstance3D" parent="Jorogumo_Rig/Skeleton3D" unique_id=350948167]
+[node name="Jorogumo_Body" type="MeshInstance3D" parent="Jorogumo_Rig/Skeleton3D" unique_id=230042386]
 mesh = SubResource("ArrayMesh_d88mf")
 skin = SubResource("Skin_5dx1w")
 skeleton = NodePath("..")
 
-[node name="Jorogumo_MaidenSkirt" type="MeshInstance3D" parent="Jorogumo_Rig/Skeleton3D" unique_id=764807172]
+[node name="Jorogumo_MaidenSkirt" type="MeshInstance3D" parent="Jorogumo_Rig/Skeleton3D" unique_id=911124037]
 mesh = SubResource("ArrayMesh_4irhx")
 skin = SubResource("Skin_5dx1w")
 skeleton = NodePath("..")
 
-[node name="Jorogumo_SpiderParts" type="MeshInstance3D" parent="Jorogumo_Rig/Skeleton3D" unique_id=1890060426]
+[node name="Jorogumo_SpiderParts" type="MeshInstance3D" parent="Jorogumo_Rig/Skeleton3D" unique_id=2044790399]
 mesh = SubResource("ArrayMesh_cjnxt")
 skin = SubResource("Skin_5dx1w")
 skeleton = NodePath("..")
 
-[node name="AnimationPlayer" type="AnimationPlayer" parent="." unique_id=1249379375]
+[node name="AnimationPlayer" type="AnimationPlayer" parent="." unique_id=679348034]
 libraries/ = SubResource("AnimationLibrary_1xu8o")
 
-[node name="AnimationTree" type="AnimationTree" parent="." unique_id=1478011637]
+[node name="AnimationTree" type="AnimationTree" parent="." unique_id=1443836498]
 active = false
 tree_root = SubResource("AnimationNodeStateMachine_osldd")
 anim_player = NodePath("../AnimationPlayer")
 
-[node name="PickCollider" type="StaticBody3D" parent="." unique_id=725952136]
+[node name="PickCollider" type="StaticBody3D" parent="." unique_id=883321869]
 collision_layer = 2
 collision_mask = 0
 
-[node name="Shape" type="CollisionShape3D" parent="PickCollider" unique_id=810789545]
+[node name="Shape" type="CollisionShape3D" parent="PickCollider" unique_id=2125808681]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.2258493, -0.25004196)
 shape = SubResource("CapsuleShape3D_vrk20")

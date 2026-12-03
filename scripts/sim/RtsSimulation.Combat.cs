@@ -326,15 +326,15 @@ namespace KamisOfSengoku.Sim
                     continue;
                 }
 
-                // 1.15s cinematic Demon Feast after mortal kill (strictly ONE regular demon per corpse; Hero Onijutsu uses Skill 3)
+                // 1.25s cinematic Demon Feast after mortal kill (strictly ONE regular demon per corpse; Hero Onijutsu uses Skill 3)
                 if (u.DemonFeastTimer > 0f)
                 {
                     u.DemonFeastTimer = MathF.Max(0f, u.DemonFeastTimer - dt);
-                    u.FeastProgress = MathF.Min(1.0f, u.FeastProgress + dt / 1.15f);
-                    if (u.FeastProgress >= 0.72f && !u.FeastHealed)
+                    u.FeastProgress = MathF.Min(1.0f, u.FeastProgress + dt / 1.25f);
+                    if (u.FeastProgress >= 0.70f && !u.FeastHealed)
                     {
                         u.FeastHealed = true;
-                        float heal = MathF.Round(24f + MathF.Min(26f, u.MaxHp * 0.08f));
+                        float heal = MathF.Round(32f + MathF.Min(42f, u.MaxHp * 0.14f));
                         u.Hp = MathF.Min(u.MaxHp, u.Hp + heal);
                         EmitEvent(SimEventType.DemonFeastKill, u.Team,
                             u.X + MathF.Sin(u.Rotation) * 0.55f, u.Y + 1.15f, u.Z + MathF.Cos(u.Rotation) * 0.55f,
@@ -350,6 +350,15 @@ namespace KamisOfSengoku.Sim
                     u.Vx = 0f;
                     u.Vz = 0f;
                     u.AnimState = UnitAnimState.Eat;
+                    u.Y = Map.SampleHeight(u.X, u.Z);
+                    continue;
+                }
+
+                // Scavenge unclaimed fresh mortal enemy corpse within 5.5m if regular demon is idle / post-kill
+                if (IsRegularDemonUnit(u) && u.FeastVictimId < 0 && u.JorogumoEatTimer <= 0f && u.SuuibaLeapTimer <= 0f &&
+                    u.PendingAttackTimer <= 0f && u.Order.Kind == OrderKind.Idle && (Tick + u.Id) % 4 == 0 &&
+                    TryScavengeNearbyCorpse(u))
+                {
                     u.Y = Map.SampleHeight(u.X, u.Z);
                     continue;
                 }
@@ -607,7 +616,11 @@ namespace KamisOfSengoku.Sim
                     ResolveSolidBuildingCollision(u);
                     ResolveSolidResourceCollision(u);
                     if (u.Team == TeamConstants.NeutralShumon)
+                    {
                         UpdateShumonStuckWatchdog(u, dt);
+                        if (u.Kind == UnitKind.ShumonRider)
+                            UpdateShumonRaiderBrain(u, dt);
+                    }
                 }
 
                 // Update ground/flight altitude
@@ -892,6 +905,30 @@ namespace KamisOfSengoku.Sim
             return Hypot(lx - cx, lz - cz);
         }
 
+        private bool IsNearWaterBridge(float x, float z)
+        {
+            if (Map.IsWater(x, z) || !Nav.IsWorldWalkable(x, z)) return false;
+            bool wPosX = Map.IsWater(x + 3.6f, z) || Map.IsWater(x + 4.4f, z);
+            bool wNegX = Map.IsWater(x - 3.6f, z) || Map.IsWater(x - 4.4f, z);
+            bool wPosZ = Map.IsWater(x, z + 3.6f) || Map.IsWater(x, z + 4.4f);
+            bool wNegZ = Map.IsWater(x, z - 3.6f) || Map.IsWater(x, z - 4.4f);
+            if ((wPosX && wNegX) || (wPosZ && wNegZ)) return true;
+
+            bool wPP = Map.IsWater(x + 2.8f, z + 2.8f) || Map.IsWater(x + 3.8f, z + 3.8f);
+            bool wNN = Map.IsWater(x - 2.8f, z - 2.8f) || Map.IsWater(x - 3.8f, z - 3.8f);
+            bool wPN = Map.IsWater(x + 2.8f, z - 2.8f) || Map.IsWater(x + 3.8f, z - 3.8f);
+            bool wNP = Map.IsWater(x - 2.8f, z + 2.8f) || Map.IsWater(x - 3.8f, z + 3.8f);
+            if ((wPP && wNN) || (wPN && wNP)) return true;
+
+            int cardWater = (wPosX ? 1 : 0) + (wNegX ? 1 : 0) + (wPosZ ? 1 : 0) + (wNegZ ? 1 : 0);
+            return cardWater >= 2;
+        }
+
+        private bool IsNearAnyWater(float x, float z) =>
+            IsNearWaterBridge(x, z) ||
+            Map.IsWater(x + 4.2f, z) || Map.IsWater(x - 4.2f, z) ||
+            Map.IsWater(x, z + 4.2f) || Map.IsWater(x, z - 4.2f);
+
         private void UpdateShumonStuckWatchdog(UnitEntity u, float dt)
         {
             if (u.Hp <= 0f || u.GarrisonedInId >= 0) return;
@@ -969,18 +1006,70 @@ namespace KamisOfSengoku.Sim
                 u.ShumonStuckTimer = 0f;
                 float nudgedX = u.X, nudgedZ = u.Z;
                 bool nudged = false;
-                for (int attempt = 0; attempt < 8 && !nudged; attempt++)
+
+                bool nearBridgeOrWater = IsNearAnyWater(u.X, u.Z);
+                if (nearBridgeOrWater)
                 {
-                    float ang = ((u.Id + Tick + attempt) % 8) * (MathF.PI * 0.25f);
-                    float candX = Math.Clamp(u.X + MathF.Cos(ang) * 3.0f, -MapData.MapHalf + 4f, MapData.MapHalf - 4f);
-                    float candZ = Math.Clamp(u.Z + MathF.Sin(ang) * 3.0f, -MapData.MapHalf + 4f, MapData.MapHalf - 4f);
-                    if (TryFindClearNonBuildingSpot(candX, candZ, u.Radius, 1.8f, out float cx, out float cz) &&
-                        Hypot(cx - u.X, cz - u.Z) >= 0.55f)
+                    u.BridgePassTimer = 2.2f;
+                    // Nudge 1.2m strictly toward next walkable waypoint / target direction instead of random radial angles into the river!
+                    float aimX = u.X, aimZ = u.Z;
+                    bool hasAim = false;
+                    if (u.Waypoints.Count > 0)
                     {
-                        nudgedX = cx; nudgedZ = cz; nudged = true;
+                        aimX = u.Waypoints[0].X;
+                        aimZ = u.Waypoints[0].Z;
+                        hasAim = true;
+                    }
+                    else if (u.Order.HasTargetPos)
+                    {
+                        aimX = u.Order.TargetPos.X;
+                        aimZ = u.Order.TargetPos.Z;
+                        hasAim = true;
+                    }
+
+                    if (hasAim)
+                    {
+                        float fdx = aimX - u.X;
+                        float fdz = aimZ - u.Z;
+                        float flen = Hypot(fdx, fdz);
+                        if (flen > 0.1f)
+                        {
+                            float baseAng = MathF.Atan2(fdz, fdx);
+                            float[] angOffsets = { 0f, 0.28f, -0.28f, 0.55f, -0.55f };
+                            float[] stepDists = { 1.2f, 0.85f, 1.6f };
+                            for (int di = 0; di < stepDists.Length && !nudged; di++)
+                            {
+                                float sd = stepDists[di];
+                                for (int ai = 0; ai < angOffsets.Length && !nudged; ai++)
+                                {
+                                    float a = baseAng + angOffsets[ai];
+                                    float cx = Math.Clamp(u.X + MathF.Cos(a) * sd, -MapData.MapHalf + 4f, MapData.MapHalf - 4f);
+                                    float cz = Math.Clamp(u.Z + MathF.Sin(a) * sd, -MapData.MapHalf + 4f, MapData.MapHalf - 4f);
+                                    if (!Map.IsWater(cx, cz) && Nav.IsWorldWalkable(cx, cz) && IsSpotClearOfSolidBuildings(cx, cz, u.Radius + 0.15f))
+                                    {
+                                        nudgedX = cx; nudgedZ = cz; nudged = true;
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
-                if (!nudged && TryFindClearNonBuildingSpot(u.X, u.Z, u.Radius, 1.8f, out float fx, out float fz))
+
+                if (!nudged && !nearBridgeOrWater)
+                {
+                    for (int attempt = 0; attempt < 8 && !nudged; attempt++)
+                    {
+                        float ang = ((u.Id + Tick + attempt) % 8) * (MathF.PI * 0.25f);
+                        float candX = Math.Clamp(u.X + MathF.Cos(ang) * 3.0f, -MapData.MapHalf + 4f, MapData.MapHalf - 4f);
+                        float candZ = Math.Clamp(u.Z + MathF.Sin(ang) * 3.0f, -MapData.MapHalf + 4f, MapData.MapHalf - 4f);
+                        if (TryFindClearNonBuildingSpot(candX, candZ, u.Radius, 1.8f, out float cx, out float cz) &&
+                            Hypot(cx - u.X, cz - u.Z) >= 0.55f)
+                        {
+                            nudgedX = cx; nudgedZ = cz; nudged = true;
+                        }
+                    }
+                }
+                if (!nudged && !nearBridgeOrWater && TryFindClearNonBuildingSpot(u.X, u.Z, u.Radius, 1.8f, out float fx, out float fz))
                 {
                     nudgedX = fx; nudgedZ = fz;
                 }
@@ -1003,6 +1092,134 @@ namespace KamisOfSengoku.Sim
                     }
                 }
                 AssignTargetApproachPath(u, true, ((u.Id + Tick) % 2 == 0) ? 4 : -4);
+            }
+        }
+
+        private void UpdateShumonRaiderBrain(UnitEntity u, float dt)
+        {
+            if (u.Hp <= 0f || u.GarrisonedInId >= 0) return;
+
+            if (u.Order.Kind == OrderKind.Idle)
+                u.ShumonIdleTimer += dt;
+            else
+                u.ShumonIdleTimer = 0f;
+
+            bool onBridge = IsNearWaterBridge(u.X, u.Z);
+            bool needOrder = (onBridge && u.Order.Kind == OrderKind.Idle) ||
+                             (u.Order.Kind == OrderKind.Idle && u.ShumonIdleTimer >= 1.5f);
+            if (!needOrder) return;
+
+            u.ShumonIdleTimer = 0f;
+            if (onBridge) u.BridgePassTimer = MathF.Max(u.BridgePassTimer, 2.2f);
+
+            // 1. Engage nearest hostile unit within 26m if not in Sunmo Peace
+            if (SunmoPeaceTimer <= 0f)
+            {
+                var enemy = FindNearestHostileUnit(u.X, u.Z, u.Team, 26f, 0f, false, allowNeutralShumon: false, prioritizeCombat: false);
+                if (enemy != null)
+                {
+                    u.IsAutoAcquireOrder = false;
+                    u.Order = new UnitOrder
+                    {
+                        Kind = OrderKind.AttackUnit,
+                        TargetId = enemy.Id,
+                        HasTargetPos = true,
+                        TargetPos = new Vec2(enemy.X, enemy.Z),
+                    };
+                    AssignUnitPath(u, enemy.X, enemy.Z, true);
+                    return;
+                }
+
+                // 2. Continue raiding assigned ShumonRaidTeam's living base / units with per-rider +/-4.0m stagger
+                if (TeamConstants.IsPlayableTeam(u.ShumonRaidTeam) && !Players[u.ShumonRaidTeam].Defeated)
+                {
+                    float goalX = 0f, goalZ = 0f;
+                    bool foundTarget = false;
+                    float bestD = float.PositiveInfinity;
+
+                    for (int bi = 0; bi < Buildings.Count; bi++)
+                    {
+                        var b = Buildings[bi];
+                        if (b.Team != u.ShumonRaidTeam || b.Hp <= 0f) continue;
+                        float d = Hypot(b.X - u.X, b.Z - u.Z);
+                        if (d < bestD) { bestD = d; goalX = b.X; goalZ = b.Z; foundTarget = true; }
+                    }
+                    if (!foundTarget)
+                    {
+                        for (int ui = 0; ui < Units.Count; ui++)
+                        {
+                            var tu = Units[ui];
+                            if (tu.Team != u.ShumonRaidTeam || tu.Hp <= 0f || tu.GarrisonedInId >= 0) continue;
+                            float d = Hypot(tu.X - u.X, tu.Z - u.Z);
+                            if (d < bestD) { bestD = d; goalX = tu.X; goalZ = tu.Z; foundTarget = true; }
+                        }
+                    }
+                    if (!foundTarget && Map.HasPlayerBase[u.ShumonRaidTeam])
+                    {
+                        var bp = Map.PlayerBases[u.ShumonRaidTeam];
+                        goalX = bp.X; goalZ = bp.Z;
+                        foundTarget = true;
+                    }
+
+                    if (foundTarget)
+                    {
+                        float staggerAng = ((u.Id * 73) % 360) * (MathF.PI / 180f);
+                        float tx = Math.Clamp(goalX + MathF.Cos(staggerAng) * 4.0f, -MapData.MapHalf + 6f, MapData.MapHalf - 6f);
+                        float tz = Math.Clamp(goalZ + MathF.Sin(staggerAng) * 4.0f, -MapData.MapHalf + 6f, MapData.MapHalf - 6f);
+                        if (TryFindClearNonBuildingSpot(tx, tz, u.Radius, 1.6f, out float cx, out float cz) && !IsNearWaterBridge(cx, cz))
+                        {
+                            tx = cx; tz = cz;
+                        }
+                        if (Hypot(tx - u.X, tz - u.Z) > 3.5f || onBridge)
+                        {
+                            u.Order = new UnitOrder { Kind = OrderKind.AttackMove, HasTargetPos = true, TargetPos = new Vec2(tx, tz), TargetId = -1 };
+                            AssignUnitPath(u, tx, tz, true);
+                            return;
+                        }
+                    }
+                }
+
+                // 3. Harass Edoia outskirts if standing far from Edoia (and not already right outside)
+                float distEdoia = Hypot(_edoiaQuest.EdoiaCenter.X - u.X, _edoiaQuest.EdoiaCenter.Z - u.Z);
+                float distHome = Hypot(_edoiaQuest.ShumonCenter.X - u.X, _edoiaQuest.ShumonCenter.Z - u.Z);
+                if (_edoiaQuest.Phase != EdoiaQuestPhase.Completed && (onBridge || (distHome > 16f && distEdoia > 14f)))
+                {
+                    float staggerAng = ((u.Id * 97) % 360) * (MathF.PI / 180f);
+                    float ex = Math.Clamp(_edoiaQuest.EdoiaCenter.X + (_edoiaQuest.ShumonCenter.X - _edoiaQuest.EdoiaCenter.X) * 0.18f + MathF.Cos(staggerAng) * 4.0f, -MapData.MapHalf + 6f, MapData.MapHalf - 6f);
+                    float ez = Math.Clamp(_edoiaQuest.EdoiaCenter.Z + (_edoiaQuest.ShumonCenter.Z - _edoiaQuest.EdoiaCenter.Z) * 0.18f + MathF.Sin(staggerAng) * 4.0f, -MapData.MapHalf + 6f, MapData.MapHalf - 6f);
+                    if (TryFindClearNonBuildingSpot(ex, ez, u.Radius, 1.6f, out float cx, out float cz) && !IsNearWaterBridge(cx, cz))
+                    {
+                        u.Order = new UnitOrder { Kind = OrderKind.AttackMove, HasTargetPos = true, TargetPos = new Vec2(cx, cz), TargetId = -1 };
+                        AssignUnitPath(u, cx, cz, true);
+                        return;
+                    }
+                }
+            }
+
+            // 4. Fallback: return to a dry walkable non-bridge ring 7..11m from ShumonCenter (NEVER stay idle on a bridge!)
+            float homeAngBase = ((u.Id * 137) % 360) * (MathF.PI / 180f);
+            for (int attempt = 0; attempt < 12; attempt++)
+            {
+                float a = homeAngBase + attempt * (MathF.PI / 6f);
+                float ringR = 7.0f + ((u.Id + attempt) % 5);
+                float hx = Math.Clamp(_edoiaQuest.ShumonCenter.X + MathF.Cos(a) * ringR, -MapData.MapHalf + 6f, MapData.MapHalf - 6f);
+                float hz = Math.Clamp(_edoiaQuest.ShumonCenter.Z + MathF.Sin(a) * ringR, -MapData.MapHalf + 6f, MapData.MapHalf - 6f);
+                if (!Map.IsWater(hx, hz) && Nav.IsWorldWalkable(hx, hz) && !IsNearWaterBridge(hx, hz) &&
+                    IsSpotClearOfSolidBuildings(hx, hz, u.Radius + 0.6f))
+                {
+                    if (onBridge || Hypot(hx - u.X, hz - u.Z) > 3.0f)
+                    {
+                        u.Order = new UnitOrder
+                        {
+                            Kind = SunmoPeaceTimer > 0f ? OrderKind.Move : OrderKind.AttackMove,
+                            HasTargetPos = true,
+                            TargetPos = new Vec2(hx, hz),
+                            TargetId = -1,
+                        };
+                        AssignUnitPath(u, hx, hz, true);
+                    }
+                    return;
+                }
             }
         }
 
@@ -1214,6 +1431,23 @@ namespace KamisOfSengoku.Sim
                                 float bInv = 1f / MathF.Sqrt(bx * bx + bz * bz);
                                 nx = bx * bInv;
                                 nz = bz * bInv;
+                            }
+                        }
+
+                        // Narrow water-bridge anti-deadlock: allow moving units crossing a bridge in opposite
+                        // directions or single-file to slip smoothly instead of wedging immobile against railings
+                        bool pairOnBridge = u.BridgePassTimer > 0f || o.BridgePassTimer > 0f ||
+                                            IsNearWaterBridge(u.X, u.Z) || IsNearWaterBridge(o.X, o.Z);
+                        if (pairOnBridge)
+                        {
+                            bool uMoving = (u.Vx * u.Vx + u.Vz * u.Vz) >= 0.04f || u.Waypoints.Count > 0;
+                            bool oMoving = (o.Vx * o.Vx + o.Vz * o.Vz) >= 0.04f || o.Waypoints.Count > 0;
+                            if (uMoving && oMoving)
+                            {
+                                bool oppositeTraffic = (u.Vx * o.Vx + u.Vz * o.Vz) < -0.25f;
+                                if (oppositeTraffic || (u.BridgePassTimer > 0f && o.BridgePassTimer > 0f))
+                                    continue;
+                                overlap *= 0.45f;
                             }
                         }
 
@@ -2906,9 +3140,21 @@ namespace KamisOfSengoku.Sim
             float dirX = dist > 1e-4f ? dx / dist : 0f;
             float dirZ = dist > 1e-4f ? dz / dist : 0f;
 
+            if (u.BridgePassTimer > 0f)
+                u.BridgePassTimer = MathF.Max(0f, u.BridgePassTimer - dt);
+
             int ignoreSepUnitId = (u.Order.Kind == OrderKind.AttackUnit && IsMeleeOnlyAttacker(u.Kind)) ? u.Order.TargetId : -1;
             var sep = IsUnitFlying(u) ? default : _spatial.ComputeSeparationVelocity(u, Units, 2.4f, ignoreSepUnitId);
             float sepScale = (u.Order.Kind == OrderKind.AttackUnit && IsMeleeOnlyAttacker(u.Kind)) ? 0.24f : 0.42f;
+            if (!IsUnitFlying(u) && (u.BridgePassTimer > 0f || IsNearWaterBridge(u.X, u.Z)))
+            {
+                sepScale *= 0.42f;
+                float sepAlong = sep.X * dirX + sep.Z * dirZ;
+                float sepLatX = sep.X - dirX * sepAlong;
+                float sepLatZ = sep.Z - dirZ * sepAlong;
+                float fwdSep = MathF.Max(0f, sepAlong);
+                sep = new Vec2(dirX * fwdSep + sepLatX * 0.35f, dirZ * fwdSep + sepLatZ * 0.35f);
+            }
             float vx = dirX * spd + sep.X * sepScale;
             float vz = dirZ * spd + sep.Z * sepScale;
 
@@ -3409,9 +3655,7 @@ namespace KamisOfSengoku.Sim
                     else if (stats.ProjectileKind != ProjectileKind.None)
                     {
                         var outA = ComputeUnitAttackOutput(u, null);
-                        bool isFlaming = (u.Kind == UnitKind.Yumi &&
-                            (Players[u.Team].Age >= 3 || Players[u.Team].ResearchedTechs.Contains(TechId.YumiArchery))) ||
-                            u.IsDemonCopy;
+                        bool isFlaming = IsOdaFlamingYumi(u) || u.IsDemonCopy;
                         float pDmg = isFlaming ? outA.damage + 2f : outA.damage;
                         if (animal.IsMythic)
                         {
@@ -3462,13 +3706,15 @@ namespace KamisOfSengoku.Sim
                 if (wasStealthAmbush) dmg = MathF.Round(dmg * 1.65f);
                 if (stats.ProjectileKind != ProjectileKind.None)
                 {
+                    bool isFlaming = IsOdaFlamingYumi(u) || u.IsDemonCopy;
                     SpawnProjectile(stats.ProjectileKind, u.Team, dmg, stats.DamageType, 0f, stats.SplashRadius,
                         new Vec3(u.X, u.Y + 1.4f, u.Z), new Vec3(bldg.X, bldg.Y + 1.2f, bldg.Z),
                         bldg.Id, PendingTargetType.Building, stats.ProjectileSpeed > 0f ? stats.ProjectileSpeed : 24f,
                         GetProjectileArcHeight(stats.ProjectileKind),
-                        (u.Kind == UnitKind.Yumi && Players[u.Team].Age >= 3) || u.IsDemonCopy,
+                        isFlaming,
+                        effectBurn: isFlaming ? 2.5f : 0f,
                         sourceUnitId: u.Id);
-                    EmitEvent(GetFireEventType(stats.ProjectileKind), u.Team, u.X, u.Y + 1.4f, u.Z, u.Id);
+                    EmitEvent(isFlaming ? SimEventType.FireArrowFired : GetFireEventType(stats.ProjectileKind), u.Team, u.X, u.Y + 1.4f, u.Z, u.Id);
                 }
                 else
                 {
@@ -3498,9 +3744,7 @@ namespace KamisOfSengoku.Sim
             if (stats.ProjectileKind != ProjectileKind.None)
             {
                 int burst = Math.Max(1, stats.BurstCount);
-                bool isFlaming = (u.Kind == UnitKind.Yumi &&
-                    (Players[u.Team].Age >= 3 || Players[u.Team].ResearchedTechs.Contains(TechId.YumiArchery))) ||
-                    u.IsDemonCopy;
+                bool isFlaming = IsOdaFlamingYumi(u) || u.IsDemonCopy;
                 float pDmg = isFlaming ? damage + 2f : damage;
                 float pBldg = isFlaming ? outU.bonusVsBuilding + 5f : outU.bonusVsBuilding;
                 float rX = MathF.Cos(u.Rotation), rZ = -MathF.Sin(u.Rotation);
@@ -3516,7 +3760,7 @@ namespace KamisOfSengoku.Sim
                         target.Id, PendingTargetType.Unit, stats.ProjectileSpeed > 0f ? stats.ProjectileSpeed : 24f,
                         GetProjectileArcHeight(stats.ProjectileKind), isFlaming,
                         effectSlow: u.Kind == UnitKind.IgaJonin ? 2.2f : 0f,
-                        effectBurn: u.Kind == UnitKind.IgaJonin ? 2.6f : (u.Kind == UnitKind.KansaiDragon ? 4.0f : (isFlaming ? 4.0f : 0f)),
+                        effectBurn: u.Kind == UnitKind.IgaJonin ? 2.6f : (u.Kind == UnitKind.KansaiDragon ? 4.0f : (isFlaming ? 2.5f : 0f)),
                         sourceUnitId: u.Id);
                 }
                 EmitEvent(isFlaming ? SimEventType.FireArrowFired : GetFireEventType(stats.ProjectileKind), u.Team, u.X, u.Y + 1.4f, u.Z, u.Id);
@@ -3702,6 +3946,9 @@ namespace KamisOfSengoku.Sim
             EmitEvent(SimEventType.MeleeHit, u.Team, target.X, target.Y + 0.9f, target.Z, u.Id, EnumCodec.ToKey(u.Kind));
         }
 
+        private bool IsOdaFlamingYumi(UnitEntity u) =>
+            u.Kind == UnitKind.Yumi && TeamConstants.IsPlayableTeam(u.Team) && Players[u.Team].Civ == CivId.Oda;
+
         private bool IsDemonUnit(UnitEntity u) => GameData.GetUnit(u.Kind).HasClass(ArmorClass.Demon) || u.IsDemonCopy;
 
         private static bool IsRegularDemonUnit(UnitEntity u) =>
@@ -3710,6 +3957,52 @@ namespace KamisOfSengoku.Sim
                 u.Kind == UnitKind.DemonJorogumo ||
                 u.Kind == UnitKind.DemonOndeko ||
                 u.Kind == UnitKind.DemonSuuiba);
+
+        private void StartDemonCorpseFeast(UnitEntity demon, UnitEntity corpse)
+        {
+            corpse.CorpseConsumed = true;
+            demon.Rotation = MathF.Atan2(corpse.X - demon.X, corpse.Z - demon.Z);
+            demon.DemonFeastTimer = 1.25f;
+            demon.FeastVictimId = corpse.Id;
+            demon.FeastProgress = 0.0f;
+            demon.FeastHealed = false;
+            CancelPendingAttack(demon);
+            demon.Vx = 0f;
+            demon.Vz = 0f;
+            demon.AnimState = UnitAnimState.Eat;
+            demon.AnimTime = 0f;
+            if (demon.Kind == UnitKind.DemonJorogumo)
+            {
+                demon.JorogumoMutated = true;
+                demon.JorogumoCombatCooldown = 7.0f;
+            }
+        }
+
+        private bool TryScavengeNearbyCorpse(UnitEntity demon)
+        {
+            UnitEntity? bestCorpse = null;
+            float bestDistSq = 5.5f * 5.5f;
+            int uCount = Units.Count;
+            for (int i = 0; i < uCount; i++)
+            {
+                var c = Units[i];
+                if (c.Hp > 0f || c.CorpseConsumed || c.DevouredByHeroId >= 0 || c.DeathTimer >= 2.2f) continue;
+                if (IsDemonUnit(c) || !AreTeamsHostile(demon.Team, c.Team)) continue;
+                float dx = c.X - demon.X;
+                if (MathF.Abs(dx) > 5.5f) continue;
+                float dz = c.Z - demon.Z;
+                if (MathF.Abs(dz) > 5.5f) continue;
+                float dSq = dx * dx + dz * dz;
+                if (dSq <= bestDistSq)
+                {
+                    bestDistSq = dSq;
+                    bestCorpse = c;
+                }
+            }
+            if (bestCorpse == null) return false;
+            StartDemonCorpseFeast(demon, bestCorpse);
+            return true;
+        }
 
         private bool HasDaimyoAura(UnitEntity unit)
         {
@@ -4340,7 +4633,7 @@ namespace KamisOfSengoku.Sim
                 }
             }
 
-            // 3. 1.15s cinematic Demon Feast after mortal kill (STRICTLY ONE regular demon per corpse; Hero Onijutsu uses Skill 3 only!)
+            // 3. 1.25s cinematic Demon Feast after mortal kill (STRICTLY ONE regular demon per corpse; Hero Onijutsu uses Skill 3 only!)
             if (!IsDemonUnit(target) && !target.CorpseConsumed && target.DevouredByHeroId < 0)
             {
                 UnitEntity? demonKiller = null;
@@ -4353,8 +4646,8 @@ namespace KamisOfSengoku.Sim
                 }
                 else
                 {
-                    _spatial.QueryRadius(target.X, target.Z, 5.0f, Units, _deathFeastScratch);
-                    float bestD = 5.0f;
+                    _spatial.QueryRadius(target.X, target.Z, 6.5f, Units, _deathFeastScratch);
+                    float bestD = 6.5f;
                     int unitCount = Units.Count;
                     for (int idx = 0; idx < _deathFeastScratch.Count; idx++)
                     {
@@ -4370,24 +4663,7 @@ namespace KamisOfSengoku.Sim
                 }
 
                 if (demonKiller != null)
-                {
-                    target.CorpseConsumed = true;
-                    demonKiller.Rotation = MathF.Atan2(target.X - demonKiller.X, target.Z - demonKiller.Z);
-                    demonKiller.DemonFeastTimer = 1.15f;
-                    demonKiller.FeastVictimId = target.Id;
-                    demonKiller.FeastProgress = 0.0f;
-                    demonKiller.FeastHealed = false;
-                    CancelPendingAttack(demonKiller);
-                    demonKiller.Vx = 0f;
-                    demonKiller.Vz = 0f;
-                    demonKiller.AnimState = UnitAnimState.Eat;
-                    demonKiller.AnimTime = 0f;
-                    if (demonKiller.Kind == UnitKind.DemonJorogumo)
-                    {
-                        demonKiller.JorogumoMutated = true;
-                        demonKiller.JorogumoCombatCooldown = 7.0f;
-                    }
-                }
+                    StartDemonCorpseFeast(demonKiller, target);
             }
 
             // Hero save & Shiro-Kansai fate-link
@@ -4940,7 +5216,7 @@ namespace KamisOfSengoku.Sim
             float effectSlow = 0f, float effectBurn = 0f, float effectStun = 0f, float knockback = 0f,
             int sourceUnitId = -1)
         {
-            bool flaming = isFlaming || kind == ProjectileKind.DragonFireball || kind == ProjectileKind.OniMagmaRock || kind == ProjectileKind.FireBomb;
+            bool flaming = isFlaming || kind == ProjectileKind.Boulder || kind == ProjectileKind.DragonFireball || kind == ProjectileKind.OniMagmaRock || kind == ProjectileKind.FireBomb;
             Projectiles.Add(new ProjectileEntity
             {
                 Id = _nextId++, Kind = kind, Team = team, Damage = damage, DamageType = dmgType,
@@ -4993,8 +5269,10 @@ namespace KamisOfSengoku.Sim
 
         private void ResolveProjectileImpact(ProjectileEntity p)
         {
-            bool isFireProj = p.IsFlaming || p.Kind == ProjectileKind.DragonFireball || p.Kind == ProjectileKind.OniMagmaRock || p.Kind == ProjectileKind.FireBomb;
-            float burnDps = p.Kind == ProjectileKind.DragonFireball ? 16f : (p.Kind == ProjectileKind.FireBomb ? 11f : 8f);
+            bool isCannon = (p.Kind == ProjectileKind.Boulder);
+            bool isFireProj = p.IsFlaming || isCannon || p.Kind == ProjectileKind.DragonFireball || p.Kind == ProjectileKind.OniMagmaRock || p.Kind == ProjectileKind.FireBomb;
+            float burnDps = p.Kind == ProjectileKind.DragonFireball ? 16f : (p.Kind == ProjectileKind.FireBomb ? 11f : (isCannon ? 9f : 8f));
+            float effKnockback = isCannon ? MathF.Max(p.KnockbackForce, 3.8f) : p.KnockbackForce;
             if (p.SplashRadius > 0.1f)
             {
                 _spatial.QueryRadius(p.TargetPos.X, p.TargetPos.Z, p.SplashRadius + 1.0f, Units, _projSplashScratch);
@@ -5010,11 +5288,18 @@ namespace KamisOfSengoku.Sim
                     {
                         float falloff = 1f - (d / (p.SplashRadius + u.Radius)) * 0.45f;
                         ApplyDamageToUnit(u, MathF.Max(1f, MathF.Round(p.Damage * falloff)), p.DamageType, p.Team, 0.22f, isFireProj, p.SourceUnitId);
-                        if (p.EffectSlow > 0f) u.SlowTimer = MathF.Max(u.SlowTimer, p.EffectSlow);
-                        if (isFireProj) IgniteUnit(u, MathF.Max(4.0f, p.EffectBurn), burnDps, p.Team, p.SourceUnitId);
-                        else if (p.EffectBurn > 0f) IgniteUnit(u, p.EffectBurn, burnDps, p.Team, p.SourceUnitId);
-                        if (p.EffectStun > 0f) u.StunTimer = MathF.Max(u.StunTimer, p.EffectStun);
-                        if (p.KnockbackForce > 0f) ApplyKnockback(u, p.TargetPos.X, p.TargetPos.Z, p.KnockbackForce);
+                        if (isCannon && u.Hp <= 0f)
+                        {
+                            EmitEvent(SimEventType.CorpseBlastLaunch, Math.Max(0, p.Team), p.TargetPos.X, p.TargetPos.Y, p.TargetPos.Z, u.Id);
+                        }
+                        if (u.Hp > 0f)
+                        {
+                            if (p.EffectSlow > 0f) u.SlowTimer = MathF.Max(u.SlowTimer, p.EffectSlow);
+                            if (isFireProj) IgniteUnit(u, p.EffectBurn > 0f ? p.EffectBurn : (isCannon ? 1.5f : 4.0f), burnDps, p.Team, p.SourceUnitId);
+                            else if (p.EffectBurn > 0f) IgniteUnit(u, p.EffectBurn, burnDps, p.Team, p.SourceUnitId);
+                            if (p.EffectStun > 0f) u.StunTimer = MathF.Max(u.StunTimer, p.EffectStun);
+                            if (effKnockback > 0f) ApplyKnockback(u, p.TargetPos.X, p.TargetPos.Z, effKnockback);
+                        }
                     }
                 }
                 for (int j = 0; j < Buildings.Count; j++)
@@ -5033,11 +5318,18 @@ namespace KamisOfSengoku.Sim
             else if (p.TargetType == PendingTargetType.Unit && _unitById.TryGetValue(p.TargetId, out var u) && u.Hp > 0f)
             {
                 ApplyDamageToUnit(u, p.Damage, p.DamageType, p.Team, 0.22f, isFireProj, p.SourceUnitId);
-                if (p.EffectSlow > 0f) u.SlowTimer = MathF.Max(u.SlowTimer, p.EffectSlow);
-                if (isFireProj) IgniteUnit(u, MathF.Max(4.0f, p.EffectBurn), burnDps, p.Team, p.SourceUnitId);
-                else if (p.EffectBurn > 0f) IgniteUnit(u, p.EffectBurn, burnDps, p.Team, p.SourceUnitId);
-                if (p.EffectStun > 0f) u.StunTimer = MathF.Max(u.StunTimer, p.EffectStun);
-                if (p.KnockbackForce > 0f) ApplyKnockback(u, p.StartPos.X, p.StartPos.Z, p.KnockbackForce);
+                if (isCannon && u.Hp <= 0f)
+                {
+                    EmitEvent(SimEventType.CorpseBlastLaunch, Math.Max(0, p.Team), p.TargetPos.X, p.TargetPos.Y, p.TargetPos.Z, u.Id);
+                }
+                if (u.Hp > 0f)
+                {
+                    if (p.EffectSlow > 0f) u.SlowTimer = MathF.Max(u.SlowTimer, p.EffectSlow);
+                    if (isFireProj) IgniteUnit(u, p.EffectBurn > 0f ? p.EffectBurn : (isCannon ? 1.5f : 4.0f), burnDps, p.Team, p.SourceUnitId);
+                    else if (p.EffectBurn > 0f) IgniteUnit(u, p.EffectBurn, burnDps, p.Team, p.SourceUnitId);
+                    if (p.EffectStun > 0f) u.StunTimer = MathF.Max(u.StunTimer, p.EffectStun);
+                    if (effKnockback > 0f) ApplyKnockback(u, p.StartPos.X, p.StartPos.Z, effKnockback);
+                }
             }
             else if (p.TargetType == PendingTargetType.Building && _buildingById.TryGetValue(p.TargetId, out var b) && b.Hp > 0f)
             {
@@ -5048,9 +5340,11 @@ namespace KamisOfSengoku.Sim
                 UnitEntity? src = (p.SourceUnitId >= 0 && _unitById.TryGetValue(p.SourceUnitId, out var su)) ? su : null;
                 ApplyDamageToAnimal(ta, p.Damage, src);
             }
-            string projDetail = p.Kind == ProjectileKind.FireBomb
-                ? "fire_bomb"
-                : (isFireProj ? "fire:" + EnumCodec.ToKey(p.Kind) : EnumCodec.ToKey(p.Kind));
+            string projDetail = isCannon
+                ? "cannon_explode"
+                : (p.Kind == ProjectileKind.FireBomb
+                    ? "fire_bomb"
+                    : (isFireProj ? "fire:" + EnumCodec.ToKey(p.Kind) : EnumCodec.ToKey(p.Kind)));
             if (p.Kind == ProjectileKind.Arrow || p.Kind == ProjectileKind.ShiroArrow)
             {
                 float fdx = p.TargetPos.X - p.StartPos.X;
@@ -5071,7 +5365,7 @@ namespace KamisOfSengoku.Sim
 
         private static float GetProjectileArcHeight(ProjectileKind k) => k switch
         {
-            ProjectileKind.Boulder => 4.5f,
+            ProjectileKind.Boulder => 2.4f,
             ProjectileKind.FireBomb => 3.1f,
             ProjectileKind.MusketBall => 0.15f,
             ProjectileKind.Shuriken => 0.3f,
@@ -5151,6 +5445,7 @@ namespace KamisOfSengoku.Sim
             if (animal.Hp <= 0f)
             {
                 animal.Dead = true;
+                animal.DeathTimer = 0f;
                 animal.TargetUnitId = -1;
                 animal.FleeTimer = 0f;
                 animal.Vx = 0f;
@@ -5219,8 +5514,9 @@ namespace KamisOfSengoku.Sim
                 var a = Animals[i];
                 if (a.Dead)
                 {
+                    a.DeathTimer += dt;
                     // Classic AoE2 carcass rot: dead harvestable game gently loses 0.65 food/sec until despawn
-                    if (a.FoodRemaining > 0f)
+                    if (a.Kind == NatureKind.Deer && a.FoodRemaining > 0f)
                     {
                         a.FoodRemaining = MathF.Max(0f, a.FoodRemaining - 0.65f * dt);
                         if (a.CarcassNodeId >= 0 && _resourceById.TryGetValue(a.CarcassNodeId, out var cNode) && !cNode.Depleted)
@@ -5235,6 +5531,12 @@ namespace KamisOfSengoku.Sim
                                 a.FoodRemaining = 0f;
                             }
                         }
+                    }
+                    else if (a.Kind != NatureKind.Deer && a.DeathTimer >= 3.2f)
+                    {
+                        _animalById.Remove(a.Id);
+                        Animals.RemoveAt(i);
+                        i--;
                     }
                     continue;
                 }

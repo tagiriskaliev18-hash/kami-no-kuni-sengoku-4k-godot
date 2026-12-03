@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
 using Godot;
@@ -889,6 +890,7 @@ namespace KamisOfSengoku.Sim
             var pPos = new Vector3[pLen];
             var pTargets = new Vector3[pLen];
             var pProg = new float[pLen];
+            var pFlaming = new byte[pLen];
             for (int i = 0; i < pLen; i++)
             {
                 ref readonly var p = ref snap.Projectiles[i];
@@ -898,6 +900,7 @@ namespace KamisOfSengoku.Sim
                 pPos[i] = new Vector3(p.X, p.Y, p.Z);
                 pTargets[i] = new Vector3(p.TargetX, p.TargetY, p.TargetZ);
                 pProg[i] = p.Progress;
+                pFlaming[i] = p.IsFlaming ? (byte)1 : (byte)0;
             }
             result["proj_count"] = pLen;
             result["proj_ids"] = pIds;
@@ -906,6 +909,7 @@ namespace KamisOfSengoku.Sim
             result["proj_positions"] = pPos;
             result["proj_targets"] = pTargets;
             result["proj_progress"] = pProg;
+            result["proj_flaming"] = pFlaming;
 
             // Players
             var playersArr = new GArray();
@@ -1866,15 +1870,54 @@ namespace KamisOfSengoku.Sim
         // METADATA GETTERS FOR HUD & 3D RENDERERS (SINGLE SOURCE OF TRUTH)
         // =========================================================================
 
+        private static string GetBonusTargetLabel(BonusTarget target) => target switch
+        {
+            BonusTarget.Infantry => "Пехота",
+            BonusTarget.Cavalry => "Кавалерия",
+            BonusTarget.Archer => "Лучники",
+            BonusTarget.Ashigaru => "Асигару",
+            BonusTarget.Monk => "Монахи",
+            BonusTarget.Siege => "Осада",
+            BonusTarget.Building => "Здания",
+            BonusTarget.Villager => "Крестьяне",
+            BonusTarget.Demon => "Демоны и Ёкаи",
+            BonusTarget.Gunpowder => "Стрелки Тэппо",
+            BonusTarget.Hero => "Герои",
+            _ => target.ToString(),
+        };
+
         public GArray GetAllUnitsMeta()
         {
             var arr = new GArray();
+            var strongParts = new List<string>(6);
             for (int i = 0; i < GameData.Units.Length; i++)
             {
                 var u = GameData.Units[i];
+                var bonusArr = new GArray();
+                strongParts.Clear();
+                for (int b = 0; b < u.BonusVs.Length; b++)
+                {
+                    float val = u.BonusVs[b];
+                    if (val <= 0.01f) continue;
+                    string label = GetBonusTargetLabel((BonusTarget)b);
+                    bonusArr.Add(new GDict
+                    {
+                        ["target"] = label,
+                        ["value"] = val,
+                    });
+                    string valStr = MathF.Abs(val - MathF.Round(val)) < 0.01f
+                        ? ((int)MathF.Round(val)).ToString(CultureInfo.InvariantCulture)
+                        : val.ToString("0.#", CultureInfo.InvariantCulture);
+                    strongParts.Add($"{label} (+{valStr})");
+                }
+                string strongVsText = strongParts.Count > 0
+                    ? "Силён против: " + string.Join(", ", strongParts)
+                    : "";
+
                 var d = new GDict
                 {
                     ["index"] = i,
+                    ["kind"] = i,
                     ["key"] = EnumCodec.ToKey(u.Kind),
                     ["name"] = u.Name,
                     ["name_en"] = u.NameEn,
@@ -1899,6 +1942,8 @@ namespace KamisOfSengoku.Sim
                     ["food"] = u.Cost.Food,
                     ["gold"] = u.Cost.Gold,
                     ["stone"] = u.Cost.Stone,
+                    ["bonus_vs"] = bonusArr,
+                    ["strong_vs_text"] = strongVsText,
                 };
                 if (u.IsAltarHero)
                 {

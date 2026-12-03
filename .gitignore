@@ -30,4 +30,14 @@ build_v2/
 critic_stills/
 installer/_backup_prev/
 
+# Distribution & itch.io large binaries (>100MB MP4, Butler CLI, release EXEs/installers)
+builds/windows/
+builds/installer/
+tools/butler/
+itchio_release/butler/
+itchio_release/itch_config.json
+itchio_release/*.mp4
+itchio_release/**/*.import
+
+
 

@@ -19,6 +19,7 @@ shader_parameter/custom_glow_boost = null
 shader_parameter/wind_sway = null
 shader_parameter/wind_amp = null
 shader_parameter/wind_speed = null
+shader_parameter/allow_chop_shake = null
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_ibqfa"]
 render_priority = 0
@@ -44,6 +45,7 @@ shader_parameter/canopy_glow_strength = null
 shader_parameter/wind_sway = false
 shader_parameter/wind_amp = null
 shader_parameter/wind_speed = null
+shader_parameter/allow_chop_shake = null
 shader_parameter/shadow_tint_color = null
 shader_parameter/rim_light_color = null
 shader_parameter/sss_color = null
@@ -192,6 +194,7 @@ shader_parameter/custom_glow_boost = null
 shader_parameter/wind_sway = null
 shader_parameter/wind_amp = null
 shader_parameter/wind_speed = null
+shader_parameter/allow_chop_shake = null
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_xogx7"]
 render_priority = 0
@@ -216,6 +219,7 @@ shader_parameter/canopy_glow_strength = null
 shader_parameter/wind_sway = false
 shader_parameter/wind_amp = null
 shader_parameter/wind_speed = null
+shader_parameter/allow_chop_shake = null
 shader_parameter/shadow_tint_color = null
 shader_parameter/rim_light_color = null
 shader_parameter/sss_color = null
@@ -264,6 +268,7 @@ shader_parameter/custom_glow_boost = null
 shader_parameter/wind_sway = null
 shader_parameter/wind_amp = null
 shader_parameter/wind_speed = null
+shader_parameter/allow_chop_shake = null
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_2ffp4"]
 render_priority = 0
@@ -288,6 +293,7 @@ shader_parameter/canopy_glow_strength = null
 shader_parameter/wind_sway = false
 shader_parameter/wind_amp = null
 shader_parameter/wind_speed = null
+shader_parameter/allow_chop_shake = null
 shader_parameter/shadow_tint_color = null
 shader_parameter/rim_light_color = null
 shader_parameter/sss_color = null
@@ -336,6 +342,7 @@ shader_parameter/custom_glow_boost = null
 shader_parameter/wind_sway = null
 shader_parameter/wind_amp = null
 shader_parameter/wind_speed = null
+shader_parameter/allow_chop_shake = null
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_egyms"]
 render_priority = 0
@@ -360,6 +367,7 @@ shader_parameter/canopy_glow_strength = null
 shader_parameter/wind_sway = false
 shader_parameter/wind_amp = null
 shader_parameter/wind_speed = null
+shader_parameter/allow_chop_shake = null
 shader_parameter/shadow_tint_color = null
 shader_parameter/rim_light_color = null
 shader_parameter/sss_color = null
@@ -428,6 +436,7 @@ shader_parameter/canopy_glow_strength = null
 shader_parameter/wind_sway = false
 shader_parameter/wind_amp = null
 shader_parameter/wind_speed = null
+shader_parameter/allow_chop_shake = null
 shader_parameter/shadow_tint_color = null
 shader_parameter/rim_light_color = null
 shader_parameter/sss_color = null
@@ -1684,12 +1693,12 @@ transitions = ["Start", "Idle", SubResource("AnimationNodeStateMachineTransition
 radius = 0.54154927
 height = 1.1372534
 
-[node name="animal_wolf" type="Node3D" unique_id=1129793622]
+[node name="animal_wolf" type="Node3D" unique_id=790937116]
 
-[node name="Bone-001" type="Node3D" parent="." unique_id=801543738]
+[node name="Bone-001" type="Node3D" parent="." unique_id=1320941980]
 transform = Transform3D(0.6, 0, 0, 0, 0.6, 0, 0, 0, 0.6, 0, 0, 0)
 
-[node name="Skeleton3D" type="Skeleton3D" parent="Bone-001" unique_id=1208731424]
+[node name="Skeleton3D" type="Skeleton3D" parent="Bone-001" unique_id=1526024642]
 bones/0/name = "Bone"
 bones/0/parent = -1
 bones/0/rest = Transform3D(1, 1.5535509e-08, 7.5563555e-09, 7.556361e-09, -0.78667545, 0.6173668, 1.5535507e-08, -0.6173668, -0.78667545, -4.07989e-09, 1.779269, -1.174759)
@@ -1915,43 +1924,43 @@ bones/31/position = Vector3(-5.395684e-14, 0.33714643, 4.0978193e-07)
 bones/31/rotation = Quaternion(-0.0026787375, -1.8960755e-09, 9.16187e-09, 0.9999964)
 bones/31/scale = Vector3(1, 0.99999994, 0.99999994)
 
-[node name="Skeleton" type="MeshInstance3D" parent="Bone-001/Skeleton3D" unique_id=871785618]
+[node name="Skeleton" type="MeshInstance3D" parent="Bone-001/Skeleton3D" unique_id=1722453925]
 mesh = SubResource("ArrayMesh_dyeuy")
 skin = SubResource("Skin_lunps")
 skeleton = NodePath("..")
 
-[node name="Wolf_Claws" type="MeshInstance3D" parent="Bone-001/Skeleton3D" unique_id=1620442423]
+[node name="Wolf_Claws" type="MeshInstance3D" parent="Bone-001/Skeleton3D" unique_id=21820847]
 mesh = SubResource("ArrayMesh_3rvw4")
 skin = SubResource("Skin_lunps")
 skeleton = NodePath("..")
 
-[node name="Wolf_DorsalHackles" type="MeshInstance3D" parent="Bone-001/Skeleton3D" unique_id=1481618967]
+[node name="Wolf_DorsalHackles" type="MeshInstance3D" parent="Bone-001/Skeleton3D" unique_id=69493119]
 mesh = SubResource("ArrayMesh_udfjn")
 skin = SubResource("Skin_lunps")
 skeleton = NodePath("..")
 
-[node name="Wolf_Fangs" type="MeshInstance3D" parent="Bone-001/Skeleton3D" unique_id=56527827]
+[node name="Wolf_Fangs" type="MeshInstance3D" parent="Bone-001/Skeleton3D" unique_id=1838909188]
 mesh = SubResource("ArrayMesh_t1rnm")
 skin = SubResource("Skin_lunps")
 skeleton = NodePath("..")
 
-[node name="Wolf_PredatorEyes" type="MeshInstance3D" parent="Bone-001/Skeleton3D" unique_id=404565693]
+[node name="Wolf_PredatorEyes" type="MeshInstance3D" parent="Bone-001/Skeleton3D" unique_id=905383551]
 mesh = SubResource("ArrayMesh_8gld8")
 skin = SubResource("Skin_lunps")
 skeleton = NodePath("..")
 
-[node name="AnimationPlayer" type="AnimationPlayer" parent="." unique_id=980023619]
+[node name="AnimationPlayer" type="AnimationPlayer" parent="." unique_id=2080505870]
 libraries/ = SubResource("AnimationLibrary_ld5ns")
 
-[node name="AnimationTree" type="AnimationTree" parent="." unique_id=497892]
+[node name="AnimationTree" type="AnimationTree" parent="." unique_id=803413734]
 active = false
 tree_root = SubResource("AnimationNodeStateMachine_e4ja1")
 anim_player = NodePath("../AnimationPlayer")
 
-[node name="PickCollider" type="StaticBody3D" parent="." unique_id=1999028697]
+[node name="PickCollider" type="StaticBody3D" parent="." unique_id=445673607]
 collision_layer = 2
 collision_mask = 0
 
-[node name="Shape" type="CollisionShape3D" parent="PickCollider" unique_id=1420959555]
+[node name="Shape" type="CollisionShape3D" parent="PickCollider" unique_id=562645495]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.5686267, 0.042850673)
 shape = SubResource("CapsuleShape3D_k7i6k")

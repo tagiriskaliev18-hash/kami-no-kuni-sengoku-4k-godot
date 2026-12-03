@@ -813,18 +813,18 @@ shadow_mesh = SubResource("ArrayMesh_7le1b")
 radius = 1.9896952
 height = 4.17836
 
-[node name="res_stone_mine" type="Node3D" unique_id=1509477949]
+[node name="res_stone_mine" type="Node3D" unique_id=1594577605]
 
-[node name="rockMesh" type="MeshInstance3D" parent="." unique_id=1147427723]
+[node name="rockMesh" type="MeshInstance3D" parent="." unique_id=2095258688]
 mesh = SubResource("ArrayMesh_unnq2")
 
-[node name="StoneMine_SubterraneanShaft" type="MeshInstance3D" parent="." unique_id=397851633]
+[node name="StoneMine_SubterraneanShaft" type="MeshInstance3D" parent="." unique_id=494777694]
 mesh = SubResource("ArrayMesh_gekmb")
 
-[node name="PickCollider" type="StaticBody3D" parent="." unique_id=1467443426]
+[node name="PickCollider" type="StaticBody3D" parent="." unique_id=974477022]
 collision_layer = 2
 collision_mask = 0
 
-[node name="Shape" type="CollisionShape3D" parent="PickCollider" unique_id=131232932]
+[node name="Shape" type="CollisionShape3D" parent="PickCollider" unique_id=716906963]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.01987958, 2.08918, 0.0930357)
 shape = SubResource("CapsuleShape3D_6qhm2")

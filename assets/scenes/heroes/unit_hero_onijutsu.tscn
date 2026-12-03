@@ -3598,12 +3598,12 @@ transitions = ["Start", "Idle", SubResource("AnimationNodeStateMachineTransition
 radius = 0.42
 height = 1.3980935
 
-[node name="unit_hero_onijutsu" type="Node3D" unique_id=1997724854]
+[node name="unit_hero_onijutsu" type="Node3D" unique_id=1683045950]
 
-[node name="Biped_hip" type="Node3D" parent="." unique_id=1867028016]
+[node name="Biped_hip" type="Node3D" parent="." unique_id=17212071]
 transform = Transform3D(0.5175, 0, 0, 0, 0.5175, 0, 0, 0, 0.5175, 0, 0, 0)
 
-[node name="Skeleton3D" type="Skeleton3D" parent="Biped_hip" unique_id=1290369627]
+[node name="Skeleton3D" type="Skeleton3D" parent="Biped_hip" unique_id=983915221]
 bones/0/name = "hip"
 bones/0/parent = -1
 bones/0/rest = Transform3D(1, -1.1368684e-13, -3.9085387e-07, -1.7238673e-07, 0.89748156, -0.44105202, 3.5078415e-07, 0.44105196, 0.8974817, 0, 2.193881, -0.01808885)
@@ -4277,28 +4277,28 @@ bones/95/position = Vector3(-0.023183823, 0.2392103, 0.3379648)
 bones/95/rotation = Quaternion(0.9440205, -0.0025771894, 0.0011542105, 0.32987472)
 bones/95/scale = Vector3(1, 1, 0.9999996)
 
-[node name="Hero_Onijutsu_Regalia" type="MeshInstance3D" parent="Biped_hip/Skeleton3D" unique_id=654941671]
+[node name="Hero_Onijutsu_Regalia" type="MeshInstance3D" parent="Biped_hip/Skeleton3D" unique_id=160922220]
 mesh = SubResource("ArrayMesh_q5bw4")
 skin = SubResource("Skin_ebwjq")
 skeleton = NodePath("..")
 
-[node name="Onijutsu_Body" type="MeshInstance3D" parent="Biped_hip/Skeleton3D" unique_id=931556241]
+[node name="Onijutsu_Body" type="MeshInstance3D" parent="Biped_hip/Skeleton3D" unique_id=1928135924]
 mesh = SubResource("ArrayMesh_sm78g")
 skin = SubResource("Skin_ebwjq")
 skeleton = NodePath("..")
 
-[node name="AnimationPlayer" type="AnimationPlayer" parent="." unique_id=2034361599]
+[node name="AnimationPlayer" type="AnimationPlayer" parent="." unique_id=1402185412]
 libraries/ = SubResource("AnimationLibrary_xhwyl")
 
-[node name="AnimationTree" type="AnimationTree" parent="." unique_id=1796358611]
+[node name="AnimationTree" type="AnimationTree" parent="." unique_id=1714119129]
 active = false
 tree_root = SubResource("AnimationNodeStateMachine_c58tn")
 anim_player = NodePath("../AnimationPlayer")
 
-[node name="PickCollider" type="StaticBody3D" parent="." unique_id=110813510]
+[node name="PickCollider" type="StaticBody3D" parent="." unique_id=1242180526]
 collision_layer = 2
 collision_mask = 0
 
-[node name="Shape" type="CollisionShape3D" parent="PickCollider" unique_id=1734502743]
+[node name="Shape" type="CollisionShape3D" parent="PickCollider" unique_id=820292507]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.0324533, 0.69904673, 0.2489448)
 shape = SubResource("CapsuleShape3D_r1xnq")

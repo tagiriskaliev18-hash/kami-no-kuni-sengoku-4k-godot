@@ -111,9 +111,9 @@ const KITSUNE_MILESTONES := [
 const ONI_MILESTONES := [
 	{
 		"tier": 500,
-		"title": "+350 Золота, 3 демона в армию, лимит 15→20",
-		"sub": "У усадьбы: Дзёрогумо, Ондэко и Суииба · лимит армии демонов 15→20 (по 7 каждого вида), запас до 600. Ниже 500: лимит 15 (лишние гибнут) и дарованные предают",
-		"tip": "Высшая печать Демона Они (500 кармы):\n• Сразу даёт +350 Золота и 3 бесплатных элитных демона в армию у Главной усадьбы: Дзёрогумо, Ондэко и Суииба.\n• Повышает общий лимит армии демонов с 15 до 20, а лимит каждого вида демонов — с 5 до 7.\n• Карма копится с запасом до 600. Если Карма Они опустится ниже 500 — золото изымут, лимит вернётся к 15 (новейшие демоны сверх 15 погибнут), а дарованные бонусные демоны перейдут на сторону врага!",
+		"title": "+350 Золота, 3 демона в армию, лимит 15→20 (+2/вид)",
+		"sub": "У усадьбы: Дзёрогумо, Ондэко и Суииба · лимит армии демонов 15→20 (+2 к лимиту каждого вида (5 → 7), если карма Они выше 500), запас до 600. Ниже 500: лимит 15 (лишние гибнут) и дарованные предают",
+		"tip": "Высшая печать Демона Они (500 кармы):\n• Сразу даёт +350 Золота и 3 бесплатных элитных демона в армию у Главной усадьбы: Дзёрогумо, Ондэко и Суииба.\n• Повышает общий лимит армии демонов с 15 до 20 и даёт +2 к лимиту каждого вида (5 → 7), если карма Они выше 500.\n• Карма копится с запасом до 600. Если Карма Они опустится ниже 500 — золото изымут, лимит вернётся к 15 (новейшие демоны сверх 15 погибнут), а дарованные бонусные демоны перейдут на сторону врага!",
 	},
 	{
 		"tier": 400,
@@ -1552,7 +1552,7 @@ func _build_top_resource_pill_bar() -> void:
 		"title": "Лимит армии демонов Они",
 		"kanji": "鬼",
 		"icon": "ic_fire.png",
-		"body": "Базовый лимит армии демонов — 15 на клан (по 5 каждого вида).\nПри Карме Они 500 лимит армии демонов повышается 15→20 (по 7 каждого вида), также даются +350 Золота и 3 элитных демона у усадьбы (Дзёрогумо, Ондэко и Суииба), а запас кармы копится до 600.\nЕсли Карма Они опустится ниже 500 — лимит вернётся к 15 (новейшие демоны сверх 15 погибнут), а дарованные бонусные демоны перейдут на сторону врага!",
+		"body": "Базовый лимит армии демонов — 15 на клан (по 5 каждого вида).\nПри Карме Они 500 лимит армии демонов повышается 15→20: +2 к лимиту каждого вида (5 → 7), если карма Они выше 500, а также даются +350 Золота и 3 элитных демона у усадьбы (Дзёрогумо, Ондэко и Суииба), запас кармы копится до 600.\nЕсли Карма Они опустится ниже 500 — лимит вернётся к 15 (новейшие демоны сверх 15 погибнут), а дарованные бонусные демоны перейдут на сторону врага!",
 	})
 	hbox.add_child(_demon_cap_pill)
 
@@ -3589,7 +3589,7 @@ func _rebuild_sandbox_unit_grid() -> void:
 	for raw_k in keys:
 		var ukey: String = str(raw_k)
 		var umeta := _find_unit_meta_by_key(ukey)
-		var ukind: int = int(umeta.get("kind", -1))
+		var ukind: int = int(umeta.get("kind", umeta.get("index", -1)))
 		var as_cmd: bool = _sandbox_as_commander and _is_commander_eligible_kind(ukind)
 		var uname: String = str(umeta.get("name", ukey))
 		var uicon: String = str(umeta.get("icon_path", "icons/unit_samurai.png"))
@@ -3600,7 +3600,14 @@ func _rebuild_sandbox_unit_grid() -> void:
 		var stat_sub: String = ("HP %d · Командир" % show_hp) if as_cmd else ("HP %d · АТК %.0f" % [show_hp, float(umeta.get("attack", 0))])
 		var accent := Color(0.24, 0.165, 0.06, 0.96) if as_cmd else (Color(0.18, 0.09, 0.11, 0.94) if _sandbox_cat_idx == 3 else (Color(0.19, 0.14, 0.08, 0.94) if _sandbox_cat_idx == 2 else COL_LACQUER_CARD))
 		var btn := _make_cmd_tile(uname, stat_sub, uicon, Vector2(226, 76), accent, false, as_cmd, COL_GOLD_BRIGHT if as_cmd else COL_MUTED)
-		btn.tooltip_text = "%s\n%s\n%s" % [uname, stat_sub, str(umeta.get("description", ""))]
+		var sb_desc: String = str(umeta.get("description", "")).strip_edges()
+		var sb_strong_vs: String = _format_unit_strong_vs(umeta)
+		var sb_tip: String = "%s\n%s" % [uname, stat_sub]
+		if not sb_desc.is_empty():
+			sb_tip += "\n" + sb_desc
+		if not sb_strong_vs.is_empty():
+			sb_tip += "\n" + sb_strong_vs
+		btn.tooltip_text = sb_tip
 		var cap_ukey: String = ukey
 		btn.pressed.connect(func() -> void:
 			_sandbox_spawn_unit(cap_ukey)
@@ -3622,7 +3629,7 @@ func _sandbox_spawn_unit(ukey: String) -> void:
 	var fx: float = cam_input.target_focus.x
 	var fz: float = cam_input.target_focus.z
 	var umeta := _find_unit_meta_by_key(ukey)
-	var ukind: int = int(umeta.get("kind", -1))
+	var ukind: int = int(umeta.get("kind", umeta.get("index", -1)))
 	var spawn_cmd: bool = _sandbox_as_commander and _is_commander_eligible_kind(ukind) and world.sim_bridge.has_method("CmdSandboxSpawnCommander")
 	var count: int = maxi(1, _sandbox_batch_count)
 	if spawn_cmd:
@@ -4691,7 +4698,10 @@ func _refresh_selection_and_commands(force_rebuild_cmds: bool) -> void:
 			_sel_multi_box.visible = false
 			_sel_desc_scroll.visible = true
 			var desc: String = str(meta.get("description", "")).strip_edges()
-			_sel_desc_lbl.text = desc if not desc.is_empty() else "Воин эпохи Сэнгоку, верный знамени своего клана."
+			if desc.is_empty():
+				desc = "Воин эпохи Сэнгоку, верный знамени своего клана."
+			var strong_vs: String = _format_unit_strong_vs(meta)
+			_sel_desc_lbl.text = (strong_vs + "\n" + desc) if not strong_vs.is_empty() else desc
 
 			var sig: String
 			if not is_ally:
@@ -4908,7 +4918,8 @@ func _refresh_selection_and_commands(force_rebuild_cmds: bool) -> void:
 			var gate_locked: int = 1 if (int(rec.get("flags", 0)) & 4) != 0 else 0
 			var gar_cnt_sig: int = int(qinfo.get("garrison_count", 0))
 			var bell_sig: int = 1 if bool(qinfo.get("town_bell_active", false)) else 0
-			var sig: String = "bldg_%d_%d_t%d_a%d_gl%d_g%d_tb%d" % [bid, bkind, team, cur_age, gate_locked, gar_cnt_sig, bell_sig]
+			var oni500_sig: int = 1 if (bkind == 17 and (maxf(0.0, -float(lp.get("alignment", 0.0))) > 500.0 or int(lp.get("demon_cap", 0)) >= 20)) else 0
+			var sig: String = "bldg_%d_%d_t%d_a%d_gl%d_g%d_tb%d_o5_%d" % [bid, bkind, team, cur_age, gate_locked, gar_cnt_sig, bell_sig, oni500_sig]
 			_rebuild_command_deck_if_needed(sig, force_rebuild_cmds, lp, rec)
 			if bkind == 11 and team == world.local_team:
 				_update_market_ui_live(lp)
@@ -6245,6 +6256,9 @@ func _build_cmd_building_deck(lp: Dictionary, rec: Dictionary) -> void:
 		stack.add_child(u_grid)
 
 		_active_train_bid = bid
+		var demon_oni_val: float = maxf(0.0, -float(lp.get("alignment", 0.0)))
+		var demon_cap_val: int = int(lp.get("demon_cap", 0))
+		var has_oni_plus2: bool = (demon_oni_val > 500.0) or (demon_cap_val >= 20)
 		for ui in range(visible_units.size()):
 			var entry: Dictionary = visible_units[ui]
 			var ukey: String = str(entry["key"])
@@ -6254,23 +6268,49 @@ func _build_cmd_building_deck(lp: Dictionary, rec: Dictionary) -> void:
 			var locked: bool = (not is_training) and (cur_age < age_req)
 			var lock_txt: String = "Эпоха %s" % str(AGE_META[clampi(age_req, 1, 4)]["roman"]) if locked else ""
 			var hk: String = "[%d]" % (ui + 1) if ui < 4 else ""
+			var is_demon_u: bool = ukey.begins_with("demon_")
 			if ui < 4:
 				_active_train_keys.append(ukey)
 
-			var ubtn := _make_cmd_tile(uname, lock_txt, str(umeta.get("icon_path", "")), Vector2(174, 56), Color(0.09, 0.14, 0.13, 0.94), locked, false, COL_MUTED, umeta, true, hk)
+			var tile_accent: Color = Color(0.20, 0.095, 0.085, 0.96) if (is_demon_u and has_oni_plus2) else Color(0.09, 0.14, 0.13, 0.94)
+			var ubtn := _make_cmd_tile(uname, lock_txt, str(umeta.get("icon_path", "")), Vector2(174, 56), tile_accent, locked, is_demon_u and has_oni_plus2 and not locked, COL_MUTED, umeta, true, hk)
+			if is_demon_u and has_oni_plus2 and not locked:
+				var p2_lbl := Label.new()
+				p2_lbl.text = "+2"
+				p2_lbl.anchor_left = 1.0
+				p2_lbl.anchor_right = 1.0
+				p2_lbl.anchor_top = 0.0
+				p2_lbl.anchor_bottom = 0.0
+				p2_lbl.offset_left = -48.0
+				p2_lbl.offset_right = -21.0
+				p2_lbl.offset_top = 2.0
+				p2_lbl.offset_bottom = 17.0
+				p2_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+				JapaneseUiTheme.style_ui_bold_label(p2_lbl, 11, COL_GOLD_BRIGHT, true)
+				p2_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				ubtn.add_child(p2_lbl)
+			var u_body: String = str(umeta.get("description", "")).strip_edges()
+			var u_strong_vs: String = _format_unit_strong_vs(umeta)
+			if not u_strong_vs.is_empty():
+				u_body = (u_body + "\n" + u_strong_vs) if not u_body.is_empty() else u_strong_vs
+			var u_sub: String = "Эпоха %s" % str(AGE_META[clampi(age_req, 1, 4)]["roman"])
+			if is_demon_u:
+				u_sub = (u_sub + " · макс. 5 +2") if has_oni_plus2 else (u_sub + " · макс. 5 вида")
+				u_body += "\nУчитывается в лимите армии демонов Они (15 базово / по 5 вида; +2 к лимиту каждого вида (5 → 7), если карма Они выше 500)."
 			var u_tip := {
 				"title": uname,
 				"hotkey": str(ui + 1) if ui < 4 else "",
 				"costs": umeta,
 				"pop": int(umeta.get("pop_cost", 1)),
-				"subtitle": "Эпоха %s" % str(AGE_META[clampi(age_req, 1, 4)]["roman"]),
-				"body": str(umeta.get("description", "")),
+				"subtitle": u_sub,
+				"body": u_body,
 			}
-			if ukey.begins_with("demon_"):
-				u_tip["body"] = str(u_tip["body"]) + "\nУчитывается в лимите армии демонов Они (15 базово / по 5 вида; при Карме Они 500 — лимит 20 / по 7 вида)."
 			if locked:
 				u_tip["status"] = "Требуется: %s" % lock_txt
 				u_tip["status_col"] = Color(0.95, 0.56, 0.44)
+			elif is_demon_u and has_oni_plus2:
+				u_tip["status"] = "+2 (Они > 500) · макс. 5 +2 каждого вида"
+				u_tip["status_col"] = COL_GOLD_BRIGHT
 			_bind_smart_tooltip(ubtn, u_tip)
 			var cap_uk: String = ukey
 			ubtn.pressed.connect(func() -> void:
@@ -7235,6 +7275,48 @@ func _get_building_role_badge(bmeta: Dictionary, rec: Dictionary) -> String:
 	if float(bmeta.get("required_oni_karma", 0.0)) > 0.0:
 		return "Храм Тьмы · Они"
 	return "Постройка клана · Эпоха %s" % str(AGE_META[b_age]["roman"])
+
+
+const BONUS_TARGET_RU := [
+	"Пехота", "Кавалерия", "Лучники", "Осада", "Крестьяне",
+	"Герои", "Монахи", "Пороховые", "Демоны", "Постройки", "Асигару",
+]
+
+
+func _format_unit_strong_vs(meta: Dictionary) -> String:
+	if meta.is_empty():
+		return ""
+	var sv_text: String = str(meta.get("strong_vs_text", "")).strip_edges()
+	if not sv_text.is_empty():
+		return sv_text if sv_text.begins_with("⚔") else ("⚔ " + sv_text)
+	var bvs: Variant = meta.get("bonus_vs", [])
+	if bvs is Array:
+		var parts := PackedStringArray()
+		var arr: Array = bvs as Array
+		for i in range(mini(arr.size(), BONUS_TARGET_RU.size())):
+			var entry: Variant = arr[i]
+			if entry is Dictionary:
+				var d: Dictionary = entry as Dictionary
+				var label: String = str(d.get("label", d.get("name", BONUS_TARGET_RU[i]))).strip_edges()
+				var val: float = float(d.get("value", d.get("bonus", 0.0)))
+				if val > 0.05 and not label.is_empty():
+					parts.append("%s (+%.0f)" % [label, val])
+			else:
+				var val: float = float(entry)
+				if val > 0.05:
+					parts.append("%s (+%.0f)" % [BONUS_TARGET_RU[i], val])
+		if not parts.is_empty():
+			return "⚔ Силён против: " + ", ".join(parts)
+	elif bvs is PackedFloat32Array:
+		var parts_f := PackedStringArray()
+		var arr_f: PackedFloat32Array = bvs as PackedFloat32Array
+		for i in range(mini(arr_f.size(), BONUS_TARGET_RU.size())):
+			var val_f: float = float(arr_f[i])
+			if val_f > 0.05:
+				parts_f.append("%s (+%.0f)" % [BONUS_TARGET_RU[i], val_f])
+		if not parts_f.is_empty():
+			return "⚔ Силён против: " + ", ".join(parts_f)
+	return ""
 
 
 func _find_unit_meta_by_key(ukey: String) -> Dictionary:
@@ -9283,7 +9365,7 @@ func _get_entity_inspect_info_safe(entity_type: String, entity_id: int) -> Dicti
 			9:  { "name": "Волк Аматэрасу", "kanji": "白狼", "cat": "Священный дух", "hostile": false, "gather": false, "food": 0.0, "icon": "icons/yokai_kitsune.png", "col": COL_GOLD_BRIGHT, "desc": "Белоснежный волк Солнца, хранитель долины." },
 			10: { "name": "Дикий Они", "kanji": "鬼", "cat": "Враждебный ёкай", "hostile": true, "gather": false, "food": 0.0, "icon": "icons/yokai_oni.png", "col": COL_ONI, "desc": "Свирепый демон-ёкай, стерегущий проклятые земли. Атакует подошедшие отряды." },
 			11: { "name": "Горный Тэнгу", "kanji": "天狗", "cat": "Враждебный ёкай", "hostile": true, "gather": false, "food": 0.0, "icon": "icons/yokai_tengu.png", "col": COL_ONI, "desc": "Крылатый мастер клинка, охраняющий древние святыни." },
-			12: { "name": "Священная Кицунэ", "kanji": "九尾狐", "cat": "Дух Света", "hostile": false, "gather": false, "food": 0.0, "icon": "icons/yokai_kitsune.png", "col": COL_KITSUNE, "desc": "Хранительница пути Света. Не причиняйте ей вреда." },
+			12: { "name": "Яко (Ногицунэ)", "kanji": "野狐", "cat": "Проклятый Лис-Ёкай", "hostile": true, "gather": false, "food": 0.0, "icon": "icons/yokai_kitsune.png", "col": COL_ONI, "desc": "Злобный дикий лис-оборотень Ногицунэ, порождённый проклятым лисьим огнём Ониби. Свирепый страж древних руин." },
 			13: { "name": "Речной Каппа", "kanji": "河童", "cat": "Враждебный ёкай", "hostile": true, "gather": false, "food": 0.0, "icon": "icons/yokai_kappa.png", "col": COL_ONI, "desc": "Хищный водяной дух. Опасен для одиночных крестьян." },
 			14: { "name": "Лютый волк", "kanji": "狼", "cat": "Дикий хищник", "hostile": true, "gather": false, "food": 160.0, "icon": "icons/animal_wolf.png", "col": Color(0.95, 0.34, 0.28), "desc": "Свирепый лесной хищник! Атакует крестьян и охраняет охотничьи угодья. Уничтожьте стаю воинами." },
 		}
@@ -11025,7 +11107,7 @@ func _refresh_top_demon_cap_pill(lp: Dictionary) -> void:
 
 	_lbl_demon_cap.text = "%d/%d" % [d_cnt, d_cap]
 	var is_full: bool = d_cnt >= d_cap
-	var is_oni_500: bool = d_cap >= 20
+	var is_oni_500: bool = (d_cap >= 20) or (oni_val > 500.0)
 	if is_full:
 		_lbl_demon_cap.add_theme_color_override("font_color", Color(1.0, 0.34, 0.30))
 		if _demon_cap_pill_sb != null:
@@ -11048,7 +11130,7 @@ func _refresh_top_demon_cap_pill(lp: Dictionary) -> void:
 		status_txt = "Лимит демонов заполнен (%d / %d)" % [d_cnt, d_cap]
 		status_col = Color(1.0, 0.42, 0.36)
 	elif is_oni_500:
-		status_txt = "Печать Они 500 активна · Расширенный лимит 20 (%d / 20)" % d_cnt
+		status_txt = "Печать Они > 500 активна · Лимит 20 (%d / 20) · +2 к лимиту вида (5 → 7)" % d_cnt
 		status_col = COL_GOLD_BRIGHT
 	else:
 		status_txt = "Доступно демонов: %d из %d" % [maxi(0, d_cap - d_cnt), d_cap]
@@ -11060,7 +11142,7 @@ func _refresh_top_demon_cap_pill(lp: Dictionary) -> void:
 		"icon": "ic_fire.png",
 		"status": status_txt,
 		"status_col": status_col,
-		"body": "Базовый лимит армии демонов — 15 на клан (по 5 каждого вида).\nПри Карме Они 500 лимит армии демонов повышается 15→20 (по 7 каждого вида), также даются +350 Золота и 3 элитных демона у усадьбы (Дзёрогумо, Ондэко и Суииба), а запас кармы копится до 600.\nЕсли Карма Они опустится ниже 500 — лимит вернётся к 15 (новейшие демоны сверх 15 погибнут), а дарованные бонусные демоны перейдут на сторону врага!",
+		"body": "Базовый лимит армии демонов — 15 на клан (по 5 каждого вида).\nПри Карме Они 500 лимит армии демонов повышается 15→20: +2 к лимиту каждого вида (5 → 7), если карма Они выше 500, а также даются +350 Золота и 3 элитных демона у усадьбы (Дзёрогумо, Ондэко и Суииба), запас кармы копится до 600.\nЕсли Карма Они опустится ниже 500 — лимит вернётся к 15 (новейшие демоны сверх 15 погибнут), а дарованные бонусные демоны перейдут на сторону врага!",
 	})
 
 
@@ -11502,13 +11584,19 @@ func _populate_clan_scroll_popup() -> void:
 			_clan_popup_unit_icon.texture = utex
 		_clan_popup_unit_name.text = "Уникальный воин · %s" % str(umeta.get("name", ukey))
 		var ustats: String = "HP %.0f  ·  АТК %.0f  ·  БРН %.0f/%.0f" % [
-			float(umeta.get("max_hp", 0.0)),
+			float(umeta.get("max_hp", umeta.get("hp", 0.0))),
 			float(umeta.get("attack", 0.0)),
 			float(umeta.get("melee_armor", 0.0)),
 			float(umeta.get("pierce_armor", 0.0)),
 		]
 		var udesc: String = str(umeta.get("description", "")).strip_edges()
-		_clan_popup_unit_stats.text = ustats + (("\n" + udesc) if not udesc.is_empty() else "")
+		var u_strong_vs: String = _format_unit_strong_vs(umeta)
+		var u_lines := PackedStringArray([ustats])
+		if not udesc.is_empty():
+			u_lines.append(udesc)
+		if not u_strong_vs.is_empty():
+			u_lines.append(u_strong_vs)
+		_clan_popup_unit_stats.text = "\n".join(u_lines)
 	else:
 		_clan_popup_unit_panel.visible = false
 
@@ -11651,6 +11739,7 @@ func _make_commander_building_tile(
 	b.set_meta("_cmd_unit_name", cmd_uname)
 	b.set_meta("_cmd_costs", cmd_costs)
 	b.set_meta("_cmd_pop", int(cmd_meta.get("pop_cost", 1)))
+	b.set_meta("_cmd_strong_vs", _format_unit_strong_vs(cmd_meta))
 	b.set_meta("_cmd_last_sig", "")
 
 	var cap_bid: int = bid
@@ -11711,6 +11800,10 @@ func _update_commander_building_btn_live(lp: Dictionary) -> void:
 	var cmd_uname: String = str(_btn_commander.get_meta("_cmd_unit_name", "Воин"))
 	var cmd_costs: Dictionary = _btn_commander.get_meta("_cmd_costs", {}) as Dictionary
 	var cmd_pop: int = int(_btn_commander.get_meta("_cmd_pop", 1))
+	var cmd_strong_vs: String = str(_btn_commander.get_meta("_cmd_strong_vs", "")).strip_edges()
+	var cmd_body: String = "Призывает единственного Генерала Даймё клана (макс. 1 командир, перезарядка 5 мин.) в золотой броне с флагом Сасимоно (+30% HP). Единственный носитель Ауры Бусидо (12м): +20% урон, +10% скорость и +1 броня ближайшим воинам." if is_daimyo_cmd else "Призывает единственного Командира клана (макс. 1, перезарядка 5 мин.) в золотой генеральской броне с флагом Сасимоно (+30% HP). Видимая золотая аура (10.5м) усиливает всех ближайших воинов: +15% урон, +10% скорость, +1 броня."
+	if not cmd_strong_vs.is_empty():
+		cmd_body += "\n" + cmd_strong_vs
 	var tip_payload: Dictionary = {
 		"title": "Генерал Даймё" if is_daimyo_cmd else ("Командир отряда · %s" % cmd_uname),
 		"kanji": "旗",
@@ -11718,7 +11811,7 @@ func _update_commander_building_btn_live(lp: Dictionary) -> void:
 		"costs": cmd_costs,
 		"pop": cmd_pop,
 		"cd": 300,
-		"body": "Призывает единственного Генерала Даймё клана (макс. 1 командир, перезарядка 5 мин.) в золотой броне с флагом Сасимоно (+30% HP). Единственный носитель Ауры Бусидо (12м): +20% урон, +10% скорость и +1 броня ближайшим воинам." if is_daimyo_cmd else "Призывает единственного Командира клана (макс. 1, перезарядка 5 мин.) в золотой генеральской броне с флагом Сасимоно (+30% HP). Видимая золотая аура (10.5м) усиливает всех ближайших воинов: +15% урон, +10% скорость, +1 броня.",
+		"body": cmd_body,
 	}
 	if has_cmd:
 		tip_payload["status"] = "Активен (1/1) · Максимум 1 командир на клан"

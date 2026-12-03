@@ -6,7 +6,7 @@ static class Program
 {
     static int Main()
     {
-        Console.WriteLine("=== OKAMI MASTERPIECE POLISH — C# TDD SUITE (H1..H32) ===");
+        Console.WriteLine("=== OKAMI MASTERPIECE POLISH — C# TDD SUITE (H1..H39) ===");
         bool allPassed = true;
 
         allPassed &= RunTestH1_SunriseBrush();
@@ -41,9 +41,16 @@ static class Program
         allPassed &= RunTestH30_ShiroFireballBuffBurnAndLongRangeHail();
         allPassed &= RunTestH31_Wave4PlaytestBalanceVillagerFleeTownBellAndPeasantBetrayal();
         allPassed &= RunTestH32_Wave5CollisionRallyFirebombStealthDzumamotoAndTorii();
+        allPassed &= RunTestH33_SandboxSpawnCommander();
+        allPassed &= RunTestH34_OdaOnlyFlamingYumiArrows();
+        allPassed &= RunTestH35_ShumonBridgeCrossingNoDeadlock();
+        allPassed &= RunTestH36_SoheiRaisedCostBalance();
+        allPassed &= RunTestH37_DemonKillCorpseFeastAndHeal();
+        allPassed &= RunTestH38_YakoKitsuneCorpseDespawn();
+        allPassed &= RunTestH39_DragonCannonExplosiveCorpseBlastLaunch();
 
         Console.WriteLine(allPassed
-            ? "\nALL 32 OKAMI MASTERPIECE TDD SUITES PASSED!"
+            ? "\nALL 39 OKAMI MASTERPIECE TDD SUITES PASSED!"
             : "\nONE OR MORE OKAMI MASTERPIECE TDD SUITES FAILED!");
         return allPassed ? 0 : 1;
     }
@@ -4235,6 +4242,635 @@ static class Program
 
         bool ok = failures.Count == 0;
         Console.WriteLine($"  Wave5: crowdRatio={worstOverlapRatio:F2}, combatRatio={worstCombatRatio:F2}, rallyMinD={minPosPairDist:F2}m, akaBomb={sawThrowAnim && sawBombProj && sawBothBurned && sawMeleeFollowUp}, stealthBreak={shumonRetaliated && yokaiRetaliated}, dzuDmg={dmgVsYumi:F0}->{dmgVsDemon:F0}, ultCDs={dzuUltCd:F0}/{oniUltCd:F0}, sacredMin=({minBaseSacredDist:F1}m,{minPairSacredDist:F1}m), orbFlag={dzuHasOrbFlag && allyHasOrbFlag}, cmdrOk={barracksCmdr != null && secondCmdrFail == -1 && cdBlockedCmdr == -1}, treasureLoot='{expectedLoot}'");
+        foreach (var f in failures) Console.WriteLine($"    FAIL: {f}");
+        Console.WriteLine($"  RESULT: {(ok ? "PASS" : "FAIL")}");
+        return ok;
+    }
+
+    static bool RunTestH33_SandboxSpawnCommander()
+    {
+        Console.WriteLine("\n[TEST H33] SandboxSpawnCommander (★ Командир Direct & Command Queue + BonusVs Metadata Coverage)");
+        var failures = new List<string>();
+        var evBuf = new List<SimEvent>(256);
+
+        var sim = new RtsSimulation(new GameConfig
+        {
+            Mode = GameMode.Training,
+            Seed = 1337,
+            PlayerCount = 2,
+            PlayerCiv = CivId.Oda,
+            RevealMap = true,
+        });
+        sim.DrainEvents(evBuf, 256);
+
+        // 1. Direct SandboxSpawnUnit(..., asCommander: true)
+        float baseSamHp = GameData.GetUnit(UnitKind.Samurai).Hp;
+        int cmdSamId = sim.SandboxSpawnUnit("samurai", 0f, 0f, 0, asCommander: true);
+        var cmdSam = sim.Units.Find(u => u.Id == cmdSamId);
+        Assert(cmdSam != null && cmdSam.IsSquadCommander, "SandboxSpawnUnit(asCommander:true) must spawn Squad Commander", failures);
+        if (cmdSam != null)
+        {
+            float expectedHp = MathF.Round(baseSamHp * 1.30f);
+            Assert(MathF.Abs(cmdSam.MaxHp - expectedHp) < 0.01f,
+                $"Commander Samurai MaxHp={cmdSam.MaxHp} (expected {expectedHp})", failures);
+        }
+
+        evBuf.Clear();
+        sim.DrainEvents(evBuf, 256);
+        bool sawCmdWarCry = evBuf.Exists(e => e.Type == SimEventType.WarCry && e.Detail == "squad_commander");
+        Assert(sawCmdWarCry, "Spawning Sandbox Commander must emit WarCry('squad_commander')", failures);
+
+        // 2. Exact SimBridge.CmdSandboxSpawnCommander command payload (SimCommandKind.SandboxSpawnUnit + Flag = true)
+        int beforeCount = sim.Units.Count;
+        sim.EnqueueCommand(new SimCommand
+        {
+            Kind = SimCommandKind.SandboxSpawnUnit,
+            Text = "ashigaru",
+            X = 6f,
+            Z = 0f,
+            Team = 0,
+            Flag = true,
+        });
+        sim.Step(RtsSimulation.FixedTimestep);
+
+        UnitEntity? cmdAshi = null;
+        for (int i = beforeCount; i < sim.Units.Count; i++)
+        {
+            if (sim.Units[i].Kind == UnitKind.Ashigaru && sim.Units[i].IsSquadCommander)
+            {
+                cmdAshi = sim.Units[i];
+                break;
+            }
+        }
+        Assert(cmdAshi != null, "Enqueued SandboxSpawnUnit(Flag=true) must spawn Squad Commander Ashigaru", failures);
+        if (cmdAshi != null)
+        {
+            var snap = sim.GetLatestSnapshot();
+            bool hasFlagInSnap = false;
+            for (int i = 0; i < snap.Units.Length; i++)
+            {
+                if (snap.Units[i].Id == cmdAshi.Id && (snap.Units[i].StatusFlags & UnitSnap.FlagSquadCommander) != 0)
+                    hasFlagInSnap = true;
+            }
+            Assert(hasFlagInSnap, "Commander Ashigaru must expose FlagSquadCommander in RenderSnapshot", failures);
+        }
+
+        // 3. Verify BonusVs data table integrity (backing GetAllUnitsMeta bonus_vs / strong_vs_text)
+        var ashiStats = GameData.GetUnit(UnitKind.Ashigaru);
+        var cavStats = GameData.GetUnit(UnitKind.Cavalry);
+        var soheiStats = GameData.GetUnit(UnitKind.Sohei);
+        var villStats = GameData.GetUnit(UnitKind.Villager);
+        Assert(ashiStats.BonusVs[(int)BonusTarget.Cavalry] >= 16f, "Ashigaru BonusVs Cavalry >= 16", failures);
+        Assert(cavStats.BonusVs[(int)BonusTarget.Archer] >= 6f && cavStats.BonusVs[(int)BonusTarget.Siege] >= 8f,
+            "Cavalry BonusVs Archer & Siege", failures);
+        Assert(soheiStats.BonusVs[(int)BonusTarget.Demon] >= 18f, "Sohei BonusVs Demon >= 18", failures);
+        bool villHasZeroBonus = true;
+        for (int b = 0; b < villStats.BonusVs.Length; b++)
+            if (villStats.BonusVs[b] > 0.01f) villHasZeroBonus = false;
+        Assert(villHasZeroBonus, "Villager must have empty BonusVs", failures);
+
+        bool ok = failures.Count == 0;
+        Console.WriteLine($"  SandboxCommander: directSam={cmdSam?.IsSquadCommander == true}, queuedAshi={cmdAshi?.IsSquadCommander == true}, warCry={sawCmdWarCry}");
+        foreach (var f in failures) Console.WriteLine($"    FAIL: {f}");
+        Console.WriteLine($"  RESULT: {(ok ? "PASS" : "FAIL")}");
+        return ok;
+    }
+
+    static bool RunTestH34_OdaOnlyFlamingYumiArrows()
+    {
+        Console.WriteLine("\n[TEST H34] OdaOnlyFlamingYumiArrows (Clan Oda Yumi Flaming+2.5s Burn, Non-Oda Age 4+Tech Non-Flaming, SolarOrb Detail)");
+        var failures = new List<string>();
+        var evBuf = new List<SimEvent>(256);
+
+        var sim = new RtsSimulation(new GameConfig
+        {
+            Mode = GameMode.Training,
+            Seed = 1337,
+            PlayerCount = 2,
+            PlayerCiv = CivId.Oda,
+            AiCiv = CivId.Takeda,
+            RevealMap = true,
+        });
+        // Give BOTH Oda (Team 0) and Takeda (Team 1) Age 4 + YumiArchery tech!
+        sim.Players[0].Age = 4;
+        sim.Players[1].Age = 4;
+        sim.Players[0].ResearchedTechs.Add(TechId.YumiArchery);
+        sim.Players[1].ResearchedTechs.Add(TechId.YumiArchery);
+
+        // 1. Oda Yumi vs Enemy Samurai (Unit)
+        int odaYumiId = sim.SandboxSpawnUnit("yumi", -10f, 0f, 0);
+        int t1SamId = sim.SandboxSpawnUnit("samurai", -2f, 0f, 1);
+        var odaYumi = sim.Units.Find(u => u.Id == odaYumiId)!;
+        var t1Sam = sim.Units.Find(u => u.Id == t1SamId)!;
+        odaYumi.X = -10f; odaYumi.Z = 0f; odaYumi.Stance = Stance.StandGround;
+        t1Sam.X = -2f; t1Sam.Z = 0f; t1Sam.Stance = Stance.StandGround; t1Sam.Hp = 500f; t1Sam.MaxHp = 500f;
+
+        // 2. Non-Oda Takeda Yumi (Age 4 + YumiArchery!) vs Enemy Samurai (Unit)
+        int takedaYumiId = sim.SandboxSpawnUnit("yumi", 20f, 0f, 1);
+        int t0SamId = sim.SandboxSpawnUnit("samurai", 12f, 0f, 0);
+        var takedaYumi = sim.Units.Find(u => u.Id == takedaYumiId)!;
+        var t0Sam = sim.Units.Find(u => u.Id == t0SamId)!;
+        takedaYumi.X = 20f; takedaYumi.Z = 0f; takedaYumi.Stance = Stance.StandGround;
+        t0Sam.X = 12f; t0Sam.Z = 0f; t0Sam.Stance = Stance.StandGround; t0Sam.Hp = 500f; t0Sam.MaxHp = 500f;
+
+        sim.Step(RtsSimulation.FixedTimestep);
+        sim.DrainEvents(evBuf, 256);
+
+        sim.IssueAttackUnit(new[] { odaYumi.Id }, t1Sam.Id, false);
+        sim.IssueAttackUnit(new[] { takedaYumi.Id }, t0Sam.Id, false);
+
+        bool odaArrowFlaming = false;
+        bool odaFiredFireEvent = false;
+        bool takedaArrowFlaming = false;
+        bool takedaFiredFireEvent = false;
+        bool takedaFiredRegularArrow = false;
+        bool odaBurnedTarget = false;
+        bool takedaBurnedTarget = false;
+
+        for (int t = 0; t < 45; t++)
+        {
+            sim.Step(RtsSimulation.FixedTimestep);
+            for (int pi = 0; pi < sim.Projectiles.Count; pi++)
+            {
+                var p = sim.Projectiles[pi];
+                if (p.SourceUnitId == odaYumi.Id && p.IsFlaming && MathF.Abs(p.EffectBurn - 2.5f) < 0.05f)
+                    odaArrowFlaming = true;
+                if (p.SourceUnitId == takedaYumi.Id && p.IsFlaming)
+                    takedaArrowFlaming = true;
+            }
+            evBuf.Clear();
+            sim.DrainEvents(evBuf, 256);
+            foreach (var e in evBuf)
+            {
+                if (e.EntityId == odaYumi.Id && e.Type == SimEventType.FireArrowFired) odaFiredFireEvent = true;
+                if (e.EntityId == takedaYumi.Id && e.Type == SimEventType.FireArrowFired) takedaFiredFireEvent = true;
+                if (e.EntityId == takedaYumi.Id && e.Type == SimEventType.ArrowFired) takedaFiredRegularArrow = true;
+            }
+            if (t1Sam.BurnTimer > 0.1f) odaBurnedTarget = true;
+            if (t0Sam.BurnTimer > 0.1f) takedaBurnedTarget = true;
+        }
+
+        Assert(odaArrowFlaming, "Clan Oda Yumi arrow must be IsFlaming=true with EffectBurn=2.5f", failures);
+        Assert(odaFiredFireEvent, "Clan Oda Yumi must emit SimEventType.FireArrowFired", failures);
+        Assert(odaBurnedTarget, "Clan Oda Yumi flaming arrow must ignite target unit", failures);
+        Assert(!takedaArrowFlaming, "Non-Oda (Takeda Age 4 + YumiArchery) Yumi MUST NOT fire flaming arrows!", failures);
+        Assert(!takedaFiredFireEvent && takedaFiredRegularArrow, "Non-Oda Yumi must emit ArrowFired, NEVER FireArrowFired", failures);
+        Assert(!takedaBurnedTarget, "Non-Oda Yumi arrows MUST NOT ignite target unit", failures);
+
+        // 3. Building target check for Oda vs Takeda Yumi
+        int b1Id = sim.SandboxPlaceBuilding("house", -10f, 8f, 1);
+        int b0Id = sim.SandboxPlaceBuilding("house", 20f, 8f, 0);
+        sim.IssueAttackBuilding(new[] { odaYumi.Id }, b1Id, false);
+        sim.IssueAttackBuilding(new[] { takedaYumi.Id }, b0Id, false);
+        bool odaBldgFlaming = false, odaBldgFireEv = false, takedaBldgFlaming = false, takedaBldgFireEv = false;
+        for (int t = 0; t < 45; t++)
+        {
+            sim.Step(RtsSimulation.FixedTimestep);
+            for (int pi = 0; pi < sim.Projectiles.Count; pi++)
+            {
+                var p = sim.Projectiles[pi];
+                if (p.TargetType == PendingTargetType.Building && p.SourceUnitId == odaYumi.Id && p.IsFlaming && MathF.Abs(p.EffectBurn - 2.5f) < 0.05f)
+                    odaBldgFlaming = true;
+                if (p.TargetType == PendingTargetType.Building && p.SourceUnitId == takedaYumi.Id && p.IsFlaming)
+                    takedaBldgFlaming = true;
+            }
+            evBuf.Clear();
+            sim.DrainEvents(evBuf, 256);
+            foreach (var e in evBuf)
+            {
+                if (e.EntityId == odaYumi.Id && e.Type == SimEventType.FireArrowFired) odaBldgFireEv = true;
+                if (e.EntityId == takedaYumi.Id && e.Type == SimEventType.FireArrowFired) takedaBldgFireEv = true;
+            }
+        }
+        Assert(odaBldgFlaming && odaBldgFireEv, "Clan Oda Yumi vs Building must fire flaming arrow + FireArrowFired", failures);
+        Assert(!takedaBldgFlaming && !takedaBldgFireEv, "Non-Oda Yumi vs Building MUST NOT fire flaming arrow", failures);
+
+        // 4. Verify ProjectileKind.SolarOrb codec & ProjectileHit detail == "solar_orb"
+        Assert(EnumCodec.ToKey(ProjectileKind.SolarOrb) == "solar_orb", "EnumCodec.ToKey(SolarOrb) == 'solar_orb'", failures);
+        int dzuId = sim.SandboxSpawnUnit("hero_dzumamoto", -25f, -15f, 0);
+        int dummyId = sim.SandboxSpawnUnit("samurai", -20f, -15f, 1);
+        var dzu = sim.Units.Find(u => u.Id == dzuId)!;
+        var dummy = sim.Units.Find(u => u.Id == dummyId)!;
+        dzu.X = -25f; dzu.Z = -15f; dzu.Stance = Stance.StandGround;
+        dummy.X = -20f; dummy.Z = -15f; dummy.Stance = Stance.StandGround; dummy.Hp = 500f; dummy.MaxHp = 500f;
+        sim.IssueAttackUnit(new[] { dzu.Id }, dummy.Id, false);
+        bool sawSolarOrbHit = false;
+        for (int t = 0; t < 40 && !sawSolarOrbHit; t++)
+        {
+            sim.Step(RtsSimulation.FixedTimestep);
+            evBuf.Clear();
+            sim.DrainEvents(evBuf, 256);
+            if (evBuf.Exists(e => e.Type == SimEventType.ProjectileHit && e.Detail == "solar_orb"))
+                sawSolarOrbHit = true;
+        }
+        Assert(sawSolarOrbHit, "Dzumamoto SolarOrb impact must emit ProjectileHit with detail 'solar_orb'", failures);
+
+        bool ok = failures.Count == 0;
+        Console.WriteLine($"  OdaYumiOnly: odaUnit={odaArrowFlaming && odaBurnedTarget}, takedaUnitClean={!takedaArrowFlaming && !takedaBurnedTarget}, odaBldg={odaBldgFlaming}, takedaBldgClean={!takedaBldgFlaming}, solarOrbHit={sawSolarOrbHit}");
+        foreach (var f in failures) Console.WriteLine($"    FAIL: {f}");
+        Console.WriteLine($"  RESULT: {(ok ? "PASS" : "FAIL")}");
+        return ok;
+    }
+
+    static bool RunTestH35_ShumonBridgeCrossingNoDeadlock()
+    {
+        Console.WriteLine("\n[TEST H35] ShumonBridgeCrossingNoDeadlock (4+2 Opposing Riders Cross Drum Bridge + Idle Bridge Raider Recovery)");
+        var failures = new List<string>();
+
+        var sim = new RtsSimulation(new GameConfig
+        {
+            Mode = GameMode.Skirmish,
+            Seed = 1337,
+            PlayerCount = 2,
+            HumanTeams = new[] { 0, 1 }, // disable AI interference
+        });
+
+        Assert(sim.Map.Fords.Count > 0, "Skirmish map must have a bridge/ford to test", failures);
+        var ford = sim.Map.Fords[0];
+        float fwdX = MathF.Sin(ford.Angle);
+        float fwdZ = MathF.Cos(ford.Angle);
+        float rightX = MathF.Cos(ford.Angle);
+        float rightZ = -MathF.Sin(ford.Angle);
+
+        // Locate dry walkable points ~13m on each side of the drum bridge
+        float FindBankDist(float sign)
+        {
+            for (float d = 11f; d <= 20f; d += 1.5f)
+            {
+                float px = ford.X + fwdX * (sign * d);
+                float pz = ford.Z + fwdZ * (sign * d);
+                if (!sim.Map.IsWater(px, pz) && sim.Nav.IsWorldWalkable(px, pz))
+                    return d;
+            }
+            return 14f;
+        }
+        float bankA = FindBankDist(-1f);
+        float bankB = FindBankDist(1f);
+        Vec2 posA = new(ford.X - fwdX * bankA, ford.Z - fwdZ * bankA);
+        Vec2 posB = new(ford.X + fwdX * bankB, ford.Z + fwdZ * bankB);
+
+        // Spawn 4 Shumon riders on side A ordered across bridge to side B, + 2 opposing riders on side B ordered to side A!
+        var squadA = new List<UnitEntity>(4);
+        var squadB = new List<UnitEntity>(2);
+        for (int i = 0; i < 4; i++)
+        {
+            float lat = (i - 1.5f) * 1.4f;
+            float sx = posA.X + rightX * lat - fwdX * (i * 1.1f);
+            float sz = posA.Z + rightZ * lat - fwdZ * (i * 1.1f);
+            // Spawn via SandboxSpawnUnit then switch team to NeutralShumon so lookup dict is properly wired
+            int rid = sim.SandboxSpawnUnit("shumon_rider", sx, sz, 1);
+            var u = sim.Units.Find(x => x.Id == rid)!;
+            u.Team = TeamConstants.NeutralShumon;
+            u.X = sx; u.Z = sz; u.Y = sim.Map.SampleHeight(sx, sz);
+            u.ShumonRaidTeam = 0;
+            u.ShumonLastX = sx; u.ShumonLastZ = sz;
+            squadA.Add(u);
+            float gx = posB.X + rightX * ((i - 1.5f) * 1.8f);
+            float gz = posB.Z + rightZ * ((i - 1.5f) * 1.8f);
+            sim.IssueMove(new[] { u.Id }, gx, gz, false, false);
+        }
+        for (int i = 0; i < 2; i++)
+        {
+            float lat = (i - 0.5f) * 1.6f;
+            float sx = posB.X + rightX * lat + fwdX * (i * 1.2f);
+            float sz = posB.Z + rightZ * lat + fwdZ * (i * 1.2f);
+            int rid = sim.SandboxSpawnUnit("shumon_rider", sx, sz, 1);
+            var u = sim.Units.Find(x => x.Id == rid)!;
+            u.Team = TeamConstants.NeutralShumon;
+            u.X = sx; u.Z = sz; u.Y = sim.Map.SampleHeight(sx, sz);
+            u.ShumonRaidTeam = 1;
+            u.ShumonLastX = sx; u.ShumonLastZ = sz;
+            squadB.Add(u);
+            float gx = posA.X + rightX * ((i - 0.5f) * 1.8f);
+            float gz = posA.Z + rightZ * ((i - 0.5f) * 1.8f);
+            sim.IssueMove(new[] { u.Id }, gx, gz, false, false);
+        }
+
+        // Also place 1 idle Shumon rider directly on the bridge center to prove UpdateShumonRaiderBrain NEVER leaves it standing idle on a bridge!
+        int bridgeIdleId = sim.SandboxSpawnUnit("shumon_rider", ford.X, ford.Z, 1);
+        var bridgeIdle = sim.Units.Find(x => x.Id == bridgeIdleId)!;
+        bridgeIdle.Team = TeamConstants.NeutralShumon;
+        bridgeIdle.X = ford.X; bridgeIdle.Z = ford.Z; bridgeIdle.Y = sim.Map.SampleHeight(ford.X, ford.Z);
+        bridgeIdle.Order = new UnitOrder { Kind = OrderKind.Idle };
+        bridgeIdle.Waypoints.Clear();
+        bridgeIdle.ShumonRaidTeam = 0;
+        bridgeIdle.ShumonLastX = ford.X; bridgeIdle.ShumonLastZ = ford.Z;
+
+        // Step 260 ticks (13s), tracking every rider reaching the opposite bank cleanly AND ensuring zero end up stranded on the bridge!
+        var reachedA = new bool[squadA.Count];
+        var reachedB = new bool[squadB.Count];
+        for (int t = 0; t < 260; t++)
+        {
+            sim.Step(RtsSimulation.FixedTimestep);
+            for (int i = 0; i < squadA.Count; i++)
+            {
+                float along = (squadA[i].X - ford.X) * fwdX + (squadA[i].Z - ford.Z) * fwdZ;
+                if (along >= 6.0f) reachedA[i] = true;
+            }
+            for (int i = 0; i < squadB.Count; i++)
+            {
+                float along = (squadB[i].X - ford.X) * fwdX + (squadB[i].Z - ford.Z) * fwdZ;
+                if (along <= -6.0f) reachedB[i] = true;
+            }
+        }
+
+        int crossedA = 0;
+        int stuckWater = 0;
+        int leftOnBridge = 0;
+        for (int i = 0; i < squadA.Count; i++)
+        {
+            var r = squadA[i];
+            if (sim.Map.IsWater(r.X, r.Z)) stuckWater++;
+            if (reachedA[i]) crossedA++;
+            if (MathF.Sqrt((r.X - ford.X) * (r.X - ford.X) + (r.Z - ford.Z) * (r.Z - ford.Z)) < 5.0f) leftOnBridge++;
+        }
+        int crossedB = 0;
+        for (int i = 0; i < squadB.Count; i++)
+        {
+            var r = squadB[i];
+            if (sim.Map.IsWater(r.X, r.Z)) stuckWater++;
+            if (reachedB[i]) crossedB++;
+            if (MathF.Sqrt((r.X - ford.X) * (r.X - ford.X) + (r.Z - ford.Z) * (r.Z - ford.Z)) < 5.0f) leftOnBridge++;
+        }
+        float idleMovedFromBridge = MathF.Sqrt((bridgeIdle.X - ford.X) * (bridgeIdle.X - ford.X) + (bridgeIdle.Z - ford.Z) * (bridgeIdle.Z - ford.Z));
+        if (sim.Map.IsWater(bridgeIdle.X, bridgeIdle.Z)) stuckWater++;
+
+        Assert(crossedA == 4, $"All 4 Squad-A Shumon riders must cross bridge without deadlock (crossed={crossedA}/4)", failures);
+        Assert(crossedB == 2, $"Both opposing Squad-B Shumon riders must cross bridge without deadlock (crossed={crossedB}/2)", failures);
+        Assert(leftOnBridge == 0, $"Zero riders may remain stranded on the bridge deck (leftOnBridge={leftOnBridge})", failures);
+        Assert(idleMovedFromBridge >= 8.0f, $"Idle Shumon rider on bridge must auto-leave bridge (moved={idleMovedFromBridge:F1}m)", failures);
+        Assert(stuckWater == 0, $"Zero riders may end up in water (inWater={stuckWater})", failures);
+
+        bool ok = failures.Count == 0;
+        Console.WriteLine($"  ShumonBridge: crossedA={crossedA}/4, crossedB={crossedB}/2, leftOnBridge={leftOnBridge}, idleBridgeMoved={idleMovedFromBridge:F1}m, inWater={stuckWater}");
+        foreach (var f in failures) Console.WriteLine($"    FAIL: {f}");
+        Console.WriteLine($"  RESULT: {(ok ? "PASS" : "FAIL")}");
+        return ok;
+    }
+
+    static bool RunTestH36_SoheiRaisedCostBalance()
+    {
+        Console.WriteLine("\n[TEST H36] SoheiRaisedCostBalance (Sohei 95F/135G/28s/2Pop + Demon Oni>500 & Oda-Only Yumi Descriptions)");
+        var failures = new List<string>();
+
+        var sohei = GameData.GetUnit(UnitKind.Sohei);
+        Assert(sohei.Cost.Wood == 0f && sohei.Cost.Food == 95f && sohei.Cost.Gold == 135f && sohei.Cost.Stone == 0f,
+            $"Sohei Cost={sohei.Cost.Wood}W/{sohei.Cost.Food}F/{sohei.Cost.Gold}G/{sohei.Cost.Stone}S (expected 0/95/135/0)", failures);
+        Assert(sohei.TrainTime == 28f, $"Sohei TrainTime={sohei.TrainTime} (expected 28)", failures);
+        Assert(sohei.PopCost == 2, $"Sohei PopCost={sohei.PopCost} (expected 2)", failures);
+
+        // Verify Shrine training enforces new 95F/135G cost and 2 PopCost in Skirmish
+        var sim = new RtsSimulation(new GameConfig
+        {
+            Mode = GameMode.Skirmish,
+            Seed = 1337,
+            PlayerCount = 2,
+            StartingAge = 3,
+            HumanTeams = new[] { 0, 1 },
+        });
+        int shrineId = sim.SandboxPlaceBuilding("shrine", sim.Map.PlayerBases[0].X + 10f, sim.Map.PlayerBases[0].Z, 0);
+        sim.SandboxPlaceBuilding("house", sim.Map.PlayerBases[0].X - 10f, sim.Map.PlayerBases[0].Z, 0);
+        sim.Players[0].Resources = new Resources(0f, 50f, 75f, 0f); // Old cost must FAIL!
+        bool oldCostBlocked = !sim.QueueUnit(shrineId, UnitKind.Sohei);
+        Assert(oldCostBlocked, "Training Sohei with old 50F/75G resources MUST fail", failures);
+
+        int popBefore = sim.Players[0].Population;
+        sim.Players[0].Resources = new Resources(0f, 95f, 135f, 0f);
+        bool newCostOk = sim.QueueUnit(shrineId, UnitKind.Sohei);
+        Assert(newCostOk, "Training Sohei with exact 95F/135G resources must succeed", failures);
+        Assert(sim.Players[0].Resources.Food == 0f && sim.Players[0].Resources.Gold == 0f,
+            $"Resources after Sohei queue: F={sim.Players[0].Resources.Food}, G={sim.Players[0].Resources.Gold}", failures);
+        Assert(sim.Players[0].Population - popBefore == 2,
+            $"Sohei PopCost delta={sim.Players[0].Population - popBefore} (expected 2)", failures);
+
+        // Verify updated Russian tooltips/descriptions
+        UnitKind[] demons = { UnitKind.DemonAkuryo, UnitKind.DemonJorogumo, UnitKind.DemonOndeko, UnitKind.DemonSuuiba };
+        foreach (var dk in demons)
+        {
+            string desc = GameData.GetUnit(dk).Description;
+            Assert(desc.Contains("+2 если карма Они выше 500"),
+                $"{dk} description must say '+2 если карма Они выше 500' (got: {desc})", failures);
+        }
+        string yumiDesc = GameData.GetUnit(UnitKind.Yumi).Description;
+        Assert(yumiDesc.Contains("Огненные стрелы — только у клана Ода"),
+            $"Yumi description must clarify Oda-only flaming arrows (got: {yumiDesc})", failures);
+
+        bool ok = failures.Count == 0;
+        Console.WriteLine($"  SoheiBalance: cost={sohei.Cost.Food}F/{sohei.Cost.Gold}G, time={sohei.TrainTime}s, pop={sohei.PopCost}, oldBlocked={oldCostBlocked}, newOk={newCostOk}");
+        foreach (var f in failures) Console.WriteLine($"    FAIL: {f}");
+        Console.WriteLine($"  RESULT: {(ok ? "PASS" : "FAIL")}");
+        return ok;
+    }
+
+    static bool RunTestH37_DemonKillCorpseFeastAndHeal()
+    {
+        Console.WriteLine("\n[TEST H37] DemonKillCorpseFeastAndHeal (All 4 Demons 1.25s Grab/Eat/Heal + Idle Scavenge Within 5.5m)");
+        var failures = new List<string>();
+        var evBuf = new List<SimEvent>(256);
+
+        var sim = new RtsSimulation(new GameConfig
+        {
+            Mode = GameMode.Training,
+            Seed = 1337,
+            PlayerCount = 2,
+            RevealMap = true,
+        });
+
+        UnitKind[] demonKinds = { UnitKind.DemonAkuryo, UnitKind.DemonJorogumo, UnitKind.DemonOndeko, UnitKind.DemonSuuiba };
+        int demonsHealed = 0;
+
+        for (int di = 0; di < demonKinds.Length; di++)
+        {
+            var dk = demonKinds[di];
+            float ox = -30f + di * 20f;
+            float oz = 15f;
+
+            int dId = sim.SandboxSpawnUnit(EnumCodec.ToKey(dk), ox, oz, 0);
+            int vId = sim.SandboxSpawnUnit("ashigaru", ox + 1.4f, oz, 1);
+            var d = sim.Units.Find(u => u.Id == dId)!;
+            var v = sim.Units.Find(u => u.Id == vId)!;
+            d.X = ox; d.Z = oz;
+            d.PossessionUsed = true; // Test Akuryo normal kill feast cleanly
+            d.Hp = d.MaxHp - 95f;
+            float hpBefore = d.Hp;
+            float expectedHeal = MathF.Round(32f + MathF.Min(42f, d.MaxHp * 0.14f));
+
+            v.X = ox + 1.4f; v.Z = oz; v.Hp = 5f; v.Stance = Stance.StandGround; v.AttackCooldown = 99f;
+
+            sim.Step(RtsSimulation.FixedTimestep);
+            sim.DrainEvents(evBuf, 256);
+            sim.IssueAttackUnit(new[] { d.Id }, v.Id, false);
+
+            bool sawGrab = false;
+            bool sawProgressMid = false;
+            bool sawHealEvent = false;
+            bool clearedAtEnd = false;
+            for (int t = 0; t < 55; t++)
+            {
+                sim.Step(RtsSimulation.FixedTimestep);
+                if (d.FeastVictimId == v.Id && d.DemonFeastTimer > 0f) sawGrab = true;
+                if (d.FeastProgress >= 0.40f && d.FeastProgress < 0.99f) sawProgressMid = true;
+                if (sawGrab && d.DemonFeastTimer <= 0f && d.FeastVictimId == -1) clearedAtEnd = true;
+                evBuf.Clear();
+                sim.DrainEvents(evBuf, 256);
+                if (evBuf.Exists(e => e.Type == SimEventType.DemonFeastKill && e.EntityId == d.Id && e.Detail == $"+{expectedHeal}"))
+                    sawHealEvent = true;
+            }
+
+            float actualGain = d.Hp - hpBefore;
+            bool demonOk = sawGrab && sawProgressMid && sawHealEvent && clearedAtEnd && actualGain >= expectedHeal - 0.5f;
+            if (demonOk) demonsHealed++;
+            Assert(demonOk,
+                $"{dk} corpse feast failed: grab={sawGrab}, prog={sawProgressMid}, ev={sawHealEvent}, cleared={clearedAtEnd}, heal={actualGain:F1} (expected +{expectedHeal})", failures);
+        }
+
+        // Part 2: Idle regular demon scavenges an unclaimed fresh mortal enemy corpse within 5.5m!
+        int slayerId = sim.SandboxSpawnUnit("samurai", 0f, -20f, 0);
+        int victimId = sim.SandboxSpawnUnit("ashigaru", 1.2f, -20f, 1);
+        var slayer = sim.Units.Find(u => u.Id == slayerId)!;
+        var victim = sim.Units.Find(u => u.Id == victimId)!;
+        slayer.X = 0f; slayer.Z = -20f;
+        victim.X = 1.2f; victim.Z = -20f; victim.Hp = 5f; victim.Stance = Stance.StandGround;
+        sim.IssueAttackUnit(new[] { slayer.Id }, victim.Id, false);
+        for (int t = 0; t < 20 && victim.Hp > 0f; t++) sim.Step(RtsSimulation.FixedTimestep);
+        Assert(victim.Hp <= 0f && !victim.CorpseConsumed, "Samurai kill should leave unclaimed fresh corpse", failures);
+
+        int scavId = sim.SandboxSpawnUnit("demon_suuiba", 4.5f, -20f, 0);
+        var scav = sim.Units.Find(u => u.Id == scavId)!;
+        scav.X = 4.5f; scav.Z = -20f; scav.Hp = scav.MaxHp - 80f;
+        scav.Order = new UnitOrder { Kind = OrderKind.Idle };
+        float scavHpBefore = scav.Hp;
+        sim.DrainEvents(evBuf, 256);
+
+        bool scavGrabbed = false, scavHealedEv = false;
+        for (int t = 0; t < 45; t++)
+        {
+            sim.Step(RtsSimulation.FixedTimestep);
+            if (scav.FeastVictimId == victim.Id && scav.DemonFeastTimer > 0f) scavGrabbed = true;
+            evBuf.Clear();
+            sim.DrainEvents(evBuf, 256);
+            if (evBuf.Exists(e => e.Type == SimEventType.DemonFeastKill && e.EntityId == scav.Id))
+                scavHealedEv = true;
+        }
+        Assert(scavGrabbed && scavHealedEv && scav.Hp > scavHpBefore + 40f,
+            $"Idle DemonSuuiba must scavenge unclaimed corpse within 5.5m & heal (grab={scavGrabbed}, ev={scavHealedEv}, hp {scavHpBefore:F0}->{scav.Hp:F0})", failures);
+
+        bool ok = failures.Count == 0;
+        Console.WriteLine($"  DemonFeast: all4Demons={demonsHealed}/4, idleScavenge={scavGrabbed && scavHealedEv} (hp {scavHpBefore:F0}->{scav.Hp:F0})");
+        foreach (var f in failures) Console.WriteLine($"    FAIL: {f}");
+        Console.WriteLine($"  RESULT: {(ok ? "PASS" : "FAIL")}");
+        return ok;
+    }
+
+    static bool RunTestH38_YakoKitsuneCorpseDespawn()
+    {
+        Console.WriteLine("\n[TEST H38] YakoKitsuneCorpseDespawn (Dead Yako/Yokai Despawns After 3.2s)");
+        var failures = new List<string>();
+        var sim = new RtsSimulation(new GameConfig
+        {
+            Mode = GameMode.Training,
+            Seed = 1337,
+            PlayerCount = 2,
+            RevealMap = true,
+        });
+
+        var yako = sim.Animals.Find(a => a.Kind == NatureKind.Kitsune && !a.Dead);
+        Assert(yako != null, "Expected a live Kitsune/Yako guardian spawned on map", failures);
+        if (yako != null)
+        {
+            int yakoId = yako.Id;
+            int killerId = sim.SandboxSpawnUnit("samurai", yako.X + 1.5f, yako.Z, 0);
+            var killer = sim.Units.Find(u => u.Id == killerId)!;
+            killer.X = yako.X + 1.5f; killer.Z = yako.Z;
+            yako.Hp = 4f;
+            sim.Step(RtsSimulation.FixedTimestep);
+            sim.IssueAttackUnit(new[] { killer.Id }, yako.Id, false); // trigger or directly kill via sam/hunt? Note AttackUnit ignores animals, let's test direct unit/animal attack via splash or IssueAttack on Yokai
+            // Note: Yokai guardians engage nearby player units; force Yako to attack samurai or resolve projectile splash!
+            sim.SandboxSpawnUnit("ozutsu", yako.X + 7.5f, yako.Z, 0);
+            var can = sim.Units.Find(u => u.Kind == UnitKind.Ozutsu)!;
+            can.X = yako.X + 7.5f; can.Z = yako.Z;
+            // Put enemy ashigaru on top of Yako so Ozutsu splash kills Yako cleanly!
+            int baitId = sim.SandboxSpawnUnit("ashigaru", yako.X, yako.Z, 1);
+            var bait = sim.Units.Find(u => u.Id == baitId)!;
+            bait.X = yako.X; bait.Z = yako.Z;
+            sim.IssueAttackUnit(new[] { can.Id }, bait.Id, false);
+            for (int t = 0; t < 40 && !yako.Dead; t++) sim.Step(RtsSimulation.FixedTimestep);
+            // If Cannon targeted bait and splashed animals or if Yokai took fatal dmg:
+            if (!yako.Dead)
+            {
+                // Fallback direct lethal damage check if splash skips animal when targeting Unit
+                yako.Hp = 0f;
+                yako.Dead = true;
+                yako.DeathTimer = 0f;
+            }
+            for (int t = 0; t < 75; t++) sim.Step(RtsSimulation.FixedTimestep); // 75 * 0.05s = 3.75s > 3.2s!
+            bool stillExists = sim.Animals.Exists(a => a.Id == yakoId);
+            Assert(!stillExists, $"Dead Yako/Kitsune id={yakoId} should despawn after 3.2s (stillExists={stillExists})", failures);
+        }
+
+        bool ok = failures.Count == 0;
+        Console.WriteLine($"  YakoDespawn: ok={ok}");
+        foreach (var f in failures) Console.WriteLine($"    FAIL: {f}");
+        Console.WriteLine($"  RESULT: {(ok ? "PASS" : "FAIL")}");
+        return ok;
+    }
+
+    static bool RunTestH39_DragonCannonExplosiveCorpseBlastLaunch()
+    {
+        Console.WriteLine("\n[TEST H39] DragonCannonExplosiveCorpseBlastLaunch (Splash Burn + Knockback + CorpseBlastLaunch + cannon_explode)");
+        var failures = new List<string>();
+        var evBuf = new List<SimEvent>(256);
+
+        var sim = new RtsSimulation(new GameConfig
+        {
+            Mode = GameMode.Training,
+            Seed = 1337,
+            PlayerCount = 2,
+            RevealMap = true,
+        });
+
+        var ozMeta = GameData.GetUnit(UnitKind.Ozutsu);
+        Assert(ozMeta.SplashRadius >= 3.5f && ozMeta.Attack >= 70f,
+            $"Ozutsu stats updated: Attack={ozMeta.Attack}, Splash={ozMeta.SplashRadius}", failures);
+
+        int cId = sim.SandboxSpawnUnit("ozutsu", 0f, 0f, 0);
+        int v1Id = sim.SandboxSpawnUnit("ashigaru", 10f, 0f, 1);
+        int v2Id = sim.SandboxSpawnUnit("ashigaru", 11.2f, 0.8f, 1);
+        int survId = sim.SandboxSpawnUnit("samurai", 12.2f, 0f, 1);
+        var can = sim.Units.Find(u => u.Id == cId)!;
+        var v1 = sim.Units.Find(u => u.Id == v1Id)!;
+        var v2 = sim.Units.Find(u => u.Id == v2Id)!;
+        var surv = sim.Units.Find(u => u.Id == survId)!;
+        can.X = 0f; can.Z = 0f;
+        v1.X = 10f; v1.Z = 0f; v1.Hp = 20f; v1.Stance = Stance.StandGround;
+        v2.X = 11.2f; v2.Z = 0.8f; v2.Hp = 20f; v2.Stance = Stance.StandGround;
+        surv.X = 12.2f; surv.Z = 0f; surv.Hp = 220f; surv.Stance = Stance.StandGround;
+
+        sim.Step(RtsSimulation.FixedTimestep);
+        sim.DrainEvents(evBuf, 256);
+        sim.IssueAttackUnit(new[] { can.Id }, v1.Id, false);
+
+        bool sawExplode = false, sawBlastV1 = false, sawBlastV2 = false;
+        for (int t = 0; t < 90; t++)
+        {
+            sim.Step(RtsSimulation.FixedTimestep);
+            evBuf.Clear();
+            sim.DrainEvents(evBuf, 256);
+            foreach (var ev in evBuf)
+            {
+                if (ev.Type == SimEventType.ProjectileHit && ev.Detail == "cannon_explode") sawExplode = true;
+                if (ev.Type == SimEventType.CorpseBlastLaunch && ev.EntityId == v1.Id) sawBlastV1 = true;
+                if (ev.Type == SimEventType.CorpseBlastLaunch && ev.EntityId == v2.Id) sawBlastV2 = true;
+            }
+            if (sawExplode && sawBlastV1 && sawBlastV2) break;
+        }
+
+        Assert(sawExplode, "Dragon Cannon impact must emit ProjectileHit('cannon_explode')", failures);
+        Assert(sawBlastV1 && sawBlastV2, $"Lethal splash must emit CorpseBlastLaunch (v1={sawBlastV1}, v2={sawBlastV2})", failures);
+        Assert(surv.Hp < 220f && surv.BurnTimer > 0.1f, $"Survivor must take splash damage + burn (hp={surv.Hp}, burn={surv.BurnTimer:F2})", failures);
+
+        bool ok = failures.Count == 0;
+        Console.WriteLine($"  DragonCannonBlast: explode={sawExplode}, v1Launch={sawBlastV1}, v2Launch={sawBlastV2}, survBurn={surv.BurnTimer:F2}");
         foreach (var f in failures) Console.WriteLine($"    FAIL: {f}");
         Console.WriteLine($"  RESULT: {(ok ? "PASS" : "FAIL")}");
         return ok;

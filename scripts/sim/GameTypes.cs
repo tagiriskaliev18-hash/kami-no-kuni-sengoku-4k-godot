@@ -484,6 +484,7 @@ namespace KamisOfSengoku.Sim
         SacredSiteCaptured = 81,
         SacredVictoryStarted = 82,
         SacredVictoryBroken = 83,
+        CorpseBlastLaunch = 84,
     }
 
     public struct Vec2
@@ -767,6 +768,8 @@ namespace KamisOfSengoku.Sim
         public float ShumonStuckTimer;
         public float ShumonLastX;
         public float ShumonLastZ;
+        public float BridgePassTimer;
+        public float ShumonIdleTimer;
 
         // Guard & Auto-Acquire Leashing
         public Vec2 GuardPos;
@@ -879,6 +882,7 @@ namespace KamisOfSengoku.Sim
         public Vec2 TargetPos;
         public int TargetUnitId = -1;
         public bool Dead;
+        public float DeathTimer;
         public float FleeTimer;
         public Vec2 FleeDir;
         public int CarcassNodeId = -1;
@@ -2398,6 +2402,7 @@ namespace KamisOfSengoku.Sim
             "demon_poison_tick", "demon_ondeko_dance", "demon_ondeko_spin", "demon_suuiba_leap",
             "demon_suuiba_blood_nova", "demon_feast_kill", "toast_notice",
             "brush_sunrise", "sacred_site_captured", "sacred_victory_started", "sacred_victory_broken",
+            "corpse_blast_launch",
         };
 
         static EnumCodec()

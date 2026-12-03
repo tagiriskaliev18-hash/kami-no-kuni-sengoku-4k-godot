@@ -19,6 +19,7 @@ shader_parameter/custom_glow_boost = null
 shader_parameter/wind_sway = null
 shader_parameter/wind_amp = null
 shader_parameter/wind_speed = null
+shader_parameter/allow_chop_shake = null
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_v55s3"]
 render_priority = 0
@@ -44,6 +45,7 @@ shader_parameter/canopy_glow_strength = null
 shader_parameter/wind_sway = false
 shader_parameter/wind_amp = null
 shader_parameter/wind_speed = null
+shader_parameter/allow_chop_shake = null
 shader_parameter/shadow_tint_color = null
 shader_parameter/rim_light_color = null
 shader_parameter/sss_color = null
@@ -907,12 +909,12 @@ transitions = ["Start", "Idle", SubResource("AnimationNodeStateMachineTransition
 radius = 0.518042
 height = 1.0878882
 
-[node name="animal_sheep" type="Node3D" unique_id=1344049447]
+[node name="animal_sheep" type="Node3D" unique_id=339151726]
 
-[node name="ThreeBagsFull-001" type="Node3D" parent="." unique_id=42398690]
+[node name="ThreeBagsFull-001" type="Node3D" parent="." unique_id=873592250]
 transform = Transform3D(-0.64, 0, -5.5950576e-08, 0, 0.64, 0, 5.5950576e-08, 0, -0.64, 0, 0, 0)
 
-[node name="Skeleton3D" type="Skeleton3D" parent="ThreeBagsFull-001" unique_id=130632522]
+[node name="Skeleton3D" type="Skeleton3D" parent="ThreeBagsFull-001" unique_id=1257701299]
 bones/0/name = "ThreeBagsFull"
 bones/0/parent = -1
 bones/0/rest = Transform3D(1, 8.0808214e-16, 5.6853686e-08, -9.20174e-15, 1, 1.4763613e-07, -5.6853686e-08, -1.4763613e-07, 1, -1.0658141e-14, 0, -0.61)
@@ -1075,23 +1077,23 @@ bones/22/position = Vector3(-9.406358e-08, 0.41469392, -1.1827797e-07)
 bones/22/rotation = Quaternion(0.11861137, 0.014662355, -0.010557623, 0.99277633)
 bones/22/scale = Vector3(0.9999999, 0.9999999, 1)
 
-[node name="sheep-Geometry-mesh" type="MeshInstance3D" parent="ThreeBagsFull-001/Skeleton3D" unique_id=388767342]
+[node name="sheep-Geometry-mesh" type="MeshInstance3D" parent="ThreeBagsFull-001/Skeleton3D" unique_id=1490020850]
 mesh = SubResource("ArrayMesh_llpai")
 skin = SubResource("Skin_ya7qj")
 skeleton = NodePath("..")
 
-[node name="AnimationPlayer" type="AnimationPlayer" parent="." unique_id=390521361]
+[node name="AnimationPlayer" type="AnimationPlayer" parent="." unique_id=269253703]
 libraries/ = SubResource("AnimationLibrary_r2dc8")
 
-[node name="AnimationTree" type="AnimationTree" parent="." unique_id=1762299726]
+[node name="AnimationTree" type="AnimationTree" parent="." unique_id=1189742036]
 active = false
 tree_root = SubResource("AnimationNodeStateMachine_o5grj")
 anim_player = NodePath("../AnimationPlayer")
 
-[node name="PickCollider" type="StaticBody3D" parent="." unique_id=543057746]
+[node name="PickCollider" type="StaticBody3D" parent="." unique_id=1183264406]
 collision_layer = 2
 collision_mask = 0
 
-[node name="Shape" type="CollisionShape3D" parent="PickCollider" unique_id=1722474940]
+[node name="Shape" type="CollisionShape3D" parent="PickCollider" unique_id=398650883]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.00045730174, 0.5439441, -0.09827638)
 shape = SubResource("CapsuleShape3D_m8nra")

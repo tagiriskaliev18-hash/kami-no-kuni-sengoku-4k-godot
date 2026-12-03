@@ -177,6 +177,9 @@ var _terrain_height_tex: ImageTexture = null
 var _ground_ring_mats: Array[ShaderMaterial] = []
 var _onijutsu_blade_shader: Shader = null
 var _dragonfire_comets: Dictionary = {} # proj_id -> Dictionary { root, light, tail, core, particles, pos }
+var _solar_orb_comets: Dictionary = {}  # proj_id -> Dictionary { root, corona, ring_a, ring_b, motes, light, pos }
+var _flaming_arrow_fx: Dictionary = {}  # proj_id -> Dictionary { root, cone, inner, pos }
+var _active_devour_victims: Dictionary = {} # victim_unit_id -> true (prevents snapping hoisted corpses back to ground)
 var _devour_maw_mesh: SphereMesh = null
 var _devour_maw_mat: StandardMaterial3D = null
 var _edoia_shield_dome: MeshInstance3D = null
@@ -349,6 +352,7 @@ var _harmony_orb_mesh: SphereMesh
 var _harmony_orb_mat: StandardMaterial3D
 var _harmony_ring_mesh: TorusMesh
 var _firebomb_comets: Dictionary = {}
+var _cannonball_comets: Dictionary = {}
 var _possess_halo_mat: StandardMaterial3D
 var _possess_outer_ring_mesh: TorusMesh
 var _possess_inner_ring_mesh: TorusMesh
@@ -3781,8 +3785,60 @@ func _handle_world_quest_events(events: Array) -> void:
 			var b_id: int = int((ev as Dictionary).get("entity_id", -1))
 			if b_id >= 0:
 				_bldg_hammer_jolts[b_id] = 1.0
+		elif ev_type == "ozutsu_fired":
+			var o_uid: int = int((ev as Dictionary).get("entity_id", -1))
+			if _unit_pool.has(o_uid):
+				var orec: Dictionary = _unit_pool[o_uid]
+				var onode: Node3D = orec.get("node", null) as Node3D
+				if onode != null and is_instance_valid(onode):
+					var fwd := Vector3(sin(onode.rotation.y), 0.0, cos(onode.rotation.y))
+					var muzzle_p := onode.position + fwd * 1.95 + Vector3(0.0, 1.15, 0.0)
+					if vfx_manager.has_method("_spawn_particles"):
+						vfx_manager.call("_spawn_particles", muzzle_p, Color(1.0, 0.86, 0.34), 18, 1.8, 5.2, -2.5, 0.34, fwd * 2.8, 0.42, VfxManager.ParticleKind.FLAME)
+						vfx_manager.call("_spawn_particles", muzzle_p + fwd * 0.3, Color(0.24, 0.22, 0.24), 14, 1.1, 3.2, 0.9, 0.46, fwd * 1.4 + Vector3(0, 0.8, 0), 0.72, VfxManager.ParticleKind.CLOUD)
+		elif ev_type == "corpse_blast_launch":
+			var b_uid: int = int((ev as Dictionary).get("entity_id", -1))
+			var b_origin := pos
+			var dir_xz := Vector2(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0))
+			var target_dict: Dictionary = {}
+			var cur_pos := pos
+			if _unit_pool.has(b_uid):
+				target_dict = _unit_pool[b_uid] as Dictionary
+				var unode: Node3D = target_dict.get("node", null) as Node3D
+				cur_pos = unode.position if (unode != null and is_instance_valid(unode)) else (target_dict.get("target_pos", pos) as Vector3)
+			else:
+				for drec_i in _dying_pool:
+					if int(drec_i.get("uid", -1)) == b_uid:
+						target_dict = drec_i
+						var dn_i: Node3D = drec_i.get("node", null) as Node3D
+						if dn_i != null and is_instance_valid(dn_i):
+							cur_pos = dn_i.position
+						break
+			if not target_dict.is_empty():
+				var delta_xz := Vector2(cur_pos.x - b_origin.x, cur_pos.z - b_origin.z)
+				if delta_xz.length_squared() > 0.02:
+					dir_xz = delta_xz.normalized().rotated(randf_range(-0.35, 0.35))
+				elif dir_xz.length_squared() < 0.01:
+					dir_xz = Vector2(1.0, 0.0)
+				else:
+					dir_xz = dir_xz.normalized()
+				var hspd := randf_range(9.5, 14.5)
+				var vup := randf_range(6.8, 10.2)
+				target_dict["blast_active"] = true
+				target_dict["blast_pos"] = Vector3(cur_pos.x, maxf(cur_pos.y, sample_terrain_height(cur_pos.x, cur_pos.z) + 0.12), cur_pos.z)
+				target_dict["blast_vel"] = Vector3(dir_xz.x * hspd, vup, dir_xz.y * hspd)
+				target_dict["blast_bounced"] = false
+				target_dict["blast_ang_vel"] = Vector3(randf_range(6.0, 11.5), randf_range(-4.0, 4.0), randf_range(-7.0, 7.0))
+				target_dict["blast_rot"] = Vector3.ZERO
 		elif ev_type == "projectile_hit":
 			var det: String = str((ev as Dictionary).get("detail", ""))
+			if det == "cannon_explode":
+				if vfx_manager.has_method("_spawn_particles"):
+					vfx_manager.call("_spawn_particles", pos + Vector3(0.0, 0.45, 0.0), Color(1.0, 0.62, 0.12), 28, 3.2, 7.8, -5.5, 0.44, Vector3(0.0, 2.2, 0.0), 0.72, VfxManager.ParticleKind.FLAME)
+					vfx_manager.call("_spawn_particles", pos + Vector3(0.0, 0.35, 0.0), Color(1.0, 0.88, 0.36), 24, 5.5, 11.5, -14.0, 0.22, Vector3(0.0, 3.5, 0.0), 0.56, VfxManager.ParticleKind.SPARK)
+					vfx_manager.call("_spawn_particles", pos + Vector3(0.0, 0.75, 0.0), Color(0.18, 0.16, 0.18), 18, 2.2, 4.2, 1.4, 0.68, Vector3(0.0, 1.4, 0.0), 1.05, VfxManager.ParticleKind.CLOUD)
+				if vfx_manager.has_method("_spawn_ring") and vfx_manager._tex_enso_ring != null:
+					vfx_manager.call("_spawn_ring", Vector3(pos.x, sample_terrain_height(pos.x, pos.z) + 0.16, pos.z), Color(1.0, 0.46, 0.12), 0.6, 5.2, 0.42, 0.9, vfx_manager._tex_enso_ring, 0.92)
 			if vfx_manager.has_method("spawn_stuck_arrow"):
 				if det.begins_with("arrow_unit:") or det.begins_with("fire_arrow_unit:"):
 					var is_f := det.begins_with("fire_arrow_unit:")
@@ -4141,12 +4197,10 @@ func _sync_units(snap: Dictionary) -> void:
 					if sm_spot != null and sm_spot.has_method("play"):
 						sm_spot.play("ui_click", -8.0, 0.08, 250)
 
-		# Tactile Hit-Flash (0.92 -> 0 over 0.18s) & 0.18m Knockback Recoil on damage!
+		# Clean subtle visual Hit-Flash (0.45 -> 0 over 0.14s) with ZERO positional jitter/shake on damage!
 		if not garrisoned and unode != null and unode.visible and hp < prev_hp - 0.01:
-			rec["hit_flash"] = 0.92
+			rec["hit_flash"] = 0.45
 			rec["hit_flash_dirty"] = true
-			var recoil_dir := Vector3(-sin(rot), 0.0, -cos(rot))
-			rec["recoil_vec"] = recoil_dir * 0.18
 
 		# Spawn water wading ripple when moving across river fords / shallows
 		if not garrisoned and unode != null and unode.visible and _ripple_cooldown <= 0.0 and pos.y <= 0.28 and pos.distance_squared_to(prev_pos) > 0.02:
@@ -4209,15 +4263,26 @@ func _enqueue_dying_unit(dead_rec: Dictionary) -> void:
 			ap.pause()
 	if vfx_manager != null:
 		vfx_manager.spawn_death_ink_puff(n.position, bool(dead_rec.get("is_focal_star", false)))
+	var g_y := sample_terrain_height(n.position.x, n.position.z)
 	_dying_pool.append({
 		"uid": int(dead_rec.get("id", -1)),
+		"kind": int(dead_rec.get("kind", -1)),
 		"node": n,
 		"skeleton": dead_rec.get("skeleton", null),
 		"base_y": n.position.y,
+		"ground_y": g_y,
+		"corpse_root_bone": -2,
+		"death_ground_age": float(dead_rec.get("death_ground_age", 0.5)),
 		"base_scale": n.scale,
 		"age": 0.0,
 		"max_age": 2.4 if already_played_death else 3.2,
 		"claimed_by_demon": false,
+		"blast_active": bool(dead_rec.get("blast_active", false)),
+		"blast_pos": dead_rec.get("blast_pos", n.position),
+		"blast_vel": dead_rec.get("blast_vel", Vector3.ZERO),
+		"blast_bounced": bool(dead_rec.get("blast_bounced", false)),
+		"blast_ang_vel": dead_rec.get("blast_ang_vel", Vector3.ZERO),
+		"blast_rot": dead_rec.get("blast_rot", Vector3.ZERO),
 	})
 
 
@@ -4626,6 +4691,8 @@ func _materialize_unit_visual(rec: Dictionary) -> void:
 		_upgrade_unit_weapons_and_masks(node, kind, hooks)
 	elif kind == 19:
 		_prepare_jorogumo_clean_meshes(node)
+	# Runtime weapon grip calibration across ALL unit rigs (zero bogus Y/floating offsets, orient arquebus & cavalry blades!)
+	_calibrate_unit_weapon_attachments(node, kind)
 
 	# Collect shared per-team material references, SpringBoneSimulator3D, Anim, and Multi-LOD Hook Arrays!
 	var mesh_surfaces: Array = [] # Array of [MeshInstance3D, surface_idx, shared_base_mat]
@@ -4723,7 +4790,7 @@ func _materialize_unit_visual(rec: Dictionary) -> void:
 					"idx": bidx,
 					"rest_rot": skeleton.get_bone_rest(bidx).basis.get_rotation_quaternion(),
 				}
-		for pbname in ["spine", "chest", "head", "shoulder_R", "arm_R", "forearm_R", "hand_R", "weapon_R", "prop-weapon_R", "shoulder_L", "arm_L", "forearm_L", "hand_L"]:
+		for pbname in ["hip", "spine", "chest", "head", "shoulder_R", "arm_R", "forearm_R", "hand_R", "weapon_R", "prop-weapon_R", "shoulder_L", "arm_L", "forearm_L", "hand_L", "weapon_L", "prop-weapon_L", "prop-shield"]:
 			var pbidx := skeleton.find_bone(pbname)
 			if pbidx >= 0:
 				pose_bones[pbname] = pbidx
@@ -4731,8 +4798,10 @@ func _materialize_unit_visual(rec: Dictionary) -> void:
 			var stance_mod := (preload("res://scripts/render/StanceSkeletonModifier.gd") as GDScript).new() as SkeletonModifier3D
 			stance_mod.name = "StanceSkeletonModifier"
 			stance_mod.set("pose_bones", pose_bones)
+			stance_mod.set("grip_weapon_scale", 1.28 if kind == 8 else (1.08 if kind == 12 else 1.0))
 			skeleton.add_child(stance_mod)
 			rec["stance_mod"] = stance_mod
+	rec["weapon_scale"] = 1.28 if kind == 8 else (1.08 if kind == 12 else 1.0)
 
 	# Immediately hide raw dangling hand arrow in unit_yumi so our authentic Daikyu bow + hand-aligned arrow owns the visual cleanly!
 	if kind == 3:
@@ -4746,7 +4815,8 @@ func _materialize_unit_visual(rec: Dictionary) -> void:
 	elif kind == 19:
 		_attach_jorogumo_masterpiece_visuals(node, skeleton, team, tcol, strip_hull, hooks, mesh_surfaces)
 	elif kind == 9:
-		_prepare_ozutsu_clean_anim(anim_player)
+		if node.find_child("Ozutsu_Armature", true, false) == null:
+			_prepare_ozutsu_clean_anim(anim_player)
 		_attach_ozutsu_wheels_and_crew(node, skeleton, team, tcol, sc, hooks)
 
 	# Immediately initialize Villager gear, tools, carry props & Jorogumo spider parts on spawn
@@ -7267,7 +7337,7 @@ func _sync_animals(snap: Dictionary) -> void:
 		var aap: AnimationPlayer = live_rec.get("anim_player", null)
 		if aap != null and not bool(live_rec.get("anim_paused", false)):
 			var akind: int = int(live_rec.get("kind", 7))
-			if is_dead and akind == 7:
+			if is_dead and akind != -1:
 				if aap.has_animation("Death"):
 					var danim := aap.get_animation("Death")
 					if danim != null:
@@ -7359,38 +7429,40 @@ func _materialize_animal_visual(rec: Dictionary) -> void:
 			astack.append(ch)
 	_entities_root.add_child(node)
 
-	# Attach living burning Foxfire / Solar / Oni elemental VFX directly to mythic yokai rigs!
-	if kind == 12: # Yokai Kitsune — 5 live burning cyan-gold Kitsunebi orbs + dancing spirit light!
+	# Attach living burning Onibi / Solar / Oni elemental VFX directly to mythic yokai rigs!
+	if kind == 12: # Evil Yako / Nogitsune — cursed crimson-violet Onibi flames along spectral tails!
 		var attached_any := false
 		if skel != null:
-			for oi in range(5):
-				var bname := "Orb%d" % oi
+			var flame_bones := ["Tail0_C", "Tail2_C", "Tail4_C", "Tail6_C", "Head", "Orb0", "Orb1", "Orb2", "Orb3", "Orb4"]
+			var f_idx := 0
+			for bname in flame_bones:
 				var bidx := skel.find_bone(bname)
 				if bidx >= 0:
 					var ba := BoneAttachment3D.new()
-					ba.name = "FoxfireAttach_%d" % oi
+					ba.name = "FoxfireAttach_%d" % f_idx
 					ba.bone_name = bname
 					skel.add_child(ba)
 					var orb_gp := _make_living_flame_emitter(
-						_foxfire_particle_mesh, 18, 0.95, 0.13, 0.65, 1.35,
-						Color(0.88, 0.99, 1.0, 0.95), Color(0.18, 0.72, 1.0, 0.0), 0.55, 1.25
+						_foxfire_particle_mesh, 16, 0.90, 0.12, 0.58, 1.25,
+						Color(1.0, 0.28, 0.46, 0.95), Color(0.56, 0.08, 0.82, 0.0), 0.50, 1.15
 					)
 					ba.add_child(orb_gp)
-					if oi == 2:
+					if f_idx == 2:
 						var klight := OmniLight3D.new()
-						klight.light_color = Color(0.36, 0.92, 1.0)
+						klight.light_color = Color(0.95, 0.22, 0.48)
 						klight.omni_range = 8.5
 						klight.omni_attenuation = 1.4
 						klight.shadow_enabled = false
 						ba.add_child(klight)
 						_living_lights.append({ "light": klight, "base": 2.4, "amp": 0.65, "speed": 6.4, "phase": float(aid) })
+					f_idx += 1
 					attached_any = true
 		if not attached_any:
 			var fb_gp := _make_living_flame_emitter(
-				_foxfire_particle_mesh, 36, 1.1, 0.9, 0.7, 1.4,
-				Color(0.88, 0.99, 1.0, 0.95), Color(0.18, 0.72, 1.0, 0.0), 0.6, 1.3
+				_foxfire_particle_mesh, 34, 1.0, 0.85, 0.65, 1.35,
+				Color(1.0, 0.28, 0.46, 0.95), Color(0.56, 0.08, 0.82, 0.0), 0.55, 1.25
 			)
-			fb_gp.position = Vector3(0.0, 1.6, -0.3)
+			fb_gp.position = Vector3(0.0, 1.35, -0.35)
 			node.add_child(fb_gp)
 	elif kind == 9: # Amaterasu Wolf — living golden solar flame sparks + warm sun aura light!
 		var w_gp := _make_living_flame_emitter(
@@ -7689,6 +7761,9 @@ func _interpolate_projectiles(interp_t: float) -> void:
 
 	var seen_comets: Dictionary = {}
 	var seen_bombs: Dictionary = {}
+	var seen_cannonballs: Dictionary = {}
+	var seen_solar_orbs: Dictionary = {}
+	var seen_flame_arrows: Dictionary = {}
 	for pid_v in _proj_interp_cache.keys():
 		var prec: Dictionary = _proj_interp_cache[pid_v]
 		var p0: Vector3 = prec["prev_pos"]
@@ -7706,6 +7781,13 @@ func _interpolate_projectiles(interp_t: float) -> void:
 			_update_dragonfire_comet(pid, pos, dir)
 			continue
 
+		# Lord Shen Dragon Cannon Explosive Black-Iron Shell (kind == 3)!
+		if kind == 3:
+			var cpid: int = int(pid_v)
+			seen_cannonballs[cpid] = true
+			_update_cannonball_comet(cpid, pos, dir)
+			continue
+
 		# Takeda Akazonae Horoku-hiya Incendiary Firebomb (kind == 16)!
 		if kind == 16:
 			var bpid: int = int(pid_v)
@@ -7713,7 +7795,14 @@ func _interpolate_projectiles(interp_t: float) -> void:
 			_update_firebomb_comet(bpid, pos, dir)
 			continue
 
-		var is_orb: bool = kind in [3, 5, 9, 10, 12, 14] # Boulder/Cannonball, Spirit, Foxfire, SolarOrb, Magma
+		# Radiant Amaterasu Solar Orb Comet for Hero Dzumamoto (kind == 12)!
+		if kind == 12:
+			var spid: int = int(pid_v)
+			seen_solar_orbs[spid] = true
+			_update_solar_orb_comet(spid, pos, dir)
+			continue
+
+		var is_orb: bool = kind in [3, 5, 9, 10, 14] # Boulder/Cannonball, Spirit, Foxfire, Magma
 		if is_orb and orb_mm != null:
 			if o_idx >= o_cap:
 				continue
@@ -7721,7 +7810,7 @@ func _interpolate_projectiles(interp_t: float) -> void:
 			var ocol := Color(0.24, 0.22, 0.22)
 			match kind:
 				3: osc = Vector3(1.15, 1.15, 1.15); ocol = Color(0.22, 0.20, 0.20)  # Cast-Iron Cannonball / Boulder
-				5, 12: osc = Vector3(1.05, 1.05, 1.05); ocol = Color(1.0, 0.88, 0.30) # Spirit / SolarOrb
+				5: osc = Vector3(1.05, 1.05, 1.05); ocol = Color(1.0, 0.88, 0.30)    # Spirit
 				9, 10: osc = Vector3(1.0, 1.0, 1.0); ocol = Color(0.42, 0.92, 1.0)   # Foxfire
 				14: osc = Vector3(1.5, 1.5, 1.5); ocol = Color(0.95, 0.26, 0.06)     # OniMagmaRock
 			orb_mm.set_instance_transform(o_idx, Transform3D(Basis.IDENTITY.scaled(osc), pos))
@@ -7749,6 +7838,11 @@ func _interpolate_projectiles(interp_t: float) -> void:
 			arrow_mm.set_instance_transform(a_idx, Transform3D(basis.scaled(sc), pos))
 			arrow_mm.set_instance_color(a_idx, col)
 			a_idx += 1
+			# Clan Oda Flaming Arrow VFX (HDR flickering flame cone + live ember trail!)
+			if kind == 1 and is_flaming:
+				var fpid: int = int(pid_v)
+				seen_flame_arrows[fpid] = true
+				_update_flaming_arrow_fx(fpid, pos, dir)
 
 	for cid in _dragonfire_comets.keys():
 		if not seen_comets.has(cid):
@@ -7766,9 +7860,331 @@ func _interpolate_projectiles(interp_t: float) -> void:
 				br.queue_free()
 			_firebomb_comets.erase(bid)
 
+	for cbid in _cannonball_comets.keys():
+		if not seen_cannonballs.has(cbid):
+			var cb_rec: Dictionary = _cannonball_comets[cbid]
+			var cbr: Node3D = cb_rec.get("root", null) as Node3D
+			if cbr != null and is_instance_valid(cbr):
+				cbr.queue_free()
+			_cannonball_comets.erase(cbid)
+
+	for sid in _solar_orb_comets.keys():
+		if not seen_solar_orbs.has(sid):
+			var s_rec: Dictionary = _solar_orb_comets[sid]
+			var impact_pos: Vector3 = s_rec.get("pos", Vector3.ZERO) as Vector3
+			_spawn_solar_orb_impact(impact_pos)
+			var sr: Node3D = s_rec.get("root", null) as Node3D
+			if sr != null and is_instance_valid(sr):
+				sr.queue_free()
+			_solar_orb_comets.erase(sid)
+
+	for fid in _flaming_arrow_fx.keys():
+		if not seen_flame_arrows.has(fid):
+			var f_rec: Dictionary = _flaming_arrow_fx[fid]
+			var fr: Node3D = f_rec.get("root", null) as Node3D
+			if fr != null and is_instance_valid(fr):
+				fr.queue_free()
+			_flaming_arrow_fx.erase(fid)
+
 	arrow_mm.visible_instance_count = a_idx
 	if orb_mm != null:
 		orb_mm.visible_instance_count = o_idx
+
+
+func _update_solar_orb_comet(pid: int, pos: Vector3, dir: Vector3) -> void:
+	var rec: Dictionary
+	if not _solar_orb_comets.has(pid):
+		var root := Node3D.new()
+		root.name = "SolarOrbComet_%d" % pid
+		_entities_root.add_child(root)
+
+		var sm := get_node_or_null("/root/SoundManager")
+		if sm != null and sm.has_method("play"):
+			sm.play("solar_orb_cast", -6.0, 0.10, 90)
+
+		# 1. Incandescent white-gold solar core
+		var core_m := SphereMesh.new()
+		core_m.radius = 0.34; core_m.height = 0.68; core_m.radial_segments = 14; core_m.rings = 8
+		var core_mat := StandardMaterial3D.new()
+		core_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		core_mat.albedo_color = Color(1.0, 0.99, 0.90)
+		core_mat.emission_enabled = true
+		core_mat.emission = Color(1.0, 0.96, 0.72)
+		core_mat.emission_energy_multiplier = 7.0
+		var core := MeshInstance3D.new()
+		core.mesh = core_m
+		core.material_override = core_mat
+		core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(core)
+
+		# 2. Pulsing additive golden corona halo
+		var cor_m := SphereMesh.new()
+		cor_m.radius = 0.68; cor_m.height = 1.36; cor_m.radial_segments = 14; cor_m.rings = 8
+		var cor_mat := StandardMaterial3D.new()
+		cor_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		cor_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		cor_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		cor_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		cor_mat.albedo_color = Color(1.0, 0.80, 0.22, 0.56)
+		cor_mat.emission_enabled = true
+		cor_mat.emission = Color(1.0, 0.74, 0.14)
+		cor_mat.emission_energy_multiplier = 4.2
+		var corona := MeshInstance3D.new()
+		corona.mesh = cor_m
+		corona.material_override = cor_mat
+		corona.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(corona)
+
+		# 3. Twin counter-rotating golden Amaterasu mandala TorusMesh rings
+		var ring_mat := StandardMaterial3D.new()
+		ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		ring_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		ring_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		ring_mat.albedo_color = Color(1.0, 0.88, 0.34, 0.88)
+		ring_mat.emission_enabled = true
+		ring_mat.emission = Color(1.0, 0.82, 0.24)
+		ring_mat.emission_energy_multiplier = 4.8
+
+		var tm_a := TorusMesh.new()
+		tm_a.inner_radius = 0.50; tm_a.outer_radius = 0.60; tm_a.rings = 16; tm_a.ring_segments = 8
+		var ring_a := MeshInstance3D.new()
+		ring_a.mesh = tm_a
+		ring_a.material_override = ring_mat
+		ring_a.rotation_degrees = Vector3(32.0, 0.0, 24.0)
+		ring_a.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(ring_a)
+
+		var tm_b := TorusMesh.new()
+		tm_b.inner_radius = 0.66; tm_b.outer_radius = 0.74; tm_b.rings = 16; tm_b.ring_segments = 8
+		var ring_b := MeshInstance3D.new()
+		ring_b.mesh = tm_b
+		ring_b.material_override = ring_mat
+		ring_b.rotation_degrees = Vector3(-48.0, 18.0, -34.0)
+		ring_b.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(ring_b)
+
+		# 4. 4 orbiting golden star motes
+		var motes_pivot := Node3D.new()
+		var mote_m := SphereMesh.new()
+		mote_m.radius = 0.095; mote_m.height = 0.19; mote_m.radial_segments = 8; mote_m.rings = 4
+		for mi in range(4):
+			var ang := float(mi) * (TAU * 0.25)
+			var mote := MeshInstance3D.new()
+			mote.mesh = mote_m
+			mote.material_override = core_mat
+			mote.position = Vector3(cos(ang) * 0.64, sin(ang * 2.0) * 0.18, sin(ang) * 0.64)
+			mote.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			motes_pivot.add_child(mote)
+		root.add_child(motes_pivot)
+
+		# 5. Elongated luminous golden ribbon tail streaming behind (+Z in looking_at basis)
+		var tail_m := CylinderMesh.new()
+		tail_m.top_radius = 0.03; tail_m.bottom_radius = 0.48; tail_m.height = 2.85; tail_m.radial_segments = 10
+		var tail_mat := StandardMaterial3D.new()
+		tail_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		tail_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		tail_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		tail_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		tail_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		tail_mat.albedo_color = Color(1.0, 0.86, 0.30, 0.64)
+		tail_mat.emission_enabled = true
+		tail_mat.emission = Color(1.0, 0.76, 0.18)
+		tail_mat.emission_energy_multiplier = 4.0
+		var tail := MeshInstance3D.new()
+		tail.mesh = tail_m
+		tail.material_override = tail_mat
+		tail.rotation_degrees = Vector3(90.0, 0.0, 0.0)
+		tail.position = Vector3(0.0, 0.0, 1.48)
+		tail.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(tail)
+
+		# 6. Golden star & sakura petal trail GPUParticles3D
+		var gp := GPUParticles3D.new()
+		gp.amount = 34
+		gp.lifetime = 0.46
+		gp.local_coords = false
+		gp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var pm := ParticleProcessMaterial.new()
+		pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+		pm.emission_sphere_radius = 0.42
+		pm.direction = Vector3(0.0, 1.0, 0.0)
+		pm.spread = 95.0
+		pm.gravity = Vector3(0.0, 1.1, 0.0)
+		pm.initial_velocity_min = 0.6
+		pm.initial_velocity_max = 2.1
+		pm.scale_min = 0.75
+		pm.scale_max = 1.65
+		var gr := Gradient.new()
+		gr.set_offset(0, 0.0); gr.set_color(0, Color(1.0, 0.99, 0.82, 0.98))
+		gr.add_point(0.45, Color(1.0, 0.80, 0.24, 0.86))
+		gr.set_offset(gr.get_point_count() - 1, 1.0); gr.set_color(gr.get_point_count() - 1, Color(1.0, 0.62, 0.32, 0.0))
+		var gt := GradientTexture1D.new(); gt.gradient = gr
+		pm.color_ramp = gt
+		gp.process_material = pm
+		gp.draw_pass_1 = _solar_particle_mesh if _solar_particle_mesh != null else _ember_particle_mesh
+		root.add_child(gp)
+
+		# 7. Shadowless warm golden OmniLight3D
+		var lt := OmniLight3D.new()
+		lt.light_color = Color(1.0, 0.86, 0.38)
+		lt.light_energy = 5.4
+		lt.omni_range = 13.0
+		lt.omni_attenuation = 1.4
+		lt.shadow_enabled = false
+		root.add_child(lt)
+
+		rec = {
+			"root": root,
+			"corona": corona,
+			"ring_a": ring_a,
+			"ring_b": ring_b,
+			"motes": motes_pivot,
+			"light": lt,
+			"pos": pos,
+		}
+		_solar_orb_comets[pid] = rec
+	else:
+		rec = _solar_orb_comets[pid]
+
+	var root_n: Node3D = rec["root"] as Node3D
+	if not is_instance_valid(root_n):
+		return
+	root_n.position = pos
+	rec["pos"] = pos
+	if dir.length_squared() > 0.0004:
+		var nd := dir.normalized()
+		var up_v := Vector3.UP if absf(nd.y) < 0.94 else Vector3.RIGHT
+		root_n.basis = Basis.looking_at(nd, up_v)
+	var ph := _sim_time * 9.0 + float(pid) * 1.3
+	var cor_n: Node3D = rec["corona"] as Node3D
+	if is_instance_valid(cor_n):
+		cor_n.scale = Vector3.ONE * (1.0 + 0.16 * sin(ph * 2.4))
+	var ra: Node3D = rec["ring_a"] as Node3D
+	if is_instance_valid(ra):
+		ra.rotation = Vector3(0.56 + ph * 0.42, ph * 0.85, 0.42)
+	var rb: Node3D = rec["ring_b"] as Node3D
+	if is_instance_valid(rb):
+		rb.rotation = Vector3(-0.84 - ph * 0.38, -ph * 0.72, -0.58)
+	var mp: Node3D = rec["motes"] as Node3D
+	if is_instance_valid(mp):
+		mp.rotation = Vector3(ph * 0.55, ph * 1.15, ph * 0.32)
+
+
+func _spawn_solar_orb_impact(pos: Vector3) -> void:
+	var sm := get_node_or_null("/root/SoundManager")
+	if sm != null and sm.has_method("play"):
+		sm.play("solar_orb_impact", -4.5, 0.08, 70)
+	if vfx_manager == null:
+		return
+	var gy := sample_terrain_height(pos.x, pos.z)
+	var gpos := Vector3(pos.x, gy + 0.18, pos.z)
+	if vfx_manager.has_method("_spawn_starburst"):
+		vfx_manager.call("_spawn_starburst", pos, Color(1.0, 0.92, 0.46), 4.6, 0.38, 3.6)
+		vfx_manager.call("_spawn_starburst", pos, Color(1.0, 0.76, 0.18), 3.1, 0.28, 3.2)
+	if vfx_manager.has_method("_spawn_ring"):
+		var mandala_tex: Texture2D = vfx_manager.get("_tex_solar_mandala") as Texture2D
+		vfx_manager.call("_spawn_ring", gpos, Color(1.0, 0.86, 0.28), 0.45, 4.4, 0.58, 3.2, mandala_tex, 2.6, 0.0, true)
+		vfx_manager.call("_spawn_ring", gpos + Vector3(0.0, 0.12, 0.0), Color(1.0, 0.96, 0.72), 0.30, 3.2, 0.44, 2.8, null, -3.2, 0.9, true)
+	if vfx_manager.has_method("_spawn_particles"):
+		vfx_manager.call("_spawn_particles", pos, Color(1.0, 0.92, 0.42), 20, 0.78, 5.2, 1.4, 0.24, Vector3(0.0, 1.0, 0.0), 0.55, VfxManager.ParticleKind.SPARK)
+		vfx_manager.call("_spawn_particles", pos + Vector3(0.0, 0.25, 0.0), Color(1.0, 0.82, 0.52), 14, 1.10, 3.4, -0.85, 0.28, Vector3(0.0, 1.0, 0.0), 0.65, VfxManager.ParticleKind.PETAL)
+	if vfx_manager.has_method("_spawn_light"):
+		vfx_manager.call("_spawn_light", pos + Vector3(0.0, 0.5, 0.0), Color(1.0, 0.88, 0.42), 7.2, 14.0, 0.45)
+
+
+func _update_flaming_arrow_fx(pid: int, pos: Vector3, dir: Vector3) -> void:
+	var rec: Dictionary
+	if not _flaming_arrow_fx.has(pid):
+		var root := Node3D.new()
+		root.name = "FlamingArrowFx_%d" % pid
+		_entities_root.add_child(root)
+
+		# Bright HDR orange-gold flickering flame cone enveloping the arrowhead (-Z forward in looking_at basis)
+		var cone_m := CylinderMesh.new()
+		cone_m.top_radius = 0.012; cone_m.bottom_radius = 0.145; cone_m.height = 0.62; cone_m.radial_segments = 8
+		var cone_mat := StandardMaterial3D.new()
+		cone_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		cone_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		cone_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		cone_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		cone_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		cone_mat.albedo_color = Color(1.0, 0.56, 0.10, 0.90)
+		cone_mat.emission_enabled = true
+		cone_mat.emission = Color(1.0, 0.48, 0.06)
+		cone_mat.emission_energy_multiplier = 5.6
+		var cone := MeshInstance3D.new()
+		cone.mesh = cone_m
+		cone.material_override = cone_mat
+		cone.rotation_degrees = Vector3(90.0, 0.0, 0.0)
+		cone.position = Vector3(0.0, 0.0, -0.18)
+		cone.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(cone)
+
+		# White-gold inner tip spark heart
+		var inner_m := SphereMesh.new()
+		inner_m.radius = 0.08; inner_m.height = 0.18; inner_m.radial_segments = 8; inner_m.rings = 4
+		var inner_mat := StandardMaterial3D.new()
+		inner_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		inner_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		inner_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		inner_mat.albedo_color = Color(1.0, 0.95, 0.68, 0.96)
+		inner_mat.emission_enabled = true
+		inner_mat.emission = Color(1.0, 0.92, 0.48)
+		inner_mat.emission_energy_multiplier = 6.2
+		var inner := MeshInstance3D.new()
+		inner.mesh = inner_m
+		inner.material_override = inner_mat
+		inner.position = Vector3(0.0, 0.0, -0.44)
+		inner.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(inner)
+
+		# Continuous ember spark trail streaming along arrow trajectory
+		var gp := GPUParticles3D.new()
+		gp.amount = 18
+		gp.lifetime = 0.30
+		gp.local_coords = false
+		gp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var pm := ParticleProcessMaterial.new()
+		pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_POINT
+		pm.direction = Vector3(0.0, 0.4, 1.0)
+		pm.spread = 38.0
+		pm.gravity = Vector3(0.0, -1.6, 0.0)
+		pm.initial_velocity_min = 0.4
+		pm.initial_velocity_max = 1.6
+		pm.scale_min = 0.45
+		pm.scale_max = 1.10
+		var gr := Gradient.new()
+		gr.set_offset(0, 0.0); gr.set_color(0, Color(1.0, 0.92, 0.52, 0.96))
+		gr.add_point(0.45, Color(1.0, 0.44, 0.08, 0.85))
+		gr.set_offset(gr.get_point_count() - 1, 1.0); gr.set_color(gr.get_point_count() - 1, Color(0.55, 0.08, 0.02, 0.0))
+		var gt := GradientTexture1D.new(); gt.gradient = gr
+		pm.color_ramp = gt
+		gp.process_material = pm
+		gp.draw_pass_1 = _ember_particle_mesh
+		root.add_child(gp)
+
+		rec = { "root": root, "cone": cone, "inner": inner, "pos": pos }
+		_flaming_arrow_fx[pid] = rec
+	else:
+		rec = _flaming_arrow_fx[pid]
+
+	var root_n: Node3D = rec["root"] as Node3D
+	if not is_instance_valid(root_n):
+		return
+	root_n.position = pos
+	rec["pos"] = pos
+	if dir.length_squared() > 0.0004:
+		var nd := dir.normalized()
+		var up_v := Vector3.UP if absf(nd.y) < 0.94 else Vector3.RIGHT
+		root_n.basis = Basis.looking_at(nd, up_v)
+	var flk := 0.84 + 0.28 * sin(_sim_time * 38.0 + float(pid) * 2.1)
+	var cone_n: Node3D = rec["cone"] as Node3D
+	if is_instance_valid(cone_n):
+		cone_n.scale = Vector3(flk, 0.92 + 0.22 * cos(_sim_time * 31.0 + float(pid)), flk)
+	var in_n: Node3D = rec["inner"] as Node3D
+	if is_instance_valid(in_n):
+		in_n.scale = Vector3.ONE * (0.88 + 0.24 * sin(_sim_time * 44.0 + float(pid)))
 
 
 func _update_dragonfire_comet(pid: int, pos: Vector3, dir: Vector3) -> void:
@@ -8217,25 +8633,52 @@ func _interpolate_entities(delta: float) -> void:
 	var focus_pos := _get_focus_world_pos()
 	var sm := get_node_or_null("/root/SoundManager")
 
+	# Build active demon-devour victim set FIRST so we NEVER overwrite hoisted corpse pos/rot/scale!
+	_active_devour_victims.clear()
+	for d_scan in _unit_pool.values():
+		if int(d_scan["anim"]) == 23:
+			continue
+		var d_vid: int = int(d_scan.get("devour_victim_id", -1))
+		var d_prog: float = float(d_scan.get("devour_progress", 0.0))
+		if d_vid >= 0 and d_prog > 0.001:
+			_active_devour_victims[d_vid] = true
+
 	for rec in _unit_pool.values():
 		var node: Node3D = rec["node"]
 		if node == null or not node.visible:
 			continue
+		var uid_i: int = int(rec["id"])
 		var kind: int = int(rec["kind"])
 		var fl: int = int(rec["flags"])
 		var anim_id: int = int(rec["anim"])
 		var base_sc: float = float(rec["base_scale"])
-		var uid_f := float(int(rec["id"]))
+		var uid_f := float(uid_i)
+		var is_dead_anim: bool = (anim_id == 23)
 		var possessing_id: int = int(rec.get("possessing_target_id", -1))
 		var being_possessed_by: int = int(rec.get("being_possessed_by", -1))
-		var is_akuryo_diving: bool = (kind == 18 and possessing_id >= 0)
-		var is_victim_possessed: bool = (being_possessed_by >= 0)
+		var is_akuryo_diving: bool = (not is_dead_anim) and (kind == 18 and possessing_id >= 0)
+		var is_victim_possessed: bool = (not is_dead_anim) and (being_possessed_by >= 0)
+
+		# Hit-flash decay (0.45 -> 0 over 0.14s, ZERO positional jitter)
+		var hf: float = float(rec.get("hit_flash", 0.0))
+		if hf > 0.0 or bool(rec.get("hit_flash_dirty", false)):
+			hf = maxf(0.0, hf - delta * (0.45 / 0.14))
+			rec["hit_flash"] = hf
+			rec["hit_flash_dirty"] = hf > 0.0
+			_update_unit_hit_flash_mats(rec, hf)
+
+		# Victim actively hoisted & swallowed by a living Demon: yield 100% of transform control!
+		if _active_devour_victims.has(uid_i):
+			var d_skel: Skeleton3D = rec["skeleton"]
+			if d_skel != null and not (rec.get("pose_last_written", {}) as Dictionary).is_empty():
+				_clear_unit_additive_pose(rec, d_skel)
+			continue
 
 		var p0: Vector3 = rec.get("prev_sim_pos", rec["target_pos"])
 		var p1: Vector3 = rec["target_pos"]
 		var tgt_pos: Vector3 = p1 if p0.distance_squared_to(p1) > 36.0 else p0.lerp(p1, interp_t)
 
-		# Tactile knockback recoil & class-specific attack lunge / cannon recoil!
+		# Class-specific attack lunge / cannon recoil (damage recoil removed!)
 		var recoil: Vector3 = rec.get("recoil_vec", Vector3.ZERO)
 		if recoil.length_squared() > 0.0001:
 			recoil = recoil.lerp(Vector3.ZERO, 1.0 - exp(-14.0 * delta))
@@ -8244,7 +8687,7 @@ func _interpolate_entities(delta: float) -> void:
 
 		var lunge_t: float = float(rec.get("lunge_t", 0.0))
 		var lunge_pitch_add: float = 0.0
-		if lunge_t > 0.0:
+		if lunge_t > 0.0 and not is_dead_anim:
 			var lspd: float = float(rec.get("lunge_speed", 4.5))
 			lunge_t = maxf(0.0, lunge_t - delta * lspd)
 			rec["lunge_t"] = lunge_t
@@ -8258,19 +8701,13 @@ func _interpolate_entities(delta: float) -> void:
 		if afx_cd > 0.0:
 			rec["attack_fx_cd"] = maxf(0.0, afx_cd - delta)
 
-		# Hit-flash decay (0.92 -> 0 over 0.18s)
-		var hf: float = float(rec.get("hit_flash", 0.0))
-		if hf > 0.0 or bool(rec.get("hit_flash_dirty", false)):
-			hf = maxf(0.0, hf - delta * (0.92 / 0.18))
-			rec["hit_flash"] = hf
-			rec["hit_flash_dirty"] = hf > 0.0
-			_update_unit_hit_flash_mats(rec, hf)
-
-		# Runtime vertical elevation & signature Hero/Demon motion hooks
-		var is_flying := (fl & FLAG_FLYING) != 0
-		var is_dancing_trance := ((fl & FLAG_DANCING_TRANCE) != 0) or (int(rec.get("dance_drained_by", -1)) >= 0)
-		var is_captive_tied := (fl & FLAG_CAPTIVE_TIED) != 0
-		if anim_id == 22: # Demon Suuiba high vaulting backline Leap!
+		# Runtime vertical elevation & signature Hero/Demon motion hooks (SKIP ALL hover when anim_id == 23 Dead!)
+		var is_flying := (not is_dead_anim) and ((fl & FLAG_FLYING) != 0)
+		var is_dancing_trance := (not is_dead_anim) and (((fl & FLAG_DANCING_TRANCE) != 0) or (int(rec.get("dance_drained_by", -1)) >= 0))
+		var is_captive_tied := (not is_dead_anim) and ((fl & FLAG_CAPTIVE_TIED) != 0)
+		if is_dead_anim:
+			tgt_pos.y = sample_terrain_height(tgt_pos.x, tgt_pos.z)
+		elif anim_id == 22: # Demon Suuiba high vaulting backline Leap!
 			# Preserve exact C# parabolic vault Y directly with zero lag!
 			node.position.y = tgt_pos.y
 			if vfx_manager != null and fmod(_sim_time * 30.0 + uid_f, 3.0) < 1.0 and vfx_manager.has_method("_spawn_particles"):
@@ -8304,18 +8741,52 @@ func _interpolate_entities(delta: float) -> void:
 
 		var prev_wpos: Vector3 = rec.get("prev_world_pos", node.position)
 		# Direct tick-interpolated XZ placement (ZERO double-lerp moonwalk!);
-		# for grounded units sample Godot's continuous bilinear terrain height directly each render frame
-		# with silky vertical damping so walking across slopes/roads/grass NEVER micro-jerks!
-		var is_grounded_walk := (not is_flying) and anim_id != 22 and not is_akuryo_diving and not is_victim_possessed and not is_dancing_trance and kind != 16 and kind != 17 and kind != 18 and kind != 22
-		if is_grounded_walk:
-			var g_y := sample_terrain_height(tgt_pos.x, tgt_pos.z)
-			if kind == 23 and anim_id == 16:
-				g_y -= 0.45
-			elif (kind == 0 or kind == 25 or kind == 29) and anim_id == 10:
-				g_y -= 0.14
-			tgt_pos.y = g_y
-		var y_alpha := 1.0 - exp(-15.0 * delta) if is_grounded_walk else smooth_alpha
-		node.position = Vector3(tgt_pos.x, lerpf(node.position.y, tgt_pos.y, y_alpha), tgt_pos.z)
+		# for dead units, live root-bone grounding owns node.position.y so hovering Death clips rest flat on terrain!
+		if bool(rec.get("blast_active", false)):
+			var bvel: Vector3 = rec.get("blast_vel", Vector3.ZERO) as Vector3
+			var bpos: Vector3 = rec.get("blast_pos", node.position) as Vector3
+			var brot: Vector3 = rec.get("blast_rot", Vector3.ZERO) as Vector3
+			var bang: Vector3 = rec.get("blast_ang_vel", Vector3.ZERO) as Vector3
+			bvel.y -= 23.0 * delta
+			bpos += bvel * delta
+			brot += bang * delta
+			var gy_u := sample_terrain_height(bpos.x, bpos.z)
+			if bpos.y <= gy_u + 0.06:
+				bpos.y = gy_u + 0.06
+				if not bool(rec.get("blast_bounced", false)) and absf(bvel.y) > 3.2:
+					rec["blast_bounced"] = true
+					bvel.y = absf(bvel.y) * 0.28
+					bvel.x *= 0.45
+					bvel.z *= 0.45
+					bang *= 0.45
+					if vfx_manager != null and vfx_manager.has_method("_spawn_particles"):
+						vfx_manager.call("_spawn_particles", Vector3(bpos.x, gy_u + 0.15, bpos.z), Color(0.55, 0.48, 0.38), 6, 1.2, 2.0, -4.0, 0.22, Vector3(0, 0.8, 0), 0.35, VfxManager.ParticleKind.CLOUD)
+				else:
+					bvel = Vector3.ZERO
+					rec["blast_active"] = false
+					bpos.y = gy_u
+					node.rotation = Vector3(-1.38, node.rotation.y, 0.0)
+			rec["blast_vel"] = bvel
+			rec["blast_pos"] = bpos
+			rec["blast_rot"] = brot
+			node.position = bpos
+			if bool(rec.get("blast_active", false)):
+				node.rotation = Vector3(brot.x, node.rotation.y, brot.z)
+		elif is_dead_anim:
+			node.position.x = tgt_pos.x
+			node.position.z = tgt_pos.z
+			_ground_dead_corpse_by_root_bone(node, rec["skeleton"] as Skeleton3D, tgt_pos.y, delta, rec)
+		else:
+			var is_grounded_walk := (not is_flying) and anim_id != 22 and not is_akuryo_diving and not is_victim_possessed and not is_dancing_trance and kind != 16 and kind != 17 and kind != 18 and kind != 22
+			if is_grounded_walk:
+				var g_y := sample_terrain_height(tgt_pos.x, tgt_pos.z)
+				if kind == 23 and anim_id == 16:
+					g_y -= 0.45
+				elif (kind == 0 or kind == 25 or kind == 29) and anim_id == 10:
+					g_y -= 0.14
+				tgt_pos.y = g_y
+			var y_alpha := 1.0 - exp(-15.0 * delta) if is_grounded_walk else smooth_alpha
+			node.position = Vector3(tgt_pos.x, lerpf(node.position.y, tgt_pos.y, y_alpha), tgt_pos.z)
 		# Measure live horizontal velocity v_horiz & apply 0.18s Walk<->Idle hysteresis (zero stop-skating or jitter!)
 		var v_horiz_inst := Vector2(node.position.x - prev_wpos.x, node.position.z - prev_wpos.z).length() * inv_dt
 		var v_horiz := lerpf(float(rec.get("vel_horiz", 0.0)), clampf(v_horiz_inst, 0.0, 14.0), 1.0 - exp(-12.0 * delta))
@@ -8383,7 +8854,10 @@ func _interpolate_entities(delta: float) -> void:
 		node.rotation.y = lerp_angle(node.rotation.y, expected_rot, rot_alpha)
 
 		# Akuryo 0.72s two-phase cinematic possession dive, normal Akuryo float/bank, victim shudder, or flying bank
-		if is_akuryo_diving:
+		if is_dead_anim:
+			node.rotation.x = lerpf(node.rotation.x, 0.0, rot_alpha)
+			node.rotation.z = lerpf(node.rotation.z, 0.0, rot_alpha)
+		elif is_akuryo_diving:
 			var target_pos := p1
 			if _unit_pool.has(possessing_id):
 				var trec: Dictionary = _unit_pool[possessing_id]
@@ -8532,14 +9006,17 @@ func _interpolate_entities(delta: float) -> void:
 		# - Regular Demons (18..21) swallow strictly ONE freshly slain fighter after a kill (anim_id == 20 Eat)
 		var dev_vic_id: int = int(rec.get("devour_victim_id", -1))
 		var dev_prog: float = clampf(float(rec.get("devour_progress", 0.0)), 0.0, 1.0)
-		var is_hero_devour := (kind == 15 and (anim_id == 15 or dev_vic_id >= 0))
-		var is_demon_feast := (kind >= 18 and kind <= 21 and (anim_id == 20 or dev_vic_id >= 0))
+		var is_hero_devour := (not is_dead_anim) and (kind == 15 and (anim_id == 15 or dev_vic_id >= 0))
+		var is_demon_feast := (not is_dead_anim) and (kind >= 18 and kind <= 21 and (anim_id == 20 or dev_vic_id >= 0))
 		if is_hero_devour or is_demon_feast:
 			_animate_demon_swallow_sequence(rec, node, skel, hooks, bone_hooks, kind, base_sc, uid_f, dev_vic_id, dev_prog, is_hero_devour, delta)
-		elif hooks.has("devour_maw"):
-			var dm_hide: Node3D = hooks["devour_maw"] as Node3D
-			if dm_hide != null and is_instance_valid(dm_hide):
-				dm_hide.visible = false
+		else:
+			rec["devour_has_start"] = false
+			rec["devour_burst_fired"] = false
+			if hooks.has("devour_maw"):
+				var dm_hide: Node3D = hooks["devour_maw"] as Node3D
+				if dm_hide != null and is_instance_valid(dm_hide):
+					dm_hide.visible = false
 
 		# Demon Akuryo orbiting SoulOrbit bone
 		if kind == 18 and skel != null and bone_hooks.has("SoulOrbit"):
@@ -8660,10 +9137,24 @@ func _interpolate_entities(delta: float) -> void:
 					elif not (rec.get("pose_last_written", {}) as Dictionary).is_empty():
 						_clear_unit_additive_pose(rec, skel)
 				else:
-					# Authentic True 2-Bone Analytic IK Two-Handed Kenjutsu Grip (ryote-mochi) for foot Katana masters:
-					# Samurai(2), Daimyo(8), Tokugawa Hatamoto(12) — locked BOTH HANDS onto tsuka during Idle(0), Walk(1), AND Run(2)!
-					# (Excludes mounted Cavalry/Akazonae(4/11/28) and custom-rigged Hero Onijutsu(15)!)
-					var is_foot_katana_user: bool = kind in [2, 8, 12]
+					# Dedicated Palm-Center Analytic 2-Bone IK Weapon Grips + Attack/Idle Hip-Spine Stabilizer:
+					# 1 = katana (Samurai 2, Daimyo 8, Tokugawa Hatamoto 12)
+					# 2 = polearm (Ashigaru 1 yari+shield, Sohei 6 naginata, Uesugi Yamabushi 14 shakujo)
+					# 3 = arquebus (Teppo 7, Oda Tanegashima 10 — horizontal aim across Idle/Walk/Run/Attack!)
+					# 4 = dual_blade (Shinobi 5, Iga Jonin 13)
+					# 5 = cavalry (Kiba Cavalry 4, Takeda Akazonae 11, Shumon Rider 28)
+					var g_mode: int = 0
+					if kind in [2, 8, 12]:
+						g_mode = 1
+					elif kind in [1, 6, 14]:
+						g_mode = 2
+					elif kind in [7, 10]:
+						g_mode = 3
+					elif kind in [5, 13]:
+						g_mode = 4
+					elif kind in [4, 11, 28]:
+						g_mode = 5
+
 					var is_def := (fl & FLAG_STANCE_DEFENSIVE) != 0
 					var is_stand := (not is_def) and ((fl & FLAG_STANCE_STAND_GROUND) != 0)
 					var is_agg := (not is_def) and (not is_stand)
@@ -8680,43 +9171,52 @@ func _interpolate_entities(delta: float) -> void:
 					rec["stance_w_stand"] = stand_w
 					rec["stance_w_agg"] = agg_w
 
-					if is_foot_katana_user:
-						# Keep BOTH hands firmly locked onto the katana hilt in Idle(0), Walk(1), AND Run(2)!
-						# Smoothly release to 0.0 during Attack(4)/Attack2(5)/Death(23) so NLA sword slashes play cleanly!
-						var want_katana_ik := (anim_id == 0 or anim_id == 1 or anim_id == 2)
-						var k_blend: float = lerpf(float(rec.get("stance_blend", 0.0)), 1.0 if want_katana_ik else 0.0, minf(1.0, delta * 12.0))
-						rec["stance_blend"] = k_blend
-						var smod: SkeletonModifier3D = rec.get("stance_mod", null) as SkeletonModifier3D
-						if smod != null and is_instance_valid(smod):
-							if k_blend > 0.004:
-								smod.set("katana_ik_enabled", true)
-								smod.set("katana_ik_weight", k_blend)
-								smod.set("katana_w_agg", agg_w)
-								smod.set("katana_w_def", def_w)
-								smod.set("katana_w_stand", stand_w)
-								smod.set("katana_moving", was_moving or anim_id == 1 or anim_id == 2)
-								smod.set("katana_walk_phase", _sim_time * (8.6 if anim_id == 2 else 6.0) + uid_f * 1.7)
-								smod.set("kyudo_ik_enabled", false)
-								smod.set("pose_weight", 0.0)
-								rec["pose_last_written"] = { "active": true }
-							elif not (rec.get("pose_last_written", {}) as Dictionary).is_empty():
-								_clear_unit_additive_pose(rec, skel)
-					else:
-						# Non-katana units (spearmen, gunners, monks, cavalry): distinct 3-stance weapon postures when idle
-						var want_stance := (anim_id == 0) and (not was_moving)
-						var s_blend: float = lerpf(float(rec.get("stance_blend", 0.0)), 1.0 if want_stance else 0.0, minf(1.0, delta * 8.0))
-						rec["stance_blend"] = s_blend
-						if s_blend > 0.004:
-							var s_eulers := {
-								"spine": Vector3(-0.04, 0.30, 0.0) * def_w + Vector3(0.18, -0.22, 0.0) * agg_w + Vector3(-0.03, 0.0, 0.0) * stand_w,
-								"chest": Vector3(-0.02, 0.20, 0.0) * def_w + Vector3(0.12, -0.16, 0.0) * agg_w + Vector3(-0.02, 0.0, 0.0) * stand_w,
-								"head": Vector3(0.0, -0.42, 0.0) * def_w + Vector3(-0.14, 0.32, 0.0) * agg_w,
-								"arm_R": Vector3(-1.35, 0.72, 0.18) * def_w + Vector3(-0.88, -0.18, -0.20) * agg_w + Vector3(0.06, 0.0, -0.08) * stand_w,
-								"forearm_R": Vector3(-0.92, 0.65, 0.32) * def_w + Vector3(-0.52, 0.12, 0.0) * agg_w + Vector3(0.08, 0.0, 0.0) * stand_w,
-								"arm_L": Vector3(-0.95, -0.55, -0.15) * def_w + Vector3(-0.72, -0.26, 0.12) * agg_w + Vector3(0.06, 0.0, 0.08) * stand_w,
-								"forearm_L": Vector3(-0.75, -0.45, 0.0) * def_w + Vector3(-0.58, -0.20, 0.0) * agg_w + Vector3(0.06, 0.0, 0.0) * stand_w,
-							}
-							_apply_unit_additive_pose(rec, skel, pose_bones, s_eulers, s_blend)
+					var is_atk_anim := (anim_id == 4 or anim_id == 5)
+					var want_grip := false
+					if g_mode == 3:
+						# Arquebus gunners aim horizontally forward across Idle, Walk, Run, AND Attack!
+						want_grip = (anim_id == 0 or anim_id == 1 or anim_id == 2 or is_atk_anim)
+					elif g_mode > 0:
+						# Melee / polearm / dual-blade / cavalry lock palms cleanly during Idle, Walk, Run; release for NLA strike clips!
+						want_grip = (anim_id == 0 or anim_id == 1 or anim_id == 2)
+
+					var want_stab: float = 0.0
+					if is_atk_anim:
+						want_stab = 1.0
+					elif g_mode == 3 and anim_id == 0:
+						want_stab = 1.0
+					elif g_mode in [1, 2, 4] and anim_id == 0:
+						want_stab = 0.65
+
+					var g_blend: float = lerpf(float(rec.get("stance_blend", 0.0)), 1.0 if want_grip else 0.0, minf(1.0, delta * 12.0))
+					var s_stab: float = lerpf(float(rec.get("atk_stab_blend", 0.0)), want_stab, minf(1.0, delta * 14.0))
+					rec["stance_blend"] = g_blend
+					rec["atk_stab_blend"] = s_stab
+
+					var smod: SkeletonModifier3D = rec.get("stance_mod", null) as SkeletonModifier3D
+					if smod != null and is_instance_valid(smod):
+						if (g_mode > 0 and g_blend > 0.004) or s_stab > 0.004:
+							smod.set("attack_stabilize_weight", s_stab)
+							smod.set("grip_mode", g_mode if g_blend > 0.004 else 0)
+							smod.set("grip_weight", g_blend if g_mode > 0 else 0.0)
+							smod.set("grip_has_shield", kind == 1)
+							smod.set("grip_polearm_pure_z", kind in [6, 14])
+							smod.set("grip_weapon_scale", float(rec.get("weapon_scale", 1.0)))
+							smod.set("grip_aiming", g_mode == 3 and is_atk_anim)
+							smod.set("katana_ik_enabled", g_mode == 1 and g_blend > 0.004)
+							smod.set("katana_ik_weight", g_blend if g_mode == 1 else 0.0)
+							smod.set("katana_w_agg", agg_w)
+							smod.set("katana_w_def", def_w)
+							smod.set("katana_w_stand", stand_w)
+							var is_katana_moving: bool = (was_moving or anim_id == 1 or anim_id == 2)
+							var k_run_blend: float = lerpf(float(rec.get("katana_run_blend", 0.0)), 1.0 if is_katana_moving else 0.0, minf(1.0, delta * 10.0))
+							rec["katana_run_blend"] = k_run_blend
+							smod.set("katana_moving", is_katana_moving)
+							smod.set("katana_run_blend", k_run_blend)
+							smod.set("katana_walk_phase", _sim_time * (8.6 if anim_id == 2 else 6.0) + uid_f * 1.7)
+							smod.set("kyudo_ik_enabled", false)
+							smod.set("pose_weight", 0.0)
+							rec["pose_last_written"] = { "active": true }
 						elif not (rec.get("pose_last_written", {}) as Dictionary).is_empty():
 							_clear_unit_additive_pose(rec, skel)
 		elif skel != null and not (rec.get("pose_last_written", {}) as Dictionary).is_empty():
@@ -9040,7 +9540,7 @@ func _update_living_world(delta: float) -> void:
 	if _bamboo_particles != null and _bamboo_particles.process_material is ParticleProcessMaterial:
 		(_bamboo_particles.process_material as ParticleProcessMaterial).gravity = Vector3(_wind_dir.x * 1.15 * wind_gust, -1.20, _wind_dir.z * 1.15 * wind_gust)
 
-	# 4. Cinematic 1.35s Death Queue (yields seamlessly when a Demon grabs the fallen fighter to swallow!)
+	# 4. Cinematic Death Queue with live root-bone corpse grounding (yields seamlessly when a Demon hoists the corpse!)
 	if not _dying_pool.is_empty():
 		var still_dying: Array[Dictionary] = []
 		for drec in _dying_pool:
@@ -9053,13 +9553,51 @@ func _update_living_world(delta: float) -> void:
 				dnode.queue_free()
 				continue
 			drec["age"] = age
-			if not bool(drec.get("claimed_by_demon", false)):
+			var d_uid: int = int(drec.get("uid", -1))
+			var is_claimed: bool = bool(drec.get("claimed_by_demon", false)) or _active_devour_victims.has(d_uid)
+			if is_claimed:
+				drec["blast_active"] = false
+			elif bool(drec.get("blast_active", false)):
+				var bvel: Vector3 = drec.get("blast_vel", Vector3.ZERO) as Vector3
+				var bpos: Vector3 = drec.get("blast_pos", dnode.position) as Vector3
+				var brot: Vector3 = drec.get("blast_rot", Vector3.ZERO) as Vector3
+				var bang: Vector3 = drec.get("blast_ang_vel", Vector3.ZERO) as Vector3
+				bvel.y -= 23.0 * delta
+				bpos += bvel * delta
+				brot += bang * delta
+				var gy_b := sample_terrain_height(bpos.x, bpos.z)
+				if bpos.y <= gy_b + 0.06:
+					bpos.y = gy_b + 0.06
+					if not bool(drec.get("blast_bounced", false)) and absf(bvel.y) > 3.2:
+						drec["blast_bounced"] = true
+						bvel.y = absf(bvel.y) * 0.28
+						bvel.x *= 0.45
+						bvel.z *= 0.45
+						bang *= 0.45
+						if vfx_manager != null and vfx_manager.has_method("_spawn_particles"):
+							vfx_manager.call("_spawn_particles", Vector3(bpos.x, gy_b + 0.15, bpos.z), Color(0.55, 0.48, 0.38), 6, 1.2, 2.0, -4.0, 0.22, Vector3(0, 0.8, 0), 0.35, VfxManager.ParticleKind.CLOUD)
+					else:
+						bvel = Vector3.ZERO
+						drec["blast_active"] = false
+						bpos.y = gy_b
+						drec["ground_y"] = gy_b
+						drec["base_y"] = gy_b
+						dnode.rotation = Vector3(-1.38, dnode.rotation.y, 0.0)
+				drec["blast_vel"] = bvel
+				drec["blast_pos"] = bpos
+				drec["blast_rot"] = brot
+				dnode.position = bpos
+				if bool(drec.get("blast_active", false)):
+					dnode.rotation = Vector3(brot.x, dnode.rotation.y, brot.z)
+			else:
 				var t := age / max_a
-				if t > 0.52:
-					var sink_t := clampf((t - 0.52) / 0.48, 0.0, 1.0)
+				var gy_d: float = float(drec.get("ground_y", drec["base_y"]))
+				_ground_dead_corpse_by_root_bone(dnode, drec.get("skeleton", null) as Skeleton3D, gy_d, delta, drec)
+				if t > 0.78:
+					var sink_t := clampf((t - 0.78) / 0.22, 0.0, 1.0)
 					var ease_s := sink_t * sink_t
-					dnode.position.y = float(drec["base_y"]) - 0.68 * ease_s
-					dnode.scale = (drec["base_scale"] as Vector3) * lerpf(1.0, 0.72, ease_s)
+					dnode.position.y = lerpf(dnode.position.y, gy_d - 0.18 * ease_s, minf(1.0, delta * 10.0))
+					dnode.scale = (drec["base_scale"] as Vector3) * lerpf(1.0, 0.58, ease_s)
 			still_dying.append(drec)
 		_dying_pool = still_dying
 
@@ -9446,7 +9984,8 @@ func _animate_demon_swallow_sequence(
 	else:
 		node.scale = Vector3.ONE * (base_sc * gulp_scale)
 
-	# Animate Jaw & ForearmL/Arms reaching out to hoist & swallow victim
+	# Animate Jaw, ForearmL & arm/claw reach bones across ALL 4 demon rigs (18..21) + Hero Onijutsu (15)!
+	var reach_env := smoothstep(0.0, 0.45, p) * (1.0 - smoothstep(0.75, 1.0, p))
 	var jaw_ang := maw_open * 0.72 + (0.18 * absf(sin(_sim_time * 22.0)) if (p >= 0.42 and p <= 0.78) else 0.0)
 	if hooks.has("Jaw"):
 		(hooks["Jaw"] as Node3D).rotation.x = jaw_ang
@@ -9454,10 +9993,28 @@ func _animate_demon_swallow_sequence(
 		var ji: Dictionary = bone_hooks["Jaw"]
 		skel.set_bone_pose_rotation(int(ji["idx"]), (ji["rest_rot"] as Quaternion) * Quaternion(Vector3.RIGHT, jaw_ang))
 	if hooks.has("ForearmL"):
-		(hooks["ForearmL"] as Node3D).rotation.x = -0.85 * smoothstep(0.0, 0.45, p) * (1.0 - smoothstep(0.75, 1.0, p))
+		(hooks["ForearmL"] as Node3D).rotation.x = -0.85 * reach_env
 	elif skel != null and bone_hooks.has("ForearmL"):
 		var fi: Dictionary = bone_hooks["ForearmL"]
-		skel.set_bone_pose_rotation(int(fi["idx"]), (fi["rest_rot"] as Quaternion) * Quaternion(Vector3.RIGHT, -0.85 * smoothstep(0.0, 0.45, p)))
+		skel.set_bone_pose_rotation(int(fi["idx"]), (fi["rest_rot"] as Quaternion) * Quaternion(Vector3.RIGHT, -0.85 * reach_env))
+	if skel != null and reach_env > 0.01:
+		if not rec.has("devour_arm_bones"):
+			var dab: Array = []
+			for ab_name in ["arm_R", "arm_L", "Arm_R", "Arm_L", "UpperArm_R", "UpperArm_L", "ArmR", "ArmL", "ForearmR", "forearm_R", "forearm_L", "Claw_R", "Claw_L"]:
+				var abi := skel.find_bone(ab_name)
+				if abi >= 0:
+					dab.append({
+						"idx": abi,
+						"rest": skel.get_bone_rest(abi).basis.orthonormalized().get_rotation_quaternion(),
+						"is_left": ab_name.ends_with("L"),
+					})
+			rec["devour_arm_bones"] = dab
+		var reach_ang := -0.78 * reach_env
+		for ab_info in rec["devour_arm_bones"]:
+			var ab_idx: int = int(ab_info["idx"])
+			var ab_rest: Quaternion = ab_info["rest"] as Quaternion
+			var yaw_in: float = 0.24 * reach_env if bool(ab_info["is_left"]) else -0.24 * reach_env
+			skel.set_bone_pose_rotation(ab_idx, (ab_rest * Quaternion(Vector3.RIGHT, reach_ang) * Quaternion(Vector3.UP, yaw_in)).normalized())
 
 	# 3. Physically hoist & swallow the victim's 3D body straight into the demon's jaws!
 	if dev_vic_id >= 0:
@@ -9668,6 +10225,29 @@ func _ensure_archer_kyudo_rig(rec: Dictionary, node: Node3D, skel: Skeleton3D, h
 	flame_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	arrow_root.add_child(flame_mi)
 
+	var hl_i := skel.find_bone("hand_L") if skel != null else -1
+	var hr_i := skel.find_bone("hand_R") if skel != null else -1
+	var pl_i := -1
+	var pr_i := -1
+	var palm_off_l := Vector3(0.0, 0.08, 0.0)
+	var palm_off_r := Vector3(0.0, 0.08, 0.0)
+	if skel != null:
+		pl_i = skel.find_bone("prop-weapon_L")
+		if pl_i < 0:
+			pl_i = skel.find_bone("weapon_L")
+		pr_i = skel.find_bone("prop-weapon_R")
+		if pr_i < 0:
+			pr_i = skel.find_bone("weapon_R")
+		if hr_i >= 0 and pr_i >= 0:
+			var offr := skel.get_bone_global_rest(hr_i).affine_inverse() * skel.get_bone_global_rest(pr_i).origin
+			if offr.length() > 0.002 and offr.length() < 0.45:
+				palm_off_r = offr
+				palm_off_l = Vector3(-offr.x, offr.y, offr.z)
+		if hl_i >= 0 and pl_i >= 0:
+			var offl := skel.get_bone_global_rest(hl_i).affine_inverse() * skel.get_bone_global_rest(pl_i).origin
+			if offl.length() > 0.002 and offl.length() < 0.45:
+				palm_off_l = offl
+
 	rig = {
 		"root": root,
 		"bow_root": bow_root,
@@ -9677,8 +10257,12 @@ func _ensure_archer_kyudo_rig(rec: Dictionary, node: Node3D, skel: Skeleton3D, h
 		"str_mi": str_mi,
 		"arrow_root": arrow_root,
 		"flame_mi": flame_mi,
-		"hand_l_idx": skel.find_bone("hand_L") if skel != null else -1,
-		"hand_r_idx": skel.find_bone("hand_R") if skel != null else -1,
+		"hand_l_idx": hl_i,
+		"hand_r_idx": hr_i,
+		"prop_l_idx": pl_i,
+		"prop_r_idx": pr_i,
+		"palm_off_l": palm_off_l,
+		"palm_off_r": palm_off_r,
 	}
 	hooks["kyudo_rig"] = rig
 	return rig
@@ -9733,7 +10317,7 @@ func _animate_archer_kyudo_draw(
 			smod = hooks.get("shiro_foot_smod", null) as SkeletonModifier3D
 			if smod == null or not is_instance_valid(smod):
 				var fpb := {}
-				for bn in ["spine", "chest", "head", "shoulder_R", "arm_R", "forearm_R", "hand_R", "shoulder_L", "arm_L", "forearm_L", "hand_L"]:
+				for bn in ["hip", "spine", "chest", "head", "shoulder_R", "arm_R", "forearm_R", "hand_R", "weapon_R", "prop-weapon_R", "shoulder_L", "arm_L", "forearm_L", "hand_L", "weapon_L", "prop-weapon_L"]:
 					var bi := active_skel.find_bone(bn)
 					if bi >= 0:
 						fpb[bn] = bi
@@ -9747,6 +10331,9 @@ func _animate_archer_kyudo_draw(
 			var k_w: float = lerpf(float(rec.get("kyudo_blend", 0.0)), 1.0 if want_k else 0.0, minf(1.0, delta * 14.0))
 			rec["kyudo_blend"] = k_w
 			var tremble := sin(_sim_time * 36.0 + uid_f) * 0.015 if (is_drawing and atk_prog > 0.72) else 0.0
+			smod.set("attack_stabilize_weight", 0.0)
+			smod.set("grip_mode", 0)
+			smod.set("grip_weight", 0.0)
 			smod.set("katana_ik_enabled", false)
 			smod.set("pose_weight", 0.0)
 			smod.set("kyudo_ik_enabled", want_k)
@@ -9776,19 +10363,31 @@ func _animate_archer_kyudo_draw(
 	if is_dead:
 		return
 
-	# Compute live hand_L and hand_R positions in active_node local space!
+	# Compute live palm-center positions (prop-weapon_L/R bone if present, else hand + rest palm offset) in active_node local space!
 	var hl_idx: int = int(rig.get("hand_l_idx", -1))
 	var hr_idx: int = int(rig.get("hand_r_idx", -1))
+	var pl_idx: int = int(rig.get("prop_l_idx", -1))
+	var pr_idx: int = int(rig.get("prop_r_idx", -1))
+	var poff_l: Vector3 = rig.get("palm_off_l", Vector3(0.0, 0.08, 0.0)) as Vector3
+	var poff_r: Vector3 = rig.get("palm_off_r", Vector3(0.0, 0.08, 0.0)) as Vector3
 	var p_hl := Vector3(0.22, 1.32, 0.56) if active_shot else Vector3(0.32, 1.04, 0.28)
 	var p_hr := Vector3(-0.14, 1.36, lerpf(0.40, 0.04, draw_t)) if active_shot else Vector3(-0.24, 0.98, 0.16)
 	if kind == 17 and not is_dismounted_shiro:
 		p_hl = Vector3(0.18, 2.24, 0.62)
 		p_hr = Vector3(-0.14, 2.28, lerpf(0.46, 0.08, draw_t))
-	elif active_skel != null and is_instance_valid(active_skel) and hl_idx >= 0 and hr_idx >= 0:
+	elif active_skel != null and is_instance_valid(active_skel) and (pl_idx >= 0 or hl_idx >= 0) and (pr_idx >= 0 or hr_idx >= 0):
 		var node_inv: Transform3D = active_node.global_transform.affine_inverse()
 		var skel_g: Transform3D = active_skel.global_transform
-		p_hl = node_inv * (skel_g * active_skel.get_bone_global_pose(hl_idx).origin)
-		p_hr = node_inv * (skel_g * active_skel.get_bone_global_pose(hr_idx).origin)
+		if pl_idx >= 0:
+			p_hl = node_inv * (skel_g * active_skel.get_bone_global_pose(pl_idx).origin)
+		else:
+			var hl_xf: Transform3D = active_skel.get_bone_global_pose(hl_idx)
+			p_hl = node_inv * (skel_g * (hl_xf.origin + hl_xf.basis.orthonormalized() * poff_l))
+		if pr_idx >= 0:
+			p_hr = node_inv * (skel_g * active_skel.get_bone_global_pose(pr_idx).origin)
+		else:
+			var hr_xf: Transform3D = active_skel.get_bone_global_pose(hr_idx)
+			p_hr = node_inv * (skel_g * (hr_xf.origin + hr_xf.basis.orthonormalized() * poff_r))
 
 	# Keep the Daikyu bow upright right in the archer's left hand!
 	# Slight natural forward cant when marching/idle, crisp vertical aim (+Z toward target) when shooting!
@@ -9840,10 +10439,11 @@ func _animate_archer_kyudo_draw(
 			if flame_mi != null and is_instance_valid(flame_mi):
 				var u_team: int = int(rec.get("team", 0))
 				var u_age: int = int(_team_ages.get(u_team, 1))
-				flame_mi.visible = (u_age >= 3 or kind == 17)
+				var is_oda_archer: bool = (kind == 3 and _get_team_civ_key(u_team) == "oda")
+				flame_mi.visible = (u_age >= 3 or kind == 17 or is_oda_archer)
 				if flame_mi.visible:
-					var fs_p := 0.85 + 0.25 * sin(_sim_time * 28.0 + uid_f)
-					flame_mi.scale = Vector3.ONE * fs_p
+					var fs_p := (0.92 + 0.30 * sin(_sim_time * 32.0 + uid_f)) * (1.18 if is_oda_archer else 1.0)
+					flame_mi.scale = Vector3(fs_p * 0.92, fs_p * 0.92, fs_p * 1.24)
 
 
 func _make_sacred_aegis_dome_node(unit_kind: int) -> Node3D:
@@ -10308,37 +10908,78 @@ func _upgrade_unit_weapons_and_masks(node: Node3D, kind: int, hooks: Dictionary)
 			for si in range(dao.get_surface_override_material_count()):
 				dao.set_surface_override_material(si, null)
 			if kind == 8: # Daimyo Odachi (+36% longer than regular Samurai katana!)
-				dao.transform = Transform3D(sam_xf.basis.scaled_local(Vector3(1.16, 1.36, 1.18)), sam_xf.origin)
+				dao.transform = Transform3D(sam_xf.basis.scaled_local(Vector3(1.16, 1.36, 1.18)), Vector3.ZERO)
 			elif kind == 12: # Tokugawa Hatamoto refined elite katana
-				dao.transform = Transform3D(sam_xf.basis.scaled_local(Vector3(1.06, 1.12, 1.06)), sam_xf.origin)
-			elif kind == 11: # Takeda Akazonae — centered fist grip & forward-up charging Tachi angle!
-				var aka_b := Basis.from_euler(Vector3(deg_to_rad(52.0), deg_to_rad(14.0), deg_to_rad(-8.0))).scaled_local(Vector3(1.05, 1.12, 1.05))
-				dao.transform = Transform3D(aka_b, Vector3(-0.04, 0.14, -0.06))
+				dao.transform = Transform3D(sam_xf.basis.scaled_local(Vector3(1.06, 1.12, 1.06)), Vector3.ZERO)
+			elif kind == 11: # Takeda Akazonae — centered palm grip & clean forward-upward Tachi basis!
+				var aka_b := Basis(Quaternion(0.707, 0.028, -0.028, 0.707).normalized()).scaled_local(Vector3(1.05, 1.12, 1.05))
+				dao.transform = Transform3D(aka_b, Vector3.ZERO)
 				hooks["akazonae_sword"] = dao
-			elif kind == 4: # Kiba Cavalry — centered fist grip & forward-up charging Tachi angle!
-				var cav_b := Basis.from_euler(Vector3(deg_to_rad(52.0), deg_to_rad(14.0), deg_to_rad(-8.0))).scaled_local(Vector3(1.0, 1.05, 1.0))
-				dao.transform = Transform3D(cav_b, Vector3(-0.04, 0.14, -0.06))
+			elif kind == 4: # Kiba Cavalry — centered palm grip & clean forward-upward Tachi basis!
+				var cav_b := Basis(Quaternion(0.707, 0.028, -0.028, 0.707).normalized()).scaled_local(Vector3(1.0, 1.05, 1.0))
+				dao.transform = Transform3D(cav_b, Vector3.ZERO)
 
-	# 2. Replace Daimyo blocky OniWarMask & Akazonae distorted face with true sculpted Japanese Menpo!
+	# 2. Hide ugly blocky Daimyo chest overlay (leaving sculpted red & gold laced armor cleanly visible)
+	#    & mount anatomical Samurai Menpō face mask!
+	var sculpted_menpo_scene := load("res://assets/raw_glb/units/prop_samurai_menpo.glb") as PackedScene
 	if kind == 8:
+		var ugly_chest := node.find_child("Daimyo_OYoroiArmor", true, false) as MeshInstance3D
+		if ugly_chest != null:
+			ugly_chest.visible = false
 		var old_mask := node.find_child("Daimyo_OniWarMask", true, false) as MeshInstance3D
 		if old_mask != null and old_mask.get_parent() != null:
 			old_mask.visible = false
-			var menpo := MeshInstance3D.new()
-			menpo.name = "Daimyo_SculptedMenpo"
-			menpo.mesh = _get_or_build_menpo_mesh("daimyo")
-			menpo.transform = old_mask.transform
-			old_mask.get_parent().add_child(menpo)
+			if sculpted_menpo_scene != null:
+				var m_inst := sculpted_menpo_scene.instantiate() as Node3D
+				if m_inst != null:
+					m_inst.name = "Daimyo_SculptedMenpo"
+					_apply_menpo_comic_materials(m_inst, Color(0.22, 0.14, 0.12))
+					m_inst.transform = old_mask.transform
+					old_mask.get_parent().add_child(m_inst)
+			else:
+				var menpo := MeshInstance3D.new()
+				menpo.name = "Daimyo_SculptedMenpo"
+				menpo.mesh = _get_or_build_menpo_mesh("daimyo")
+				menpo.transform = old_mask.transform
+				old_mask.get_parent().add_child(menpo)
 	elif kind == 11:
 		var head_att := node.find_child("prop-head", true, false) as Node3D
 		if head_att != null:
 			var face_mi := head_att.find_child("Cube_020", true, false) as MeshInstance3D
 			if face_mi != null:
-				var menpo_a := MeshInstance3D.new()
-				menpo_a.name = "Akazonae_SculptedMenpo"
-				menpo_a.mesh = _get_or_build_menpo_mesh("akazonae")
-				menpo_a.transform = face_mi.transform * Transform3D(Basis.from_scale(Vector3(0.94, 0.94, 0.94)), Vector3(0.0, 0.0, 0.075))
-				head_att.add_child(menpo_a)
+				if sculpted_menpo_scene != null:
+					var m_inst_a := sculpted_menpo_scene.instantiate() as Node3D
+					if m_inst_a != null:
+						m_inst_a.name = "Akazonae_SculptedMenpo"
+						_apply_menpo_comic_materials(m_inst_a, Color(0.54, 0.11, 0.10))
+						m_inst_a.transform = face_mi.transform * Transform3D(Basis.from_scale(Vector3(0.94, 0.94, 0.94)), Vector3(0.0, 0.0, 0.075))
+						head_att.add_child(m_inst_a)
+				else:
+					var menpo_a := MeshInstance3D.new()
+					menpo_a.name = "Akazonae_SculptedMenpo"
+					menpo_a.mesh = _get_or_build_menpo_mesh("akazonae")
+					menpo_a.transform = face_mi.transform * Transform3D(Basis.from_scale(Vector3(0.94, 0.94, 0.94)), Vector3(0.0, 0.0, 0.075))
+					head_att.add_child(menpo_a)
+
+
+func _apply_menpo_comic_materials(root_n: Node, base_iron_col: Color) -> void:
+	var iron_mat := _factory.make_comic_material(base_iron_col, false, Color.WHITE, false, 0.34, 0.72)
+	var gold_mat := _factory.make_comic_material(Color(0.92, 0.72, 0.24), false, Color.WHITE, false, 0.24, 0.85)
+	var teeth_mat := _factory.make_comic_material(Color(0.94, 0.89, 0.76), false, Color.WHITE, false, 0.40, 0.10)
+	var stack: Array[Node] = [root_n]
+	while not stack.is_empty():
+		var cur: Node = stack.pop_back()
+		if cur is MeshInstance3D:
+			var mi := cur as MeshInstance3D
+			var nm := mi.name.to_lower()
+			if "gold" in nm or "mustache" in nm or "trim" in nm or "rim" in nm:
+				mi.material_override = gold_mat
+			elif "teeth" in nm or "fang" in nm:
+				mi.material_override = teeth_mat
+			else:
+				mi.material_override = iron_mat
+		for ch in cur.get_children():
+			stack.append(ch)
 
 
 func _rebuild_mesh_keeping_surfaces(src: ArrayMesh, keep_indices: Array[int]) -> ArrayMesh:
@@ -10760,71 +11401,74 @@ func _build_ozutsu_wheel_mesh(oak_mat: Material, iron_mat: Material) -> ArrayMes
 
 
 func _attach_ozutsu_wheels_and_crew(node: Node3D, skeleton: Skeleton3D, team: int, tcol: Color, base_sc: float, hooks: Dictionary) -> void:
-	# 1. Lift trebuchet carriage +0.26m so all 4 spoked wheels rest squarely on the ground (axle y = 0.36m!)
-	var tb_root := node.find_child("Trebuchet_Armature_Tb_Root", true, false) as Node3D
-	if tb_root != null:
-		tb_root.position.y += 0.26
+	var is_dragon_cannon := (node.find_child("Ozutsu_Armature", true, false) != null)
+	hooks["is_dragon_cannon"] = is_dragon_cannon
+	if not is_dragon_cannon:
+		# Legacy trebuchet fallback: lift carriage + add programmatic wheels & boulder
+		var tb_root := node.find_child("Trebuchet_Armature_Tb_Root", true, false) as Node3D
+		if tb_root != null:
+			tb_root.position.y += 0.26
 
-	var oak_mat := _factory.make_comic_material(Color(0.36, 0.22, 0.11), false, Color.WHITE, false, 0.80, 0.04)
-	var iron_mat := _factory.make_comic_material(Color(0.18, 0.19, 0.21), false, Color.WHITE, false, 0.44, 0.72)
-	var wheel_mesh := _build_ozutsu_wheel_mesh(oak_mat, iron_mat)
+		var oak_mat := _factory.make_comic_material(Color(0.36, 0.22, 0.11), false, Color.WHITE, false, 0.80, 0.04)
+		var iron_mat := _factory.make_comic_material(Color(0.18, 0.19, 0.21), false, Color.WHITE, false, 0.44, 0.72)
+		var wheel_mesh := _build_ozutsu_wheel_mesh(oak_mat, iron_mat)
 
-	var rig := Node3D.new()
-	rig.name = "OzutsuWheelsRig"
-	node.add_child(rig)
+		var rig := Node3D.new()
+		rig.name = "OzutsuWheelsRig"
+		node.add_child(rig)
 
-	var wheel_nodes: Array = []
-	var wheel_positions := [
-		Vector3(-0.82, 0.36, 0.92), Vector3(0.82, 0.36, 0.92),
-		Vector3(-0.82, 0.36, -2.45), Vector3(0.82, 0.36, -2.45),
-	]
-	for wi in range(wheel_positions.size()):
-		var wmi := MeshInstance3D.new()
-		wmi.name = "OzutsuWheel_%d" % wi
-		wmi.mesh = wheel_mesh
-		wmi.position = wheel_positions[wi]
-		_apply_unit_lod_ranges(wmi, true, false)
-		rig.add_child(wmi)
-		wheel_nodes.append(wmi)
-	hooks["ozutsu_wheels"] = wheel_nodes
+		var wheel_nodes: Array = []
+		var wheel_positions := [
+			Vector3(-0.82, 0.36, 0.92), Vector3(0.82, 0.36, 0.92),
+			Vector3(-0.82, 0.36, -2.45), Vector3(0.82, 0.36, -2.45),
+		]
+		for wi in range(wheel_positions.size()):
+			var wmi := MeshInstance3D.new()
+			wmi.name = "OzutsuWheel_%d" % wi
+			wmi.mesh = wheel_mesh
+			wmi.position = wheel_positions[wi]
+			_apply_unit_lod_ranges(wmi, true, false)
+			rig.add_child(wmi)
+			wheel_nodes.append(wmi)
+		hooks["ozutsu_wheels"] = wheel_nodes
 
-	# Axles & 2 forward oak pulling shafts extending to crew hands
-	var beam_mesh := ArrayMesh.new()
-	var st_beams := SurfaceTool.new()
-	st_beams.begin(Mesh.PRIMITIVE_TRIANGLES)
-	_append_tapered_tube_to_st(st_beams, [Vector3(-0.86, 0.36, 0.92), Vector3(0.86, 0.36, 0.92)], 0.055, 0.055, 8)
-	_append_tapered_tube_to_st(st_beams, [Vector3(-0.86, 0.36, -2.45), Vector3(0.86, 0.36, -2.45)], 0.055, 0.055, 8)
-	for side in [-1.0, 1.0]:
-		_append_tapered_tube_to_st(st_beams, [
-			Vector3(side * 0.56, 0.52, 0.92),
-			Vector3(side * 0.58, 0.62, 1.98),
-		], 0.044, 0.036, 7)
-	# Crossbar grip handle linking left/right shafts
-	_append_tapered_tube_to_st(st_beams, [Vector3(-0.62, 0.61, 1.92), Vector3(0.62, 0.61, 1.92)], 0.030, 0.030, 7)
-	st_beams.generate_normals()
-	st_beams.set_material(oak_mat)
-	st_beams.commit(beam_mesh)
-	var beams_mi := MeshInstance3D.new()
-	beams_mi.name = "OzutsuAxlesAndShafts"
-	beams_mi.mesh = beam_mesh
-	_apply_unit_lod_ranges(beams_mi, true, false)
-	rig.add_child(beams_mi)
+		var beam_mesh := ArrayMesh.new()
+		var st_beams := SurfaceTool.new()
+		st_beams.begin(Mesh.PRIMITIVE_TRIANGLES)
+		_append_tapered_tube_to_st(st_beams, [Vector3(-0.86, 0.36, 0.92), Vector3(0.86, 0.36, 0.92)], 0.055, 0.055, 8)
+		_append_tapered_tube_to_st(st_beams, [Vector3(-0.86, 0.36, -2.45), Vector3(0.86, 0.36, -2.45)], 0.055, 0.055, 8)
+		for side in [-1.0, 1.0]:
+			_append_tapered_tube_to_st(st_beams, [
+				Vector3(side * 0.56, 0.52, 0.92),
+				Vector3(side * 0.58, 0.62, 1.98),
+			], 0.044, 0.036, 7)
+		_append_tapered_tube_to_st(st_beams, [Vector3(-0.62, 0.61, 1.92), Vector3(0.62, 0.61, 1.92)], 0.030, 0.030, 7)
+		st_beams.generate_normals()
+		st_beams.set_material(oak_mat)
+		st_beams.commit(beam_mesh)
+		var beams_mi := MeshInstance3D.new()
+		beams_mi.name = "OzutsuAxlesAndShafts"
+		beams_mi.mesh = beam_mesh
+		_apply_unit_lod_ranges(beams_mi, true, false)
+		rig.add_child(beams_mi)
 
-	# 2. Loaded stone boulder inside the sling during windup!
-	if skeleton != null and skeleton.find_bone("prop_projectile") >= 0:
-		var pba := BoneAttachment3D.new()
-		pba.name = "OzutsuBoulderAttach"
-		pba.bone_name = "prop_projectile"
-		skeleton.add_child(pba)
-		var bmi := MeshInstance3D.new()
-		bmi.name = "OzutsuLoadedBoulder"
-		var bsm := SphereMesh.new()
-		bsm.radius = 0.72; bsm.height = 1.44; bsm.radial_segments = 8; bsm.rings = 5
-		bmi.mesh = bsm
-		bmi.material_override = _factory.make_comic_material(Color(0.38, 0.37, 0.35), false, Color.WHITE, false, 0.92, 0.02)
-		bmi.visible = false
-		pba.add_child(bmi)
-		hooks["ozutsu_boulder"] = bmi
+		if skeleton != null and skeleton.find_bone("prop_projectile") >= 0:
+			var pba := BoneAttachment3D.new()
+			pba.name = "OzutsuBoulderAttach"
+			pba.bone_name = "prop_projectile"
+			skeleton.add_child(pba)
+			var bmi := MeshInstance3D.new()
+			bmi.name = "OzutsuLoadedBoulder"
+			var bsm := SphereMesh.new()
+			bsm.radius = 0.72; bsm.height = 1.44; bsm.radial_segments = 8; bsm.rings = 5
+			bmi.mesh = bsm
+			bmi.material_override = _factory.make_comic_material(Color(0.38, 0.37, 0.35), false, Color.WHITE, false, 0.92, 0.02)
+			bmi.visible = false
+			pba.add_child(bmi)
+			hooks["ozutsu_boulder"] = bmi
+	else:
+		# Lord Shen Imperial Dragon Cannon: native Skeleton3D Wheel_FL..RR & Barrel_Recoil animations own the rig!
+		pass
 
 	# 3. 2 Live Clan Crew Soldiers (unit_ashigaru, scaled back to real human stature 1.0 / base_sc, spears hidden)
 	var crew_pref := _factory.find_prefab("unit_ashigaru")
@@ -10878,14 +11522,33 @@ func _update_ozutsu_crew_and_wheels(
 			if wv is Node3D and is_instance_valid(wv):
 				(wv as Node3D).rotation.x = spin
 
-	# 2. Scrub single-shot trebuchet Attack smoothly by sim AttackProgress (ZERO loop / ZERO jitter!)
+	# 2. Scrub / play cannon animation cleanly
 	var ap: AnimationPlayer = rec.get("anim_player", null) as AnimationPlayer
+	var is_dc := bool(hooks.get("is_dragon_cannon", false))
 	if ap != null and is_instance_valid(ap):
 		if anim_id == 23:
 			if str(rec.get("last_clip", "")) != "Death" and ap.has_animation("Death"):
 				rec["last_clip"] = "Death"
 				ap.speed_scale = 1.0
 				ap.play("Death", 0.12)
+		elif is_dc:
+			if was_moving:
+				var mclip := "Run" if (anim_id == 2 and ap.has_animation("Run")) else "Walk"
+				if str(rec.get("last_clip", "")) != mclip and ap.has_animation(mclip):
+					rec["last_clip"] = mclip
+					ap.speed_scale = clampf(eff_vel / 2.2, 0.75, 1.45)
+					ap.play(mclip, 0.12)
+			elif atk_prog > 0.85 and ap.has_animation("Attack"):
+				if str(rec.get("last_clip", "")) != "Attack":
+					rec["last_clip"] = "Attack"
+					ap.speed_scale = 1.0
+					ap.play("Attack", 0.06)
+			else:
+				if str(rec.get("last_clip", "")) != "Idle" and ap.has_animation("Idle"):
+					if str(rec.get("last_clip", "")) != "Attack" or not ap.is_playing():
+						rec["last_clip"] = "Idle"
+						ap.speed_scale = 1.0
+						ap.play("Idle", 0.16)
 		elif ap.has_animation("Attack"):
 			if ap.assigned_animation != "Attack":
 				ap.assigned_animation = "Attack"
@@ -11140,6 +11803,63 @@ func _update_firebomb_comet(pid: int, pos: Vector3, dir: Vector3) -> void:
 			scd = 0.032
 			vfx_manager.call("_spawn_particles", pos, Color(1.0, 0.56, 0.14), 2, 0.32, 1.35, -2.0, 0.24, -dir.normalized() * 0.4, 0.14, VfxManager.ParticleKind.FLAME)
 			vfx_manager.call("_spawn_particles", pos, Color(0.26, 0.20, 0.22), 1, 0.46, 0.85, 0.55, 0.30, Vector3(0, 0.4, 0), 0.16, VfxManager.ParticleKind.CLOUD)
+		rec["spark_cd"] = scd
+
+
+func _update_cannonball_comet(pid: int, pos: Vector3, dir: Vector3) -> void:
+	var rec: Dictionary
+	if not _cannonball_comets.has(pid):
+		var root := Node3D.new()
+		root.name = "DragonCannonShell_%d" % pid
+		_entities_root.add_child(root)
+
+		var shell_m := SphereMesh.new()
+		shell_m.radius = 0.28; shell_m.height = 0.56; shell_m.radial_segments = 12; shell_m.rings = 8
+		var shell_mat := StandardMaterial3D.new()
+		shell_mat.albedo_color = Color(0.11, 0.11, 0.13)
+		shell_mat.metallic = 0.85
+		shell_mat.roughness = 0.35
+		shell_mat.emission_enabled = true
+		shell_mat.emission = Color(1.0, 0.32, 0.06)
+		shell_mat.emission_energy_multiplier = 1.6
+		var shell := MeshInstance3D.new()
+		shell.mesh = shell_m
+		shell.material_override = shell_mat
+		shell.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		root.add_child(shell)
+
+		var fuse_m := SphereMesh.new()
+		fuse_m.radius = 0.42; fuse_m.height = 0.84; fuse_m.radial_segments = 10; fuse_m.rings = 6
+		var fuse_mat := StandardMaterial3D.new()
+		fuse_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		fuse_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		fuse_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		fuse_mat.albedo_color = Color(1.0, 0.52, 0.10, 0.78)
+		fuse_mat.emission_enabled = true
+		fuse_mat.emission = Color(1.0, 0.46, 0.08)
+		fuse_mat.emission_energy_multiplier = 4.6
+		var fuse := MeshInstance3D.new()
+		fuse.mesh = fuse_m
+		fuse.material_override = fuse_mat
+		fuse.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(fuse)
+
+		rec = { "root": root, "spark_cd": 0.0 }
+		_cannonball_comets[pid] = rec
+	else:
+		rec = _cannonball_comets[pid]
+
+	var r: Node3D = rec["root"] as Node3D
+	if r != null and is_instance_valid(r):
+		r.position = pos
+		r.rotate_x(0.32)
+		r.rotate_z(0.24)
+		var scd := float(rec.get("spark_cd", 0.0)) - 0.016
+		if scd <= 0.0 and vfx_manager != null and vfx_manager.has_method("_spawn_particles"):
+			scd = 0.024
+			var nd := dir.normalized() if dir.length_squared() > 0.0001 else Vector3.FORWARD
+			vfx_manager.call("_spawn_particles", pos, Color(1.0, 0.62, 0.14), 3, 0.45, 1.8, -2.5, 0.28, -nd * 0.6, 0.22, VfxManager.ParticleKind.FLAME)
+			vfx_manager.call("_spawn_particles", pos, Color(0.24, 0.22, 0.24), 2, 0.65, 1.1, 0.65, 0.36, -nd * 0.3 + Vector3(0, 0.4, 0), 0.32, VfxManager.ParticleKind.CLOUD)
 		rec["spark_cd"] = scd
 
 
@@ -11767,13 +12487,13 @@ func get_entity_inspect_info(entity_type: String, entity_id: int) -> Dictionary:
 					hostile = true
 					desc = "Крылатый горный дух, повелевающий клинками ветра и вихрями. Опасен для плотных построений."
 				12:
-					aname = "Девятихвостая Кицунэ"
-					kanji = "九尾"
-					cat = "Враждебный ёкай"
+					aname = "Яко (Ногицунэ)"
+					kanji = "野狐"
+					cat = "Проклятый Лис-Ёкай"
 					icon = "res://assets/icons/yokai_kitsune.png"
 					col = Color(0.96, 0.24, 0.18)
 					hostile = true
-					desc = "Древняя чародейка, метающая лисий огонь кицунэби и проклятия. Держитесь осторожно в бою!"
+					desc = "Злобный проклятый лис-оборотень Ногицунэ, окутанный багрово-фиолетовым огнём Ониби. Свирепый страж древних руин!"
 				13:
 					aname = "Каппа"
 					kanji = "河童"
@@ -13023,9 +13743,94 @@ func _make_villager_food_basket_prop(skel: Skeleton3D, unit_node: Node3D) -> Nod
 	return basket_root
 
 
+func _calibrate_unit_weapon_attachments(node: Node3D, kind: int) -> void:
+	# Runtime safeguard matching our .tscn weapon fixes so EVERY unit's weapon/tool sits dead-center in the palm!
+	match kind:
+		2, 8, 12: # Samurai, Daimyo, Tokugawa Hatamoto
+			var dao := node.find_child("curved_dao", true, false) as Node3D
+			if dao != null:
+				dao.position = Vector3.ZERO
+		1: # Ashigaru (yari spear + shield)
+			for nname in ["Cylinder_001", "han_shield_02"]:
+				var pn := node.find_child(nname, true, false) as Node3D
+				if pn != null:
+					pn.position = Vector3.ZERO
+		5, 13: # Shinobi, Iga Jonin (dual wakizashi)
+			for nname in ["curved_dao", "curved_dao_001"]:
+				var pn := node.find_child(nname, true, false) as Node3D
+				if pn != null:
+					pn.position = Vector3.ZERO
+		0, 25, 29: # Villager (all 7 hand-held tools & carry bundles)
+			for nname in ["Tool_Axe", "Tool_Hammer", "Tool_Hoe", "Tool_Knife", "Tool_Pick", "Carry_Wood", "Carry_Ore"]:
+				var pn := node.find_child(nname, true, false) as Node3D
+				if pn != null:
+					pn.position = Vector3.ZERO
+		4, 11, 28: # Cavalry, Takeda Akazonae, Shumon Rider
+			var cdao := node.find_child("curved_dao", true, false) as Node3D
+			if cdao != null:
+				var cur_sc := cdao.transform.basis.get_scale()
+				if cur_sc.length_squared() < 0.01:
+					cur_sc = Vector3.ONE
+				var cav_basis := Basis(Quaternion(0.707, 0.028, -0.028, 0.707).normalized()).scaled_local(cur_sc)
+				cdao.transform = Transform3D(cav_basis, Vector3.ZERO)
+		7, 10: # Teppo, Oda Tanegashima — aim barrel (+Z) horizontally forward along KATANA_BLADE_LOCAL with top sight (+Y) upright!
+			var gun := node.find_child("Teppo_Arquebus", true, false) as Node3D
+			if gun != null:
+				var gun_basis := Basis(
+					Vector3(0.996898, 0.0, -0.0785865),
+					Vector3(0.0, 1.0, 0.0),
+					Vector3(0.0785865, 0.0, 0.996898)
+				)
+				gun.transform = Transform3D(gun_basis, Vector3.ZERO)
+		3: # Yumi Archer — hide dangling hand arrow cleanly
+			var d_arr := node.find_child("weap_arrow_front-Geometry_001", true, false) as Node3D
+			if d_arr != null:
+				d_arr.position = Vector3.ZERO
+				d_arr.visible = false
+
+
+func _ground_dead_corpse_by_root_bone(node: Node3D, skel: Skeleton3D, ground_y: float, delta: float, cache_dict: Dictionary) -> void:
+	if node == null or not is_instance_valid(node) or bool(cache_dict.get("blast_active", false)):
+		return
+	var g_alpha := 1.0 - exp(-12.0 * delta)
+	var kind: int = int(cache_dict.get("kind", -1))
+	var is_hover_corpse := kind in [15, 16, 17, 18, 19, 20, 21, 22]
+	if not is_hover_corpse:
+		# Ordinary grounded human/cavalry corpses collapse onto terrain cleanly and MUST NEVER sink below ground_y!
+		node.position.y = lerpf(node.position.y, ground_y, g_alpha)
+		return
+
+	# Hovering Heroes & Demons wait >= 0.45s for their Death clip collapse before clamping root bone cleanly above ground_y
+	var d_age: float = float(cache_dict.get("death_ground_age", 0.0)) + delta
+	cache_dict["death_ground_age"] = d_age
+	var target_y := maxf(ground_y, node.position.y)
+	if d_age >= 0.45 and skel != null and is_instance_valid(skel):
+		var ridx: int = int(cache_dict.get("corpse_root_bone", -2))
+		if ridx == -2:
+			ridx = -1
+			for cname in ["hip", "Pelvis", "Spine_Low", "DragonRoot"]:
+				var bi := skel.find_bone(cname)
+				if bi >= 0:
+					ridx = bi
+					break
+			cache_dict["corpse_root_bone"] = ridx
+		if ridx >= 0:
+			var bone_world_y: float = (skel.global_transform * skel.get_bone_global_pose(ridx).origin).y
+			if bone_world_y > ground_y + 0.36:
+				target_y = node.position.y - (bone_world_y - (ground_y + 0.24))
+			elif bone_world_y < ground_y + 0.14:
+				target_y = node.position.y + ((ground_y + 0.18) - bone_world_y)
+			target_y = clampf(target_y, ground_y - 0.18, ground_y + 0.25)
+	node.position.y = lerpf(node.position.y, target_y, g_alpha)
+
+
 func _apply_unit_additive_pose(rec: Dictionary, _skel: Skeleton3D, _pose_bones: Dictionary, bone_eulers: Dictionary, weight: float) -> void:
 	var smod: SkeletonModifier3D = rec.get("stance_mod", null) as SkeletonModifier3D
 	if smod != null and is_instance_valid(smod):
+		smod.set("attack_stabilize_weight", 0.0)
+		smod.set("grip_mode", 0)
+		smod.set("grip_weight", 0.0)
+		smod.set("grip_aiming", false)
 		smod.set("katana_ik_enabled", false)
 		smod.set("kyudo_ik_enabled", false)
 		smod.set("bone_eulers", bone_eulers)
@@ -13036,6 +13841,10 @@ func _apply_unit_additive_pose(rec: Dictionary, _skel: Skeleton3D, _pose_bones: 
 func _clear_unit_additive_pose(rec: Dictionary, _skel: Skeleton3D) -> void:
 	var smod: SkeletonModifier3D = rec.get("stance_mod", null) as SkeletonModifier3D
 	if smod != null and is_instance_valid(smod):
+		smod.set("attack_stabilize_weight", 0.0)
+		smod.set("grip_mode", 0)
+		smod.set("grip_weight", 0.0)
+		smod.set("grip_aiming", false)
 		smod.set("katana_ik_enabled", false)
 		smod.set("katana_ik_weight", 0.0)
 		smod.set("kyudo_ik_enabled", false)

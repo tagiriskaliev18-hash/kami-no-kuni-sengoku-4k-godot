@@ -1,21 +1,21 @@
-[gd_scene format=4]
+[gd_scene format=4 uid="uid://ddntflkk5p3bg"]
 
-[ext_resource type="Shader" path="res://shaders/hero_hull_outline.gdshader" id="1_taxe7"]
-[ext_resource type="Shader" path="res://shaders/okami_comic_master.gdshader" id="2_43lsq"]
-[ext_resource type="Texture2D" path="res://assets/raw_glb/units/unit_terracotta_warrior_Terracotta_Face_Albedo.png" id="3_sngby"]
-[ext_resource type="Texture2D" path="res://assets/raw_glb/units/unit_terracotta_warrior_Terracotta_Face_Normal.png" id="4_wfnk5"]
-[ext_resource type="Texture2D" path="res://assets/raw_glb/units/unit_terracotta_warrior_Terracotta_Clay_Albedo.png" id="5_fxph2"]
-[ext_resource type="Texture2D" path="res://assets/raw_glb/units/unit_terracotta_warrior_Terracotta_Clay_Normal.png" id="6_8n7bn"]
-[ext_resource type="Texture2D" path="res://assets/raw_glb/units/unit_terracotta_warrior_Terracotta_Armor_Albedo.png" id="7_qm3rf"]
-[ext_resource type="Texture2D" path="res://assets/raw_glb/units/unit_terracotta_warrior_Terracotta_Armor_Normal.png" id="8_bkgky"]
-[ext_resource type="Texture2D" path="res://assets/raw_glb/units/unit_terracotta_warrior_Terracotta_Tunic_Albedo.png" id="9_047a8"]
-[ext_resource type="Texture2D" path="res://assets/raw_glb/units/unit_terracotta_warrior_Terracotta_Tunic_Normal.png" id="10_kxngx"]
-[ext_resource type="Texture2D" path="res://assets/raw_glb/units/unit_terracotta_warrior_Terracotta_Dark_Albedo.png" id="11_6h0v2"]
-[ext_resource type="Texture2D" path="res://assets/raw_glb/units/unit_terracotta_warrior_Terracotta_Dark_Normal.png" id="12_21tw8"]
-[ext_resource type="Texture2D" path="res://assets/raw_glb/units/unit_terracotta_warrior_Qin_Bronze_Albedo.png" id="13_ft5jf"]
-[ext_resource type="Texture2D" path="res://assets/raw_glb/units/unit_terracotta_warrior_Qin_Bronze_Normal.png" id="14_hp8qg"]
-[ext_resource type="Texture2D" path="res://assets/raw_glb/units/unit_terracotta_warrior_Qin_Wood_Albedo.png" id="15_43v1a"]
-[ext_resource type="Texture2D" path="res://assets/raw_glb/units/unit_terracotta_warrior_Qin_Wood_Normal.png" id="16_vw3t0"]
+[ext_resource type="Shader" uid="uid://dqo2twgrsk0" path="res://shaders/hero_hull_outline.gdshader" id="1_taxe7"]
+[ext_resource type="Shader" uid="uid://bj4shnero3jpw" path="res://shaders/okami_comic_master.gdshader" id="2_43lsq"]
+[ext_resource type="Texture2D" uid="uid://dbd78747i03bt" path="res://assets/raw_glb/units/unit_terracotta_warrior_Terracotta_Face_Albedo.png" id="3_sngby"]
+[ext_resource type="Texture2D" uid="uid://cffu3nksxv25e" path="res://assets/raw_glb/units/unit_terracotta_warrior_Terracotta_Face_Normal.png" id="4_wfnk5"]
+[ext_resource type="Texture2D" uid="uid://dox6ks72fx2ts" path="res://assets/raw_glb/units/unit_terracotta_warrior_Terracotta_Clay_Albedo.png" id="5_fxph2"]
+[ext_resource type="Texture2D" uid="uid://cpa4im6lc7jng" path="res://assets/raw_glb/units/unit_terracotta_warrior_Terracotta_Clay_Normal.png" id="6_8n7bn"]
+[ext_resource type="Texture2D" uid="uid://bs84x1r5qahtt" path="res://assets/raw_glb/units/unit_terracotta_warrior_Terracotta_Armor_Albedo.png" id="7_qm3rf"]
+[ext_resource type="Texture2D" uid="uid://bwe1nlwqbnst6" path="res://assets/raw_glb/units/unit_terracotta_warrior_Terracotta_Armor_Normal.png" id="8_bkgky"]
+[ext_resource type="Texture2D" uid="uid://te0k7v2xjxal" path="res://assets/raw_glb/units/unit_terracotta_warrior_Terracotta_Tunic_Albedo.png" id="9_047a8"]
+[ext_resource type="Texture2D" uid="uid://cbpp6n0vihkn1" path="res://assets/raw_glb/units/unit_terracotta_warrior_Terracotta_Tunic_Normal.png" id="10_kxngx"]
+[ext_resource type="Texture2D" uid="uid://0nb073gwgjin" path="res://assets/raw_glb/units/unit_terracotta_warrior_Terracotta_Dark_Albedo.png" id="11_6h0v2"]
+[ext_resource type="Texture2D" uid="uid://bw1dfb5q8yewq" path="res://assets/raw_glb/units/unit_terracotta_warrior_Terracotta_Dark_Normal.png" id="12_21tw8"]
+[ext_resource type="Texture2D" uid="uid://bwn2fqb1apiwt" path="res://assets/raw_glb/units/unit_terracotta_warrior_Qin_Bronze_Albedo.png" id="13_ft5jf"]
+[ext_resource type="Texture2D" uid="uid://btoeqjy1xrf0u" path="res://assets/raw_glb/units/unit_terracotta_warrior_Qin_Bronze_Normal.png" id="14_hp8qg"]
+[ext_resource type="Texture2D" uid="uid://bqlom40d88aue" path="res://assets/raw_glb/units/unit_terracotta_warrior_Qin_Wood_Albedo.png" id="15_43v1a"]
+[ext_resource type="Texture2D" uid="uid://d31m20yebp6bl" path="res://assets/raw_glb/units/unit_terracotta_warrior_Qin_Wood_Normal.png" id="16_vw3t0"]
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_dcbb0"]
 render_priority = 0
@@ -591,7 +591,7 @@ shader_parameter/wind_amp = null
 shader_parameter/wind_speed = null
 shader_parameter/allow_chop_shake = null
 
-[sub_resource type="Image" id="Image_dcbb0"]
+[sub_resource type="Image" id="Image_nr4tm"]
 data = {
 "data": PackedByteArray("/////////////////////w=="),
 "format": "RGBA8",
@@ -601,7 +601,7 @@ data = {
 }
 
 [sub_resource type="ImageTexture" id="ImageTexture_05ue1"]
-image = SubResource("Image_dcbb0")
+image = SubResource("Image_nr4tm")
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_c246g"]
 render_priority = 0
@@ -1904,66 +1904,11 @@ transitions = ["Start", "Idle", SubResource("AnimationNodeStateMachineTransition
 radius = 0.44336388
 height = 2.6599975
 
-[sub_resource type="AnimationNodeAnimation" id="AnimationNodeAnimation_8aqtc"]
-animation = &"Attack"
+[node name="unit_terracotta_warrior" type="Node3D" unique_id=1876375420]
 
-[sub_resource type="AnimationNodeAnimation" id="AnimationNodeAnimation_y1l72"]
-animation = &"Attack2"
+[node name="Terracotta_Warrior" type="Node3D" parent="." unique_id=2034842020]
 
-[sub_resource type="AnimationNodeAnimation" id="AnimationNodeAnimation_6squh"]
-animation = &"Awaken"
-
-[sub_resource type="AnimationNodeAnimation" id="AnimationNodeAnimation_nftir"]
-animation = &"Death"
-
-[sub_resource type="AnimationNodeAnimation" id="AnimationNodeAnimation_d8lxn"]
-animation = &"Emerge"
-
-[sub_resource type="AnimationNodeAnimation" id="AnimationNodeAnimation_okql5"]
-animation = &"Idle"
-
-[sub_resource type="AnimationNodeAnimation" id="AnimationNodeAnimation_pml2p"]
-animation = &"Run"
-
-[sub_resource type="AnimationNodeAnimation" id="AnimationNodeAnimation_bb64u"]
-animation = &"Statue"
-
-[sub_resource type="AnimationNodeAnimation" id="AnimationNodeAnimation_df2gj"]
-animation = &"Walk"
-
-[sub_resource type="AnimationNodeStateMachineTransition" id="AnimationNodeStateMachineTransition_u2023"]
-advance_mode = 2
-
-[sub_resource type="AnimationNodeStateMachine" id="AnimationNodeStateMachine_wcmfl"]
-states/Attack/node = SubResource("AnimationNodeAnimation_8aqtc")
-states/Attack/position = Vector2(180, 80)
-states/Attack2/node = SubResource("AnimationNodeAnimation_y1l72")
-states/Attack2/position = Vector2(390, 80)
-states/Awaken/node = SubResource("AnimationNodeAnimation_6squh")
-states/Awaken/position = Vector2(600, 80)
-states/Death/node = SubResource("AnimationNodeAnimation_nftir")
-states/Death/position = Vector2(810, 80)
-states/Emerge/node = SubResource("AnimationNodeAnimation_d8lxn")
-states/Emerge/position = Vector2(1020, 80)
-states/Idle/node = SubResource("AnimationNodeAnimation_okql5")
-states/Idle/position = Vector2(180, 190)
-states/Run/node = SubResource("AnimationNodeAnimation_pml2p")
-states/Run/position = Vector2(390, 190)
-states/Statue/node = SubResource("AnimationNodeAnimation_bb64u")
-states/Statue/position = Vector2(600, 190)
-states/Walk/node = SubResource("AnimationNodeAnimation_df2gj")
-states/Walk/position = Vector2(810, 190)
-transitions = ["Start", "Idle", SubResource("AnimationNodeStateMachineTransition_u2023")]
-
-[sub_resource type="CapsuleShape3D" id="CapsuleShape3D_seb38"]
-radius = 0.44336388
-height = 2.6599975
-
-[node name="unit_terracotta_warrior" type="Node3D" unique_id=1007134585]
-
-[node name="Terracotta_Warrior" type="Node3D" parent="." unique_id=102377096]
-
-[node name="Skeleton3D" type="Skeleton3D" parent="Terracotta_Warrior" unique_id=1675989684]
+[node name="Skeleton3D" type="Skeleton3D" parent="Terracotta_Warrior" unique_id=209281531]
 bones/0/name = "Root"
 bones/0/parent = -1
 bones/0/rest = Transform3D(1, 4.1422082e-16, 4.8406477e-08, -1.2426624e-15, 1, 1.7114273e-08, -4.8406477e-08, -1.7114273e-08, 1, 0, 0, 0)
@@ -2098,41 +2043,28 @@ bones/18/position = Vector3(-9.108409e-09, 0.41109625, 4.540766e-09)
 bones/18/rotation = Quaternion(-0.61394, -1.1570479e-08, -1.0034272e-08, 0.7893527)
 bones/18/scale = Vector3(1, 1, 1)
 
-[node name="Terracotta_Warrior_Mesh" type="MeshInstance3D" parent="Terracotta_Warrior/Skeleton3D" unique_id=17397055]
+[node name="Terracotta_Warrior_Mesh" type="MeshInstance3D" parent="Terracotta_Warrior/Skeleton3D" unique_id=827208937]
 mesh = SubResource("ArrayMesh_vdid6")
 skin = SubResource("Skin_ni2l1")
 skeleton = NodePath("..")
 
-[node name="TerracottaEyes" type="MeshInstance3D" parent="Terracotta_Warrior/Skeleton3D" unique_id=1775454189]
+[node name="TerracottaEyes" type="MeshInstance3D" parent="Terracotta_Warrior/Skeleton3D" unique_id=1707144251]
 mesh = SubResource("ArrayMesh_lbrq4")
 skin = SubResource("Skin_ni2l1")
 skeleton = NodePath("..")
 
-[node name="AnimationPlayer" type="AnimationPlayer" parent="." unique_id=1855623522]
+[node name="AnimationPlayer" type="AnimationPlayer" parent="." unique_id=20455671]
 libraries/ = SubResource("AnimationLibrary_pyw78")
 
-[node name="AnimationTree" type="AnimationTree" parent="." unique_id=1391071833]
+[node name="AnimationTree" type="AnimationTree" parent="." unique_id=1149290359]
 active = false
 tree_root = SubResource("AnimationNodeStateMachine_ceo21")
 anim_player = NodePath("../AnimationPlayer")
 
-[node name="PickCollider" type="StaticBody3D" parent="." unique_id=339925947]
+[node name="PickCollider" type="StaticBody3D" parent="." unique_id=415527728]
 collision_layer = 2
 collision_mask = 0
 
-[node name="Shape" type="CollisionShape3D" parent="PickCollider" unique_id=480465174]
+[node name="Shape" type="CollisionShape3D" parent="PickCollider" unique_id=1965026944]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.1920929e-07, 1.3299987, 0.14778972)
 shape = SubResource("CapsuleShape3D_dg3wp")
-
-[node name="@AnimationTree@22" type="AnimationTree" parent="." unique_id=1386202912]
-active = false
-tree_root = SubResource("AnimationNodeStateMachine_wcmfl")
-anim_player = NodePath("../AnimationPlayer")
-
-[node name="@StaticBody3D@23" type="StaticBody3D" parent="." unique_id=2076755655]
-collision_layer = 2
-collision_mask = 0
-
-[node name="Shape" type="CollisionShape3D" parent="@StaticBody3D@23" unique_id=694283446]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.1920929e-07, 1.3299987, 0.14778972)
-shape = SubResource("CapsuleShape3D_seb38")

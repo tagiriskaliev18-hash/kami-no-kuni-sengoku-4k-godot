@@ -991,18 +991,18 @@ shadow_mesh = SubResource("ArrayMesh_3l60v")
 radius = 1.8827401
 height = 3.9537544
 
-[node name="res_gold_mine" type="Node3D" unique_id=1620081558]
+[node name="res_gold_mine" type="Node3D" unique_id=118410782]
 
-[node name="GoldMine_OreDeposit" type="MeshInstance3D" parent="." unique_id=521707342]
+[node name="GoldMine_OreDeposit" type="MeshInstance3D" parent="." unique_id=407306831]
 mesh = SubResource("ArrayMesh_wey6f")
 
-[node name="GoldMine_SubterraneanShaft" type="MeshInstance3D" parent="." unique_id=2026865871]
+[node name="GoldMine_SubterraneanShaft" type="MeshInstance3D" parent="." unique_id=187755093]
 mesh = SubResource("ArrayMesh_7te41")
 
-[node name="PickCollider" type="StaticBody3D" parent="." unique_id=30613584]
+[node name="PickCollider" type="StaticBody3D" parent="." unique_id=909113192]
 collision_layer = 2
 collision_mask = 0
 
-[node name="Shape" type="CollisionShape3D" parent="PickCollider" unique_id=1541437167]
+[node name="Shape" type="CollisionShape3D" parent="PickCollider" unique_id=423772331]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.042083025, 1.9768772, 0.1814537)
 shape = SubResource("CapsuleShape3D_xf3mb")

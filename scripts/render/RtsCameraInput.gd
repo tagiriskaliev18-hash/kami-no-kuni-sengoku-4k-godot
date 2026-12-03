@@ -496,7 +496,7 @@ func try_cast_sunmo_gift() -> bool:
 		return false
 	_dispatch_cmd("cast_sunmo_gift", [])
 	_spawn_order_marker(focus, Color(1.0, 0.88, 0.42))
-	_play_ui_sound("order_ack")
+	_play_ui_sound("brush_arm")
 	return true
 
 
@@ -614,7 +614,7 @@ func start_hero_skill(hero_id: int, slot_index: int) -> void:
 		var pos: Vector3 = rec.get("target_pos", Vector3.ZERO)
 		_dispatch_cmd("cast_hero_skill", [hero_id, slot_index, pos.x, pos.z, -1])
 		_spawn_order_marker(pos, spec.get("color", Color(1.0, 0.84, 0.34)) as Color)
-		_play_ui_sound("order_ack")
+		_play_ui_sound("ui_click")
 		cancel_mode()
 		return
 
@@ -741,7 +741,7 @@ func _on_left_press(screen_pos: Vector2, shift: bool) -> void:
 						var upos: Vector3 = urec.get("target_pos", hit)
 						_cmd_attack_unit(world.selected_unit_ids, am_id, queued)
 						_spawn_order_marker(upos, Color(1.0, 0.24, 0.18))
-						_play_ui_sound("order_ack")
+						_play_selected_unit_order_sound()
 						if not queued:
 							cancel_mode()
 						return
@@ -752,13 +752,13 @@ func _on_left_press(screen_pos: Vector2, shift: bool) -> void:
 						var bpos: Vector3 = brec.get("pos", hit)
 						_cmd_attack_building(world.selected_unit_ids, am_id, queued)
 						_spawn_order_marker(bpos, Color(1.0, 0.24, 0.18))
-						_play_ui_sound("order_ack")
+						_play_selected_unit_order_sound()
 						if not queued:
 							cancel_mode()
 						return
 				_cmd_move(world.selected_unit_ids, hit.x, hit.z, true, queued)
 				_spawn_order_marker(hit, Color(1.0, 0.28, 0.22))
-				_play_ui_sound("order_ack")
+				_play_selected_unit_order_sound()
 			if not queued:
 				cancel_mode()
 			return
@@ -851,7 +851,7 @@ func _on_left_press(screen_pos: Vector2, shift: bool) -> void:
 
 			_dispatch_cmd("cast_hero_skill", [pending_hero_id, pending_hero_slot, tx, tz, target_uid])
 			_spawn_order_marker(Vector3(tx, world.sample_terrain_height(tx, tz), tz), scol)
-			_play_ui_sound("order_ack")
+			_play_ui_sound("ui_click")
 			cancel_mode()
 			return
 
@@ -915,7 +915,7 @@ func _on_left_release(screen_pos: Vector2, shift: bool) -> void:
 			world.set_selection(arr, -1)
 		else:
 			world.set_selection(PackedInt32Array([uid]), -1)
-		_play_ui_sound("ui_click")
+		_play_selected_unit_select_sound()
 	elif ptype == "building":
 		world.set_selection(PackedInt32Array(), pid)
 		_play_ui_sound("ui_click")
@@ -955,7 +955,7 @@ func _select_units_in_marquee(rect: Rect2, shift: bool) -> void:
 		result = enemy_hits
 	world.set_selection(result, -1)
 	if not result.is_empty():
-		_play_ui_sound("ui_click")
+		_play_selected_unit_select_sound()
 
 
 func _select_all_on_screen_same_kind(unit_kind: int, target_team: int = -1) -> void:
@@ -997,7 +997,7 @@ func _issue_context_right_click(screen_pos: Vector2, shift_override: bool = fals
 			# Peaceful neutral / quest NPC: walk right up to speak or escort (NEVER accidentally attack!)
 			_cmd_move(world.selected_unit_ids, upos.x, upos.z, false, queued)
 			_spawn_order_marker(upos, Color(0.34, 0.90, 1.0))
-			_play_ui_sound("order_ack")
+			_play_selected_unit_order_sound()
 			return
 		elif t_team == 8:
 			# Peaceful Peasant (team == 8 / NeutralPeasants, kind == 29):
@@ -1007,16 +1007,16 @@ func _issue_context_right_click(screen_pos: Vector2, shift_override: bool = fals
 			if not combat_units.is_empty():
 				_cmd_attack_unit(combat_units, tid, queued)
 				_spawn_order_marker(upos, Color(1.0, 0.24, 0.18))
-				_play_ui_sound("order_ack")
+				_play_selected_unit_order_sound()
 			else:
 				_cmd_move(world.selected_unit_ids, upos.x, upos.z, false, queued)
 				_spawn_order_marker(upos, Color(0.34, 0.90, 1.0))
-				_play_ui_sound("order_ack")
+				_play_selected_unit_order_sound()
 			return
 		elif t_team != sel_team:
 			_cmd_attack_unit(world.selected_unit_ids, tid, queued)
 			_spawn_order_marker(upos, Color(1.0, 0.24, 0.18))
-			_play_ui_sound("order_ack")
+			_play_selected_unit_order_sound()
 			return
 
 	elif ptype == "building":
@@ -1030,7 +1030,7 @@ func _issue_context_right_click(screen_pos: Vector2, shift_override: bool = fals
 		if bteam == 8 and storm_damaged and not villagers.is_empty():
 			_cmd_repair(villagers, bid, queued)
 			_spawn_order_marker(bpos, Color(0.35, 0.96, 0.56))
-			_play_ui_sound("order_ack")
+			_play_selected_unit_order_sound()
 			return
 		var ent := world.get_enterprise_for_building(bid)
 		var ent_id: int = int(rec.get("enterprise_id", int(ent.get("id", -1))))
@@ -1044,25 +1044,25 @@ func _issue_context_right_click(screen_pos: Vector2, shift_override: bool = fals
 				var ek: int = int(ent.get("kind", 0))
 				var ecol := Color(0.30, 0.94, 0.56) if ek == 0 else (Color(1.0, 0.84, 0.28) if ek == 1 else Color(0.76, 0.92, 0.36))
 				_spawn_order_marker(bpos, ecol)
-				_play_ui_sound("order_ack")
+				_play_selected_unit_order_sound()
 				return
 			elif bteam == 5 or bteam == 7 or bteam == 8:
 				# Unallied peaceful neutral enterprise -> walk right up to talk/help (never accidentally attack!)
 				_cmd_move(world.selected_unit_ids, bpos.x, bpos.z, false, queued)
 				_spawn_order_marker(bpos, Color(0.34, 0.90, 1.0))
-				_play_ui_sound("order_ack")
+				_play_selected_unit_order_sound()
 				return
 
 		if bteam == 5 or bteam == 7 or bteam == 8:
 			# Peaceful neutral / Edoia / Quest building -> approach peacefully!
 			_cmd_move(world.selected_unit_ids, bpos.x, bpos.z, false, queued)
 			_spawn_order_marker(bpos, Color(0.34, 0.90, 1.0))
-			_play_ui_sound("order_ack")
+			_play_selected_unit_order_sound()
 			return
 		elif bteam != sel_team:
 			_cmd_attack_building(world.selected_unit_ids, bid, queued)
 			_spawn_order_marker(bpos, Color(1.0, 0.24, 0.18))
-			_play_ui_sound("order_ack")
+			_play_selected_unit_order_sound()
 			return
 		else:
 			var kind: int = int(rec.get("kind", -1))
@@ -1072,17 +1072,17 @@ func _issue_context_right_click(screen_pos: Vector2, shift_override: bool = fals
 			if not villagers.is_empty() and (not constructed or hp < max_hp * 0.99):
 				_cmd_repair(villagers, bid, queued)
 				_spawn_order_marker(bpos, Color(0.35, 0.95, 0.55))
-				_play_ui_sound("order_ack")
+				_play_selected_unit_order_sound()
 				return
 			elif kind == 5 and not villagers.is_empty(): # Rice Farm
 				_cmd_gather_farm(villagers, bid, queued)
 				_spawn_order_marker(bpos, Color(0.76, 0.92, 0.36))
-				_play_ui_sound("order_ack")
+				_play_selected_unit_order_sound()
 				return
 			else:
 				_cmd_garrison(world.selected_unit_ids, bid)
 				_spawn_order_marker(bpos, Color(0.45, 0.85, 1.0))
-				_play_ui_sound("order_ack")
+				_play_selected_unit_order_sound()
 				return
 
 	elif ptype == "animal":
@@ -1094,12 +1094,12 @@ func _issue_context_right_click(screen_pos: Vector2, shift_override: bool = fals
 			# Sacred Amaterasu Wolf -> approach for blessing instead of accidental attack!
 			_cmd_move(world.selected_unit_ids, apos.x, apos.z, false, queued)
 			_spawn_order_marker(apos, Color(0.34, 0.90, 1.0))
-			_play_ui_sound("order_ack")
+			_play_selected_unit_order_sound()
 			return
 		_cmd_hunt_animal(world.selected_unit_ids, pid, queued)
 		var hcol := Color(0.76, 0.92, 0.36) if is_dead_carcass else (Color(0.96, 0.24, 0.18) if (akind == 14 or akind >= 10) else Color(1.0, 0.56, 0.20))
 		_spawn_order_marker(apos, hcol)
-		_play_ui_sound("order_ack")
+		_play_selected_unit_order_sound()
 		return
 
 	elif ptype == "treasure":
@@ -1107,7 +1107,7 @@ func _issue_context_right_click(screen_pos: Vector2, shift_override: bool = fals
 		var tpos: Vector3 = trec.get("pos", hit)
 		_cmd_move(world.selected_unit_ids, tpos.x, tpos.z, false, queued)
 		_spawn_order_marker(tpos, Color(1.0, 0.84, 0.28))
-		_play_ui_sound("order_ack")
+		_play_selected_unit_order_sound()
 		return
 
 	elif ptype == "sacred_site":
@@ -1117,7 +1117,7 @@ func _issue_context_right_click(screen_pos: Vector2, shift_override: bool = fals
 		var spos := Vector3(sx, world.sample_terrain_height(sx, sz), sz)
 		_cmd_move(world.selected_unit_ids, sx, sz, false, queued)
 		_spawn_order_marker(spos, Color(0.34, 0.90, 1.0))
-		_play_ui_sound("order_ack")
+		_play_selected_unit_order_sound()
 		return
 
 	# Check exact picked resource OR nearby resource node for villager gathering
@@ -1136,13 +1136,13 @@ func _issue_context_right_click(screen_pos: Vector2, shift_override: bool = fals
 			elif rk == 6:
 				rcol = Color(0.76, 0.92, 0.36) # Harvest Lime (berries)
 			_spawn_order_marker(rpos, rcol)
-			_play_ui_sound("order_ack")
+			_play_selected_unit_order_sound()
 			return
 
 	# Default ground move
 	_cmd_move(world.selected_unit_ids, hit.x, hit.z, false, queued)
 	_spawn_order_marker(hit, Color(0.36, 0.96, 0.68))
-	_play_ui_sound("order_ack")
+	_play_selected_unit_order_sound()
 
 
 func _issue_building_rally_right_click(screen_pos: Vector2) -> void:
@@ -1243,7 +1243,6 @@ func _issue_building_rally_right_click(screen_pos: Vector2) -> void:
 		else:
 			world.sim_bridge.CmdSetRallyPoint(bid, target_pos.x, target_pos.z)
 	_spawn_order_marker(target_pos, marker_col)
-	_play_ui_sound("order_ack")
 	toast_notice.emit(notice_txt, marker_col)
 
 
@@ -2074,13 +2073,13 @@ func _place_single_building(build_hit: Vector3, build_rot: float, queued: bool, 
 		if world != null and world.sim_bridge != null and world.sim_bridge.has_method("CmdSandboxPlaceBuilding"):
 			world.sim_bridge.CmdSandboxPlaceBuilding(pending_build_key, build_hit.x, build_hit.z, pending_sandbox_team, build_rot)
 			_spawn_order_marker(build_hit, Color(1.0, 0.86, 0.30) if was_snapped else Color(0.32, 0.96, 0.56))
-			_play_ui_sound("order_ack")
+			_play_ui_sound("ui_click")
 	else:
 		var builders := _get_selected_villagers()
 		if not builders.is_empty():
 			_cmd_build(builders, pending_build_key, build_hit.x, build_hit.z, build_rot, queued)
 			_spawn_order_marker(build_hit, Color(1.0, 0.86, 0.30) if was_snapped else Color(0.32, 0.96, 0.56))
-			_play_ui_sound("order_ack")
+			_play_selected_unit_order_sound()
 
 
 func _hide_wall_drag_ghosts() -> void:
@@ -2631,6 +2630,33 @@ func _play_ui_sound(cue: String) -> void:
 		sm.play(cue, -5.0, 0.04, 60)
 
 
+func _get_lead_selected_unit_kind() -> int:
+	if world == null or world.selected_unit_ids.is_empty():
+		return -1
+	var rec := world.get_unit_record(world.selected_unit_ids[0])
+	if rec.is_empty():
+		return -1
+	return int(rec.get("kind", -1))
+
+
+func _play_selected_unit_select_sound() -> void:
+	var kind: int = _get_lead_selected_unit_kind()
+	var sm := get_node_or_null("/root/SoundManager")
+	if kind >= 0 and sm != null and sm.has_method("play_unit_select"):
+		sm.call("play_unit_select", kind)
+		return
+	_play_ui_sound("ui_click")
+
+
+func _play_selected_unit_order_sound() -> void:
+	var kind: int = _get_lead_selected_unit_kind()
+	if kind < 0:
+		return
+	var sm := get_node_or_null("/root/SoundManager")
+	if sm != null and sm.has_method("play_unit_order"):
+		sm.call("play_unit_order", kind)
+
+
 # =============================================================================
 # Authoritative Multiplayer Command Routing & Chat-Focus Guard
 # =============================================================================
@@ -3125,7 +3151,7 @@ func _finish_rmb_drag(screen_pos: Vector2, shift_held: bool) -> void:
 	# Crisp gold/vermilion ground confirmation pulse + Sumi-e brush afterglow (0.62s)
 	var pulse_col := Color(1.0, 0.42, 0.20) if is_freehand else Color(1.0, 0.86, 0.34)
 	_spawn_order_marker(centroid, pulse_col)
-	_play_ui_sound("order_ack")
+	_play_selected_unit_order_sound()
 	if world.has_method("fade_out_rmb_formation_preview"):
 		world.fade_out_rmb_formation_preview(0.62)
 	else:

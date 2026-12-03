@@ -1,9 +1,9 @@
 extends Node
 
 # =============================================================================
-# Kami no Kuni: Sengoku Legends 4K — Studio Japanese Acoustic & Foley Engine
-#   - Dual-deck crossfading BGM (Serene Valley Peace <-> Sengoku Battle)
-#   - 44.1 kHz layered acoustic SFX pools with variation randomization
+# Kami no Kuni: Sengoku Legends 4K — Studio Orchestral & Foley Audio Engine
+#   - Dual-deck crossfading Orchestral OGG BGM (Valley Peace <-> Sengoku Battle)
+#   - 25 bespoke studio unit select/order cues + 36 acoustic/foley SFX
 #   - Master bus AudioEffectLimiter + strict 4-voice combat polyphony cap
 #   - Generous per-category cooldowns for StressTest400+ ear safety
 # =============================================================================
@@ -12,8 +12,8 @@ const AUDIO_DIR := "res://assets/audio/"
 const COMBAT_POOL_SIZE := 4
 const UI_POOL_SIZE := 6
 
-const BGM_PEACE_PATH := AUDIO_DIR + "bgm_valley_peace.wav"
-const BGM_BATTLE_PATH := AUDIO_DIR + "bgm_sengoku_battle.wav"
+const BGM_PEACE_PATH := AUDIO_DIR + "bgm_valley_peace.ogg"
+const BGM_BATTLE_PATH := AUDIO_DIR + "bgm_sengoku_battle.ogg"
 
 const DEFAULT_MUSIC_VOL := 0.50
 const SFX_MIX_SCALE := 0.65 # Keeps GameSettings default 0.85 * 0.65 ~= 0.55 warm mix
@@ -38,7 +38,6 @@ const SFX_FILES := {
 	"taiko_boom": "sfx_taiko_boom.wav",
 	"koto_chime": "sfx_koto_chime.wav",
 	"ui_click": "sfx_ui_click.wav",
-	"order_ack": "sfx_order_ack.wav",
 	"thunder_strike": "sfx_thunder_strike.wav",
 	"dragon_roar": "sfx_dragon_roar.wav",
 	"brush_bloom": "sfx_brush_bloom.wav",
@@ -46,6 +45,8 @@ const SFX_FILES := {
 	"brush_arm": "sfx_brush_arm.wav",
 	"brush_sunrise": "sfx_brush_sunrise.wav",
 	"horagai_ascension": "sfx_horagai_ascension.wav",
+	"solar_orb_cast": "sfx_solar_orb_cast.wav",
+	"solar_orb_impact": "sfx_solar_orb_impact.wav",
 	"demon_summon": "sfx_demon_summon.wav",
 	"demon_feast": "sfx_demon_feast.wav",
 	"blood_slash": "sfx_blood_slash.wav",
@@ -58,6 +59,84 @@ const SFX_FILES := {
 	"mine_hit": "sfx_mine_hit.wav",
 	"villager_hit": "sfx_villager_hit.wav",
 	"demon_claw": "sfx_demon_claw.wav",
+	"horse_neigh_1": "sfx_horse_neigh_1.wav",
+	"horse_neigh_2": "sfx_horse_neigh_2.wav",
+	# 25 x 3 = 75 Spoken Japanese Studio Unit Voice Lines
+	"unit_villager_1": "units/sfx_unit_villager_1.wav",
+	"unit_villager_2": "units/sfx_unit_villager_2.wav",
+	"unit_villager_3": "units/sfx_unit_villager_3.wav",
+	"unit_ashigaru_1": "units/sfx_unit_ashigaru_1.wav",
+	"unit_ashigaru_2": "units/sfx_unit_ashigaru_2.wav",
+	"unit_ashigaru_3": "units/sfx_unit_ashigaru_3.wav",
+	"unit_samurai_1": "units/sfx_unit_samurai_1.wav",
+	"unit_samurai_2": "units/sfx_unit_samurai_2.wav",
+	"unit_samurai_3": "units/sfx_unit_samurai_3.wav",
+	"unit_yumi_1": "units/sfx_unit_yumi_1.wav",
+	"unit_yumi_2": "units/sfx_unit_yumi_2.wav",
+	"unit_yumi_3": "units/sfx_unit_yumi_3.wav",
+	"unit_cavalry_1": "units/sfx_unit_cavalry_1.wav",
+	"unit_cavalry_2": "units/sfx_unit_cavalry_2.wav",
+	"unit_cavalry_3": "units/sfx_unit_cavalry_3.wav",
+	"unit_shinobi_1": "units/sfx_unit_shinobi_1.wav",
+	"unit_shinobi_2": "units/sfx_unit_shinobi_2.wav",
+	"unit_shinobi_3": "units/sfx_unit_shinobi_3.wav",
+	"unit_sohei_1": "units/sfx_unit_sohei_1.wav",
+	"unit_sohei_2": "units/sfx_unit_sohei_2.wav",
+	"unit_sohei_3": "units/sfx_unit_sohei_3.wav",
+	"unit_teppo_1": "units/sfx_unit_teppo_1.wav",
+	"unit_teppo_2": "units/sfx_unit_teppo_2.wav",
+	"unit_teppo_3": "units/sfx_unit_teppo_3.wav",
+	"unit_daimyo_1": "units/sfx_unit_daimyo_1.wav",
+	"unit_daimyo_2": "units/sfx_unit_daimyo_2.wav",
+	"unit_daimyo_3": "units/sfx_unit_daimyo_3.wav",
+	"unit_ozutsu_1": "units/sfx_unit_ozutsu_1.wav",
+	"unit_ozutsu_2": "units/sfx_unit_ozutsu_2.wav",
+	"unit_ozutsu_3": "units/sfx_unit_ozutsu_3.wav",
+	"unit_oda_tanegashima_1": "units/sfx_unit_oda_tanegashima_1.wav",
+	"unit_oda_tanegashima_2": "units/sfx_unit_oda_tanegashima_2.wav",
+	"unit_oda_tanegashima_3": "units/sfx_unit_oda_tanegashima_3.wav",
+	"unit_takeda_akazonae_1": "units/sfx_unit_takeda_akazonae_1.wav",
+	"unit_takeda_akazonae_2": "units/sfx_unit_takeda_akazonae_2.wav",
+	"unit_takeda_akazonae_3": "units/sfx_unit_takeda_akazonae_3.wav",
+	"unit_tokugawa_hatamoto_1": "units/sfx_unit_tokugawa_hatamoto_1.wav",
+	"unit_tokugawa_hatamoto_2": "units/sfx_unit_tokugawa_hatamoto_2.wav",
+	"unit_tokugawa_hatamoto_3": "units/sfx_unit_tokugawa_hatamoto_3.wav",
+	"unit_iga_jonin_1": "units/sfx_unit_iga_jonin_1.wav",
+	"unit_iga_jonin_2": "units/sfx_unit_iga_jonin_2.wav",
+	"unit_iga_jonin_3": "units/sfx_unit_iga_jonin_3.wav",
+	"unit_uesugi_yamabushi_1": "units/sfx_unit_uesugi_yamabushi_1.wav",
+	"unit_uesugi_yamabushi_2": "units/sfx_unit_uesugi_yamabushi_2.wav",
+	"unit_uesugi_yamabushi_3": "units/sfx_unit_uesugi_yamabushi_3.wav",
+	"unit_hero_onijutsu_1": "units/sfx_unit_hero_onijutsu_1.wav",
+	"unit_hero_onijutsu_2": "units/sfx_unit_hero_onijutsu_2.wav",
+	"unit_hero_onijutsu_3": "units/sfx_unit_hero_onijutsu_3.wav",
+	"unit_hero_dzumamoto_1": "units/sfx_unit_hero_dzumamoto_1.wav",
+	"unit_hero_dzumamoto_2": "units/sfx_unit_hero_dzumamoto_2.wav",
+	"unit_hero_dzumamoto_3": "units/sfx_unit_hero_dzumamoto_3.wav",
+	"unit_hero_shiro_1": "units/sfx_unit_hero_shiro_1.wav",
+	"unit_hero_shiro_2": "units/sfx_unit_hero_shiro_2.wav",
+	"unit_hero_shiro_3": "units/sfx_unit_hero_shiro_3.wav",
+	"unit_demon_akuryo_1": "units/sfx_unit_demon_akuryo_1.wav",
+	"unit_demon_akuryo_2": "units/sfx_unit_demon_akuryo_2.wav",
+	"unit_demon_akuryo_3": "units/sfx_unit_demon_akuryo_3.wav",
+	"unit_demon_jorogumo_1": "units/sfx_unit_demon_jorogumo_1.wav",
+	"unit_demon_jorogumo_2": "units/sfx_unit_demon_jorogumo_2.wav",
+	"unit_demon_jorogumo_3": "units/sfx_unit_demon_jorogumo_3.wav",
+	"unit_demon_ondeko_1": "units/sfx_unit_demon_ondeko_1.wav",
+	"unit_demon_ondeko_2": "units/sfx_unit_demon_ondeko_2.wav",
+	"unit_demon_ondeko_3": "units/sfx_unit_demon_ondeko_3.wav",
+	"unit_demon_suuiba_1": "units/sfx_unit_demon_suuiba_1.wav",
+	"unit_demon_suuiba_2": "units/sfx_unit_demon_suuiba_2.wav",
+	"unit_demon_suuiba_3": "units/sfx_unit_demon_suuiba_3.wav",
+	"unit_kansai_dragon_1": "units/sfx_unit_kansai_dragon_1.wav",
+	"unit_kansai_dragon_2": "units/sfx_unit_kansai_dragon_2.wav",
+	"unit_kansai_dragon_3": "units/sfx_unit_kansai_dragon_3.wav",
+	"unit_terracotta_1": "units/sfx_unit_terracotta_1.wav",
+	"unit_terracotta_2": "units/sfx_unit_terracotta_2.wav",
+	"unit_terracotta_3": "units/sfx_unit_terracotta_3.wav",
+	"unit_bandit_1": "units/sfx_unit_bandit_1.wav",
+	"unit_bandit_2": "units/sfx_unit_bandit_2.wav",
+	"unit_bandit_3": "units/sfx_unit_bandit_3.wav",
 }
 
 const VARIATION_POOLS := {
@@ -65,6 +144,35 @@ const VARIATION_POOLS := {
 	"armor_hit": ["armor_hit_1", "armor_hit_2"],
 	"bow_twang": ["bow_twang_1", "bow_twang_2"],
 	"teppo_crack": ["teppo_crack_1", "teppo_crack_2"],
+	"horse_neigh": ["horse_neigh_1", "horse_neigh_2"],
+}
+
+const UNIT_VOICE_POOLS := {
+	"unit_villager": ["unit_villager_1", "unit_villager_2", "unit_villager_3"],
+	"unit_ashigaru": ["unit_ashigaru_1", "unit_ashigaru_2", "unit_ashigaru_3"],
+	"unit_samurai": ["unit_samurai_1", "unit_samurai_2", "unit_samurai_3"],
+	"unit_yumi": ["unit_yumi_1", "unit_yumi_2", "unit_yumi_3"],
+	"unit_cavalry": ["unit_cavalry_1", "unit_cavalry_2", "unit_cavalry_3"],
+	"unit_shinobi": ["unit_shinobi_1", "unit_shinobi_2", "unit_shinobi_3"],
+	"unit_sohei": ["unit_sohei_1", "unit_sohei_2", "unit_sohei_3"],
+	"unit_teppo": ["unit_teppo_1", "unit_teppo_2", "unit_teppo_3"],
+	"unit_daimyo": ["unit_daimyo_1", "unit_daimyo_2", "unit_daimyo_3"],
+	"unit_ozutsu": ["unit_ozutsu_1", "unit_ozutsu_2", "unit_ozutsu_3"],
+	"unit_oda_tanegashima": ["unit_oda_tanegashima_1", "unit_oda_tanegashima_2", "unit_oda_tanegashima_3"],
+	"unit_takeda_akazonae": ["unit_takeda_akazonae_1", "unit_takeda_akazonae_2", "unit_takeda_akazonae_3"],
+	"unit_tokugawa_hatamoto": ["unit_tokugawa_hatamoto_1", "unit_tokugawa_hatamoto_2", "unit_tokugawa_hatamoto_3"],
+	"unit_iga_jonin": ["unit_iga_jonin_1", "unit_iga_jonin_2", "unit_iga_jonin_3"],
+	"unit_uesugi_yamabushi": ["unit_uesugi_yamabushi_1", "unit_uesugi_yamabushi_2", "unit_uesugi_yamabushi_3"],
+	"unit_hero_onijutsu": ["unit_hero_onijutsu_1", "unit_hero_onijutsu_2", "unit_hero_onijutsu_3"],
+	"unit_hero_dzumamoto": ["unit_hero_dzumamoto_1", "unit_hero_dzumamoto_2", "unit_hero_dzumamoto_3"],
+	"unit_hero_shiro": ["unit_hero_shiro_1", "unit_hero_shiro_2", "unit_hero_shiro_3"],
+	"unit_demon_akuryo": ["unit_demon_akuryo_1", "unit_demon_akuryo_2", "unit_demon_akuryo_3"],
+	"unit_demon_jorogumo": ["unit_demon_jorogumo_1", "unit_demon_jorogumo_2", "unit_demon_jorogumo_3"],
+	"unit_demon_ondeko": ["unit_demon_ondeko_1", "unit_demon_ondeko_2", "unit_demon_ondeko_3"],
+	"unit_demon_suuiba": ["unit_demon_suuiba_1", "unit_demon_suuiba_2", "unit_demon_suuiba_3"],
+	"unit_kansai_dragon": ["unit_kansai_dragon_1", "unit_kansai_dragon_2", "unit_kansai_dragon_3"],
+	"unit_terracotta": ["unit_terracotta_1", "unit_terracotta_2", "unit_terracotta_3"],
+	"unit_bandit": ["unit_bandit_1", "unit_bandit_2", "unit_bandit_3"],
 }
 
 const CUE_ALIASES := {
@@ -74,6 +182,9 @@ const CUE_ALIASES := {
 # Category cooldowns (ms) + routing metadata
 const CATEGORY_COOLDOWNS_MS := {
 	"melee_hit": 320,
+	"melee_flesh": 360,
+	"melee_armor": 360,
+	"horse_neigh": 900,
 	"bow_twang": 280,
 	"teppo_crack": 300,
 	"footsteps": 380,
@@ -81,9 +192,12 @@ const CATEGORY_COOLDOWNS_MS := {
 	"gather": 280,
 	"ozutsu": 280,
 	"ui": 55,
+	"unit_select": 450,
+	"unit_order": 550,
 	"brush_arm": 45,
 	"brush_sunrise": 450,
 	"horagai_ascension": 1800,
+	"solar_orb": 180,
 	"stinger": 180,
 }
 
@@ -239,16 +353,21 @@ func _setup_sfx_pools() -> void:
 		_ui_players.append(p)
 
 
-func _load_wav_stream(res_path: String, enable_loop: bool = false) -> AudioStream:
+func _load_audio_stream(res_path: String, enable_loop: bool = false) -> AudioStream:
 	var stream: AudioStream = null
 	if ResourceLoader.exists(res_path):
 		stream = ResourceLoader.load(res_path) as AudioStream
 	else:
 		var abs_path := ProjectSettings.globalize_path(res_path)
 		if FileAccess.file_exists(abs_path):
-			stream = AudioStreamWAV.load_from_file(abs_path)
+			if res_path.to_lower().ends_with(".ogg"):
+				stream = AudioStreamOggVorbis.load_from_file(abs_path)
+			else:
+				stream = AudioStreamWAV.load_from_file(abs_path)
 
-	if stream is AudioStreamWAV:
+	if stream is AudioStreamOggVorbis:
+		(stream as AudioStreamOggVorbis).loop = enable_loop
+	elif stream is AudioStreamWAV:
 		var wav := stream as AudioStreamWAV
 		if enable_loop:
 			wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
@@ -260,12 +379,12 @@ func _load_wav_stream(res_path: String, enable_loop: bool = false) -> AudioStrea
 
 
 func _load_all_streams() -> void:
-	_bgm_peace_stream = _load_wav_stream(BGM_PEACE_PATH, true)
-	_bgm_battle_stream = _load_wav_stream(BGM_BATTLE_PATH, true)
+	_bgm_peace_stream = _load_audio_stream(BGM_PEACE_PATH, true)
+	_bgm_battle_stream = _load_audio_stream(BGM_BATTLE_PATH, true)
 
 	for key in SFX_FILES.keys():
 		var file_name: String = str(SFX_FILES[key])
-		var st := _load_wav_stream(AUDIO_DIR + file_name, false)
+		var st := _load_audio_stream(AUDIO_DIR + file_name, false)
 		if st != null:
 			_streams[key] = st
 
@@ -360,9 +479,9 @@ func get_loaded_stream_count() -> int:
 func get_missing_streams() -> Array[String]:
 	var missing: Array[String] = []
 	if _bgm_peace_stream == null:
-		missing.append("bgm_valley_peace.wav")
+		missing.append("bgm_valley_peace.ogg")
 	if _bgm_battle_stream == null:
-		missing.append("bgm_sengoku_battle.wav")
+		missing.append("bgm_sengoku_battle.ogg")
 	for key in SFX_FILES.keys():
 		if not _streams.has(key):
 			missing.append(str(SFX_FILES[key]))
@@ -370,11 +489,18 @@ func get_missing_streams() -> Array[String]:
 
 
 func _cue_category(base_cue: String) -> String:
+	if base_cue.begins_with("unit_"):
+		return "unit_select"
 	match base_cue:
 		"katana_clash", "katana_clash_1", "katana_clash_2", "katana_clash_3", \
-		"villager_hit", "spear_thrust", "armor_hit", "armor_hit_1", "armor_hit_2", \
-		"demon_claw", "blood_slash", "iaido_crit":
+		"villager_hit", "spear_thrust", "demon_claw", "iaido_crit":
 			return "melee_hit"
+		"blood_slash":
+			return "melee_flesh"
+		"armor_hit", "armor_hit_1", "armor_hit_2":
+			return "melee_armor"
+		"horse_neigh", "horse_neigh_1", "horse_neigh_2":
+			return "horse_neigh"
 		"bow_twang", "bow_twang_1", "bow_twang_2":
 			return "bow_twang"
 		"teppo_crack", "teppo_crack_1", "teppo_crack_2":
@@ -387,7 +513,7 @@ func _cue_category(base_cue: String) -> String:
 			return "gather"
 		"ozutsu_cannon":
 			return "ozutsu"
-		"ui_click", "order_ack":
+		"ui_click":
 			return "ui"
 		"brush_arm":
 			return "brush_arm"
@@ -395,38 +521,122 @@ func _cue_category(base_cue: String) -> String:
 			return "brush_sunrise"
 		"horagai_ascension":
 			return "horagai_ascension"
+		"solar_orb_cast", "solar_orb_impact":
+			return "solar_orb"
 		_:
 			return "stinger"
 
 
 func _is_ui_or_stinger_category(cat: String) -> bool:
-	return cat == "ui" or cat == "brush_arm" or cat == "brush_sunrise" or cat == "horagai_ascension" or cat == "stinger"
+	return cat in ["ui", "unit_select", "unit_order", "brush_arm", "brush_sunrise", "horagai_ascension", "solar_orb", "stinger"]
 
 
 func _resolve_cue_key(cue_name: String) -> String:
 	var resolved: String = str(CUE_ALIASES.get(cue_name, cue_name))
-	if VARIATION_POOLS.has(resolved):
-		var pool: Array = VARIATION_POOLS[resolved]
-		if pool.size() > 1:
-			var prev_idx: int = int(_last_variant_idx.get(resolved, -1))
-			var idx := randi() % pool.size()
-			if idx == prev_idx:
-				idx = (idx + 1) % pool.size()
-			_last_variant_idx[resolved] = idx
-			return str(pool[idx])
-		elif pool.size() == 1:
-			return str(pool[0])
+	var pool: Array = []
+	if UNIT_VOICE_POOLS.has(resolved):
+		pool = UNIT_VOICE_POOLS[resolved]
+	elif VARIATION_POOLS.has(resolved):
+		pool = VARIATION_POOLS[resolved]
+	if pool.size() > 1:
+		var prev_idx: int = int(_last_variant_idx.get(resolved, -1))
+		var idx := randi() % pool.size()
+		if idx == prev_idx:
+			idx = (idx + 1) % pool.size()
+		_last_variant_idx[resolved] = idx
+		return str(pool[idx])
+	elif pool.size() == 1:
+		return str(pool[0])
 	return resolved
 
 
+func _unit_cue_for_kind(unit_kind: int) -> String:
+	match unit_kind:
+		0, 25, 27, 29:
+			return "unit_villager"
+		1:
+			return "unit_ashigaru"
+		2, 24:
+			return "unit_samurai"
+		3:
+			return "unit_yumi"
+		4, 28:
+			return "unit_cavalry"
+		5:
+			return "unit_shinobi"
+		6:
+			return "unit_sohei"
+		7:
+			return "unit_teppo"
+		8:
+			return "unit_daimyo"
+		9:
+			return "unit_ozutsu"
+		10:
+			return "unit_oda_tanegashima"
+		11:
+			return "unit_takeda_akazonae"
+		12:
+			return "unit_tokugawa_hatamoto"
+		13:
+			return "unit_iga_jonin"
+		14:
+			return "unit_uesugi_yamabushi"
+		15:
+			return "unit_hero_onijutsu"
+		16:
+			return "unit_hero_dzumamoto"
+		17:
+			return "unit_hero_shiro"
+		18:
+			return "unit_demon_akuryo"
+		19:
+			return "unit_demon_jorogumo"
+		20:
+			return "unit_demon_ondeko"
+		21:
+			return "unit_demon_suuiba"
+		22:
+			return "unit_kansai_dragon"
+		23:
+			return "unit_terracotta"
+		26:
+			return "unit_bandit"
+		_:
+			return "unit_samurai"
+
+
+func play_unit_select(unit_kind: int) -> void:
+	var cue := _unit_cue_for_kind(unit_kind)
+	_play_with_category(cue, "unit_select", -5.0, 0.02, 450, 1.0)
+
+
+func play_unit_order(unit_kind: int) -> void:
+	var cue := _unit_cue_for_kind(unit_kind)
+	_play_with_category(cue, "unit_order", -6.5, 0.02, 550, 1.0)
+
+
 func play(cue_name: String, volume_db: float = 0.0, pitch_jitter: float = 0.06, min_interval_ms: int = 55) -> void:
+	if cue_name == "order_ack":
+		return
+	var cat := _cue_category(cue_name)
+	_play_with_category(cue_name, cat, volume_db, pitch_jitter, min_interval_ms, 1.0)
+
+
+func _play_with_category(
+	cue_name: String,
+	cat: String,
+	volume_db: float,
+	pitch_jitter: float,
+	min_interval_ms: int,
+	base_pitch: float
+) -> void:
 	if not _audio_available:
 		return
 	var gs := get_node_or_null("/root/GameSettings")
 	if gs != null and bool(gs.muted):
 		return
 
-	var cat := _cue_category(cue_name)
 	var cat_min_ms: int = int(CATEGORY_COOLDOWNS_MS.get(cat, min_interval_ms))
 	var eff_interval := maxi(min_interval_ms, cat_min_ms)
 	var now := Time.get_ticks_msec()
@@ -457,8 +667,7 @@ func play(cue_name: String, volume_db: float = 0.0, pitch_jitter: float = 0.06, 
 				break
 		if player == null:
 			return
-		# Keep combat texture warm & supportive (-11 dB to -24 dB ceiling unless cannon/crit)
-		var max_db := -7.5 if cat == "ozutsu" else -10.5
+		var max_db := -7.5 if cat == "ozutsu" else (-8.5 if cat == "horse_neigh" else -10.5)
 		eff_vol_db = clampf(volume_db, -26.0, max_db)
 
 	_last_category_msec[cat] = now
@@ -466,7 +675,7 @@ func play(cue_name: String, volume_db: float = 0.0, pitch_jitter: float = 0.06, 
 
 	player.stream = _streams[key] as AudioStream
 	player.volume_db = eff_vol_db
-	player.pitch_scale = 1.0 + randf_range(-pitch_jitter, pitch_jitter)
+	player.pitch_scale = base_pitch + randf_range(-pitch_jitter, pitch_jitter)
 	player.play()
 
 
@@ -490,27 +699,45 @@ func play_sim_event(ev_type: String, detail: String = "") -> void:
 		"shuriken_fired":
 			notify_combat_event(1)
 			play("spear_thrust", -14.0, 0.12, 280)
-		"ozutsu_fired":
+		"ozutsu_fired", "cannon_explode":
 			notify_combat_event(3)
 			play("ozutsu_cannon", -7.5, 0.05, 280)
+		"projectile_hit":
+			if d == "cannon_explode":
+				notify_combat_event(3)
+				play("ozutsu_cannon", -6.5, 0.05, 200)
 		"melee_hit":
 			notify_combat_event(1)
-			if d in ["villager", "peaceful_peasant", "edoia_villager"]:
-				play("villager_hit", -12.5, 0.08, 320)
+			if ("cavalry" in d) or ("akazonae" in d) or ("shumon" in d) or ("horse" in d):
+				play("horse_neigh", -9.5, 0.07, 900)
+				play("spear_thrust", -12.0, 0.08, 320)
+				play("armor_hit", -12.5, 0.08, 360)
+			elif d in ["villager", "peaceful_peasant", "edoia_villager"]:
+				play("villager_hit", -12.0, 0.08, 320)
+				play("blood_slash", -13.5, 0.08, 360)
 			elif ("ashigaru" in d) or ("yari" in d) or ("spear" in d) or ("naginata" in d):
-				play("spear_thrust", -12.5, 0.08, 320)
+				play("spear_thrust", -12.0, 0.08, 320)
+				play("armor_hit", -13.0, 0.08, 360)
 			elif ("sohei" in d) or ("yamabushi" in d) or ("monk" in d):
-				play("villager_hit", -12.5, 0.07, 320)
+				play("villager_hit", -12.0, 0.07, 320)
+				play("armor_hit", -13.0, 0.08, 360)
 			elif d.begins_with("demon") or ("oni" in d) or ("yokai" in d):
 				play("demon_claw", -11.5, 0.09, 320)
+				play("blood_slash", -12.5, 0.08, 360)
 			else:
-				play("katana_clash", -12.5, 0.08, 320)
+				play("katana_clash", -11.5, 0.08, 320)
+				play("blood_slash", -12.5, 0.08, 360)
 		"parry_clash":
 			notify_combat_event(1)
-			play("katana_clash", -12.0, 0.09, 320)
-		"iaido_crit", "charge_impact", "yokai_oni_slam":
+			play("katana_clash", -11.5, 0.09, 320)
+		"charge_impact":
 			notify_combat_event(2)
 			play("iaido_crit", -10.5, 0.06, 320)
+			play("horse_neigh", -9.0, 0.07, 900)
+		"iaido_crit", "yokai_oni_slam":
+			notify_combat_event(2)
+			play("iaido_crit", -10.5, 0.06, 320)
+			play("blood_slash", -11.5, 0.07, 360)
 		"unit_died":
 			notify_combat_event(1)
 			play("armor_hit", -14.0, 0.10, 340)
@@ -536,8 +763,13 @@ func play_sim_event(ev_type: String, detail: String = "") -> void:
 				notify_combat_event(2)
 			play("taiko_boom", -5.5, 0.03, 300)
 			play("koto_chime", -6.5, 0.02, 300)
-		"brush_bloom", "hero_solar_orbs", "hero_solar_aegis", "heal_pulse", "amaterasu_blessing", "sunmo_gift":
+		"brush_bloom", "hero_solar_aegis", "heal_pulse", "amaterasu_blessing", "sunmo_gift":
 			play("brush_bloom", -6.5, 0.03, 220)
+		"hero_solar_orbs", "solar_orb_cast":
+			play("solar_orb_cast", -6.5, 0.04, 180)
+		"solar_orb_impact":
+			notify_combat_event(1)
+			play("solar_orb_impact", -7.0, 0.04, 180)
 		"brush_sunrise":
 			play("brush_sunrise", -5.5, 0.03, 450)
 		"sacred_site_captured":
@@ -561,6 +793,10 @@ func play_sim_event(ev_type: String, detail: String = "") -> void:
 		"demon_ondeko_dance", "yokai_kitsune_fire":
 			notify_combat_event(2)
 			play("demon_summon", -7.0, 0.05, 260)
-		"under_attack", "shumon_raid":
+		"under_attack":
 			notify_combat_event(3)
 			play("taiko_boom", -7.0, 0.03, 2400)
+		"shumon_raid":
+			notify_combat_event(3)
+			play("taiko_boom", -7.0, 0.03, 2400)
+			play("horse_neigh", -8.5, 0.06, 900)

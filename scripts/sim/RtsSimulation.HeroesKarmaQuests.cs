@@ -2510,7 +2510,13 @@ namespace KamisOfSengoku.Sim
                     {
                         float ex = Math.Clamp(eq.EdoiaCenter.X + (eq.ShumonCenter.X - eq.EdoiaCenter.X) * 0.18f, -MapData.MapHalf + 6f, MapData.MapHalf - 6f);
                         float ez = Math.Clamp(eq.EdoiaCenter.Z + (eq.ShumonCenter.Z - eq.EdoiaCenter.Z) * 0.18f, -MapData.MapHalf + 6f, MapData.MapHalf - 6f);
-                        IssueMove(harassers, ex, ez, true);
+                        for (int hi = 0; hi < harassers.Count; hi++)
+                        {
+                            float stagAng = (hi / (float)Math.Max(1, harassers.Count)) * MathF.PI * 2f + 0.5f;
+                            float gx = Math.Clamp(ex + MathF.Cos(stagAng) * 2.5f, -MapData.MapHalf + 6f, MapData.MapHalf - 6f);
+                            float gz = Math.Clamp(ez + MathF.Sin(stagAng) * 2.5f, -MapData.MapHalf + 6f, MapData.MapHalf - 6f);
+                            IssueMove(new[] { harassers[hi] }, gx, gz, true);
+                        }
                     }
                 }
             }
@@ -2539,7 +2545,13 @@ namespace KamisOfSengoku.Sim
                     }
                     if (raiders.Count > 0)
                     {
-                        IssueMove(raiders, targetPos.X, targetPos.Z, true);
+                        for (int ri = 0; ri < raiders.Count; ri++)
+                        {
+                            float stagAng = (ri / (float)Math.Max(1, raiders.Count)) * MathF.PI * 2f + 0.35f;
+                            float gx = Math.Clamp(targetPos.X + MathF.Cos(stagAng) * 2.5f, -MapData.MapHalf + 6f, MapData.MapHalf - 6f);
+                            float gz = Math.Clamp(targetPos.Z + MathF.Sin(stagAng) * 2.5f, -MapData.MapHalf + 6f, MapData.MapHalf - 6f);
+                            IssueMove(new[] { raiders[ri] }, gx, gz, true);
+                        }
                         EmitEvent(SimEventType.ShumonRaid, targetTeam, targetPos.X, Map.SampleHeight(targetPos.X, targetPos.Z) + 1.0f, targetPos.Z, -1, targetTeam.ToString());
                     }
                 }
