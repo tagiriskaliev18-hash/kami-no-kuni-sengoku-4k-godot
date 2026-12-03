@@ -31,6 +31,7 @@ namespace KamisOfSengoku.Sim
 
         private volatile int _localTeam = 0;
         private volatile bool _running = false;
+        private volatile bool _manualStepMode = false;
         private double _avgTickMs = 0.0;
         private long _tickMsBits = 0;
         private long _workerErrorCount = 0;
@@ -294,6 +295,13 @@ namespace KamisOfSengoku.Sim
 
             while (!token.IsCancellationRequested && _running)
             {
+                if (_manualStepMode)
+                {
+                    lastSec = sw.Elapsed.TotalSeconds;
+                    accum = 0.0;
+                    Thread.Sleep(4);
+                    continue;
+                }
                 double now = sw.Elapsed.TotalSeconds;
                 double dt = now - lastSec;
                 lastSec = now;
@@ -337,6 +345,18 @@ namespace KamisOfSengoku.Sim
         public void SetPaused(bool paused)
         {
             if (_sim != null) _sim.Paused = paused;
+        }
+
+        public void SetManualStepMode(bool enabled)
+        {
+            _manualStepMode = enabled;
+        }
+
+        public void StepManual(float dt)
+        {
+            var sim = _sim;
+            if (sim == null) return;
+            sim.Step(Math.Clamp(dt, 0.001f, 0.05f));
         }
 
         public void SetGameSpeed(float speed)
