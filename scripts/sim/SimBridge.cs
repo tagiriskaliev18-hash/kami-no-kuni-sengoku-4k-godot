@@ -1151,6 +1151,37 @@ namespace KamisOfSengoku.Sim
             }
         }
 
+        public Vector3 GetNearestTutorialQuestPos()
+        {
+            var sim = _sim;
+            if (sim == null) return Vector3.Zero;
+            var bp = sim.Map.PlayerBases[0];
+            float bestX = bp.X + 36f;
+            float bestZ = bp.Z + 12f;
+            float bestD = float.MaxValue;
+            void Consider(float x, float z)
+            {
+                float d = MathF.Sqrt((x - bp.X) * (x - bp.X) + (z - bp.Z) * (z - bp.Z));
+                if (d > 10f && d < bestD)
+                {
+                    bestD = d;
+                    bestX = x;
+                    bestZ = z;
+                }
+            }
+            for (int i = 0; i < sim.Enterprises.Count; i++)
+            {
+                var ent = sim.Enterprises[i];
+                if (ent.Status != 3) Consider(ent.X, ent.Z);
+            }
+            if (sim.SamuraiQuest != null && sim.SamuraiQuest.Phase != SamuraiQuestPhase.Completed)
+                Consider(sim.SamuraiQuest.HousePos.X, sim.SamuraiQuest.HousePos.Z);
+            if (sim.EdoiaQuest != null && sim.EdoiaQuest.Phase != EdoiaQuestPhase.Completed)
+                Consider(sim.EdoiaQuest.EdoiaCenter.X, sim.EdoiaQuest.EdoiaCenter.Z);
+            float y = sim.Map.SampleHeight(bestX, bestZ);
+            return new Vector3(bestX, y, bestZ);
+        }
+
         public GArray GetQuestLog() => GetQuestLogForTeam(Math.Clamp(_localTeam, 0, 4));
 
         public GArray GetQuestLogForTeam(int viewerTeam)

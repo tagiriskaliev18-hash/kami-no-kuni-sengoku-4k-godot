@@ -3334,7 +3334,9 @@ namespace KamisOfSengoku.Sim
                 Kind = ProductionKind.Age,
                 ItemId = (int)ageTechId,
                 Progress = 0f,
-                TotalTime = def.ResearchTime,
+                TotalTime = Config.Mode == GameMode.Tutorial
+                    ? MathF.Min(16f, def.ResearchTime * 0.32f)
+                    : def.ResearchTime,
             });
             return true;
         }

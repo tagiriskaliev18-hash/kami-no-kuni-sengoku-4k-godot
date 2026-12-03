@@ -4967,11 +4967,33 @@ static class Program
         Assert(tcHp0 > 0f && tcHpAfter >= tcHp0 - 0.1f, $"Player TC must remain unharmed during tutorial idle (before={tcHp0}, after={tcHpAfter})", failures);
 
         float wBefore = sim.Players[0].Resources.Wood;
-        sim.GrantTutorialBonus(0, 120, 100, 80, 50, 40f);
-        Assert(sim.Players[0].Resources.Wood >= wBefore + 119f, "GrantTutorialBonus must add resources", failures);
+        sim.GrantTutorialBonus(0, 500, 950, 350, 150, 40f);
+        Assert(sim.Players[0].Resources.Wood >= wBefore + 499f, "GrantTutorialBonus must add resources", failures);
+
+        // Verify Age I -> Age II fast Tutorial transition & Samurai AgeReq=2 gating
+        Assert(GameData.GetUnit(UnitKind.Ashigaru).AgeReq == 1, "Ashigaru must be Age I", failures);
+        Assert(GameData.GetUnit(UnitKind.Samurai).AgeReq == 2, "Samurai must be Age II", failures);
+        var bp = sim.Map.PlayerBases[0];
+        var dojoId = sim.SandboxPlaceBuilding("dojo", bp.X + 9f, bp.Z + 5f, 0);
+        Assert(dojoId > 0, "Tutorial Dojo placement must succeed", failures);
+        Assert(sim.QueueUnit(dojoId, UnitKind.Ashigaru), "Age I Dojo must train Ashigaru", failures);
+        Assert(!sim.QueueUnit(dojoId, UnitKind.Samurai), "Age I Dojo must NOT allow Samurai before Age II", failures);
+
+        // Ensure population >= 10, queue Age II Heian Era, verify brisk <=17s Tutorial completion
+        sim.SandboxPlaceBuilding("house", bp.X - 8f, bp.Z + 6f, 0);
+        sim.SandboxPlaceBuilding("house", bp.X - 11f, bp.Z + 6f, 0);
+        for (int k = 0; k < 6; k++)
+            sim.SandboxSpawnUnit("ashigaru", bp.X + 4f + k * 0.8f, bp.Z + 8f, 0);
+        sim.Step(RtsSimulation.FixedTimestep);
+        var tc = sim.Buildings.Find(b => b.Team == 0 && b.Kind == BuildingKind.TownCenter);
+        Assert(tc != null && sim.QueueAgeUp(tc.Id, AgeTechId.AgeHeian), "Tutorial TC must queue Age II once pop >= 10", failures);
+        for (int t = 0; t < 360; t++) sim.Step(RtsSimulation.FixedTimestep); // 18s sim
+        Assert(sim.Players[0].Age == 2, $"Tutorial Age II must finish within 18s (got Age={sim.Players[0].Age})", failures);
+        Assert(sim.QueueUnit(dojoId, UnitKind.Samurai), "Age II Dojo must allow Samurai training", failures);
+        Assert(sim.Enterprises.Count > 0 || sim.SamuraiQuest != null, "Tutorial map must contain discoverable valley quests", failures);
 
         bool ok = failures.Count == 0;
-        Console.WriteLine($"  TutorialMode: scouts={aliveScouts}/3, tcSafe={tcHpAfter >= tcHp0 - 0.1f}, bonusOk={sim.Players[0].Resources.Wood >= wBefore + 119f}");
+        Console.WriteLine($"  TutorialMode: scouts={aliveScouts}/3, tcSafe={tcHpAfter >= tcHp0 - 0.1f}, age2Fast={sim.Players[0].Age == 2}, quests={sim.Enterprises.Count}");
         foreach (var f in failures) Console.WriteLine($"    FAIL: {f}");
         Console.WriteLine($"  RESULT: {(ok ? "PASS" : "FAIL")}");
         return ok;
