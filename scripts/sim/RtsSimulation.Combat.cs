@@ -52,8 +52,9 @@ namespace KamisOfSengoku.Sim
                 if (u.IsSquadCommander && u.Hp > 0f && u.GarrisonedInId < 0)
                 {
                     u.CommanderAuraTimer = MathF.Max(u.CommanderAuraTimer, 0.45f);
-                    // Project Clan Sashimono Commander Aura (10.5m) to ALL nearby friendly military units!
-                    _spatial.QueryRadius(u.X, u.Z, 10.5f, Units, _hatamotoAuraScratch);
+                    // General Daimyo projects 12.0m Bushido Aura (+20% atk, +10% spd, +1 armor); other Squad Commanders 10.5m
+                    float auraR = u.Kind == UnitKind.Daimyo ? 12.0f : 10.5f;
+                    _spatial.QueryRadius(u.X, u.Z, auraR, Units, _hatamotoAuraScratch);
                     int uc = Units.Count;
                     for (int k = 0; k < _hatamotoAuraScratch.Count; k++)
                     {
@@ -3712,6 +3713,7 @@ namespace KamisOfSengoku.Sim
 
         private bool HasDaimyoAura(UnitEntity unit)
         {
+            // Only General Daimyo (Commander Daimyo) grants the +20% Bushido Aura; regular Daimyo has NO passive aura
             _spatial.QueryRadius(unit.X, unit.Z, 12.0f, Units, _daimyoAuraScratch);
             int unitCount = Units.Count;
             for (int k = 0; k < _daimyoAuraScratch.Count; k++)
@@ -3719,12 +3721,13 @@ namespace KamisOfSengoku.Sim
                 int idx = _daimyoAuraScratch[k];
                 if ((uint)idx >= (uint)unitCount) continue;
                 var a = Units[idx];
-                if (a.Team == unit.Team && a.Kind == UnitKind.Daimyo && a.Hp > 0f) return true;
+                if (a.Team == unit.Team && a.Kind == UnitKind.Daimyo && a.IsSquadCommander && a.Hp > 0f && a.GarrisonedInId < 0)
+                    return true;
             }
             return false;
         }
 
-        private (float damage, float bonusVsBuilding) ComputeUnitAttackOutput(UnitEntity attacker, UnitEntity? target)
+        internal (float damage, float bonusVsBuilding) ComputeUnitAttackOutput(UnitEntity attacker, UnitEntity? target)
         {
             var stats = GameData.GetUnit(attacker.Kind);
             if (!IsValidTeam(attacker.Team)) return (stats.Attack, stats.BonusVs[(int)BonusTarget.Building]);
@@ -3755,7 +3758,7 @@ namespace KamisOfSengoku.Sim
             }
 
             if (HasDaimyoAura(attacker)) atk = MathF.Round(atk * 1.2f);
-            if (attacker.IsSquadCommander || attacker.CommanderAuraTimer > 0f) atk = MathF.Round(atk * 1.15f);
+            else if (attacker.IsSquadCommander || attacker.CommanderAuraTimer > 0f) atk = MathF.Round(atk * 1.15f);
             if (attacker.SolarBuffTimer > 0f) atk = MathF.Round(atk * 1.4f);
 
             bool isDemon = IsDemonUnit(attacker);
@@ -4522,6 +4525,8 @@ namespace KamisOfSengoku.Sim
                    target.Kind != UnitKind.DemonAkuryo &&
                    target.Kind != UnitKind.Daimyo &&
                    target.Kind != UnitKind.KansaiDragon &&
+                   !target.IsSquadCommander &&
+                   !IsDemonUnit(target) &&
                    !GameData.GetUnit(target.Kind).IsAltarHero &&
                    !IsAirborneUnit(target);
         }

@@ -733,12 +733,12 @@ namespace KamisOfSengoku.Sim
             SetU(new UnitStats
             {
                 Kind = UnitKind.Daimyo, Name = "Даймё", NameEn = "Daimyo Warlord",
-                Description = "Могущественный полководец клана (макс. 3). Аура Бусидо усиливает союзников (+20% урона).",
+                Description = "Могущественный полководец клана (макс. 3). Тяжёлый доспех, огромный меч одати и самовосстановление здоровья.",
                 MaxCount = 3, Hp = 380f, Attack = 30f, DamageType = DamageType.Melee, ArmorClasses = ArmorClass.Hero | ArmorClass.Infantry,
                 MeleeArmor = 6f, PierceArmor = 5f, Range = 1.6f, AttackRate = 1.25f, HitTiming = 0.36f, MoveSpeed = 4.9f, Los = 22f,
                 Cost = new Resources(0, 240, 340, 90), TrainTime = 40f, AgeReq = 3, TrainedAt = BuildingKind.Castle, PopCost = 3,
                 ModelName = "unit_daimyo", IconPath = "icons/unit_daimyo.png", Scale = 1.42f, Radius = 0.76f,
-                RegenPerSec = 3.5f, AuraRadius = 12f
+                RegenPerSec = 3.5f, AuraRadius = 0f
             }.WithBonus(BonusTarget.Infantry, 8f).WithBonus(BonusTarget.Cavalry, 8f).WithBonus(BonusTarget.Archer, 6f).WithBonus(BonusTarget.Building, 12f));
 
             SetU(new UnitStats
@@ -819,7 +819,7 @@ namespace KamisOfSengoku.Sim
             {
                 Kind = UnitKind.HeroOnijutsu, IsAltarHero = true, HeroPrimaryAttr = HeroPrimaryAttr.Fire,
                 Name = "Демон Онидзюцу", NameEn = "Demon Onijutsu (Fire Titan)",
-                Description = "Дорогой Повелитель Пламени (макс. 1 Герой). Мощное огненное рассечение в ближнем бою. Скиллы: Огненный Разлом, Орда Терракоты (КД 120с), Пожирание, Демонический Легион.",
+                Description = "Повелитель Пламени (макс. 1 Герой). Мощный боец ближнего боя с огненным рассечением и высоким запасом здоровья.",
                 Hp = 640f, Attack = 36f, DamageType = DamageType.Spirit, ArmorClasses = ArmorClass.Hero | ArmorClass.Infantry | ArmorClass.Demon,
                 MeleeArmor = 5f, PierceArmor = 4f, Range = 2.1f, AttackRate = 1.45f, HitTiming = 0.38f, MoveSpeed = 4.05f, Los = 20f,
                 Cost = new Resources(0, 360, 480, 100), TrainTime = 26f, AgeReq = 2, TrainedAt = BuildingKind.HeroAltar, PopCost = 3,
@@ -831,7 +831,7 @@ namespace KamisOfSengoku.Sim
             {
                 Kind = UnitKind.HeroDzumamoto, IsAltarHero = true, HeroPrimaryAttr = HeroPrimaryAttr.Spirit,
                 Name = "Дзумамото · Посланник Солнца", NameEn = "Dzumamoto (Solar Sage)",
-                Description = "Небесный Посланник Солнца Аматэрасу (макс. 1 Герой). Парящий мудрец-целитель (+24 Духом против демонов). Скиллы: Сферы Гармонии, Солнечная Неуязвимость, Проклятие Затмения, Призыв Солнца.",
+                Description = "Небесный Посланник Солнца Аматэрасу (макс. 1 Герой). Парящий мудрец-целитель с сокрушительным уроном Духом против демонов (+24).",
                 Hp = 490f, Attack = 24f, DamageType = DamageType.Spirit, ArmorClasses = ArmorClass.Hero | ArmorClass.Monk,
                 MeleeArmor = 3f, PierceArmor = 4f, Range = 9.5f, AttackRate = 1.25f, HitTiming = 0.32f, MoveSpeed = 4.35f, Los = 22f,
                 Cost = new Resources(0, 200, 280, 0), TrainTime = 20f, AgeReq = 2, TrainedAt = BuildingKind.HeroAltar, PopCost = 3,
@@ -843,7 +843,7 @@ namespace KamisOfSengoku.Sim
             {
                 Kind = UnitKind.HeroShiro, IsAltarHero = true, HeroPrimaryAttr = HeroPrimaryAttr.Steel,
                 Name = "Широ · Всадник Дракона", NameEn = "Shiro & Dragon Kansai",
-                Description = "Мобильный воин-лучник верхом на драконе Кансае (макс. 1 Герой, III эпоха). Высокий взрывной урон. Скиллы: Небесный Взлёт, Пламя Кансая, Град Стрел, Разъединение с Драконом.",
+                Description = "Мобильный воин-лучник верхом на драконе Кансае (макс. 1 Герой, III эпоха). Высокая скорость и взрывной дальний урон.",
                 Hp = 540f, Attack = 34f, DamageType = DamageType.Pierce, ArmorClasses = ArmorClass.Hero | ArmorClass.Archer | ArmorClass.Cavalry,
                 MeleeArmor = 4f, PierceArmor = 4f, Range = 7.4f, AttackRate = 1.35f, HitTiming = 0.36f, MoveSpeed = 4.8f, Los = 22f,
                 Cost = new Resources(0, 260, 340, 0), TrainTime = 22f, AgeReq = 3, TrainedAt = BuildingKind.HeroAltar, PopCost = 3,
@@ -855,7 +855,7 @@ namespace KamisOfSengoku.Sim
             SetU(new UnitStats
             {
                 Kind = UnitKind.DemonAkuryo, MaxCount = 5, Name = "Злой Дух Акрё", NameEn = "Possessing Evil Spirit",
-                Description = "Злобный дух (лимит: 5; +2 на Они 500). 1 раз вселяется во врага на 15с и заставляет бить своих; затем выживает сам.",
+                Description = "Злобный дух (лимит: 5; +2 на Они 500). 1 раз вселяется во врага на 15с и заставляет бить своих; затем выживает сам. Не может вселяться в командиров, героев и демонов.",
                 Hp = 145f, Attack = 15f, DamageType = DamageType.Spirit, ArmorClasses = ArmorClass.Demon,
                 MeleeArmor = 1f, PierceArmor = 2f, Range = 1.8f, AttackRate = 1.38f, HitTiming = 0.38f, MoveSpeed = 5.4f, Los = 16f,
                 Cost = new Resources(0, 45, 145, 0), TrainTime = 24f, AgeReq = 1, TrainedAt = BuildingKind.DemonBarracks, PopCost = 0,

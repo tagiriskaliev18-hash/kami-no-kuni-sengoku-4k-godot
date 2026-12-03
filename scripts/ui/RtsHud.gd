@@ -336,12 +336,14 @@ var _sandbox_panel: PanelContainer
 var _sandbox_expanded: bool = false
 var _sandbox_team: int = 0
 var _sandbox_batch_count: int = 1
+var _sandbox_as_commander: bool = false
 var _sandbox_cat_idx: int = 0
 var _sandbox_ai_enabled: bool = false
 var _sandbox_team_ally_btn: Button
 var _sandbox_team_enemy_btn: Button
 var _sandbox_batch_1_btn: Button
 var _sandbox_batch_5_btn: Button
+var _sandbox_cmd_btn: Button
 var _sandbox_ai_btn: Button
 var _sandbox_tab_btns: Array[Button] = []
 var _sandbox_unit_grid: GridContainer
@@ -1014,7 +1016,7 @@ func _update_responsive_layout() -> void:
 	# Shift incoming Private Quest Dialog Scroll cleanly if Training Sandbox occupies top-right
 	var q_right: float = -12.0
 	if _is_training_mode():
-		q_right = -478.0 if (_sandbox_panel != null and _sandbox_panel.visible) else -192.0
+		q_right = -516.0 if (_sandbox_panel != null and _sandbox_panel.visible) else -192.0
 	var q_width: float = clampf(sz.x * 0.24, 320.0, 368.0)
 	if _quest_banner != null:
 		_quest_banner.offset_left = q_right - q_width
@@ -1337,11 +1339,15 @@ func _make_cmd_tile(
 		t_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		t_lbl.clip_text = false
 		t_lbl.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
+	var title_font_sz: int = 12 if (is_compact or title.length() >= 18) else 14
+	if not is_compact and title.length() >= 18:
+		b.custom_minimum_size.y = maxf(b.custom_minimum_size.y, 76.0)
+		vb.add_theme_constant_override("separation", 1)
 	JapaneseUiTheme.style_ui_bold_label(
-		t_lbl, 12 if is_compact else 14,
+		t_lbl, title_font_sz,
 		Color(0.60, 0.56, 0.50, 0.78) if disabled else (COL_GOLD_BRIGHT if active else COL_HEADING)
 	)
-	t_lbl.add_theme_constant_override("line_spacing", -2 if is_compact else -1)
+	t_lbl.add_theme_constant_override("line_spacing", -2)
 	t_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	vb.add_child(t_lbl)
 
@@ -3317,7 +3323,7 @@ func _build_training_sandbox_panel() -> void:
 	_sandbox_panel = PanelContainer.new()
 	_sandbox_panel.name = "TrainingSandboxPanel"
 	_sandbox_panel.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	_sandbox_panel.offset_left = -466
+	_sandbox_panel.offset_left = -504
 	_sandbox_panel.offset_right = -12
 	_sandbox_panel.offset_top = 112
 	_sandbox_panel.offset_bottom = 560
@@ -3375,7 +3381,7 @@ func _build_training_sandbox_panel() -> void:
 	)
 	team_row.add_child(_sandbox_batch_1_btn)
 
-	_sandbox_batch_5_btn = _make_compact_btn("×5", "", Vector2(44, 32), COL_LACQUER_CARD, 13, false, false)
+	_sandbox_batch_5_btn = _make_compact_btn("×5", "", Vector2(40, 32), COL_LACQUER_CARD, 13, false, false)
 	_sandbox_batch_5_btn.tooltip_text = "Призывать сразу по 5 воинов"
 	_sandbox_batch_5_btn.pressed.connect(func() -> void:
 		_sandbox_batch_count = 5
@@ -3383,6 +3389,16 @@ func _build_training_sandbox_panel() -> void:
 		_play_click()
 	)
 	team_row.add_child(_sandbox_batch_5_btn)
+
+	_sandbox_cmd_btn = _make_compact_btn("★ Командир", "", Vector2(114, 32), Color(0.19, 0.14, 0.06, 0.94), 12, false, false)
+	_sandbox_cmd_btn.tooltip_text = "Создавать воина как Командира отряда (с флагом Сасимоно и аурой; для Даймё — Генерал Даймё с Аурой Бусидо +20% АТК)"
+	_sandbox_cmd_btn.pressed.connect(func() -> void:
+		_sandbox_as_commander = not _sandbox_as_commander
+		_refresh_sandbox_team_and_batch_buttons()
+		_rebuild_sandbox_unit_grid()
+		_play_click()
+	)
+	team_row.add_child(_sandbox_cmd_btn)
 	_refresh_sandbox_team_and_batch_buttons()
 
 	# Quick actions grid (3x3 = 9 crisp buttons, zero clipping!)
@@ -3529,6 +3545,10 @@ func _refresh_sandbox_team_and_batch_buttons() -> void:
 		_apply_button_styles(_sandbox_batch_1_btn, COL_LACQUER_CARD, COL_GOLD_SOFT, 6, 1, 4, 4, _sandbox_batch_count == 1)
 	if _sandbox_batch_5_btn != null:
 		_apply_button_styles(_sandbox_batch_5_btn, COL_LACQUER_CARD, COL_GOLD_SOFT, 6, 1, 4, 4, _sandbox_batch_count == 5)
+	if _sandbox_cmd_btn != null:
+		var cmd_on: bool = _sandbox_as_commander
+		_apply_button_styles(_sandbox_cmd_btn, Color(0.28, 0.19, 0.06, 0.98) if cmd_on else Color(0.14, 0.11, 0.07, 0.90), COL_GOLD_BRIGHT if cmd_on else COL_GOLD_SOFT, 6, 2 if cmd_on else 1, 6, 4, false)
+		_sandbox_cmd_btn.add_theme_color_override("font_color", COL_GOLD_BRIGHT if cmd_on else COL_MUTED)
 
 
 func _rebuild_sandbox_unit_grid() -> void:
@@ -3555,7 +3575,7 @@ func _rebuild_sandbox_unit_grid() -> void:
 			var bhp: int = int(bmeta.get("hp", 500))
 			var sub_txt: String = "HP %d · Мгновенно" % bhp
 			var accent := Color(0.20, 0.10, 0.13, 0.94) if bkey == "demon_barracks" else (Color(0.18, 0.15, 0.08, 0.94) if (bkey == "castle" or bkey == "hero_altar" or bkey == "town_center") else COL_LACQUER_CARD)
-			var btn := _make_cmd_tile(bname, sub_txt, bicon, Vector2(204, 64), accent, false, false, COL_GOLD_BRIGHT if bkey == "castle" else COL_MUTED)
+			var btn := _make_cmd_tile(bname, sub_txt, bicon, Vector2(226, 76), accent, false, false, COL_GOLD_BRIGHT if bkey == "castle" else COL_MUTED)
 			btn.tooltip_text = "%s (%s)\n%s\nЛКМ — выбрать место на карте (Shift+ЛКМ — несколько подряд, Space — поворот)" % [bname, sub_txt, str(bmeta.get("description", ""))]
 			var cap_bkey: String = bkey
 			var cap_rad: float = float(bmeta.get("radius", 2.4))
@@ -3569,11 +3589,17 @@ func _rebuild_sandbox_unit_grid() -> void:
 	for raw_k in keys:
 		var ukey: String = str(raw_k)
 		var umeta := _find_unit_meta_by_key(ukey)
+		var ukind: int = int(umeta.get("kind", -1))
+		var as_cmd: bool = _sandbox_as_commander and _is_commander_eligible_kind(ukind)
 		var uname: String = str(umeta.get("name", ukey))
 		var uicon: String = str(umeta.get("icon_path", "icons/unit_samurai.png"))
-		var stat_sub: String = "HP %d · АТК %.0f" % [int(umeta.get("hp", 0)), float(umeta.get("attack", 0))]
-		var accent := Color(0.18, 0.09, 0.11, 0.94) if _sandbox_cat_idx == 3 else (Color(0.19, 0.14, 0.08, 0.94) if _sandbox_cat_idx == 2 else COL_LACQUER_CARD)
-		var btn := _make_cmd_tile(uname, stat_sub, uicon, Vector2(204, 64), accent, false, false, COL_MUTED)
+		var base_hp: int = int(umeta.get("hp", 0))
+		var show_hp: int = int(round(float(base_hp) * 1.30)) if as_cmd else base_hp
+		if as_cmd:
+			uname = "★ Генерал Даймё" if ukind == 8 else ("★ %s" % uname)
+		var stat_sub: String = ("HP %d · Командир" % show_hp) if as_cmd else ("HP %d · АТК %.0f" % [show_hp, float(umeta.get("attack", 0))])
+		var accent := Color(0.24, 0.165, 0.06, 0.96) if as_cmd else (Color(0.18, 0.09, 0.11, 0.94) if _sandbox_cat_idx == 3 else (Color(0.19, 0.14, 0.08, 0.94) if _sandbox_cat_idx == 2 else COL_LACQUER_CARD))
+		var btn := _make_cmd_tile(uname, stat_sub, uicon, Vector2(226, 76), accent, false, as_cmd, COL_GOLD_BRIGHT if as_cmd else COL_MUTED)
 		btn.tooltip_text = "%s\n%s\n%s" % [uname, stat_sub, str(umeta.get("description", ""))]
 		var cap_ukey: String = ukey
 		btn.pressed.connect(func() -> void:
@@ -3595,8 +3621,14 @@ func _sandbox_spawn_unit(ukey: String) -> void:
 		return
 	var fx: float = cam_input.target_focus.x
 	var fz: float = cam_input.target_focus.z
-	if world.sim_bridge.has_method("CmdSandboxSpawnUnit"):
-		var count: int = maxi(1, _sandbox_batch_count)
+	var umeta := _find_unit_meta_by_key(ukey)
+	var ukind: int = int(umeta.get("kind", -1))
+	var spawn_cmd: bool = _sandbox_as_commander and _is_commander_eligible_kind(ukind) and world.sim_bridge.has_method("CmdSandboxSpawnCommander")
+	var count: int = maxi(1, _sandbox_batch_count)
+	if spawn_cmd:
+		for _i in range(count):
+			world.sim_bridge.CmdSandboxSpawnCommander(ukey, fx, fz, _sandbox_team)
+	elif world.sim_bridge.has_method("CmdSandboxSpawnUnit"):
 		for _i in range(count):
 			world.sim_bridge.CmdSandboxSpawnUnit(ukey, fx, fz, _sandbox_team)
 	_play_click()
@@ -4585,8 +4617,18 @@ func _refresh_selection_and_commands(force_rebuild_cmds: bool) -> void:
 			var ptex := _load_icon(str(meta.get("icon_path", "icons/unit_samurai.png")))
 			if ptex != null:
 				_sel_portrait.texture = ptex
-			_sel_name_lbl.text = str(meta.get("name", "Воин"))
-			_sel_role_lbl.text = _get_unit_role_badge(kind, meta, team)
+			var is_cmd: bool = (int(rec.get("flags", 0)) & (1 << 19)) != 0
+			var base_name: String = str(meta.get("name", "Воин"))
+			if is_cmd:
+				_sel_name_lbl.text = "Генерал Даймё" if kind == 8 else ("Командир · %s" % base_name)
+			else:
+				_sel_name_lbl.text = base_name
+			if is_cmd and kind == 8 and team == world.local_team:
+				_sel_role_lbl.text = "Генерал · Аура Бусидо (+20% АТК, +10% скр., +1 броня)"
+			elif is_cmd and team == world.local_team:
+				_sel_role_lbl.text = "Командир отряда · Аура (+15% АТК, +10% скр., +1 броня)"
+			else:
+				_sel_role_lbl.text = _get_unit_role_badge(kind, meta, team)
 			_set_hp_bar_live(float(rec.get("hp", 0.0)), float(rec.get("max_hp", 1.0)))
 
 			var is_ally: bool = (team == world.local_team)
@@ -4595,22 +4637,28 @@ func _refresh_selection_and_commands(force_rebuild_cmds: bool) -> void:
 			if is_altar_hero:
 				_active_hero_id = uid
 
-			var atk_v: float = float(meta.get("attack", 0.0))
+			var base_atk_v: float = float(meta.get("attack", 0.0))
+			var eff_atk_v: float = float(rec.get("effective_attack", -1.0))
+			if eff_atk_v < 0.0:
+				eff_atk_v = base_atk_v
+			var atk_delta: float = eff_atk_v - base_atk_v
+			var atk_col: Color = Color(0.56, 1.0, 0.62) if atk_delta > 0.5 else (Color(1.0, 0.45, 0.42) if atk_delta < -0.5 else Color(0.98, 0.74, 0.44))
+			var atk_tip_body: String = ("Итоговый урон за удар: %.0f\nБазовый: %.0f · Модификатор: %+.0f (ауры, технологии, эффекты)" % [eff_atk_v, base_atk_v, atk_delta]) if absf(atk_delta) >= 0.5 else ("Урон за один удар: %.0f." % eff_atk_v)
 			var ma_v: float = float(meta.get("melee_armor", 0.0))
 			var pa_v: float = float(meta.get("pierce_armor", 0.0))
 			var rng_v: float = float(meta.get("range", 1.0))
 			var spd_v: float = float(meta.get("move_speed", 4.0))
-			var upills_sig: String = "u_%d_%d_%.0f_%.0f_%.0f_%.1f_%.1f" % [uid, kind, atk_v, ma_v, pa_v, rng_v, spd_v]
+			var upills_sig: String = "u_%d_%d_%d_%.0f_%.0f_%.0f_%.1f_%.1f" % [uid, kind, 1 if is_cmd else 0, eff_atk_v, ma_v, pa_v, rng_v, spd_v]
 			if force_rebuild_cmds or _last_pills_sig != upills_sig:
 				_last_pills_sig = upills_sig
 				_set_stat_pills([
 					{
 						"icon": "ic_dmg.png",
-						"v": "%.0f" % atk_v,
-						"col": Color(0.98, 0.74, 0.44),
+						"v": "%.0f" % eff_atk_v,
+						"col": atk_col,
 						"tip_title": "Атака · Урон за удар",
 						"tip_kanji": "攻",
-						"tip_body": "Базовый урон за один удар: %.0f." % atk_v,
+						"tip_body": atk_tip_body,
 					},
 					{
 						"icon": "ic_armor.png",
@@ -6176,6 +6224,8 @@ func _build_cmd_building_deck(lp: Dictionary, rec: Dictionary) -> void:
 		cmd_unit_key = "yumi"
 	elif bkey_cmd == "stable" or bkind == 8:
 		cmd_unit_key = "cavalry"
+	elif bkey_cmd == "castle" or bkind == 10:
+		cmd_unit_key = "daimyo"
 	var cmd_meta: Dictionary = _find_unit_meta_by_key(cmd_unit_key) if not cmd_unit_key.is_empty() else {}
 	var show_cmd_card: bool = not cmd_meta.is_empty()
 
@@ -11493,7 +11543,7 @@ func _position_clan_scroll_popup() -> void:
 # =============================================================================
 
 func _is_commander_eligible_kind(kind: int) -> bool:
-	return kind in [1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13, 14, 18, 19, 20, 21]
+	return kind in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 18, 19, 20, 21]
 
 
 func _get_primary_commander_candidate() -> Dictionary:
@@ -11563,8 +11613,9 @@ func _make_commander_building_tile(
 	vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hb.add_child(vb)
 
+	var is_daimyo_cmd: bool = (cmd_unit_key == "daimyo")
 	var t_lbl := Label.new()
-	t_lbl.text = "Командир отряда"
+	t_lbl.text = "Генерал Даймё" if is_daimyo_cmd else "Командир отряда"
 	t_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	t_lbl.clip_text = true
 	t_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
@@ -11596,6 +11647,7 @@ func _make_commander_building_tile(
 	b.set_meta("_cmd_cost_row", cost_row)
 	b.set_meta("_cmd_status_lbl", st_lbl)
 	b.set_meta("_cmd_dim_rect", dim_rect)
+	b.set_meta("_cmd_unit_key", cmd_unit_key)
 	b.set_meta("_cmd_unit_name", cmd_uname)
 	b.set_meta("_cmd_costs", cmd_costs)
 	b.set_meta("_cmd_pop", int(cmd_meta.get("pop_cost", 1)))
@@ -11654,17 +11706,19 @@ func _update_commander_building_btn_live(lp: Dictionary) -> void:
 		st_lbl.text = st_text
 		st_lbl.add_theme_color_override("font_color", st_col)
 
+	var cmd_ukey: String = str(_btn_commander.get_meta("_cmd_unit_key", ""))
+	var is_daimyo_cmd: bool = (cmd_ukey == "daimyo")
 	var cmd_uname: String = str(_btn_commander.get_meta("_cmd_unit_name", "Воин"))
 	var cmd_costs: Dictionary = _btn_commander.get_meta("_cmd_costs", {}) as Dictionary
 	var cmd_pop: int = int(_btn_commander.get_meta("_cmd_pop", 1))
 	var tip_payload: Dictionary = {
-		"title": "Командир отряда · %s" % cmd_uname,
+		"title": "Генерал Даймё" if is_daimyo_cmd else ("Командир отряда · %s" % cmd_uname),
 		"kanji": "旗",
 		"icon": "cmd_commander.png",
 		"costs": cmd_costs,
 		"pop": cmd_pop,
 		"cd": 300,
-		"body": "Призывает единственного Командира клана (макс. 1, перезарядка 5 мин.) в золотой генеральской броне с флагом Сасимоно (+30% HP). Видимая золотая аура (10.5м) усиливает всех ближайших воинов: +15% урон, +10% скорость, +1 броня.",
+		"body": "Призывает единственного Генерала Даймё клана (макс. 1 командир, перезарядка 5 мин.) в золотой броне с флагом Сасимоно (+30% HP). Единственный носитель Ауры Бусидо (12м): +20% урон, +10% скорость и +1 броня ближайшим воинам." if is_daimyo_cmd else "Призывает единственного Командира клана (макс. 1, перезарядка 5 мин.) в золотой генеральской броне с флагом Сасимоно (+30% HP). Видимая золотая аура (10.5м) усиливает всех ближайших воинов: +15% урон, +10% скорость, +1 броня.",
 	}
 	if has_cmd:
 		tip_payload["status"] = "Активен (1/1) · Максимум 1 командир на клан"

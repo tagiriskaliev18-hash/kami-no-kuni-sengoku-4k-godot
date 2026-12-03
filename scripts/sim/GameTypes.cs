@@ -1218,6 +1218,7 @@ namespace KamisOfSengoku.Sim
         public readonly int DevourVictimId;
         public readonly float DevourProgress;
         public readonly float AttackProgress;
+        public readonly float EffectiveAttack;
         public readonly int GarrisonedInId;
         public readonly uint StatusFlags; // bitmask for visual shaders/overlays
 
@@ -1251,7 +1252,7 @@ namespace KamisOfSengoku.Sim
         public const uint FlagCarryMineral = 1u << 26;
         public const uint FlagRegenOrb = 1u << 27;
 
-        public UnitSnap(UnitEntity u)
+        public UnitSnap(UnitEntity u, float effectiveAttack = -1f)
         {
             Id = u.Id;
             Kind = u.Kind;
@@ -1290,6 +1291,7 @@ namespace KamisOfSengoku.Sim
                 AttackProgress = 1.0f + Math.Clamp(1.0f - u.AttackReleaseTimer / 0.36f, 0.0f, 0.99f);
             else
                 AttackProgress = 0.0f;
+            EffectiveAttack = effectiveAttack >= 0f ? effectiveAttack : GameData.GetUnit(u.Kind).Attack;
             GarrisonedInId = u.GarrisonedInId;
 
             uint flags = 0;

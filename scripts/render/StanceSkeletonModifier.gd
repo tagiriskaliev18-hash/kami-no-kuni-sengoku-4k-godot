@@ -248,8 +248,10 @@ func _apply_katana_two_hand_ik(skel: Skeleton3D, w: float) -> void:
 		var cur_side: Vector3 = cur_edge.cross(cur_blade).normalized()
 		var cur_basis := Basis(cur_side, cur_edge, cur_blade)
 
-		var edge_up_ref := Vector3.UP if absf(desired_blade.y) < 0.94 else Vector3.BACK
-		var tgt_side: Vector3 = edge_up_ref.cross(desired_blade).normalized()
+		# Cutting edge (ha = -Y in prop-weapon_R) faces FORWARD-DOWNWARD toward the enemy;
+		# curved spine (mune = +Y) & kissaki sweep cleanly up-back toward the wielder!
+		var edge_down_ref := Vector3.DOWN if absf(desired_blade.y) < 0.94 else Vector3.FORWARD
+		var tgt_side: Vector3 = edge_down_ref.cross(desired_blade).normalized()
 		var tgt_edge: Vector3 = desired_blade.cross(tgt_side).normalized()
 		var tgt_basis := Basis(tgt_side, tgt_edge, desired_blade)
 

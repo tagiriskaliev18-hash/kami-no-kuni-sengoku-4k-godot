@@ -4128,6 +4128,64 @@ static class Program
         int cdBlockedCmdr = cmdSim.SummonCommanderFromBuilding(0, cmdDojoId, UnitKind.Ashigaru);
         Assert(cdBlockedCmdr == -1, "CommanderCooldown must still block re-summon after commander dies", failures);
 
+        // 8b. Daimyo Aura belongs ONLY to General Daimyo (Commander), NOT regular Daimyo; EffectiveAttack reflects aura; clean Hero & Akuryo descriptions; Akuryo immunity!
+        Assert(GameData.GetUnit(UnitKind.Daimyo).AuraRadius == 0f, "Regular Daimyo must NOT have passive AuraRadius", failures);
+        Assert(!GameData.GetUnit(UnitKind.HeroOnijutsu).Description.Contains("Скиллы:", StringComparison.OrdinalIgnoreCase) &&
+               !GameData.GetUnit(UnitKind.HeroDzumamoto).Description.Contains("Скиллы:", StringComparison.OrdinalIgnoreCase) &&
+               !GameData.GetUnit(UnitKind.HeroShiro).Description.Contains("Скиллы:", StringComparison.OrdinalIgnoreCase),
+            "Hero unit descriptions must NOT list 'Скиллы:'", failures);
+        Assert(GameData.GetUnit(UnitKind.DemonAkuryo).Description.Contains("командиров") &&
+               GameData.GetUnit(UnitKind.DemonAkuryo).Description.Contains("героев") &&
+               GameData.GetUnit(UnitKind.DemonAkuryo).Description.Contains("демонов"),
+            "DemonAkuryo description must explain possession immunity of commanders, heroes & demons", failures);
+
+        var auraSim = new RtsSimulation(new GameConfig { Mode = GameMode.Skirmish, Seed = 2026, PlayerCount = 2, HumanTeams = new[] { 0, 1 } });
+        auraSim.Players[0].Resources = new Resources(3000f, 3000f, 3000f, 3000f);
+        auraSim.Players[0].Age = 3;
+        var aTc = auraSim.Buildings.Find(b => b.Team == 0 && b.Kind == BuildingKind.TownCenter)!;
+        auraSim.SandboxPlaceBuilding("house", aTc.X + 8f, aTc.Z + 8f, 0);
+        auraSim.SandboxPlaceBuilding("house", aTc.X - 8f, aTc.Z + 8f, 0);
+        var (axm, azm) = FindClearPatch(auraSim, 14f, 14f);
+        int castleId = auraSim.SandboxPlaceBuilding("castle", axm, azm, 0);
+        int auraSamId = auraSim.SandboxSpawnUnit("samurai", axm + 5f, azm, 0);
+        int regDaimyoId = auraSim.SandboxSpawnUnit("daimyo", axm + 6f, azm + 1f, 0);
+        for (int t = 0; t < 4; t++) auraSim.Step(RtsSimulation.FixedTimestep);
+        var regSnap = auraSim.GetLatestSnapshot();
+        float samEffBefore = -1f;
+        for (int i = 0; i < regSnap.Units.Length; i++)
+            if (regSnap.Units[i].Id == auraSamId) samEffBefore = regSnap.Units[i].EffectiveAttack;
+        Assert(MathF.Abs(samEffBefore - 13f) < 0.05f,
+            $"Regular Daimyo must NOT grant +20% damage aura to Samurai (expected 13, got {samEffBefore:F1})", failures);
+
+        // Summon General Daimyo from Castle + verify EffectiveAttack jumps from 13 -> 16 (+20% Bushido Aura)
+        int genDaimyoId = auraSim.SummonCommanderFromBuilding(0, castleId, UnitKind.Daimyo);
+        var genDaimyo = auraSim.Units.Find(u => u.Id == genDaimyoId);
+        Assert(genDaimyo != null && genDaimyo.IsSquadCommander && genDaimyo.Kind == UnitKind.Daimyo,
+            "SummonCommanderFromBuilding from Castle must summon General Daimyo", failures);
+        if (genDaimyo != null) { genDaimyo.X = axm + 6f; genDaimyo.Z = azm - 1.2f; }
+        for (int t = 0; t < 4; t++) auraSim.Step(RtsSimulation.FixedTimestep);
+        var genSnap = auraSim.GetLatestSnapshot();
+        float samEffAfter = -1f;
+        for (int i = 0; i < genSnap.Units.Length; i++)
+            if (genSnap.Units[i].Id == auraSamId) samEffAfter = genSnap.Units[i].EffectiveAttack;
+        Assert(MathF.Abs(samEffAfter - 16f) < 0.05f,
+            $"General Daimyo must boost nearby Samurai EffectiveAttack from 13 -> 16 (got {samEffAfter:F1})", failures);
+
+        // SandboxSpawnUnit(..., asCommander: true) must spawn General Daimyo cleanly with 1.3x HP
+        int sbxCmdrId = auraSim.SandboxSpawnUnit("daimyo", axm + 12f, azm + 12f, 1, asCommander: true);
+        var sbxCmdr = auraSim.Units.Find(u => u.Id == sbxCmdrId);
+        Assert(sbxCmdr != null && sbxCmdr.IsSquadCommander && sbxCmdr.MaxHp >= 490f,
+            $"SandboxSpawnUnit(asCommander:true) must spawn General Daimyo with 1.3x HP (got {sbxCmdr?.MaxHp ?? -1f})", failures);
+
+        // DemonAkuryo MUST NOT possess enemy Squad Commander, Altar Hero, or Demon
+        int akTestId = auraSim.SandboxSpawnUnit("demon_akuryo", axm + 20f, azm + 20f, 0);
+        int enemyCmdrTgtId = auraSim.SandboxSpawnUnit("samurai", axm + 21f, azm + 20f, 1, asCommander: true);
+        int enemyDemonTgtId = auraSim.SandboxSpawnUnit("demon_suuiba", axm + 21f, azm + 21f, 1);
+        for (int t = 0; t < 20; t++) auraSim.Step(RtsSimulation.FixedTimestep);
+        var akUnit = auraSim.Units.Find(u => u.Id == akTestId);
+        Assert(akUnit != null && akUnit.PossessingTargetId < 0,
+            $"DemonAkuryo must NEVER possess Squad Commander or Demon (possessing={akUnit?.PossessingTargetId ?? -99})", failures);
+
         // 9. TreasureSnap RewardSummary + GuardiansAlive + TreasureClaimed Event Loot Detail!
         Assert(cmdSnap.Treasures.Length > 0, "Skirmish map must have Treasure shrines", failures);
         bool allTreasuresHaveLootText = true;

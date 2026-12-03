@@ -690,6 +690,7 @@ namespace KamisOfSengoku.Sim
             var uDevourVictims = new int[uLen];
             var uDevourProg = new float[uLen];
             var uAtkProg = new float[uLen];
+            var uEffAtk = new float[uLen];
             var uStances = new int[uLen];
             var uFormations = new int[uLen];
             var uOrders = new int[uLen];
@@ -719,6 +720,7 @@ namespace KamisOfSengoku.Sim
                 uDevourVictims[outU] = u.DevourVictimId;
                 uDevourProg[outU] = u.DevourProgress;
                 uAtkProg[outU] = u.AttackProgress;
+                uEffAtk[outU] = u.EffectiveAttack;
                 uStances[outU] = (int)u.Stance;
                 uFormations[outU] = (int)u.Formation;
                 uOrders[outU] = (int)u.OrderKind;
@@ -745,6 +747,7 @@ namespace KamisOfSengoku.Sim
             result["unit_devour_victim_ids"] = uDevourVictims;
             result["unit_devour_progress"] = uDevourProg;
             result["unit_attack_progress"] = uAtkProg;
+            result["unit_effective_atk"] = uEffAtk;
             result["unit_stances"] = uStances;
             result["unit_formations"] = uFormations;
             result["unit_orders"] = uOrders;
@@ -1785,7 +1788,12 @@ namespace KamisOfSengoku.Sim
 
         public void CmdSandboxSpawnUnit(string unitKey, float x, float z, int team = 0)
         {
-            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.SandboxSpawnUnit, Text = unitKey, X = x, Z = z, Team = team });
+            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.SandboxSpawnUnit, Text = unitKey, X = x, Z = z, Team = team, Flag = false });
+        }
+
+        public void CmdSandboxSpawnCommander(string unitKey, float x, float z, int team = 0)
+        {
+            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.SandboxSpawnUnit, Text = unitKey, X = x, Z = z, Team = team, Flag = true });
         }
 
         public void CmdSandboxPlaceBuilding(string buildingKey, float x, float z, int team = 0, float rotation = 0f)

@@ -1024,7 +1024,7 @@ namespace KamisOfSengoku.Sim
                         break;
                     case SimCommandKind.SandboxSpawnUnit:
                         if (!string.IsNullOrWhiteSpace(cmd.Text))
-                            SandboxSpawnUnit(cmd.Text, cmd.X, cmd.Z, cmd.Team);
+                            SandboxSpawnUnit(cmd.Text, cmd.X, cmd.Z, cmd.Team, cmd.Flag);
                         break;
                     case SimCommandKind.SandboxPlaceBuilding:
                         if (!string.IsNullOrWhiteSpace(cmd.Text))
@@ -1223,7 +1223,7 @@ namespace KamisOfSengoku.Sim
                     teamHasCommander[u.Team] = true;
             }
             for (int i = 0; i < TeamConstants.TotalTeams; i++) snap.Players[i] = new PlayerSnap(Players[i], teamHasCommander[i]);
-            for (int i = 0; i < Units.Count; i++) snap.Units[i] = new UnitSnap(Units[i]);
+            for (int i = 0; i < Units.Count; i++) snap.Units[i] = new UnitSnap(Units[i], ComputeUnitAttackOutput(Units[i], null).damage);
             for (int i = 0; i < Buildings.Count; i++) snap.Buildings[i] = new BuildingSnap(Buildings[i]);
             for (int i = 0; i < Resources.Count; i++) snap.Resources[i] = new ResourceSnap(Resources[i]);
             int animalOut = 0;
@@ -1689,7 +1689,7 @@ namespace KamisOfSengoku.Sim
 
         public static bool IsSquadCommanderEligible(UnitKind kind)
         {
-            if (kind == UnitKind.Villager || kind == UnitKind.Daimyo || kind == UnitKind.KansaiDragon ||
+            if (kind == UnitKind.Villager || kind == UnitKind.KansaiDragon ||
                 kind == UnitKind.TerracottaWarrior || kind == UnitKind.QuestSamurai || kind == UnitKind.QuestWife ||
                 kind == UnitKind.BanditRaider || kind == UnitKind.EdoiaVillager || kind == UnitKind.ShumonRider ||
                 kind == UnitKind.PeacefulPeasant)
@@ -1722,7 +1722,7 @@ namespace KamisOfSengoku.Sim
                     ez = refUnit.Z;
                 }
                 EmitEvent(SimEventType.ToastNotice, team, ex, ey, ez, refUnitId,
-                    "Командира можно призвать только в Казарме (Додзё, Стрельбище или Конюшне)!");
+                    "Командира можно призвать только в Казарме или Замке (Додзё, Стрельбище, Конюшня, Замок)!");
             }
             return -1;
         }
@@ -1738,7 +1738,7 @@ namespace KamisOfSengoku.Sim
                 b.Kind != BuildingKind.Stable && b.Kind != BuildingKind.Castle)
             {
                 EmitEvent(SimEventType.ToastNotice, team, b.X, b.Y + 1.5f, b.Z, b.Id,
-                    "Командира можно призвать только в Казарме (Додзё, Стрельбище или Конюшне)!");
+                    "Командира можно призвать только в Казарме или Замке (Додзё, Стрельбище, Конюшня, Замок)!");
                 return -1;
             }
             if (!IsSquadCommanderEligible(unitKind)) return -1;
@@ -4128,7 +4128,7 @@ namespace KamisOfSengoku.Sim
             return false;
         }
 
-        public int SandboxSpawnUnit(string unitKey, float x, float z, int team = 0)
+        public int SandboxSpawnUnit(string unitKey, float x, float z, int team = 0, bool asCommander = false)
         {
             if (!GameData.TryParseUnitKind(unitKey, out var uk)) return -1;
             if (!TeamConstants.IsPlayableTeam(team)) team = 0;
@@ -4163,6 +4163,13 @@ namespace KamisOfSengoku.Sim
             {
                 spawned.EyesAwakened = true;
             }
+            if (asCommander && IsSquadCommanderEligible(uk))
+            {
+                spawned.IsSquadCommander = true;
+                spawned.CommanderAuraTimer = 1.5f;
+                spawned.MaxHp = MathF.Round(spawned.MaxHp * 1.30f);
+                spawned.Hp = spawned.MaxHp;
+            }
             spawned.GuardPos = new Vec2(spawned.X, spawned.Z);
             spawned.HasGuardPos = true;
             spawned.IsAutoAcquireOrder = false;
@@ -4170,6 +4177,8 @@ namespace KamisOfSengoku.Sim
             Players[team].Stats.UnitsTrained++;
             RecomputePopulation(team);
             Fog.Update(0f, Units, Buildings, true, SolarReveals);
+            if (spawned.IsSquadCommander)
+                EmitEvent(SimEventType.WarCry, team, spawned.X, spawned.Y + 1.5f, spawned.Z, spawned.Id, "squad_commander");
             EmitEvent(SimEventType.UnitTrained, team, spawned.X, spawned.Y, spawned.Z, spawned.Id, EnumCodec.ToKey(uk));
             return spawned.Id;
         }

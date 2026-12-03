@@ -115,7 +115,8 @@ const UNIT_ANIM_FALLBACKS := {
 const MAX_DYING_CORPSES := 24
 const SPRING_ACTIVE_DIST := 44.0
 
-const CYCLE_DURATION := 180.0
+const CYCLE_DURATION := 240.0
+const DAY_GLIDE_DURATION := 3.2
 const MAX_GRASS_TOTAL := 96000
 const GRASS_CHUNKS := 6
 
@@ -205,10 +206,20 @@ var _tree_petal_drop_cd: float = 0.0
 var _tree_petal_scan_cursor: int = 0
 var _melee_slash_global_cd: float = 0.0
 
-# Day/Night state (0.0=Dawn, 0.24=Radiant Miyazaki Morning, 0.54=Golden-Vermilion Sunset, 0.80=Night)
+# Day/Night state (circular 240s cycle + 3.2s C2 quintic manual glide)
 var day_cycle_time: float = CYCLE_DURATION * 0.24 # Radiant Miyazaki Late Morning by default
 var auto_day_cycle: bool = true
 var _last_phase_name: String = ""
+var _day_glide_active: bool = false
+var _day_glide_start_norm: float = 0.24
+var _day_glide_target_norm: float = 0.24
+var _day_glide_t: float = 0.0
+var _samurai_katana_cache: Dictionary = {}
+var _menpo_mesh_cache: Dictionary = {}
+var _joro_skirt_clean_mesh: ArrayMesh = null
+var _joro_body_clean_mesh: ArrayMesh = null
+var _joro_face_mesh: ArrayMesh = null
+var _joro_biwa_mesh: ArrayMesh = null
 
 # Water ripples
 var _ripples: Array[Vector4] = []
@@ -683,16 +694,20 @@ func _apply_graphics_preset() -> void:
 
 
 func cycle_time_of_day() -> void:
-	var norm := fmod(day_cycle_time / CYCLE_DURATION, 1.0)
-	if norm < 0.18:
-		day_cycle_time = CYCLE_DURATION * 0.24 # Radiant Miyazaki Morning/Day
-	elif norm < 0.48:
-		day_cycle_time = CYCLE_DURATION * 0.54 # Golden-Vermilion Sunset
+	var norm := fposmod(day_cycle_time / CYCLE_DURATION, 1.0)
+	var target_norm := 0.08
+	if norm < 0.17:
+		target_norm = 0.28 # Radiant Miyazaki Morning/Day
+	elif norm < 0.46:
+		target_norm = 0.58 # Golden-Vermilion Sunset
 	elif norm < 0.72:
-		day_cycle_time = CYCLE_DURATION * 0.82 # Moonlit Kagura Night
+		target_norm = 0.82 # Moonlit Kagura Night
 	else:
-		day_cycle_time = CYCLE_DURATION * 0.06 # Sakura Dawn
-	_update_day_night(0.0)
+		target_norm = 0.08 # Sakura Dawn
+	_day_glide_start_norm = norm
+	_day_glide_target_norm = target_norm
+	_day_glide_t = 0.0
+	_day_glide_active = true
 
 
 func get_time_phase_name() -> String:
@@ -780,132 +795,140 @@ func _build_lighting_and_sky() -> void:
 	_env_root.add_child(fill_light)
 
 
+const _DAY_NIGHT_KEYS := [
+	# Pre-Dawn Violet-Rose Glow
+	{ "t": 0.00, "sun": Color(0.92, 0.62, 0.58), "se": 1.38, "fill": Color(0.62, 0.56, 0.82), "fe": 0.46, "st": Color(0.16, 0.22, 0.48), "sh": Color(0.94, 0.66, 0.68), "gh": Color(0.76, 0.54, 0.60), "gb": Color(0.14, 0.14, 0.24), "fc": Color(0.86, 0.68, 0.72), "fd": 0.00118, "an": 0.78, "wr": Color(0.84, 0.62, 0.70), "le": 2.40, "ma": 0.44, "ff": 0.42, "ex": 1.03, "gl": 0.54, "gs": Color(0.24, 0.16, 0.42), "gi": Color(1.06, 0.96, 0.92), "sc": 0.22, "uc": 0.18 },
+	# Sakura Dawn (soft cherry-rose mist & golden rim)
+	{ "t": 0.08, "sun": Color(1.00, 0.80, 0.58), "se": 1.98, "fill": Color(0.84, 0.76, 0.92), "fe": 0.52, "st": Color(0.30, 0.48, 0.80), "sh": Color(1.00, 0.82, 0.68), "gh": Color(0.88, 0.72, 0.64), "gb": Color(0.20, 0.24, 0.30), "fc": Color(1.00, 0.86, 0.76), "fd": 0.00095, "an": 0.82, "wr": Color(0.94, 0.76, 0.68), "le": 1.25, "ma": 0.32, "ff": 0.08, "ex": 1.04, "gl": 0.50, "gs": Color(0.22, 0.20, 0.44), "gi": Color(1.07, 1.00, 0.92), "sc": 0.20, "uc": 0.15 },
+	# Fresh Shinshu Morning
+	{ "t": 0.16, "sun": Color(1.00, 0.93, 0.78), "se": 2.34, "fill": Color(0.64, 0.80, 0.98), "fe": 0.57, "st": Color(0.20, 0.54, 0.90), "sh": Color(0.90, 0.92, 0.92), "gh": Color(0.80, 0.86, 0.82), "gb": Color(0.18, 0.28, 0.34), "fc": Color(0.92, 0.94, 0.94), "fd": 0.00058, "an": 0.70, "wr": Color(0.42, 0.74, 0.92), "le": 0.35, "ma": 0.14, "ff": 0.00, "ex": 1.04, "gl": 0.46, "gs": Color(0.16, 0.22, 0.42), "gi": Color(1.045, 1.005, 0.935), "sc": 0.18, "uc": 0.12 },
+	# Radiant Miyazaki Day
+	{ "t": 0.28, "sun": Color(1.00, 0.95, 0.84), "se": 2.44, "fill": Color(0.56, 0.78, 1.00), "fe": 0.58, "st": Color(0.18, 0.56, 0.92), "sh": Color(0.86, 0.93, 0.96), "gh": Color(0.76, 0.85, 0.82), "gb": Color(0.18, 0.28, 0.34), "fc": Color(0.90, 0.94, 0.96), "fd": 0.00048, "an": 0.66, "wr": Color(0.32, 0.72, 0.94), "le": 0.25, "ma": 0.08, "ff": 0.00, "ex": 1.04, "gl": 0.45, "gs": Color(0.16, 0.22, 0.42), "gi": Color(1.045, 1.005, 0.935), "sc": 0.18, "uc": 0.12 },
+	# Late Afternoon Honey Amber
+	{ "t": 0.42, "sun": Color(1.00, 0.86, 0.60), "se": 2.38, "fill": Color(0.68, 0.74, 0.96), "fe": 0.58, "st": Color(0.24, 0.46, 0.84), "sh": Color(0.98, 0.84, 0.62), "gh": Color(0.88, 0.74, 0.58), "gb": Color(0.22, 0.24, 0.28), "fc": Color(0.98, 0.86, 0.68), "fd": 0.00070, "an": 0.74, "wr": Color(0.82, 0.70, 0.54), "le": 0.85, "ma": 0.22, "ff": 0.00, "ex": 1.04, "gl": 0.48, "gs": Color(0.20, 0.20, 0.44), "gi": Color(1.07, 0.99, 0.90), "sc": 0.20, "uc": 0.14 },
+	# Golden Hour across Mt. Fuji
+	{ "t": 0.51, "sun": Color(1.00, 0.74, 0.42), "se": 2.26, "fill": Color(0.76, 0.64, 0.88), "fe": 0.55, "st": Color(0.26, 0.34, 0.70), "sh": Color(1.00, 0.74, 0.48), "gh": Color(0.92, 0.64, 0.46), "gb": Color(0.22, 0.18, 0.24), "fc": Color(1.00, 0.76, 0.54), "fd": 0.00090, "an": 0.80, "wr": Color(0.98, 0.68, 0.42), "le": 1.65, "ma": 0.34, "ff": 0.15, "ex": 1.05, "gl": 0.52, "gs": Color(0.24, 0.17, 0.42), "gi": Color(1.09, 0.97, 0.88), "sc": 0.22, "uc": 0.18 },
+	# Crimson-Vermilion Edo Sunset
+	{ "t": 0.60, "sun": Color(1.00, 0.55, 0.30), "se": 1.88, "fill": Color(0.58, 0.50, 0.82), "fe": 0.52, "st": Color(0.22, 0.22, 0.52), "sh": Color(1.00, 0.54, 0.36), "gh": Color(0.84, 0.46, 0.36), "gb": Color(0.16, 0.12, 0.20), "fc": Color(0.96, 0.60, 0.46), "fd": 0.00115, "an": 0.82, "wr": Color(0.92, 0.50, 0.36), "le": 3.00, "ma": 0.44, "ff": 0.55, "ex": 1.05, "gl": 0.56, "gs": Color(0.26, 0.15, 0.40), "gi": Color(1.10, 0.94, 0.86), "sc": 0.24, "uc": 0.20 },
+	# Wisteria Dusk Twilight
+	{ "t": 0.69, "sun": Color(0.76, 0.62, 0.86), "se": 1.38, "fill": Color(0.38, 0.44, 0.74), "fe": 0.44, "st": Color(0.11, 0.14, 0.34), "sh": Color(0.46, 0.34, 0.52), "gh": Color(0.32, 0.26, 0.42), "gb": Color(0.08, 0.10, 0.18), "fc": Color(0.44, 0.40, 0.60), "fd": 0.00136, "an": 0.72, "wr": Color(0.42, 0.38, 0.62), "le": 4.00, "ma": 0.48, "ff": 0.88, "ex": 1.03, "gl": 0.54, "gs": Color(0.20, 0.16, 0.42), "gi": Color(1.02, 0.98, 0.96), "sc": 0.20, "uc": 0.14 },
+	# Moonlit Kagura Night
+	{ "t": 0.82, "sun": Color(0.64, 0.78, 1.00), "se": 1.18, "fill": Color(0.32, 0.44, 0.72), "fe": 0.40, "st": Color(0.08, 0.13, 0.26), "sh": Color(0.20, 0.28, 0.48), "gh": Color(0.14, 0.20, 0.34), "gb": Color(0.05, 0.08, 0.15), "fc": Color(0.26, 0.36, 0.58), "fd": 0.00142, "an": 0.66, "wr": Color(0.22, 0.36, 0.62), "le": 4.40, "ma": 0.48, "ff": 1.00, "ex": 1.02, "gl": 0.54, "gs": Color(0.14, 0.20, 0.44), "gi": Color(0.98, 0.99, 1.04), "sc": 0.18, "uc": 0.12 },
+	# Late Night Indigo Hinting Dawn
+	{ "t": 0.92, "sun": Color(0.76, 0.68, 0.84), "se": 1.24, "fill": Color(0.44, 0.46, 0.76), "fe": 0.42, "st": Color(0.10, 0.16, 0.36), "sh": Color(0.52, 0.42, 0.58), "gh": Color(0.38, 0.32, 0.46), "gb": Color(0.09, 0.10, 0.18), "fc": Color(0.50, 0.46, 0.64), "fd": 0.00132, "an": 0.70, "wr": Color(0.48, 0.44, 0.66), "le": 3.60, "ma": 0.46, "ff": 0.82, "ex": 1.02, "gl": 0.52, "gs": Color(0.19, 0.17, 0.42), "gi": Color(1.01, 0.97, 0.94), "sc": 0.20, "uc": 0.14 },
+]
+
+
+static func _quintic01(u: float) -> float:
+	var c := clampf(u, 0.0, 1.0)
+	return c * c * c * (c * (c * 6.0 - 15.0) + 10.0)
+
+
 func _update_day_night(delta: float) -> void:
-	if auto_day_cycle and delta > 0.0:
-		var paused := bool(latest_snapshot.get("paused", false))
-		if not paused:
-			day_cycle_time = fmod(day_cycle_time + delta, CYCLE_DURATION)
+	if delta > 0.0:
+		if _day_glide_active:
+			_day_glide_t += delta / DAY_GLIDE_DURATION
+			if _day_glide_t >= 1.0:
+				_day_glide_active = false
+				day_cycle_time = CYCLE_DURATION * _day_glide_target_norm
+			else:
+				var span := fposmod(_day_glide_target_norm - _day_glide_start_norm, 1.0)
+				if span < 0.01:
+					span = 1.0
+				var norm_now := fposmod(_day_glide_start_norm + span * _quintic01(_day_glide_t), 1.0)
+				day_cycle_time = CYCLE_DURATION * norm_now
+		elif auto_day_cycle:
+			var paused := bool(latest_snapshot.get("paused", false))
+			if not paused:
+				day_cycle_time = fmod(day_cycle_time + delta, CYCLE_DURATION)
 
-	var t := fmod(day_cycle_time / CYCLE_DURATION, 1.0)
-	# Miyazaki Dramatic Oblique 3/4 Cross-Lighting Arc (sun sweeps across the valley — NEVER flat behind camera!)
-	# Smoothstep 4-phase weights: Dawn (0.0..0.18), Day (0.18..0.48), Golden-Vermilion Sunset (0.48..0.72), Night (0.72..1.0)
-	var sun_col: Color
-	var sun_energy: float
-	var sun_rot: Vector3
-	var fill_col: Color
-	var fill_energy: float
-	var sky_top: Color
-	var sky_hor: Color
-	var fog_col: Color
-	var fog_dens: float
-	var water_ref: Color
-	var lantern_e: float
-	var phase_name: String
+	var t := fposmod(day_cycle_time / CYCLE_DURATION, 1.0)
 
-	if t < 0.18:
-		var k := smoothstep(0.0, 0.18, t)
-		sun_col = Color(1.0, 0.78, 0.54).lerp(Color(1.0, 0.95, 0.82), k)
-		sun_energy = lerpf(1.98, 2.42, k)
-		# East-Northeast across valley -> radiant morning cross-light
-		sun_rot = Vector3(lerpf(-25.0, -34.0, k), lerpf(118.0, 134.0, k), 0.0)
-		fill_col = Color(0.84, 0.76, 0.90).lerp(Color(0.56, 0.78, 1.0), k)
-		fill_energy = lerpf(0.52, 0.58, k)
-		sky_top = Color(0.32, 0.48, 0.80).lerp(Color(0.18, 0.56, 0.92), k)
-		sky_hor = Color(1.0, 0.80, 0.66).lerp(Color(0.86, 0.93, 0.96), k)
-		fog_col = Color(1.0, 0.86, 0.76).lerp(Color(0.90, 0.94, 0.96), k)
-		fog_dens = lerpf(0.0011, 0.00050, k)
-		water_ref = Color(0.92, 0.74, 0.68).lerp(Color(0.32, 0.72, 0.94), k)
-		lantern_e = lerpf(1.6, 0.30, k)
-		phase_name = "Рассвет (Сакура)"
-	elif t < 0.48:
-		var k := smoothstep(0.18, 0.48, t)
-		sun_col = Color(1.0, 0.95, 0.82).lerp(Color(1.0, 0.86, 0.58), k)
-		sun_energy = lerpf(2.42, 2.38, k)
-		# Oblique Miyazaki cross-lighting: sweeps right-far -> far-valley Alps (elevation 34°..38°..30°, NEVER overhead!)
-		var elev := -34.0 - sin(k * PI) * 4.5 + k * 4.0
-		var yaw_deg := lerpf(134.0, 168.0, k) if k < 0.55 else lerpf(-192.0, -144.0, (k - 0.55) / 0.45)
-		sun_rot = Vector3(elev, yaw_deg, 0.0)
-		fill_col = Color(0.56, 0.78, 1.0).lerp(Color(0.66, 0.74, 0.96), k)
-		fill_energy = 0.58
-		sky_top = Color(0.18, 0.56, 0.92).lerp(Color(0.24, 0.48, 0.86), k)
-		sky_hor = Color(0.86, 0.93, 0.96).lerp(Color(1.0, 0.84, 0.62), k)
-		fog_col = Color(0.90, 0.94, 0.96).lerp(Color(1.0, 0.86, 0.68), k)
-		fog_dens = lerpf(0.00048, 0.00072, k)
-		water_ref = Color(0.32, 0.72, 0.94).lerp(Color(0.88, 0.70, 0.52), k)
-		lantern_e = lerpf(0.30, 0.85, k)
-		phase_name = "День (Синсю)"
-	elif t < 0.72:
-		var k := smoothstep(0.48, 0.72, t)
-		# Warm luminous golden-vermilion Ghibli twilight across Mt. Fuji (stays radiant, NEVER dim/muddy!)
-		if k < 0.76:
-			var ks := k / 0.76
-			sun_col = Color(1.0, 0.76, 0.42).lerp(Color(1.0, 0.56, 0.30), ks)
-			sun_energy = lerpf(2.35, 1.88, ks)
-			sun_rot = Vector3(lerpf(-29.0, -25.0, ks), lerpf(-144.0, -118.0, ks), 0.0)
-			fill_col = Color(0.74, 0.66, 0.90).lerp(Color(0.56, 0.52, 0.84), ks)
-			fill_energy = lerpf(0.56, 0.52, ks)
-			sky_top = Color(0.28, 0.36, 0.72).lerp(Color(0.24, 0.24, 0.54), ks)
-			sky_hor = Color(1.0, 0.78, 0.48).lerp(Color(1.0, 0.56, 0.36), ks)
-			fog_col = Color(1.0, 0.78, 0.54).lerp(Color(0.96, 0.62, 0.46), ks)
-			fog_dens = lerpf(0.00085, 0.00115, ks)
-			water_ref = Color(1.0, 0.70, 0.40).lerp(Color(0.94, 0.52, 0.36), ks)
-			lantern_e = lerpf(1.4, 3.2, ks)
-		else:
-			var kn := (k - 0.76) / 0.24
-			sun_col = Color(1.0, 0.56, 0.30).lerp(Color(0.64, 0.78, 1.0), kn)
-			sun_energy = lerpf(1.88, 1.18, kn)
-			sun_rot = Vector3(lerpf(-25.0, -34.0, kn), lerpf(-118.0, -136.0, kn), 0.0)
-			fill_col = Color(0.56, 0.52, 0.84).lerp(Color(0.32, 0.44, 0.72), kn)
-			fill_energy = lerpf(0.52, 0.40, kn)
-			sky_top = Color(0.24, 0.24, 0.54).lerp(Color(0.08, 0.13, 0.26), kn)
-			sky_hor = Color(1.0, 0.56, 0.36).lerp(Color(0.20, 0.28, 0.48), kn)
-			fog_col = Color(0.96, 0.62, 0.46).lerp(Color(0.26, 0.36, 0.58), kn)
-			fog_dens = lerpf(0.00115, 0.00145, kn)
-			water_ref = Color(0.94, 0.52, 0.36).lerp(Color(0.22, 0.36, 0.62), kn)
-			lantern_e = lerpf(3.2, 4.4, kn)
-		phase_name = "Закат (Багряный Эдо)"
-	else:
-		var k := smoothstep(0.72, 1.0, t)
-		sun_col = Color(0.64, 0.78, 1.0).lerp(Color(1.0, 0.76, 0.52), k)
-		sun_energy = lerpf(1.18, 1.98, k)
-		sun_rot = Vector3(lerpf(-34.0, -25.0, k), lerpf(-136.0, 118.0, k) if k < 0.5 else lerpf(110.0, 118.0, (k - 0.5) * 2.0), 0.0)
-		fill_col = Color(0.32, 0.44, 0.72).lerp(Color(0.84, 0.76, 0.90), k)
-		fill_energy = lerpf(0.40, 0.52, k)
-		sky_top = Color(0.08, 0.13, 0.26).lerp(Color(0.32, 0.48, 0.80), k)
-		sky_hor = Color(0.20, 0.28, 0.48).lerp(Color(1.0, 0.80, 0.66), k)
-		fog_col = Color(0.26, 0.36, 0.58).lerp(Color(1.0, 0.86, 0.76), k)
-		fog_dens = lerpf(0.00145, 0.0011, k)
-		water_ref = Color(0.22, 0.36, 0.62).lerp(Color(0.92, 0.74, 0.68), k)
-		lantern_e = lerpf(4.4, 1.6, k)
-		phase_name = "Ночь (Фонари Кагура)"
+	# Locate enclosing keyframes around circular [0, 1) clock (9 -> 0 wraps cleanly via t1=1.0)
+	var nkeys := _DAY_NIGHT_KEYS.size()
+	var idx0 := nkeys - 1
+	var idx1 := 0
+	for i in range(nkeys - 1):
+		if t >= float(_DAY_NIGHT_KEYS[i]["t"]) and t < float(_DAY_NIGHT_KEYS[i + 1]["t"]):
+			idx0 = i
+			idx1 = i + 1
+			break
+	var k0: Dictionary = _DAY_NIGHT_KEYS[idx0]
+	var k1: Dictionary = _DAY_NIGHT_KEYS[idx1]
+	var t0: float = float(k0["t"])
+	var t1: float = float(k1["t"]) if idx1 > idx0 else 1.0
+	var local_t := (t - t0) if t >= t0 else (t + 1.0 - t0)
+	var seg_len := maxf(0.001, t1 - t0)
+	var u := _quintic01(local_t / seg_len)
+
+	var sun_col: Color = (k0["sun"] as Color).lerp(k1["sun"] as Color, u)
+	var sun_energy: float = lerpf(float(k0["se"]), float(k1["se"]), u)
+	var fill_col: Color = (k0["fill"] as Color).lerp(k1["fill"] as Color, u)
+	var fill_energy: float = lerpf(float(k0["fe"]), float(k1["fe"]), u)
+	var sky_top: Color = (k0["st"] as Color).lerp(k1["st"] as Color, u)
+	var sky_hor: Color = (k0["sh"] as Color).lerp(k1["sh"] as Color, u)
+	var ground_hor: Color = (k0["gh"] as Color).lerp(k1["gh"] as Color, u)
+	var ground_bot: Color = (k0["gb"] as Color).lerp(k1["gb"] as Color, u)
+	var fog_col: Color = (k0["fc"] as Color).lerp(k1["fc"] as Color, u)
+	var fog_dens: float = lerpf(float(k0["fd"]), float(k1["fd"]), u)
+	var vol_aniso: float = lerpf(float(k0["an"]), float(k1["an"]), u)
+	var water_ref: Color = (k0["wr"] as Color).lerp(k1["wr"] as Color, u)
+	var lantern_e: float = lerpf(float(k0["le"]), float(k1["le"]), u)
+	var mist_alpha: float = lerpf(float(k0["ma"]), float(k1["ma"]), u)
+	var firefly_ratio: float = lerpf(float(k0["ff"]), float(k1["ff"]), u)
+	var exposure: float = lerpf(float(k0["ex"]), float(k1["ex"]), u)
+	var glow_int: float = lerpf(float(k0["gl"]), float(k1["gl"]), u)
+	var grade_shadow: Color = (k0["gs"] as Color).lerp(k1["gs"] as Color, u)
+	var grade_hi: Color = (k0["gi"] as Color).lerp(k1["gi"] as Color, u)
+	var sky_curve: float = lerpf(float(k0["sc"]), float(k1["sc"]), u)
+	var sun_curve: float = lerpf(float(k0["uc"]), float(k1["uc"]), u)
+
+	# 100% C-infinity continuous periodic sun/moon arc (ZERO +/-180 yaw wrap glitches!)
+	var yaw_rad := deg_to_rad(112.0) + t * TAU
+	var pitch_deg := -26.0 - 11.0 * sin((t - 0.06) * TAU)
+	var pitch_rad := deg_to_rad(clampf(pitch_deg, -38.0, -15.0))
+	sun.basis = Basis.from_euler(Vector3(pitch_rad, yaw_rad, 0.0))
 
 	sun.light_color = sun_col
 	sun.light_energy = sun_energy
-	sun.rotation_degrees = sun_rot
 	fill_light.light_color = fill_col
 	fill_light.light_energy = fill_energy
+
 	sky_mat.sky_top_color = sky_top
 	sky_mat.sky_horizon_color = sky_hor
+	sky_mat.ground_horizon_color = ground_hor
+	sky_mat.ground_bottom_color = ground_bot
+	sky_mat.sky_curve = sky_curve
+	sky_mat.sun_curve = sun_curve
+
 	env.volumetric_fog_albedo = fog_col
 	env.volumetric_fog_density = fog_dens
+	env.volumetric_fog_anisotropy = vol_aniso
 	env.fog_light_color = fog_col
+	env.tonemap_exposure = exposure
+	env.glow_intensity = glow_int
+
+	if sobel_mat != null:
+		sobel_mat.set_shader_parameter("shadow_indigo_tint", grade_shadow)
+		sobel_mat.set_shader_parameter("highlight_warm_tint", grade_hi)
 
 	if water_mat != null:
 		water_mat.set_shader_parameter("sky_reflect_color", water_ref)
 
 	_lantern_base_energy = lantern_e
-	# Drifting Hokusai river mist blooms softly at Dawn / Sunset / Night, stays wispy whisper at Day
-	if t < 0.18:
-		_mist_alpha_target = lerpf(0.42, 0.10, smoothstep(0.0, 0.18, t))
-	elif t < 0.48:
-		_mist_alpha_target = lerpf(0.08, 0.24, smoothstep(0.28, 0.48, t))
-	elif t < 0.72:
-		_mist_alpha_target = lerpf(0.32, 0.48, smoothstep(0.48, 0.72, t))
-	else:
-		_mist_alpha_target = lerpf(0.48, 0.42, smoothstep(0.72, 1.0, t))
+	_mist_alpha_target = mist_alpha
 	if _fireflies != null:
-		_fireflies.emitting = lantern_e > 1.6
-		_fireflies.visible = lantern_e > 1.3
+		_fireflies.amount_ratio = clampf(firefly_ratio, 0.0, 1.0)
+		_fireflies.emitting = firefly_ratio > 0.05
+		_fireflies.visible = firefly_ratio > 0.03
+
+	var phase_name := "Ночь (Фонари Кагура)"
+	if t >= 0.03 and t < 0.18:
+		phase_name = "Рассвет (Сакура)"
+	elif t >= 0.18 and t < 0.47:
+		phase_name = "День (Синсю)"
+	elif t >= 0.47 and t < 0.73:
+		phase_name = "Закат (Багряный Эдо)"
 
 	if phase_name != _last_phase_name:
 		_last_phase_name = phase_name
@@ -4025,6 +4048,7 @@ func _sync_units(snap: Dictionary) -> void:
 	var devour_victim_ids: PackedInt32Array = snap.get("unit_devour_victim_ids", PackedInt32Array())
 	var devour_progs: PackedFloat32Array = snap.get("unit_devour_progress", PackedFloat32Array())
 	var attack_progs: PackedFloat32Array = snap.get("unit_attack_progress", PackedFloat32Array())
+	var eff_atks: PackedFloat32Array = snap.get("unit_effective_atk", PackedFloat32Array())
 
 	var focus := _get_focus_world_pos()
 	var gs := get_node_or_null("/root/GameSettings")
@@ -4092,6 +4116,7 @@ func _sync_units(snap: Dictionary) -> void:
 			rec["devour_start_pos"] = Vector3.ZERO
 			rec["devour_has_start"] = false
 		rec["attack_progress"] = attack_progs[i] if i < attack_progs.size() else 0.0
+		rec["effective_attack"] = eff_atks[i] if i < eff_atks.size() else -1.0
 
 		var garrisoned := (fl & FLAG_GARRISONED) != 0
 		rec["garrisoned"] = garrisoned
@@ -4594,13 +4619,20 @@ func _materialize_unit_visual(rec: Dictionary) -> void:
 	_convert_moving_pick_collider(node, "unit", uid)
 	_entities_root.add_child(node)
 
+	# Upgrade weapons/masks (Daimyo Odachi+Menpo, Hatamoto Katana, Akazonae Menpo+Grip, Cavalry Grip)
+	# and strip crude shamisen/eye blobs on Jorogumo BEFORE collecting mesh_surfaces!
+	var hooks: Dictionary = {}
+	if kind in [4, 8, 11, 12]:
+		_upgrade_unit_weapons_and_masks(node, kind, hooks)
+	elif kind == 19:
+		_prepare_jorogumo_clean_meshes(node)
+
 	# Collect shared per-team material references, SpringBoneSimulator3D, Anim, and Multi-LOD Hook Arrays!
 	var mesh_surfaces: Array = [] # Array of [MeshInstance3D, surface_idx, shared_base_mat]
 	var spring_sims: Array = []
 	var anim_player: AnimationPlayer = null
 	var anim_tree: AnimationTree = null
 	var skeleton: Skeleton3D = null
-	var hooks: Dictionary = {}
 	var to_free: Array[Node] = []
 
 	var array_prefixes := [
@@ -4708,9 +4740,14 @@ func _materialize_unit_visual(rec: Dictionary) -> void:
 		if dangling_arrow != null:
 			dangling_arrow.visible = false
 
-	# Distinct Shumon Steppe Nomad Riders (kind 28) & Outlaw Bandit Ronin (kind 26) gear & silhouette!
+	# Distinct Shumon Steppe Nomad Riders (kind 28), Outlaw Bandit Ronin (kind 26), Jorogumo Oiran Biwa (kind 19), & Ozutsu Crew+Wheels (kind 9)!
 	if kind == 28 or kind == 26:
 		_attach_shumon_nomad_visuals(node, skeleton, kind, team, hooks, mesh_surfaces)
+	elif kind == 19:
+		_attach_jorogumo_masterpiece_visuals(node, skeleton, team, tcol, strip_hull, hooks, mesh_surfaces)
+	elif kind == 9:
+		_prepare_ozutsu_clean_anim(anim_player)
+		_attach_ozutsu_wheels_and_crew(node, skeleton, team, tcol, sc, hooks)
 
 	# Immediately initialize Villager gear, tools, carry props & Jorogumo spider parts on spawn
 	# so villagers NEVER draw 5 overlapping tools + 4 overlapping Era hats!
@@ -4721,6 +4758,7 @@ func _materialize_unit_visual(rec: Dictionary) -> void:
 	elif kind == 19:
 		var jm := float(rec.get("joro_morph", 0.0))
 		_set_hook_array_visible(hooks, "Jorogumo_MaidenSkirt", jm < 0.35)
+		_set_hook_array_visible(hooks, "joro_biwa_nodes", jm < 0.35)
 		_set_hook_array_visible(hooks, "Jorogumo_SpiderParts", jm >= 0.20)
 		rec["last_joro_mutated"] = 1 if jm >= 0.5 else 0
 
@@ -4795,14 +4833,20 @@ func _materialize_unit_visual(rec: Dictionary) -> void:
 	# Ensure every cyclic clip loops seamlessly, one-shots do NOT loop, and desync Idle phase per unit!
 	if anim_player != null:
 		_configure_anim_loops(anim_player)
-		var init_clip := _resolve_anim_clip(anim_player, int(rec["anim"]), 0.0)
-		if not init_clip.is_empty():
-			anim_player.play(init_clip)
-			var anim_res := anim_player.get_animation(init_clip)
-			if anim_res != null and anim_res.length > 0.12:
-				anim_player.seek(fmod(float(uid) * 0.37, anim_res.length), true)
-			anim_player.speed_scale = 0.94 + fmod(float(uid) * 0.037, 0.12)
-			rec["last_clip"] = init_clip
+		if kind == 9:
+			anim_player.assigned_animation = "Attack"
+			anim_player.speed_scale = 0.0
+			anim_player.seek(0.0, true)
+			rec["last_clip"] = "Attack"
+		else:
+			var init_clip := _resolve_anim_clip(anim_player, int(rec["anim"]), 0.0)
+			if not init_clip.is_empty():
+				anim_player.play(init_clip)
+				var anim_res := anim_player.get_animation(init_clip)
+				if anim_res != null and anim_res.length > 0.12:
+					anim_player.seek(fmod(float(uid) * 0.37, anim_res.length), true)
+				anim_player.speed_scale = 0.94 + fmod(float(uid) * 0.037, 0.12)
+				rec["last_clip"] = init_clip
 
 	rec["node"] = node
 	rec["mesh_surfaces"] = mesh_surfaces
@@ -5264,7 +5308,7 @@ func _apply_unit_runtime_hooks(rec: Dictionary, kind: int, anim_id: int, fl: int
 	if anim_id == 23:
 		_clear_unit_additive_pose(rec, rec.get("skeleton", null) as Skeleton3D)
 	var ap: AnimationPlayer = rec["anim_player"]
-	if ap != null and not bool(rec["anim_paused"]):
+	if ap != null and not bool(rec["anim_paused"]) and kind != 9:
 		var move_speed: float = maxf(float(rec.get("vel_horiz", 0.0)), float(rec.get("move_speed", 0.0)))
 		var eff_anim_id := anim_id
 		var prev_anim_id := int(rec.get("last_anim", -1))
@@ -5571,10 +5615,11 @@ func _trigger_melee_attack_juice(rec: Dictionary, kind: int, is_heavy: bool) -> 
 		rec["lunge_mag"] = 0.26
 		rec["lunge_speed"] = 4.2
 		rec["lunge_pitch"] = -0.10
-	elif kind == 9: # Ozutsu heavy siege cannon backward recoil kick
-		rec["lunge_mag"] = -0.24
-		rec["lunge_speed"] = 3.4
-		rec["lunge_pitch"] = -0.08
+	elif kind == 9: # Ozutsu siege trebuchet MUST NOT rock or kick violently on attack!
+		rec["lunge_t"] = 0.0
+		rec["lunge_mag"] = 0.0
+		rec["lunge_pitch"] = 0.0
+		return
 	elif kind in [7, 10]: # Teppo / Oda Tanegashima matchlock shoulder recoil kick
 		rec["lunge_mag"] = -0.11
 		rec["lunge_speed"] = 5.4
@@ -8402,6 +8447,10 @@ func _interpolate_entities(delta: float) -> void:
 		var bone_hooks: Dictionary = rec.get("bone_hooks", {})
 		var skel: Skeleton3D = rec["skeleton"]
 
+		# Ozutsu Siege Trebuchet: 4 rolling wheels, boulder, live crew soldiers & jitter-free single-shot scrub!
+		if kind == 9:
+			_update_ozutsu_crew_and_wheels(rec, hooks, anim_id, was_moving, eff_vel, v_horiz, float(rec.get("attack_progress", 0.0)), delta)
+
 		# Demon Jorogumo smooth progressive maiden <-> giant spider metamorphosis (60+ FPS)
 		if kind == 19:
 			var target_morph := 1.0 if (fl & FLAG_JOROGUMO_MUTATED) != 0 else 0.0
@@ -8411,6 +8460,7 @@ func _interpolate_entities(delta: float) -> void:
 			var show_maiden := next_morph < 0.35
 			var show_spider := next_morph >= 0.20
 			_set_hook_array_visible(hooks, "Jorogumo_MaidenSkirt", show_maiden)
+			_set_hook_array_visible(hooks, "joro_biwa_nodes", show_maiden)
 			if hooks.has("Jorogumo_SpiderParts"):
 				var spider_sc := clampf((next_morph - 0.20) / 0.80, 0.15, 1.0)
 				var sp_entry: Variant = hooks["Jorogumo_SpiderParts"]
@@ -10023,14 +10073,898 @@ func _attach_shumon_nomad_visuals(node: Node3D, skel: Skeleton3D, kind: int, _te
 			cba.name = "BanditScarfAttach"
 			cba.bone_name = "chest"
 			skel.add_child(cba)
-			var scarf := MeshInstance3D.new()
+			var scar := MeshInstance3D.new()
+			scar.name = "BanditCollarScarf"
 			var sm := TorusMesh.new()
 			sm.inner_radius = 0.22; sm.outer_radius = 0.46; sm.rings = 12; sm.ring_segments = 7
-			scarf.mesh = sm
-			scarf.material_override = crimson_mat
-			scarf.position = Vector3(0.0, 0.38, 0.0)
-			scarf.scale = Vector3(1.1, 0.7, 1.05)
-			cba.add_child(scarf)
+			scar.mesh = sm
+			scar.material_override = crimson_mat
+			scar.position = Vector3(0.0, 0.38, 0.0)
+			scar.scale = Vector3(1.1, 0.7, 1.05)
+			cba.add_child(scar)
+
+
+func _get_samurai_katana_info() -> Dictionary:
+	if not _samurai_katana_cache.is_empty():
+		return _samurai_katana_cache
+	var pref := _factory.find_prefab("unit_samurai")
+	if pref == null:
+		return {}
+	var tmp := pref.instantiate() as Node3D
+	if tmp == null:
+		return {}
+	var dao := tmp.find_child("curved_dao", true, false) as MeshInstance3D
+	if dao != null and dao.mesh != null:
+		_samurai_katana_cache = {
+			"mesh": dao.mesh,
+			"transform": dao.transform,
+		}
+	tmp.free()
+	return _samurai_katana_cache
+
+
+func _add_comic_surface(st: SurfaceTool, mesh: ArrayMesh, col: Color, rough: float, metal: float, _unused_ds: bool = false) -> void:
+	st.generate_normals()
+	var mat := _factory.make_comic_material(col, false, Color.WHITE, false, rough, metal)
+	st.set_material(mat)
+	st.commit(mesh)
+
+
+func _append_box_to_st(st: SurfaceTool, center: Vector3, half: Vector3, euler_deg: Vector3 = Vector3.ZERO) -> void:
+	var b := Basis.from_euler(Vector3(deg_to_rad(euler_deg.x), deg_to_rad(euler_deg.y), deg_to_rad(euler_deg.z)))
+	var c := [
+		Vector3(-half.x, -half.y, -half.z), Vector3(half.x, -half.y, -half.z),
+		Vector3(half.x, half.y, -half.z), Vector3(-half.x, half.y, -half.z),
+		Vector3(-half.x, -half.y, half.z), Vector3(half.x, -half.y, half.z),
+		Vector3(half.x, half.y, half.z), Vector3(-half.x, half.y, half.z),
+	]
+	for i in range(8):
+		c[i] = center + b * c[i]
+	var faces := [
+		[4, 5, 6, 7], [1, 0, 3, 2], [0, 4, 7, 3], [5, 1, 2, 6], [3, 7, 6, 2], [0, 1, 5, 4]
+	]
+	for f in faces:
+		st.set_uv(Vector2(0, 0)); st.add_vertex(c[f[0]])
+		st.set_uv(Vector2(1, 0)); st.add_vertex(c[f[1]])
+		st.set_uv(Vector2(1, 1)); st.add_vertex(c[f[2]])
+		st.set_uv(Vector2(0, 0)); st.add_vertex(c[f[0]])
+		st.set_uv(Vector2(1, 1)); st.add_vertex(c[f[2]])
+		st.set_uv(Vector2(0, 1)); st.add_vertex(c[f[3]])
+
+
+func _append_tapered_tube_to_st(st: SurfaceTool, pts: Array, r0: float, r1: float, segs: int = 8) -> void:
+	if pts.size() < 2:
+		return
+	var rings: Array = []
+	for i in range(pts.size()):
+		var t: float = float(i) / float(pts.size() - 1)
+		var r: float = lerpf(r0, r1, t)
+		var p: Vector3 = pts[i]
+		var tang: Vector3
+		if i == 0:
+			tang = ((pts[1] as Vector3) - p).normalized()
+		elif i == pts.size() - 1:
+			tang = (p - (pts[i - 1] as Vector3)).normalized()
+		else:
+			tang = ((pts[i + 1] as Vector3) - (pts[i - 1] as Vector3)).normalized()
+		if tang.length_squared() < 1e-6:
+			tang = Vector3.RIGHT
+		var up_ref := Vector3.UP if absf(tang.dot(Vector3.UP)) < 0.92 else Vector3.FORWARD
+		var u_ax := tang.cross(up_ref).normalized()
+		var v_ax := tang.cross(u_ax).normalized()
+		var ring: Array = []
+		for s in range(segs + 1):
+			var a: float = TAU * float(s) / float(segs)
+			ring.append(p + (u_ax * cos(a) + v_ax * sin(a)) * r)
+		rings.append(ring)
+	for i in range(rings.size() - 1):
+		var r_a: Array = rings[i]
+		var r_b: Array = rings[i + 1]
+		for s in range(segs):
+			var a0: Vector3 = r_a[s]
+			var a1: Vector3 = r_a[s + 1]
+			var b0: Vector3 = r_b[s]
+			var b1: Vector3 = r_b[s + 1]
+			st.set_uv(Vector2(0, 0)); st.add_vertex(a0)
+			st.set_uv(Vector2(1, 0)); st.add_vertex(b0)
+			st.set_uv(Vector2(1, 1)); st.add_vertex(b1)
+			st.set_uv(Vector2(0, 0)); st.add_vertex(a0)
+			st.set_uv(Vector2(1, 1)); st.add_vertex(b1)
+			st.set_uv(Vector2(0, 1)); st.add_vertex(a1)
+
+
+func _get_or_build_menpo_mesh(variant: String) -> ArrayMesh:
+	if _menpo_mesh_cache.has(variant):
+		return _menpo_mesh_cache[variant] as ArrayMesh
+	var mesh := ArrayMesh.new()
+	var lacquer_col := Color(0.46, 0.10, 0.09) if variant == "daimyo" else Color(0.66, 0.12, 0.10)
+	var gold_col := Color(0.92, 0.72, 0.24)
+	var tooth_col := Color(0.94, 0.89, 0.72)
+
+	# Surface 0: Sculpted Lacquered Menpo Cheek, Nose & Jaw Plate (x in [-0.21..+0.21], y in [-0.075..+0.24], z proud in front +0.20..+0.45)
+	var st_plate := SurfaceTool.new()
+	st_plate.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var cols: int = 20
+	var rows: int = 12
+	var grid: Array = []
+	for iy in range(rows + 1):
+		var v: float = float(iy) / float(rows) # 0=chin, 1=cheekbones/nose bridge
+		var row_pts: Array = []
+		for ix in range(cols + 1):
+			var u: float = (float(ix) / float(cols)) * 2.0 - 1.0 # -1..+1
+			var au: float = absf(u)
+			var half_w: float = lerpf(0.118, 0.212, pow(v, 0.62)) * (1.0 - 0.06 * maxf(0.0, v - 0.85))
+			var px: float = u * half_w
+			var nose_peak: float = exp(-u * u * 16.0) * smoothstep(0.48, 0.92, v) * 0.048
+			var cheek_scoop: float = -exp(-pow(au - 0.56, 2.0) * 14.0) * smoothstep(0.75, 1.0, v) * 0.022
+			var py: float = lerpf(-0.078, 0.205, v) + nose_peak + cheek_scoop
+			var wrap_z: float = 0.376 - (au * au) * 0.155
+			var chin_proj: float = exp(-v * v * 28.0) * (1.0 - au * 0.6) * 0.036
+			var cheek_ridge: float = exp(-pow(v - 0.62, 2.0) * 20.0) * exp(-pow(au - 0.42, 2.0) * 9.0) * 0.030
+			var nose_proj: float = exp(-u * u * 22.0) * smoothstep(0.42, 0.96, v) * 0.058
+			var mouth_recess: float = -exp(-pow((v - 0.28) / 0.14, 2.0)) * exp(-pow(u / 0.36, 2.0)) * 0.026
+			var pz: float = wrap_z + chin_proj + cheek_ridge + nose_proj + mouth_recess
+			row_pts.append(Vector3(px, py, pz))
+		grid.append(row_pts)
+	var thick_back := Vector3(0.0, 0.0, -0.024)
+	for iy in range(rows):
+		var r0: Array = grid[iy]
+		var r1: Array = grid[iy + 1]
+		for ix in range(cols):
+			var p00: Vector3 = r0[ix]; var p10: Vector3 = r0[ix + 1]
+			var p01: Vector3 = r1[ix]; var p11: Vector3 = r1[ix + 1]
+			# Outward CW winding (+Z normal toward viewer)
+			st_plate.set_uv(Vector2(0, 0)); st_plate.add_vertex(p00)
+			st_plate.set_uv(Vector2(0, 1)); st_plate.add_vertex(p01)
+			st_plate.set_uv(Vector2(1, 1)); st_plate.add_vertex(p11)
+			st_plate.set_uv(Vector2(0, 0)); st_plate.add_vertex(p00)
+			st_plate.set_uv(Vector2(1, 1)); st_plate.add_vertex(p11)
+			st_plate.set_uv(Vector2(1, 0)); st_plate.add_vertex(p10)
+			# Inner shell
+			st_plate.set_uv(Vector2(0, 0)); st_plate.add_vertex(p00 + thick_back)
+			st_plate.set_uv(Vector2(1, 0)); st_plate.add_vertex(p10 + thick_back)
+			st_plate.set_uv(Vector2(1, 1)); st_plate.add_vertex(p11 + thick_back)
+			st_plate.set_uv(Vector2(0, 0)); st_plate.add_vertex(p00 + thick_back)
+			st_plate.set_uv(Vector2(1, 1)); st_plate.add_vertex(p11 + thick_back)
+			st_plate.set_uv(Vector2(0, 1)); st_plate.add_vertex(p01 + thick_back)
+	# Layered urushi chin/throat guard (Yodarekake) tiers below chin
+	for tier in range(2):
+		var ty: float = -0.095 - float(tier) * 0.036
+		var tw: float = 0.132 + float(tier) * 0.024
+		var tz: float = 0.332 - float(tier) * 0.022
+		for side in [-1.0, 1.0]:
+			var seg_pts := [
+				Vector3(0.0, ty, tz + 0.015),
+				Vector3(side * tw * 0.55, ty + 0.005, tz),
+				Vector3(side * tw, ty + 0.015, tz - 0.045),
+			]
+			_append_tapered_tube_to_st(st_plate, seg_pts, 0.015, 0.012, 7)
+	_add_comic_surface(st_plate, mesh, lacquer_col, 0.36, 0.18, true)
+
+	# Surface 1: Gilded Gold Sweeping Kuchihige Mustache, Nose/Cheek Trim & Yodarekake Gold Rivet Rim
+	var st_gold := SurfaceTool.new()
+	st_gold.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for side in [-1.0, 1.0]:
+		var must_pts := [
+			Vector3(side * 0.016, 0.042, 0.412),
+			Vector3(side * 0.068, 0.048, 0.398),
+			Vector3(side * 0.132, 0.068, 0.362),
+			Vector3(side * 0.188, 0.108, 0.312),
+			Vector3(side * 0.214, 0.155, 0.270),
+		]
+		_append_tapered_tube_to_st(st_gold, must_pts, 0.016, 0.005, 8)
+		var trim_pts := [
+			Vector3(0.0, 0.242, 0.416),
+			Vector3(side * 0.055, 0.200, 0.392),
+			Vector3(side * 0.125, 0.180, 0.346),
+			Vector3(side * 0.195, 0.188, 0.270),
+		]
+		_append_tapered_tube_to_st(st_gold, trim_pts, 0.010, 0.008, 7)
+	_append_tapered_tube_to_st(st_gold, [
+		Vector3(-0.105, -0.026, 0.368),
+		Vector3(-0.045, -0.049, 0.396),
+		Vector3(0.0, -0.056, 0.404),
+		Vector3(0.045, -0.049, 0.396),
+		Vector3(0.105, -0.026, 0.368),
+	], 0.011, 0.011, 7)
+	_append_tapered_tube_to_st(st_gold, [
+		Vector3(-0.152, -0.122, 0.262),
+		Vector3(-0.078, -0.136, 0.310),
+		Vector3(0.0, -0.144, 0.326),
+		Vector3(0.078, -0.136, 0.310),
+		Vector3(0.152, -0.122, 0.262),
+	], 0.010, 0.010, 7)
+	_add_comic_surface(st_gold, mesh, gold_col, 0.24, 0.82)
+
+	# Surface 2: Curved Sculpted Ivory-Gold Oni Fangs + Teeth Row
+	var st_fang := SurfaceTool.new()
+	st_fang.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for side in [-1.0, 1.0]:
+		_append_tapered_tube_to_st(st_fang, [
+			Vector3(side * 0.046, -0.020, 0.376),
+			Vector3(side * 0.048, 0.008, 0.392),
+			Vector3(side * 0.042, 0.036, 0.388),
+		], 0.013, 0.002, 7)
+	_append_tapered_tube_to_st(st_fang, [
+		Vector3(-0.034, -0.008, 0.376),
+		Vector3(0.0, -0.011, 0.384),
+		Vector3(0.034, -0.008, 0.376),
+	], 0.008, 0.008, 6)
+	_add_comic_surface(st_fang, mesh, tooth_col, 0.38, 0.15)
+
+	_menpo_mesh_cache[variant] = mesh
+	return mesh
+
+
+func _upgrade_unit_weapons_and_masks(node: Node3D, kind: int, hooks: Dictionary) -> void:
+	# 1. Swap cleaver curved_dao -> real Samurai curved katana/odachi/tachi mesh!
+	var kat_info := _get_samurai_katana_info()
+	if not kat_info.is_empty():
+		var dao := node.find_child("curved_dao", true, false) as MeshInstance3D
+		if dao != null:
+			var sam_mesh: Mesh = kat_info["mesh"] as Mesh
+			var sam_xf: Transform3D = kat_info["transform"] as Transform3D
+			dao.mesh = sam_mesh
+			for si in range(dao.get_surface_override_material_count()):
+				dao.set_surface_override_material(si, null)
+			if kind == 8: # Daimyo Odachi (+36% longer than regular Samurai katana!)
+				dao.transform = Transform3D(sam_xf.basis.scaled_local(Vector3(1.16, 1.36, 1.18)), sam_xf.origin)
+			elif kind == 12: # Tokugawa Hatamoto refined elite katana
+				dao.transform = Transform3D(sam_xf.basis.scaled_local(Vector3(1.06, 1.12, 1.06)), sam_xf.origin)
+			elif kind == 11: # Takeda Akazonae — centered fist grip & forward-up charging Tachi angle!
+				var aka_b := Basis.from_euler(Vector3(deg_to_rad(52.0), deg_to_rad(14.0), deg_to_rad(-8.0))).scaled_local(Vector3(1.05, 1.12, 1.05))
+				dao.transform = Transform3D(aka_b, Vector3(-0.04, 0.14, -0.06))
+				hooks["akazonae_sword"] = dao
+			elif kind == 4: # Kiba Cavalry — centered fist grip & forward-up charging Tachi angle!
+				var cav_b := Basis.from_euler(Vector3(deg_to_rad(52.0), deg_to_rad(14.0), deg_to_rad(-8.0))).scaled_local(Vector3(1.0, 1.05, 1.0))
+				dao.transform = Transform3D(cav_b, Vector3(-0.04, 0.14, -0.06))
+
+	# 2. Replace Daimyo blocky OniWarMask & Akazonae distorted face with true sculpted Japanese Menpo!
+	if kind == 8:
+		var old_mask := node.find_child("Daimyo_OniWarMask", true, false) as MeshInstance3D
+		if old_mask != null and old_mask.get_parent() != null:
+			old_mask.visible = false
+			var menpo := MeshInstance3D.new()
+			menpo.name = "Daimyo_SculptedMenpo"
+			menpo.mesh = _get_or_build_menpo_mesh("daimyo")
+			menpo.transform = old_mask.transform
+			old_mask.get_parent().add_child(menpo)
+	elif kind == 11:
+		var head_att := node.find_child("prop-head", true, false) as Node3D
+		if head_att != null:
+			var face_mi := head_att.find_child("Cube_020", true, false) as MeshInstance3D
+			if face_mi != null:
+				var menpo_a := MeshInstance3D.new()
+				menpo_a.name = "Akazonae_SculptedMenpo"
+				menpo_a.mesh = _get_or_build_menpo_mesh("akazonae")
+				menpo_a.transform = face_mi.transform * Transform3D(Basis.from_scale(Vector3(0.94, 0.94, 0.94)), Vector3(0.0, 0.0, 0.075))
+				head_att.add_child(menpo_a)
+
+
+func _rebuild_mesh_keeping_surfaces(src: ArrayMesh, keep_indices: Array[int]) -> ArrayMesh:
+	var dst := ArrayMesh.new()
+	if src == null:
+		return dst
+	for si in keep_indices:
+		if si < 0 or si >= src.get_surface_count():
+			continue
+		var arr := src.surface_get_arrays(si)
+		var fmt := src.surface_get_format(si)
+		var new_idx := dst.get_surface_count()
+		dst.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr, [], {}, fmt)
+		var mat := src.surface_get_material(si)
+		if mat != null:
+			dst.surface_set_material(new_idx, mat)
+		dst.surface_set_name(new_idx, src.surface_get_name(si))
+	return dst
+
+
+func _prepare_jorogumo_clean_meshes(node: Node3D) -> void:
+	var skirt_mi := node.find_child("Jorogumo_MaidenSkirt", true, false) as MeshInstance3D
+	if skirt_mi != null and skirt_mi.mesh is ArrayMesh:
+		if _joro_skirt_clean_mesh == null:
+			_joro_skirt_clean_mesh = _rebuild_mesh_keeping_surfaces(skirt_mi.mesh as ArrayMesh, [0])
+		skirt_mi.mesh = _joro_skirt_clean_mesh
+		for si in range(skirt_mi.get_surface_override_material_count()):
+			skirt_mi.set_surface_override_material(si, null)
+
+	var body_mi := node.find_child("Jorogumo_Body", true, false) as MeshInstance3D
+	if body_mi != null and body_mi.mesh is ArrayMesh:
+		if _joro_body_clean_mesh == null:
+			var keep: Array[int] = []
+			var src_b := body_mi.mesh as ArrayMesh
+			for bi in range(src_b.get_surface_count()):
+				if src_b.surface_get_name(bi) != "Joro_Eye" and bi != 3:
+					keep.append(bi)
+			_joro_body_clean_mesh = _rebuild_mesh_keeping_surfaces(src_b, keep)
+		body_mi.mesh = _joro_body_clean_mesh
+		for si in range(body_mi.get_surface_override_material_count()):
+			body_mi.set_surface_override_material(si, null)
+
+
+func _eval_joro_face_pt(u: float, v: float) -> Vector3:
+	var au: float = absf(u)
+	var width_env: float = lerpf(0.038, 0.082, pow(sin(v * PI * 0.78), 0.68))
+	var px: float = u * width_env
+	var py: float = lerpf(-0.074, 0.096, v)
+	var arch: float = sqrt(maxf(0.02, 1.0 - au * au * 0.85))
+	var nose: float = exp(-u * u * 12.0) * smoothstep(0.30, 0.56, v) * smoothstep(0.84, 0.58, v) * 0.011
+	var cheek_lift: float = exp(-pow(au - 0.42, 2.0) * 14.0) * exp(-pow(v - 0.50, 2.0) * 18.0) * 0.006
+	var forehead_tuck: float = -smoothstep(0.72, 1.0, v) * 0.038
+	var pz: float = 0.082 + arch * 0.056 + nose + cheek_lift + forehead_tuck
+	return Vector3(px, py, pz)
+
+
+func _get_or_build_joro_face_mesh() -> ArrayMesh:
+	if _joro_face_mesh != null:
+		return _joro_face_mesh
+	var mesh := ArrayMesh.new()
+	# Surface 0: Sculpted Alabaster Porcelain Oiran Face Contour (smooth oval hairline, proud of low-poly geometry)
+	var st_skin := SurfaceTool.new()
+	st_skin.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var cols: int = 26
+	var rows: int = 20
+	var grid: Array = []
+	for iy in range(rows + 1):
+		var v: float = float(iy) / float(rows)
+		var rpts: Array = []
+		for ix in range(cols + 1):
+			var u: float = (float(ix) / float(cols)) * 2.0 - 1.0
+			rpts.append(_eval_joro_face_pt(u, v))
+		grid.append(rpts)
+	for iy in range(rows):
+		var r0: Array = grid[iy]; var r1: Array = grid[iy + 1]
+		for ix in range(cols):
+			st_skin.set_uv(Vector2(0, 0)); st_skin.add_vertex(r0[ix])
+			st_skin.set_uv(Vector2(0, 1)); st_skin.add_vertex(r1[ix])
+			st_skin.set_uv(Vector2(1, 1)); st_skin.add_vertex(r1[ix + 1])
+			st_skin.set_uv(Vector2(0, 0)); st_skin.add_vertex(r0[ix])
+			st_skin.set_uv(Vector2(1, 1)); st_skin.add_vertex(r1[ix + 1])
+			st_skin.set_uv(Vector2(1, 0)); st_skin.add_vertex(r0[ix + 1])
+	_add_comic_surface(st_skin, mesh, Color(0.95, 0.90, 0.86), 0.58, 0.0, true)
+
+	# Helper closure via exact (u, v) sampling so facial features sit +0.0045m proud of skin with ZERO burial!
+	var dz_feat := Vector3(0.0, 0.0, 0.0045)
+
+	# Surface 1: Slender Sumi-e Arched Eyebrows & Graceful Winged Eyeliner
+	var st_ink := SurfaceTool.new()
+	st_ink.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for side in [-1.0, 1.0]:
+		_append_tapered_tube_to_st(st_ink, [
+			_eval_joro_face_pt(side * 0.16, 0.72) + dz_feat,
+			_eval_joro_face_pt(side * 0.36, 0.76) + dz_feat,
+			_eval_joro_face_pt(side * 0.56, 0.72) + dz_feat,
+		], 0.0020, 0.0008, 6)
+		_append_tapered_tube_to_st(st_ink, [
+			_eval_joro_face_pt(side * 0.17, 0.60) + dz_feat,
+			_eval_joro_face_pt(side * 0.34, 0.63) + dz_feat,
+			_eval_joro_face_pt(side * 0.55, 0.65) + dz_feat,
+		], 0.0026, 0.0009, 6)
+	_add_comic_surface(st_ink, mesh, Color(0.08, 0.05, 0.07), 0.42, 0.05)
+
+	# Surface 2: Haunting Golden-Amber Catlike Irises (clearly proud on upper cheek slope!)
+	var st_iris := SurfaceTool.new()
+	st_iris.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for side in [-1.0, 1.0]:
+		_append_tapered_tube_to_st(st_iris, [
+			_eval_joro_face_pt(side * 0.27, 0.58) + dz_feat,
+			_eval_joro_face_pt(side * 0.38, 0.60) + dz_feat,
+		], 0.0042, 0.0042, 7)
+	_add_comic_surface(st_iris, mesh, Color(0.86, 0.62, 0.20), 0.25, 0.10)
+
+	# Surface 3: Delicate Vermilion Rosebud Beni Lips
+	var st_lips := SurfaceTool.new()
+	st_lips.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_append_tapered_tube_to_st(st_lips, [
+		_eval_joro_face_pt(-0.15, 0.26) + dz_feat,
+		_eval_joro_face_pt(-0.06, 0.28) + dz_feat,
+		_eval_joro_face_pt(0.0, 0.275) + dz_feat,
+		_eval_joro_face_pt(0.06, 0.28) + dz_feat,
+		_eval_joro_face_pt(0.15, 0.26) + dz_feat,
+	], 0.0032, 0.0032, 6)
+	_append_tapered_tube_to_st(st_lips, [
+		_eval_joro_face_pt(-0.12, 0.245) + dz_feat,
+		_eval_joro_face_pt(0.0, 0.235) + dz_feat,
+		_eval_joro_face_pt(0.12, 0.245) + dz_feat,
+	], 0.0034, 0.0034, 6)
+	_add_comic_surface(st_lips, mesh, Color(0.78, 0.12, 0.18), 0.35, 0.05)
+
+	_joro_face_mesh = mesh
+	return mesh
+
+
+func _get_or_build_joro_biwa_mesh() -> ArrayMesh:
+	if _joro_biwa_mesh != null:
+		return _joro_biwa_mesh
+	var mesh := ArrayMesh.new()
+	# Local Biwa coords: Y along neck/body axis (-0.28 base -> +0.50 scroll), X width, Z forward face
+	# Surface 0: Deep Lacquered Rosewood Body & Angled Ebikubi Pegbox
+	var st_wood := SurfaceTool.new()
+	st_wood.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var rows: int = 16
+	var cols: int = 18
+	var bgrid: Array = []
+	for iy in range(rows + 1):
+		var v: float = float(iy) / float(rows) # 0..1 across pear body y in [-0.26..+0.24]
+		var py: float = lerpf(-0.26, 0.24, v)
+		# Classic Japanese Biwa pear profile: broad round lower bowl peaking at v=0.30, graceful narrow waist into neck
+		var profile_w: float = sin(pow(v, 0.72) * PI) * lerpf(0.205, 0.042, smoothstep(0.35, 1.0, v))
+		profile_w = maxf(0.028, profile_w)
+		var bowl_d: float = sin(pow(v, 0.65) * PI) * 0.058 + 0.012
+		var rpts: Array = []
+		for ix in range(cols + 1):
+			var th: float = TAU * float(ix) / float(cols)
+			var sx: float = cos(th) * profile_w
+			var sz: float = -absf(sin(th)) * bowl_d if sin(th) < 0.0 else sin(th) * 0.014
+			rpts.append(Vector3(sx, py, sz))
+		bgrid.append(rpts)
+	for iy in range(rows):
+		var r0: Array = bgrid[iy]; var r1: Array = bgrid[iy + 1]
+		for ix in range(cols):
+			st_wood.set_uv(Vector2(0, 0)); st_wood.add_vertex(r0[ix])
+			st_wood.set_uv(Vector2(1, 0)); st_wood.add_vertex(r1[ix])
+			st_wood.set_uv(Vector2(1, 1)); st_wood.add_vertex(r1[ix + 1])
+			st_wood.set_uv(Vector2(0, 0)); st_wood.add_vertex(r0[ix])
+			st_wood.set_uv(Vector2(1, 1)); st_wood.add_vertex(r1[ix + 1])
+			st_wood.set_uv(Vector2(0, 1)); st_wood.add_vertex(r0[ix + 1])
+	# Tapered neck (Sao) & bent pegbox head (Ebikubi)
+	_append_box_to_st(st_wood, Vector3(0.0, 0.34, 0.002), Vector3(0.022, 0.145, 0.014))
+	_append_box_to_st(st_wood, Vector3(0.0, 0.505, -0.028), Vector3(0.024, 0.052, 0.018), Vector3(38.0, 0.0, 0.0))
+	# Rosewood tailpiece bridge (Fukuju) at lower bowl
+	_append_box_to_st(st_wood, Vector3(0.0, -0.17, 0.022), Vector3(0.044, 0.016, 0.012))
+	_add_comic_surface(st_wood, mesh, Color(0.24, 0.075, 0.055), 0.34, 0.12)
+
+	# Surface 1: Warm Cream Paulownia Wood Soundboard Face (clearly in front of bowl at +0.020!)
+	var st_board := SurfaceTool.new()
+	st_board.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for iy in range(rows):
+		var v0: float = float(iy) / float(rows)
+		var v1: float = float(iy + 1) / float(rows)
+		var y0: float = lerpf(-0.24, 0.22, v0); var y1: float = lerpf(-0.24, 0.22, v1)
+		var w0: float = maxf(0.022, sin(pow(v0, 0.72) * PI) * lerpf(0.186, 0.036, smoothstep(0.35, 1.0, v0)))
+		var w1: float = maxf(0.022, sin(pow(v1, 0.72) * PI) * lerpf(0.186, 0.036, smoothstep(0.35, 1.0, v1)))
+		st_board.set_uv(Vector2(0, v0)); st_board.add_vertex(Vector3(-w0, y0, 0.021))
+		st_board.set_uv(Vector2(0, v1)); st_board.add_vertex(Vector3(-w1, y1, 0.021))
+		st_board.set_uv(Vector2(1, v1)); st_board.add_vertex(Vector3(w1, y1, 0.021))
+		st_board.set_uv(Vector2(0, v0)); st_board.add_vertex(Vector3(-w0, y0, 0.021))
+		st_board.set_uv(Vector2(1, v1)); st_board.add_vertex(Vector3(w1, y1, 0.021))
+		st_board.set_uv(Vector2(1, v0)); st_board.add_vertex(Vector3(w0, y0, 0.021))
+	_add_comic_surface(st_board, mesh, Color(0.86, 0.73, 0.52), 0.56, 0.0, true)
+
+	# Surface 2: Crimson & Gold Bachigawa Pickguard + Crescent Soundholes + Silk Tassel
+	var st_crim := SurfaceTool.new()
+	st_crim.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_append_box_to_st(st_crim, Vector3(0.0, -0.025, 0.024), Vector3(0.092, 0.064, 0.004))
+	for sx in [-0.072, 0.072]:
+		_append_tapered_tube_to_st(st_crim, [
+			Vector3(sx - 0.014, 0.072, 0.024),
+			Vector3(sx, 0.088, 0.025),
+			Vector3(sx + 0.014, 0.072, 0.024),
+		], 0.006, 0.004, 6)
+	_append_tapered_tube_to_st(st_crim, [
+		Vector3(0.0, -0.25, 0.0),
+		Vector3(-0.012, -0.33, 0.012),
+		Vector3(-0.024, -0.42, 0.020),
+	], 0.011, 0.004, 7)
+	_add_comic_surface(st_crim, mesh, Color(0.72, 0.11, 0.14), 0.42, 0.10)
+
+	# Surface 3: Ivory Frets (Ji) & Turned Pegs (Tenju) + Bone Nut
+	var st_ivory := SurfaceTool.new()
+	st_ivory.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for fi in range(5):
+		_append_box_to_st(st_ivory, Vector3(0.0, 0.19 + float(fi) * 0.052, 0.024), Vector3(0.026, 0.0055, 0.005))
+	for pi in range(4):
+		var side := -1.0 if (pi % 2 == 0) else 1.0
+		var py: float = 0.478 + float(pi / 2) * 0.038
+		var pz: float = -0.018 - float(pi / 2) * 0.018
+		_append_tapered_tube_to_st(st_ivory, [
+			Vector3(side * 0.020, py, pz),
+			Vector3(side * 0.072, py + 0.006, pz),
+		], 0.0055, 0.010, 7)
+	_add_comic_surface(st_ivory, mesh, Color(0.95, 0.91, 0.80), 0.36, 0.05)
+
+	# Surface 4: 4 Taut Golden Silk Strings & Gilded Bachigawa Trim
+	var st_str := SurfaceTool.new()
+	st_str.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for si in range(4):
+		var x_bot: float = lerpf(-0.021, 0.021, float(si) / 3.0)
+		var x_top: float = lerpf(-0.013, 0.013, float(si) / 3.0)
+		_append_tapered_tube_to_st(st_str, [
+			Vector3(x_bot, -0.17, 0.031),
+			Vector3(x_top, 0.46, 0.025),
+		], 0.0024, 0.0022, 5)
+	_add_comic_surface(st_str, mesh, Color(0.92, 0.74, 0.26), 0.24, 0.82)
+
+	_joro_biwa_mesh = mesh
+	return mesh
+
+
+func _attach_jorogumo_masterpiece_visuals(
+	node: Node3D, skeleton: Skeleton3D, team: int, tcol: Color,
+	strip_hull: bool, hooks: Dictionary, mesh_surfaces: Array
+) -> void:
+	if skeleton == null:
+		return
+	# 1. Sculpted Porcelain Oiran Face on Head bone (replaces creepy orange cube blobs cleanly!)
+	if skeleton.find_bone("Head") >= 0:
+		var hba := BoneAttachment3D.new()
+		hba.name = "JorogumoOiranFaceAttach"
+		hba.bone_name = "Head"
+		skeleton.add_child(hba)
+		var face_mi := MeshInstance3D.new()
+		face_mi.name = "Jorogumo_OiranFace"
+		face_mi.mesh = _get_or_build_joro_face_mesh()
+		_apply_unit_lod_ranges(face_mi, true, false)
+		for s in range(face_mi.mesh.get_surface_count()):
+			var mat := face_mi.get_active_material(s)
+			if mat is ShaderMaterial:
+				var shared_m := _get_shared_team_material(mat as ShaderMaterial, team, tcol, strip_hull)
+				if shared_m != mat:
+					face_mi.set_surface_override_material(s, shared_m)
+				mesh_surfaces.append([face_mi, s, shared_m])
+		hba.add_child(face_mi)
+
+	# 2. High Layered Crimson-Gold Silk Kimono Collar (Eri) on Neck bone
+	if skeleton.find_bone("Neck") >= 0:
+		var nba := BoneAttachment3D.new()
+		nba.name = "JorogumoCollarAttach"
+		nba.bone_name = "Neck"
+		skeleton.add_child(nba)
+		var collar_mi := MeshInstance3D.new()
+		collar_mi.name = "Jorogumo_SilkCollar"
+		var cmesh := ArrayMesh.new()
+		var st_c := SurfaceTool.new()
+		st_c.begin(Mesh.PRIMITIVE_TRIANGLES)
+		for side in [-1.0, 1.0]:
+			_append_tapered_tube_to_st(st_c, [
+				Vector3(0.0, -0.055, 0.088),
+				Vector3(side * 0.058, 0.008, 0.068),
+				Vector3(side * 0.072, 0.055, -0.048),
+				Vector3(0.0, 0.068, -0.082),
+			], 0.022, 0.022, 8)
+		_add_comic_surface(st_c, cmesh, Color(0.58, 0.08, 0.13), 0.45, 0.08)
+		var st_cg := SurfaceTool.new()
+		st_cg.begin(Mesh.PRIMITIVE_TRIANGLES)
+		for side in [-1.0, 1.0]:
+			_append_tapered_tube_to_st(st_cg, [
+				Vector3(0.0, -0.046, 0.094),
+				Vector3(side * 0.050, 0.012, 0.074),
+				Vector3(side * 0.062, 0.056, -0.040),
+			], 0.008, 0.008, 6)
+		_add_comic_surface(st_cg, cmesh, Color(0.88, 0.68, 0.22), 0.25, 0.78)
+		collar_mi.mesh = cmesh
+		_apply_unit_lod_ranges(collar_mi, true, false)
+		for s in range(cmesh.get_surface_count()):
+			var mat := collar_mi.get_active_material(s)
+			if mat is ShaderMaterial:
+				var shared_m := _get_shared_team_material(mat as ShaderMaterial, team, tcol, strip_hull)
+				if shared_m != mat:
+					collar_mi.set_surface_override_material(s, shared_m)
+				mesh_surfaces.append([collar_mi, s, shared_m])
+		nba.add_child(collar_mi)
+
+	# 3. Ornate Pear-Shaped Japanese Biwa Lute (Chest) + Ivory Bachi Plectrum (HandR)
+	var biwa_nodes: Array = []
+	if skeleton.find_bone("Chest") >= 0:
+		var bba := BoneAttachment3D.new()
+		bba.name = "JorogumoBiwaAttach"
+		bba.bone_name = "Chest"
+		skeleton.add_child(bba)
+		var biwa_mi := MeshInstance3D.new()
+		biwa_mi.name = "Jorogumo_OrnateBiwa"
+		biwa_mi.mesh = _get_or_build_joro_biwa_mesh()
+		biwa_mi.position = Vector3(0.08, 0.04, 0.25)
+		biwa_mi.rotation_degrees = Vector3(-14.0, 16.0, -34.0)
+		_apply_unit_lod_ranges(biwa_mi, true, false)
+		for s in range(biwa_mi.mesh.get_surface_count()):
+			var mat := biwa_mi.get_active_material(s)
+			if mat is ShaderMaterial:
+				var shared_m := _get_shared_team_material(mat as ShaderMaterial, team, tcol, strip_hull)
+				if shared_m != mat:
+					biwa_mi.set_surface_override_material(s, shared_m)
+				mesh_surfaces.append([biwa_mi, s, shared_m])
+		bba.add_child(biwa_mi)
+		biwa_nodes.append(biwa_mi)
+
+	if skeleton.find_bone("HandR") >= 0:
+		var rba := BoneAttachment3D.new()
+		rba.name = "JorogumoBachiAttach"
+		rba.bone_name = "HandR"
+		skeleton.add_child(rba)
+		var bachi_mi := MeshInstance3D.new()
+		bachi_mi.name = "Jorogumo_IvoryBachi"
+		var bmesh := ArrayMesh.new()
+		var st_b := SurfaceTool.new()
+		st_b.begin(Mesh.PRIMITIVE_TRIANGLES)
+		_append_box_to_st(st_b, Vector3(0.0, 0.055, 0.025), Vector3(0.011, 0.055, 0.005))
+		_append_box_to_st(st_b, Vector3(0.0, 0.115, 0.032), Vector3(0.042, 0.028, 0.004), Vector3(12.0, 0.0, 0.0))
+		_add_comic_surface(st_b, bmesh, Color(0.95, 0.91, 0.80), 0.34, 0.05)
+		bachi_mi.mesh = bmesh
+		bachi_mi.rotation_degrees = Vector3(24.0, -18.0, 12.0)
+		_apply_unit_lod_ranges(bachi_mi, true, false)
+		for s in range(bmesh.get_surface_count()):
+			var mat := bachi_mi.get_active_material(s)
+			if mat is ShaderMaterial:
+				var shared_m := _get_shared_team_material(mat as ShaderMaterial, team, tcol, strip_hull)
+				if shared_m != mat:
+					bachi_mi.set_surface_override_material(s, shared_m)
+				mesh_surfaces.append([bachi_mi, s, shared_m])
+		rba.add_child(bachi_mi)
+		biwa_nodes.append(bachi_mi)
+	if not biwa_nodes.is_empty():
+		hooks["joro_biwa_nodes"] = biwa_nodes
+
+
+func _prepare_ozutsu_clean_anim(ap: AnimationPlayer) -> void:
+	if ap == null:
+		return
+	if not ap.has_animation("Attack"):
+		return
+	var src_anim := ap.get_animation("Attack")
+	if src_anim == null:
+		return
+	var clean := src_anim.duplicate(true) as Animation
+	clean.loop_mode = Animation.LOOP_NONE
+	# Disable Tb_Root position bounce (track 0 jumps 1.33m vertically/backwards!) so the siege carriage stays rock-solid!
+	if clean.get_track_count() > 0:
+		clean.track_set_enabled(0, false)
+	var lib_name := &""
+	var lib := ap.get_animation_library(lib_name)
+	if lib != null:
+		var cloned_lib := lib.duplicate(false) as AnimationLibrary
+		cloned_lib.add_animation(&"Attack", clean)
+		ap.remove_animation_library(lib_name)
+		ap.add_animation_library(lib_name, cloned_lib)
+	ap.speed_scale = 0.0
+
+
+func _build_ozutsu_wheel_mesh(oak_mat: Material, iron_mat: Material) -> ArrayMesh:
+	var mesh := ArrayMesh.new()
+	var r_rim := 0.355
+	var st_oak := SurfaceTool.new()
+	st_oak.begin(Mesh.PRIMITIVE_TRIANGLES)
+	# Oak wooden wheel rim ring (in YZ plane with axle along X)
+	var rim_segs: int = 18
+	for i in range(rim_segs):
+		var a0: float = TAU * float(i) / float(rim_segs)
+		var a1: float = TAU * float(i + 1) / float(rim_segs)
+		var p0 := Vector3(0.0, cos(a0) * r_rim, sin(a0) * r_rim)
+		var p1 := Vector3(0.0, cos(a1) * r_rim, sin(a1) * r_rim)
+		_append_tapered_tube_to_st(st_oak, [p0, p1], 0.044, 0.044, 6)
+	# 6 heavy oak spokes radiating from hub
+	for sp in range(6):
+		var sa: float = TAU * float(sp) / 6.0
+		_append_tapered_tube_to_st(st_oak, [
+			Vector3(0.0, 0.0, 0.0),
+			Vector3(0.0, cos(sa) * (r_rim - 0.02), sin(sa) * (r_rim - 0.02)),
+		], 0.032, 0.025, 6)
+	st_oak.generate_normals()
+	st_oak.set_material(oak_mat)
+	st_oak.commit(mesh)
+
+	var st_iron := SurfaceTool.new()
+	st_iron.begin(Mesh.PRIMITIVE_TRIANGLES)
+	# Outer forged iron tire band + central iron hub cap
+	for i in range(rim_segs):
+		var a0: float = TAU * float(i) / float(rim_segs)
+		var a1: float = TAU * float(i + 1) / float(rim_segs)
+		_append_tapered_tube_to_st(st_iron, [
+			Vector3(0.0, cos(a0) * (r_rim + 0.026), sin(a0) * (r_rim + 0.026)),
+			Vector3(0.0, cos(a1) * (r_rim + 0.026), sin(a1) * (r_rim + 0.026)),
+		], 0.024, 0.024, 6)
+	_append_tapered_tube_to_st(st_iron, [Vector3(-0.07, 0.0, 0.0), Vector3(0.07, 0.0, 0.0)], 0.088, 0.088, 10)
+	st_iron.generate_normals()
+	st_iron.set_material(iron_mat)
+	st_iron.commit(mesh)
+	return mesh
+
+
+func _attach_ozutsu_wheels_and_crew(node: Node3D, skeleton: Skeleton3D, team: int, tcol: Color, base_sc: float, hooks: Dictionary) -> void:
+	# 1. Lift trebuchet carriage +0.26m so all 4 spoked wheels rest squarely on the ground (axle y = 0.36m!)
+	var tb_root := node.find_child("Trebuchet_Armature_Tb_Root", true, false) as Node3D
+	if tb_root != null:
+		tb_root.position.y += 0.26
+
+	var oak_mat := _factory.make_comic_material(Color(0.36, 0.22, 0.11), false, Color.WHITE, false, 0.80, 0.04)
+	var iron_mat := _factory.make_comic_material(Color(0.18, 0.19, 0.21), false, Color.WHITE, false, 0.44, 0.72)
+	var wheel_mesh := _build_ozutsu_wheel_mesh(oak_mat, iron_mat)
+
+	var rig := Node3D.new()
+	rig.name = "OzutsuWheelsRig"
+	node.add_child(rig)
+
+	var wheel_nodes: Array = []
+	var wheel_positions := [
+		Vector3(-0.82, 0.36, 0.92), Vector3(0.82, 0.36, 0.92),
+		Vector3(-0.82, 0.36, -2.45), Vector3(0.82, 0.36, -2.45),
+	]
+	for wi in range(wheel_positions.size()):
+		var wmi := MeshInstance3D.new()
+		wmi.name = "OzutsuWheel_%d" % wi
+		wmi.mesh = wheel_mesh
+		wmi.position = wheel_positions[wi]
+		_apply_unit_lod_ranges(wmi, true, false)
+		rig.add_child(wmi)
+		wheel_nodes.append(wmi)
+	hooks["ozutsu_wheels"] = wheel_nodes
+
+	# Axles & 2 forward oak pulling shafts extending to crew hands
+	var beam_mesh := ArrayMesh.new()
+	var st_beams := SurfaceTool.new()
+	st_beams.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_append_tapered_tube_to_st(st_beams, [Vector3(-0.86, 0.36, 0.92), Vector3(0.86, 0.36, 0.92)], 0.055, 0.055, 8)
+	_append_tapered_tube_to_st(st_beams, [Vector3(-0.86, 0.36, -2.45), Vector3(0.86, 0.36, -2.45)], 0.055, 0.055, 8)
+	for side in [-1.0, 1.0]:
+		_append_tapered_tube_to_st(st_beams, [
+			Vector3(side * 0.56, 0.52, 0.92),
+			Vector3(side * 0.58, 0.62, 1.98),
+		], 0.044, 0.036, 7)
+	# Crossbar grip handle linking left/right shafts
+	_append_tapered_tube_to_st(st_beams, [Vector3(-0.62, 0.61, 1.92), Vector3(0.62, 0.61, 1.92)], 0.030, 0.030, 7)
+	st_beams.generate_normals()
+	st_beams.set_material(oak_mat)
+	st_beams.commit(beam_mesh)
+	var beams_mi := MeshInstance3D.new()
+	beams_mi.name = "OzutsuAxlesAndShafts"
+	beams_mi.mesh = beam_mesh
+	_apply_unit_lod_ranges(beams_mi, true, false)
+	rig.add_child(beams_mi)
+
+	# 2. Loaded stone boulder inside the sling during windup!
+	if skeleton != null and skeleton.find_bone("prop_projectile") >= 0:
+		var pba := BoneAttachment3D.new()
+		pba.name = "OzutsuBoulderAttach"
+		pba.bone_name = "prop_projectile"
+		skeleton.add_child(pba)
+		var bmi := MeshInstance3D.new()
+		bmi.name = "OzutsuLoadedBoulder"
+		var bsm := SphereMesh.new()
+		bsm.radius = 0.72; bsm.height = 1.44; bsm.radial_segments = 8; bsm.rings = 5
+		bmi.mesh = bsm
+		bmi.material_override = _factory.make_comic_material(Color(0.38, 0.37, 0.35), false, Color.WHITE, false, 0.92, 0.02)
+		bmi.visible = false
+		pba.add_child(bmi)
+		hooks["ozutsu_boulder"] = bmi
+
+	# 3. 2 Live Clan Crew Soldiers (unit_ashigaru, scaled back to real human stature 1.0 / base_sc, spears hidden)
+	var crew_pref := _factory.find_prefab("unit_ashigaru")
+	if crew_pref != null:
+		var crew_list: Array = []
+		var crew_scale: float = 1.0 / maxf(0.5, base_sc)
+		for ci in range(2):
+			var c_node := crew_pref.instantiate() as Node3D
+			if c_node == null:
+				continue
+			c_node.name = "OzutsuCrew_%d" % ci
+			c_node.scale = Vector3.ONE * crew_scale
+			_strip_attachment_colliders_and_hull(c_node, team, tcol)
+			# Hide spear and shield so crew uses hands for shafts, loading & pulling ropes!
+			for hide_name in ["Cylinder_001", "han_shield_02"]:
+				var hn := c_node.find_child(hide_name, true, false) as Node3D
+				if hn != null:
+					hn.visible = false
+			var side_s: float = -1.0 if ci == 0 else 1.0
+			c_node.position = Vector3(side_s * 1.16, 0.0, -0.50)
+			c_node.rotation.y = -side_s * 0.35
+			var c_ap := c_node.find_child("AnimationPlayer", true, false) as AnimationPlayer
+			var c_at := c_node.find_child("AnimationTree", true, false) as AnimationTree
+			if c_at != null:
+				c_at.active = false
+			if c_ap != null:
+				_configure_anim_loops(c_ap)
+				if c_ap.has_animation("Idle"):
+					c_ap.play("Idle")
+					c_ap.seek(float(ci) * 0.45, true)
+			node.add_child(c_node)
+			crew_list.append({
+				"node": c_node,
+				"ap": c_ap,
+				"side": side_s,
+				"last_clip": "Idle",
+			})
+		if not crew_list.is_empty():
+			hooks["ozutsu_crew"] = crew_list
+
+
+func _update_ozutsu_crew_and_wheels(
+	rec: Dictionary, hooks: Dictionary, anim_id: int, was_moving: bool,
+	eff_vel: float, v_horiz: float, atk_prog: float, delta: float
+) -> void:
+	# 1. Smoothly spin all 4 oak-and-iron wheels proportionally to ground travel!
+	if hooks.has("ozutsu_wheels"):
+		var spin: float = float(rec.get("ozutsu_wheel_spin", 0.0)) + (v_horiz * delta) / 0.36
+		rec["ozutsu_wheel_spin"] = spin
+		for wv in (hooks["ozutsu_wheels"] as Array):
+			if wv is Node3D and is_instance_valid(wv):
+				(wv as Node3D).rotation.x = spin
+
+	# 2. Scrub single-shot trebuchet Attack smoothly by sim AttackProgress (ZERO loop / ZERO jitter!)
+	var ap: AnimationPlayer = rec.get("anim_player", null) as AnimationPlayer
+	if ap != null and is_instance_valid(ap):
+		if anim_id == 23:
+			if str(rec.get("last_clip", "")) != "Death" and ap.has_animation("Death"):
+				rec["last_clip"] = "Death"
+				ap.speed_scale = 1.0
+				ap.play("Death", 0.12)
+		elif ap.has_animation("Attack"):
+			if ap.assigned_animation != "Attack":
+				ap.assigned_animation = "Attack"
+			ap.speed_scale = 0.0
+			var seek_t: float = 0.0
+			if atk_prog > 0.005:
+				if atk_prog <= 1.0:
+					seek_t = smoothstep(0.0, 1.0, atk_prog) * 0.233
+				else:
+					seek_t = lerpf(0.233, 0.56, smoothstep(0.0, 1.0, atk_prog - 1.0))
+			ap.seek(seek_t, true)
+			rec["last_clip"] = "Attack"
+
+	# 3. Loaded boulder sits visibly inside sling during windup until launch (0.02..0.92)
+	if hooks.has("ozutsu_boulder"):
+		var bmi := hooks["ozutsu_boulder"] as Node3D
+		if bmi != null and is_instance_valid(bmi):
+			bmi.visible = (anim_id != 23) and (atk_prog > 0.02) and (atk_prog < 0.92)
+
+	# 4. Animate the 2 live clan crew soldiers pulling, loading/firing & dying smoothly!
+	if hooks.has("ozutsu_crew"):
+		var crew_arr: Array = hooks["ozutsu_crew"] as Array
+		var lerp_t: float = minf(1.0, delta * 7.5)
+		var want_attack := (atk_prog > 0.005) or (anim_id == 4)
+		for ce_var in crew_arr:
+			var ce: Dictionary = ce_var
+			var cn: Node3D = ce["node"] as Node3D
+			var cap: AnimationPlayer = ce["ap"] as AnimationPlayer
+			var s_sign: float = float(ce["side"])
+			if cn == null or not is_instance_valid(cn):
+				continue
+			var tgt_pos: Vector3
+			var tgt_yaw: float
+			var tgt_pitch: float = 0.0
+			var want_clip: String = "Idle"
+			var want_spd: float = 1.0
+			if anim_id == 23:
+				tgt_pos = cn.position
+				tgt_yaw = cn.rotation.y
+				want_clip = "Death"
+			elif was_moving:
+				tgt_pos = Vector3(s_sign * 0.72, 0.0, 1.56)
+				tgt_yaw = 0.0
+				tgt_pitch = 0.14
+				want_clip = "Walk"
+				want_spd = clampf(eff_vel / 2.2, 0.75, 1.45)
+			elif want_attack:
+				tgt_pos = Vector3(s_sign * 1.38, 0.0, -1.45)
+				tgt_yaw = -s_sign * 1.25
+				want_clip = "Attack" if (cap != null and cap.has_animation("Attack")) else "Work"
+				want_spd = 0.85
+			else:
+				tgt_pos = Vector3(s_sign * 1.16, 0.0, -0.50)
+				tgt_yaw = -s_sign * 0.35
+				want_clip = "Idle"
+				want_spd = 0.95
+
+			if anim_id != 23:
+				cn.position = cn.position.lerp(tgt_pos, lerp_t)
+				cn.rotation.y = lerp_angle(cn.rotation.y, tgt_yaw, lerp_t)
+				cn.rotation.x = lerpf(cn.rotation.x, tgt_pitch, lerp_t)
+			else:
+				cn.rotation.x = lerpf(cn.rotation.x, 0.0, lerp_t)
+
+			if cap != null and is_instance_valid(cap):
+				var resolved := want_clip if cap.has_animation(want_clip) else ("Idle" if cap.has_animation("Idle") else "")
+				if not resolved.is_empty():
+					var last_c: String = str(ce.get("last_clip", ""))
+					if resolved == "Death":
+						if last_c != "Death":
+							ce["last_clip"] = "Death"
+							cap.play("Death", 0.12)
+							cap.speed_scale = 1.0
+					elif resolved != last_c or not cap.is_playing():
+						ce["last_clip"] = resolved
+						cap.play(resolved, 0.16)
+						cap.speed_scale = want_spd
+					else:
+						cap.speed_scale = want_spd
 
 
 func _ensure_akazonae_bomb_prop(node: Node3D, skel: Skeleton3D, hooks: Dictionary) -> Node3D:
