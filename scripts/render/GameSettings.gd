@@ -11,6 +11,9 @@ extends Node
 signal graphics_preset_changed(preset_index: int)
 signal audio_settings_changed()
 signal perf_overlay_changed(enabled: bool)
+signal language_changed(lang: String)
+
+const SETTINGS_CFG_PATH := "user://settings.cfg"
 
 enum GraphicsPreset {
 	LOW = 0,
@@ -167,11 +170,13 @@ var fsr2_upscale_user_enabled: bool = false
 var show_perf_overlay: bool = false
 var hud_bottom_height: float = 196.0
 
-# Audio settings
+# Audio & Language settings
 var master_volume: float = 0.82
 var sfx_volume: float = 0.85
 var music_volume: float = 0.55
 var muted: bool = false
+var language: String = "ru" # "ru" | "en" (auto-detected from OS locale on first launch)
+var _language_explicit: bool = false
 
 # Universal QA screenshot & resolution CLI support
 var screenshot_path: String = ""
@@ -187,7 +192,9 @@ var _icon_cache: Dictionary = {}
 
 
 func _ready() -> void:
+	_init_language_from_os_or_config()
 	_parse_cmdline_args()
+	TranslationServer.set_locale(language)
 	if not seed_explicit and screenshot_path.is_empty():
 		randomize_seed()
 	Engine.max_fps = 0
@@ -293,6 +300,11 @@ func _parse_cmdline_args() -> void:
 			qa_focus_target = arg.substr(8).strip_edges().to_lower()
 		elif arg == "--open-karma":
 			qa_open_karma = true
+		elif arg.begins_with("--lang="):
+			var lcode := arg.substr(7).strip_edges().to_lower()
+			if lcode == "en" or lcode == "ru":
+				language = lcode
+				_language_explicit = true
 		elif arg.begins_with("--res="):
 			var parts := arg.substr(6).to_lower().split("x")
 			if parts.size() == 2:
@@ -365,7 +377,56 @@ func set_audio_settings(p_master: float, p_sfx: float, p_muted: bool, p_music: f
 	muted = p_muted
 	if p_music >= 0.0:
 		music_volume = clampf(p_music, 0.0, 1.0)
+	_save_user_settings()
 	audio_settings_changed.emit()
+
+
+static func detect_system_language() -> String:
+	var loc := OS.get_locale_language().to_lower()
+	if loc in ["ru", "uk", "be", "kk", "ky"]:
+		return "ru"
+	return "en"
+
+
+func _init_language_from_os_or_config() -> void:
+	language = detect_system_language()
+	var cfg := ConfigFile.new()
+	if cfg.load(SETTINGS_CFG_PATH) == OK:
+		var saved_lang := str(cfg.get_value("general", "language", "")).to_lower()
+		if saved_lang == "ru" or saved_lang == "en":
+			language = saved_lang
+			_language_explicit = true
+		master_volume = clampf(float(cfg.get_value("audio", "master", master_volume)), 0.0, 1.0)
+		sfx_volume = clampf(float(cfg.get_value("audio", "sfx", sfx_volume)), 0.0, 1.0)
+		music_volume = clampf(float(cfg.get_value("audio", "music", music_volume)), 0.0, 1.0)
+		muted = bool(cfg.get_value("audio", "muted", muted))
+
+
+func _save_user_settings() -> void:
+	var cfg := ConfigFile.new()
+	cfg.load(SETTINGS_CFG_PATH)
+	cfg.set_value("general", "language", language)
+	cfg.set_value("audio", "master", master_volume)
+	cfg.set_value("audio", "sfx", sfx_volume)
+	cfg.set_value("audio", "music", music_volume)
+	cfg.set_value("audio", "muted", muted)
+	cfg.save(SETTINGS_CFG_PATH)
+
+
+func set_language(lang_code: String) -> void:
+	var norm := "en" if lang_code.to_lower().begins_with("en") else "ru"
+	_language_explicit = true
+	if language == norm:
+		_save_user_settings()
+		return
+	language = norm
+	TranslationServer.set_locale(language)
+	_save_user_settings()
+	language_changed.emit(language)
+
+
+func is_english() -> bool:
+	return language == "en"
 
 
 func get_grass_ratio() -> float:

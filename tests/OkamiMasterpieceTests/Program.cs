@@ -49,9 +49,10 @@ static class Program
         allPassed &= RunTestH38_YakoKitsuneCorpseDespawn();
         allPassed &= RunTestH39_DragonCannonExplosiveCorpseBlastLaunch();
         allPassed &= RunTestH40_PeasantBuildingAttackAndRepairQuestSafety();
+        allPassed &= RunTestH41_TutorialModeSetupAndSafeProgression();
 
         Console.WriteLine(allPassed
-            ? "\nALL 40 OKAMI MASTERPIECE TDD SUITES PASSED!"
+            ? "\nALL 41 OKAMI MASTERPIECE TDD SUITES PASSED!"
             : "\nONE OR MORE OKAMI MASTERPIECE TDD SUITES FAILED!");
         return allPassed ? 0 : 1;
     }
@@ -4930,6 +4931,47 @@ static class Program
 
         bool ok = failures.Count == 0;
         Console.WriteLine($"  PeasantBldgCombat: destroyed={warriorDestroyedHouse}, plunder={gotPlunder}, vilRepairRedirect={villagerRedirectedToRepair}, repairDone={villagerCompletedRepair}");
+        foreach (var f in failures) Console.WriteLine($"    FAIL: {f}");
+        Console.WriteLine($"  RESULT: {(ok ? "PASS" : "FAIL")}");
+        return ok;
+    }
+
+    static bool RunTestH41_TutorialModeSetupAndSafeProgression()
+    {
+        Console.WriteLine("\n[TEST H41] TutorialModeSetupAndSafeProgression (GameMode.Tutorial, AI Off, 3 Scouts, Bonus Grant, 30s Safe Sim)");
+        var failures = new List<string>();
+        Assert(EnumCodec.TryParseGameMode("tutorial", out var parsedMode) && parsedMode == GameMode.Tutorial,
+            "EnumCodec must parse 'tutorial' to GameMode.Tutorial", failures);
+
+        var sim = new RtsSimulation(new GameConfig
+        {
+            Mode = GameMode.Tutorial,
+            PlayerCiv = CivId.Oda,
+            PlayerCount = 2,
+            Seed = 202607,
+        });
+
+        Assert(sim.Config.Mode == GameMode.Tutorial, "Config.Mode must be Tutorial", failures);
+        Assert(sim.Players[0].Resources.Wood >= 450 && sim.Players[0].Resources.Food >= 400 && sim.Players[0].Spirit >= 109f,
+            $"Tutorial P0 resources/spirit mismatch: W={sim.Players[0].Resources.Wood} F={sim.Players[0].Resources.Food} Sp={sim.Players[0].Spirit}", failures);
+        Assert(sim.TutorialScoutIds.Count == 3, $"Expected 3 tutorial scouts, got {sim.TutorialScoutIds.Count}", failures);
+
+        int aliveScouts = 0;
+        foreach (int sid in sim.TutorialScoutIds)
+            if (sim.Units.Exists(u => u.Id == sid && u.Hp > 0f && u.Team == 1)) aliveScouts++;
+        Assert(aliveScouts == 3, $"All 3 tutorial scouts must be alive on team 1 (got {aliveScouts})", failures);
+
+        float tcHp0 = sim.Buildings.Find(b => b.Team == 0 && b.Kind == BuildingKind.TownCenter)?.Hp ?? 0f;
+        for (int t = 0; t < 600; t++) sim.Step(RtsSimulation.FixedTimestep); // 30s safe sim
+        float tcHpAfter = sim.Buildings.Find(b => b.Team == 0 && b.Kind == BuildingKind.TownCenter)?.Hp ?? 0f;
+        Assert(tcHp0 > 0f && tcHpAfter >= tcHp0 - 0.1f, $"Player TC must remain unharmed during tutorial idle (before={tcHp0}, after={tcHpAfter})", failures);
+
+        float wBefore = sim.Players[0].Resources.Wood;
+        sim.GrantTutorialBonus(0, 120, 100, 80, 50, 40f);
+        Assert(sim.Players[0].Resources.Wood >= wBefore + 119f, "GrantTutorialBonus must add resources", failures);
+
+        bool ok = failures.Count == 0;
+        Console.WriteLine($"  TutorialMode: scouts={aliveScouts}/3, tcSafe={tcHpAfter >= tcHp0 - 0.1f}, bonusOk={sim.Players[0].Resources.Wood >= wBefore + 119f}");
         foreach (var f in failures) Console.WriteLine($"    FAIL: {f}");
         Console.WriteLine($"  RESULT: {(ok ? "PASS" : "FAIL")}");
         return ok;

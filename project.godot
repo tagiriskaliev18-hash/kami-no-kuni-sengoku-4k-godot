@@ -10,8 +10,8 @@ config_version=5
 
 [application]
 
-config/name="Kami no Kuni: Sengoku Legends 4K"
-config/description="4K AAA Ukiyo-e / Sumi-e Sengoku RTS Remaster (Godot 4.7.2 .NET Forward+)"
+config/name="Kami no Kuni: Sengoku Legends"
+config/description="Ukiyo-e / Sumi-e Sengoku Real-Time Strategy (Godot 4.7.2 .NET Forward+)"
 run/main_scene="res://scenes/loading_warmup.tscn"
 config/features=PackedStringArray("4.7", "C#", "Forward Plus")
 boot_splash/bg_color=Color(0.055, 0.045, 0.075, 1)

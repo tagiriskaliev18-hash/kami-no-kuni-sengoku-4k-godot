@@ -8,6 +8,7 @@ extends Node3D
 var world: WorldController
 var cam_input: RtsCameraInput
 var hud: RtsHud
+var tutorial_director: TutorialDirector
 
 
 func _ready() -> void:
@@ -24,3 +25,12 @@ func _ready() -> void:
 	hud.name = "RtsHud"
 	add_child(hud)
 	hud.setup(world, cam_input)
+
+	var gs := get_node_or_null("/root/GameSettings")
+	var is_tut: bool = (world.sim_bridge != null and world.sim_bridge.has_method("IsTutorialMode") and bool(world.sim_bridge.IsTutorialMode())) \
+		or (gs != null and str(gs.mode).to_lower() == "tutorial")
+	if is_tut:
+		tutorial_director = TutorialDirector.new()
+		tutorial_director.name = "TutorialDirector"
+		add_child(tutorial_director)
+		tutorial_director.setup(world, cam_input, hud)

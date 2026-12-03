@@ -240,10 +240,17 @@ namespace KamisOfSengoku.Sim
                 Config.PopulationLimit = Math.Max(Config.PopulationLimit, 200);
                 Config.RevealMap = true;
             }
+            else if (Config.Mode == GameMode.Tutorial)
+            {
+                Config.PlayerCount = 2;
+                Config.StartingAge = 1;
+                Config.PopulationLimit = Math.Max(Config.PopulationLimit, 80);
+                Config.RevealMap = false;
+            }
 
             Config.PlayerCount = Math.Clamp(Config.PlayerCount, 2, 5);
             Config.StartingAge = Math.Clamp(Config.StartingAge, 1, 4);
-            _aiEnabled = Config.Mode != GameMode.Training;
+            _aiEnabled = Config.Mode != GameMode.Training && Config.Mode != GameMode.Tutorial;
 
             if (Config.ActiveTeams != null && Config.ActiveTeams.Length > 0)
             {
@@ -301,7 +308,7 @@ namespace KamisOfSengoku.Sim
                 if (!_humanTeams.Contains(t))
                     _ais.Add(new StrategicAi(t, Config.Difficulty));
             }
-            _aiEnabled = Config.Mode != GameMode.Training && _ais.Count > 0;
+            _aiEnabled = Config.Mode != GameMode.Training && Config.Mode != GameMode.Tutorial && _ais.Count > 0;
 
             SpawnInitialWorld(activeSet);
             SpawnQuestSettlements();
@@ -314,6 +321,10 @@ namespace KamisOfSengoku.Sim
             {
                 SpawnStressTest400World();
             }
+            else if (Config.Mode == GameMode.Tutorial)
+            {
+                SpawnTutorialEncounter();
+            }
 
             Nav.RebuildObstacles(Buildings, Resources);
             _resourceSpatial.Rebuild(Resources);
@@ -324,13 +335,61 @@ namespace KamisOfSengoku.Sim
             _latestSnapshot = BuildRenderSnapshot();
         }
 
+        public (float X, float Z) TutorialScoutCampPos { get; private set; }
+        public readonly List<int> TutorialScoutIds = new();
+
+        private void SpawnTutorialEncounter()
+        {
+            var bp = Map.PlayerBases[0];
+            float dx = -bp.X;
+            float dz = -bp.Z;
+            float dlen = MathF.Max(1f, MathF.Sqrt(dx * dx + dz * dz));
+            float fx = dx / dlen;
+            float fz = dz / dlen;
+            float cx = Math.Clamp(bp.X + fx * 30f, -MapData.MapHalf + 18f, MapData.MapHalf - 18f);
+            float cz = Math.Clamp(bp.Z + fz * 30f, -MapData.MapHalf + 18f, MapData.MapHalf - 18f);
+            // Ensure dry passable ground near camp
+            if (Map.SampleHeight(cx, cz) < 0.25f)
+            {
+                cx = Math.Clamp(bp.X + fx * 22f, -MapData.MapHalf + 18f, MapData.MapHalf - 18f);
+                cz = Math.Clamp(bp.Z + fz * 22f, -MapData.MapHalf + 18f, MapData.MapHalf - 18f);
+            }
+            TutorialScoutCampPos = (cx, cz);
+            TutorialScoutIds.Clear();
+            float facePlayer = MathF.Atan2(bp.X - cx, bp.Z - cz);
+            for (int i = 0; i < 3; i++)
+            {
+                float off = (i - 1) * 2.4f;
+                float sx = cx - fz * off;
+                float sz = cz + fx * off;
+                var scout = SpawnUnitEntity(1, UnitKind.Ashigaru, sx, sz, facePlayer);
+                scout.Stance = Stance.StandGround;
+                scout.MaxHp = 55f;
+                scout.Hp = 55f;
+                TutorialScoutIds.Add(scout.Id);
+            }
+        }
+
+        public void GrantTutorialBonus(int team, int wood, int food, int gold, int stone, float spirit)
+        {
+            if (Config.Mode != GameMode.Tutorial || !IsValidTeam(team)) return;
+            var p = Players[team];
+            p.Resources.Wood += Math.Max(0, wood);
+            p.Resources.Food += Math.Max(0, food);
+            p.Resources.Gold += Math.Max(0, gold);
+            p.Resources.Stone += Math.Max(0, stone);
+            p.Spirit = Math.Clamp(p.Spirit + Math.Max(0f, spirit), 0f, p.MaxSpirit);
+        }
+
         private PlayerState CreatePlayerState(int team, CivId civ, string name)
         {
             Resources res = Config.StartingResources ?? (Config.Mode == GameMode.Training
                 ? new Resources(2500, 2500, 2500, 2500)
-                : Config.Mode == GameMode.StressTest400
-                    ? new Resources(5000, 5000, 5000, 5000)
-                    : GetDefaultStartingResources(Config.StartingAge));
+                : Config.Mode == GameMode.Tutorial && team == 0
+                    ? new Resources(450, 400, 280, 200)
+                    : Config.Mode == GameMode.StressTest400
+                        ? new Resources(5000, 5000, 5000, 5000)
+                        : GetDefaultStartingResources(Config.StartingAge));
             const float maxSpirit = 150f;
             return new PlayerState
             {
@@ -339,7 +398,9 @@ namespace KamisOfSengoku.Sim
                 Name = name,
                 Age = Config.StartingAge,
                 Resources = res,
-                Spirit = (Config.Mode == GameMode.Training && team == 0) ? maxSpirit : 60f,
+                Spirit = (Config.Mode == GameMode.Training && team == 0)
+                    ? maxSpirit
+                    : (Config.Mode == GameMode.Tutorial && team == 0 ? 110f : 60f),
                 MaxSpirit = maxSpirit,
                 MaxPopCap = Config.PopulationLimit,
             };

@@ -5,12 +5,12 @@
 
 [Setup]
 AppId={{8E4C7A21-5D1B-4F62-9A3E-71C4B89E4A01}
-AppName=Kami no Kuni: Sengoku Legends 4K
-AppVerName=Kami no Kuni: Sengoku Legends 4K (v1.2 Remaster)
-AppVersion=1.2.0.0
+AppName=Kami no Kuni: Sengoku Legends
+AppVerName=Kami no Kuni: Sengoku Legends (v1.2.1)
+AppVersion=1.2.1.0
 AppPublisher=Kami no Kuni Studio
-DefaultDirName={autopf}\Kami no Kuni Sengoku Legends 4K
-DefaultGroupName=Kami no Kuni 4K
+DefaultDirName={autopf}\Kami no Kuni Sengoku Legends
+DefaultGroupName=Kami no Kuni
 DisableWelcomePage=no
 DisableProgramGroupPage=yes
 DisableDirPage=no
@@ -18,9 +18,9 @@ CloseApplications=yes
 RestartApplications=no
 OutputDir=..\..
 OutputBaseFilename=KamiNoKuni_4K_Setup
-SetupIconFile=okami.ico
+SetupIconFile=..\assets\branding\app_icon.ico
 UninstallDisplayIcon={app}\KamisOfSengoku_4K.exe
-UninstallDisplayName=Kami no Kuni: Sengoku Legends 4K
+UninstallDisplayName=Kami no Kuni: Sengoku Legends
 WizardStyle=modern dynamic
 WizardImageFile=wizard_side.bmp,wizard_side_200.bmp
 WizardSmallImageFile=wizard_small.bmp,wizard_small_200.bmp
@@ -36,6 +36,7 @@ PrivilegesRequiredOverridesAllowed=dialog
 
 [Languages]
 Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
+Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Messages]
 WelcomeLabel1=Добро пожаловать в мир «Kami no Kuni: Sengoku Legends 4K»
@@ -52,13 +53,13 @@ Name: "startmenu"; Description: "Создать ярлык в меню «Пус�
 Source: "..\build\KamisOfSengoku_4K.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\build\KamisOfSengoku_4K.pck"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\build\data_KamisOfSengoku_windows_x86_64\*"; DestDir: "{app}\data_KamisOfSengoku_windows_x86_64"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "okami.ico"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\assets\branding\app_icon.ico"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{autodesktop}\Kami no Kuni 4K"; Filename: "{app}\KamisOfSengoku_4K.exe"; WorkingDir: "{app}"; IconFilename: "{app}\okami.ico"; Comment: "Kami no Kuni: Sengoku Legends 4K"; Tasks: desktopicon
-Name: "{code:GetCustomShortcutDir}\Kami no Kuni 4K"; Filename: "{app}\KamisOfSengoku_4K.exe"; WorkingDir: "{app}"; IconFilename: "{app}\okami.ico"; Comment: "Kami no Kuni: Sengoku Legends 4K"; Tasks: customshortcut
-Name: "{group}\Kami no Kuni 4K"; Filename: "{app}\KamisOfSengoku_4K.exe"; WorkingDir: "{app}"; IconFilename: "{app}\okami.ico"; Comment: "Kami no Kuni: Sengoku Legends 4K"; Tasks: startmenu
-Name: "{group}\{cm:UninstallProgram,Kami no Kuni: Sengoku Legends 4K}"; Filename: "{uninstallexe}"; IconFilename: "{app}\okami.ico"; Tasks: startmenu
+Name: "{autodesktop}\Kami no Kuni 4K"; Filename: "{app}\KamisOfSengoku_4K.exe"; WorkingDir: "{app}"; IconFilename: "{app}\app_icon.ico"; Comment: "Kami no Kuni: Sengoku Legends 4K"; Tasks: desktopicon
+Name: "{code:GetCustomShortcutDir}\Kami no Kuni 4K"; Filename: "{app}\KamisOfSengoku_4K.exe"; WorkingDir: "{app}"; IconFilename: "{app}\app_icon.ico"; Comment: "Kami no Kuni: Sengoku Legends 4K"; Tasks: customshortcut
+Name: "{group}\Kami no Kuni 4K"; Filename: "{app}\KamisOfSengoku_4K.exe"; WorkingDir: "{app}"; IconFilename: "{app}\app_icon.ico"; Comment: "Kami no Kuni: Sengoku Legends 4K"; Tasks: startmenu
+Name: "{group}\{cm:UninstallProgram,Kami no Kuni: Sengoku Legends 4K}"; Filename: "{uninstallexe}"; IconFilename: "{app}\app_icon.ico"; Tasks: startmenu
 
 [Run]
 Filename: "{app}\KamisOfSengoku_4K.exe"; Description: "Запустить Kami no Kuni: Sengoku Legends 4K"; Flags: nowait postinstall skipifsilent

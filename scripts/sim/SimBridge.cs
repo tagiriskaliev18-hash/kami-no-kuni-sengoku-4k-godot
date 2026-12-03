@@ -1097,6 +1097,40 @@ namespace KamisOfSengoku.Sim
 
         public bool IsTrainingMode() => _sim != null && _sim.Config.Mode == GameMode.Training;
 
+        public bool IsTutorialMode() => _sim != null && _sim.Config.Mode == GameMode.Tutorial;
+
+        public Vector3 GetTutorialScoutCampPos()
+        {
+            var sim = _sim;
+            if (sim == null) return Vector3.Zero;
+            var pos = sim.TutorialScoutCampPos;
+            float y = sim.Map.SampleHeight(pos.X, pos.Z);
+            return new Vector3(pos.X, y, pos.Z);
+        }
+
+        public int GetTutorialScoutsRemaining()
+        {
+            var sim = _sim;
+            if (sim == null) return 0;
+            int alive = 0;
+            foreach (int sid in sim.TutorialScoutIds)
+            {
+                foreach (var u in sim.Units)
+                {
+                    if (u.Id == sid && u.Hp > 0f) { alive++; break; }
+                }
+            }
+            return alive;
+        }
+
+        public void CmdTutorialGrantBonus(int wood, int food, int gold, int stone, float spirit)
+        {
+            lock (_lifecycleLock)
+            {
+                _sim?.GrantTutorialBonus(0, wood, food, gold, stone, spirit);
+            }
+        }
+
         public GArray GetQuestLog() => GetQuestLogForTeam(Math.Clamp(_localTeam, 0, 4));
 
         public GArray GetQuestLogForTeam(int viewerTeam)

@@ -586,6 +586,8 @@ func setup(p_world: WorldController, p_cam: RtsCameraInput) -> void:
 
 	if gs != null and gs.has_signal("perf_overlay_changed") and not gs.is_connected("perf_overlay_changed", _on_gs_perf_overlay_changed):
 		gs.connect("perf_overlay_changed", _on_gs_perf_overlay_changed)
+	if gs != null and gs.has_signal("language_changed") and not gs.is_connected("language_changed", _on_gs_language_changed):
+		gs.connect("language_changed", _on_gs_language_changed)
 	if cam_input.has_signal("toast_notice") and not cam_input.is_connected("toast_notice", _on_toast_notice):
 		cam_input.connect("toast_notice", _on_toast_notice)
 	if world.has_signal("toast_notice") and not world.is_connected("toast_notice", _on_toast_notice):
@@ -620,6 +622,7 @@ func setup(p_world: WorldController, p_cam: RtsCameraInput) -> void:
 	_refresh_selection_and_commands(true)
 	_refresh_hud_live()
 	_install_smart_tooltip_interceptor()
+	Loc.apply_to_tree(self)
 
 	# QA CLI visual inspection flags (--open-karma / --open-pause)
 	var open_pause_qa := false
@@ -648,9 +651,24 @@ func _exit_tree() -> void:
 		gs.disconnect("perf_overlay_changed", _on_gs_perf_overlay_changed)
 
 
+var _loc_refresh_accum: float = 0.0
+
+
+func _on_gs_language_changed(_lang: String) -> void:
+	Loc.apply_to_tree(self)
+	if _settings_modal != null and is_instance_valid(_settings_modal):
+		Loc.apply_to_tree(_settings_modal)
+
+
 func _process(delta: float) -> void:
 	if world == null:
 		return
+
+	if Loc.is_en():
+		_loc_refresh_accum += delta
+		if _loc_refresh_accum >= 0.35:
+			_loc_refresh_accum = 0.0
+			Loc.apply_to_tree(self)
 
 	# Smoothly fade multiplayer chat history when chat input is closed and idle
 	if _chat_log_panel != null and _chat_root != null and _chat_root.visible:

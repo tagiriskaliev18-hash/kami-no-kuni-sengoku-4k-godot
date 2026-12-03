@@ -25,6 +25,7 @@ var _settings_card: PanelContainer
 
 # Settings controls
 var _preset_opt: OptionButton
+var _lang_opt: OptionButton
 var _ink_check: CheckBox
 var _rtx_gi_check: CheckBox
 var _fsr2_check: CheckBox
@@ -363,6 +364,28 @@ func _build_settings_card(parent: Control) -> void:
 	vb.add_child(JapaneseUiTheme.make_brush_divider(7.0, Color(0.92, 0.78, 0.44, 0.62)))
 	vb.add_child(_make_section_heading("Звук и интерфейс"))
 
+	var lang_row := HBoxContainer.new()
+	lang_row.add_theme_constant_override("separation", 14)
+	vb.add_child(lang_row)
+
+	var lang_lbl := Label.new()
+	lang_lbl.text = "Язык / Language"
+	lang_lbl.custom_minimum_size = Vector2(210.0, 0.0)
+	lang_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	JapaneseUiTheme.style_ui_bold_label(lang_lbl, 15, JapaneseUiTheme.COL_HEADING)
+	lang_row.add_child(lang_lbl)
+
+	_lang_opt = OptionButton.new()
+	_lang_opt.set_meta("_loc_skip", true)
+	_lang_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_lang_opt.custom_minimum_size = Vector2(0.0, 38.0)
+	_lang_opt.add_item("Русский", 0)
+	_lang_opt.add_item("English", 1)
+	_lang_opt.add_theme_font_size_override("font_size", 15)
+	_lang_opt.item_selected.connect(_on_lang_selected)
+	JapaneseUiTheme.apply_urushi_button(_lang_opt, Color.WHITE, 14, 6, false, false)
+	lang_row.add_child(_lang_opt)
+
 	var master_pair := _make_slider_row(vb, "Общая громкость", 0.0, 1.0, 0.02, _on_audio_changed)
 	_master_slider = master_pair["slider"] as HSlider
 	_master_val_lbl = master_pair["val"] as Label
@@ -569,6 +592,17 @@ func sync_from_settings() -> void:
 
 	if _reveal_check != null:
 		_reveal_check.set_pressed_no_signal(bool(gs.reveal_map))
+
+	if _lang_opt != null:
+		_lang_opt.select(1 if gs.is_english() else 0)
+	Loc.apply_to_tree(self)
+
+
+func _on_lang_selected(idx: int) -> void:
+	var gs := get_node_or_null("/root/GameSettings")
+	if gs != null and gs.has_method("set_language"):
+		gs.set_language("en" if idx == 1 else "ru")
+	Loc.apply_to_tree(self)
 
 
 func _on_preset_selected(idx: int) -> void:

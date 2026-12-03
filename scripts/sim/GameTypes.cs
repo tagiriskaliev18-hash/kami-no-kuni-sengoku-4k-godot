@@ -30,6 +30,7 @@ namespace KamisOfSengoku.Sim
         Skirmish = 0,
         Training = 1,
         StressTest400 = 2,
+        Tutorial = 3,
     }
 
     public enum DifficultyLevel : byte
@@ -2460,6 +2461,7 @@ namespace KamisOfSengoku.Sim
         public static bool TryParseGameMode(string s, out GameMode m)
         {
             if (string.Equals(s, "training", StringComparison.OrdinalIgnoreCase)) { m = GameMode.Training; return true; }
+            if (string.Equals(s, "tutorial", StringComparison.OrdinalIgnoreCase)) { m = GameMode.Tutorial; return true; }
             if (string.Equals(s, "stresstest400", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(s, "stress_test_400", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(s, "stress", StringComparison.OrdinalIgnoreCase))

@@ -107,11 +107,15 @@ func _ready() -> void:
 		_selected_civ = str(gs.player_civ)
 		if gs.has_signal("graphics_preset_changed"):
 			gs.graphics_preset_changed.connect(_on_graphics_preset_changed)
+		if gs.has_signal("language_changed"):
+			gs.language_changed.connect(_on_language_changed)
 
 	_build_living_keyart_backdrop()
 	_build_menu_ui()
+	_build_language_quick_toggle()
 	_apply_preset()
 	_refresh_clan_visuals()
+	Loc.apply_to_tree(self)
 
 	# Check QA CLI flags (--open-scroll / --open-training / --open-settings / --open-mp / --open-mp-room)
 	var start_page := MenuPage.HOME
@@ -362,6 +366,7 @@ func _build_home_page() -> void:
 
 	var nav_items := [
 		{ "label": "Новая битва",   "action": func() -> void: _switch_page(MenuPage.SKIRMISH) },
+		{ "label": "Обучение",      "action": func() -> void: _launch_match("tutorial") },
 		{ "label": "Сетевая игра",  "action": func() -> void: _switch_page(MenuPage.MULTIPLAYER) },
 		{ "label": "Тренировка",    "action": func() -> void: _switch_page(MenuPage.TRAINING) },
 		{ "label": "Настройки",     "action": func() -> void: _switch_page(MenuPage.SETTINGS) },
@@ -898,6 +903,13 @@ func _launch_match(mode_name: String) -> void:
 			gs.difficulty = "easy"
 			gs.player_count = 2
 			gs.reveal_map = true
+		elif mode_name == "tutorial":
+			gs.player_civ = "oda"
+			gs.difficulty = "easy"
+			gs.player_count = 2
+			gs.reveal_map = false
+			gs.seed = 202607
+			gs.seed_explicit = true
 		else:
 			var diffs := ["easy", "normal", "hard"]
 			gs.difficulty = diffs[clampi(_diff_opt.selected if _diff_opt != null else 1, 0, 2)]
@@ -905,6 +917,69 @@ func _launch_match(mode_name: String) -> void:
 			gs.reveal_map = _reveal_check.button_pressed if _reveal_check != null else false
 
 	get_tree().change_scene_to_file("res://scenes/main_battlefield.tscn")
+
+
+func _build_language_quick_toggle() -> void:
+	if _ui_layer == null:
+		return
+	var pill := PanelContainer.new()
+	pill.name = "LangQuickPill"
+	pill.anchor_left = 1.0
+	pill.anchor_right = 1.0
+	pill.anchor_top = 0.0
+	pill.anchor_bottom = 0.0
+	pill.offset_left = -142.0
+	pill.offset_right = -24.0
+	pill.offset_top = 22.0
+	pill.offset_bottom = 58.0
+	pill.add_theme_stylebox_override("panel", JapaneseUiTheme.make_urushi_panel(6, 4, Color(1.0, 1.0, 1.0, 0.90)))
+	_ui_layer.add_child(pill)
+
+	var hb := HBoxContainer.new()
+	hb.alignment = BoxContainer.ALIGNMENT_CENTER
+	hb.add_theme_constant_override("separation", 6)
+	pill.add_child(hb)
+
+	for code in ["ru", "en"]:
+		var b := Button.new()
+		b.name = "BtnLang_" + code
+		b.text = code.to_upper()
+		b.set_meta("_loc_skip", true)
+		b.focus_mode = Control.FOCUS_NONE
+		b.custom_minimum_size = Vector2(48.0, 26.0)
+		b.add_theme_font_size_override("font_size", 13)
+		b.pressed.connect(func() -> void:
+			_play_click()
+			var gs := get_node_or_null("/root/GameSettings")
+			if gs != null and gs.has_method("set_language"):
+				gs.set_language(code)
+		)
+		hb.add_child(b)
+	_refresh_lang_pill()
+
+
+func _refresh_lang_pill() -> void:
+	if _ui_layer == null:
+		return
+	var pill := _ui_layer.get_node_or_null("LangQuickPill")
+	if pill == null:
+		return
+	var cur: String = Loc.lang()
+	for code: String in ["ru", "en"]:
+		var b := pill.find_child("BtnLang_" + code, true, false) as Button
+		if b != null:
+			var active: bool = (cur == code)
+			JapaneseUiTheme.apply_urushi_button(b, JapaneseUiTheme.COL_GOLD_BRIGHT if active else Color(0.75, 0.72, 0.66), 6, 2, active, false)
+
+
+func _on_language_changed(_lang: String) -> void:
+	_refresh_lang_pill()
+	_refresh_clan_visuals()
+	Loc.apply_to_tree(self)
+	if _mp_lobby != null and is_instance_valid(_mp_lobby):
+		Loc.apply_to_tree(_mp_lobby)
+	if _settings_modal != null and is_instance_valid(_settings_modal):
+		Loc.apply_to_tree(_settings_modal)
 
 
 func _on_graphics_preset_changed(_idx: int) -> void:
