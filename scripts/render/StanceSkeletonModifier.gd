@@ -61,6 +61,7 @@ var katana_walk_phase: float = 0.0
 # --- Mode 3: Analytic 2-Bone IK Kyudo Archer ---
 var kyudo_ik_enabled: bool = false
 var kyudo_ik_weight: float = 0.0
+var kyudo_aim_blend: float = 0.0
 var kyudo_draw_t: float = 0.0
 var kyudo_release_t: float = 0.0
 var kyudo_active_shot: bool = false
@@ -762,46 +763,35 @@ func _apply_kyudo_archer_ik(skel: Skeleton3D, w: float) -> void:
 
 	var draw_t := clampf(kyudo_draw_t, 0.0, 1.0)
 	var rel_t := clampf(kyudo_release_t, 0.0, 1.0)
+	var aim_b := clampf(kyudo_aim_blend, 0.0, 1.0)
 	var hanare := sin(minf(1.0, rel_t * 2.2) * PI) if (kyudo_active_shot and rel_t > 0.001) else 0.0
 
-	if kyudo_active_shot:
-		# Classic sideways Japanese Kyudo archery stance: torso turned ~36 deg right, head looking straight forward along arrow!
-		var torso_e := {
-			"spine": Vector3(0.03 * draw_t, -0.34 * draw_t - 0.12 * hanare, 0.0),
-			"chest": Vector3(-0.02 * draw_t, -0.26 * draw_t - 0.08 * hanare, 0.0),
-			"head": Vector3(-0.02 * draw_t, 0.56 * draw_t + 0.18 * hanare, 0.0),
-		}
-		_apply_euler_dict(skel, torso_e, w)
+	# Smoothly blend torso and arms between carry stance (aim_b = 0) and full Kyudo draw/aim (aim_b = 1)
+	var carry_w := 1.0 - aim_b
+	var idle_torso_s := 0.85 * carry_w if not kyudo_moving else 0.0
+	var torso_e := {
+		"spine": Vector3(0.03 * idle_torso_s, -0.14 * idle_torso_s, 0.0).lerp(Vector3(0.03 * draw_t, -0.34 * draw_t - 0.12 * hanare, 0.0), aim_b),
+		"chest": Vector3(0.02 * idle_torso_s, -0.10 * idle_torso_s, 0.0).lerp(Vector3(-0.02 * draw_t, -0.26 * draw_t - 0.08 * hanare, 0.0), aim_b),
+		"head": Vector3(0.0, 0.20 * idle_torso_s, 0.0).lerp(Vector3(-0.02 * draw_t, 0.56 * draw_t + 0.18 * hanare, 0.0), aim_b),
+	}
+	_apply_euler_dict(skel, torso_e, w)
 
-		var chest_pos: Vector3 = skel.get_bone_global_pose(chest_idx).origin
-		# Left bow palm extends straight out forward aiming the tall vertical Japanese Yumi bow at the enemy!
-		var bow_palm_tgt := chest_pos + Vector3(0.16 + kyudo_tremble, 0.14, 1.06)
-		var p_sh_l: Vector3 = skel.get_bone_global_pose(arm_l_idx).origin
-		var pole_l := p_sh_l + Vector3(0.75, -0.55, 0.10)
-		_solve_palm_two_bone_ik(skel, arm_l_idx, fore_l_idx, hand_l_idx, bow_palm_tgt, _palm_offset_l, pole_l, w)
+	var chest_pos: Vector3 = skel.get_bone_global_pose(chest_idx).origin
+	var sway := Vector3(0.0, sin(kyudo_walk_phase * 2.0) * 0.04, sin(kyudo_walk_phase) * 0.08) if kyudo_moving else Vector3.ZERO
+	var bow_carry := chest_pos + Vector3(0.42, -0.24, 0.48) + sway
+	var bow_aim := chest_pos + Vector3(0.16 + kyudo_tremble, 0.14, 1.06)
+	var bow_palm_tgt := bow_carry.lerp(bow_aim, aim_b)
+	var p_sh_l: Vector3 = skel.get_bone_global_pose(arm_l_idx).origin
+	var pole_l := p_sh_l + Vector3(0.95, -0.45, -0.25).lerp(Vector3(0.75, -0.55, 0.10), aim_b)
+	_solve_palm_two_bone_ik(skel, arm_l_idx, fore_l_idx, hand_l_idx, bow_palm_tgt, _palm_offset_l, pole_l, w)
 
-		# Right drawing palm starts near bowstring, pulls smoothly straight back to right cheek/ear, snaps back on hanare!
-		var draw_start := chest_pos + Vector3(0.04, 0.14, 0.82)
-		var draw_full := chest_pos + Vector3(-0.24, 0.22 + kyudo_tremble, 0.12)
-		var draw_release := chest_pos + Vector3(-0.46, 0.16, -0.16)
-		var right_palm_tgt := draw_start.lerp(draw_full, draw_t).lerp(draw_release, hanare)
-		var p_sh_r: Vector3 = skel.get_bone_global_pose(arm_r_idx).origin
-		var pole_r := p_sh_r + Vector3(-0.95, 0.35, -0.45)
-		_solve_palm_two_bone_ik(skel, arm_r_idx, fore_r_idx, hand_r_idx, right_palm_tgt, _palm_offset_r, pole_r, w)
-	else:
-		# Idle / Marching archer: carries vertical Yumi bow cleanly in left palm at side-front, relaxed ready right palm!
-		var sway := Vector3(0.0, sin(kyudo_walk_phase * 2.0) * 0.04, sin(kyudo_walk_phase) * 0.08) if kyudo_moving else Vector3.ZERO
-		if not kyudo_moving:
-			_apply_euler_dict(skel, {
-				"spine": Vector3(0.03, -0.14, 0.0),
-				"chest": Vector3(0.02, -0.10, 0.0),
-				"head": Vector3(0.0, 0.20, 0.0),
-			}, w * 0.85)
-		var chest_pos: Vector3 = skel.get_bone_global_pose(chest_idx).origin
-		var bow_carry := chest_pos + Vector3(0.42, -0.24, 0.48) + sway
-		var p_sh_l: Vector3 = skel.get_bone_global_pose(arm_l_idx).origin
-		_solve_palm_two_bone_ik(skel, arm_l_idx, fore_l_idx, hand_l_idx, bow_carry, _palm_offset_l, p_sh_l + Vector3(0.95, -0.45, -0.25), w)
-
-		var right_carry := chest_pos + Vector3(-0.34, -0.34, 0.32) - sway * 0.85
-		var p_sh_r: Vector3 = skel.get_bone_global_pose(arm_r_idx).origin
-		_solve_palm_two_bone_ik(skel, arm_r_idx, fore_r_idx, hand_r_idx, right_carry, _palm_offset_r, p_sh_r + Vector3(-0.95, -0.45, -0.25), w * (0.55 if kyudo_moving else 0.85))
+	var right_carry := chest_pos + Vector3(-0.34, -0.34, 0.32) - sway * 0.85
+	var draw_start := chest_pos + Vector3(0.04, 0.14, 0.82)
+	var draw_full := chest_pos + Vector3(-0.24, 0.22 + kyudo_tremble, 0.12)
+	var draw_release := chest_pos + Vector3(-0.46, 0.16, -0.16)
+	var right_aim := draw_start.lerp(draw_full, draw_t).lerp(draw_release, hanare)
+	var right_palm_tgt := right_carry.lerp(right_aim, aim_b)
+	var r_weight := lerpf(w * (0.55 if kyudo_moving else 0.85), w, aim_b)
+	var p_sh_r: Vector3 = skel.get_bone_global_pose(arm_r_idx).origin
+	var pole_r := p_sh_r + Vector3(-0.95, -0.45, -0.25).lerp(Vector3(-0.95, 0.35, -0.45), aim_b)
+	_solve_palm_two_bone_ik(skel, arm_r_idx, fore_r_idx, hand_r_idx, right_palm_tgt, _palm_offset_r, pole_r, r_weight)

@@ -34,6 +34,8 @@ namespace KamisOfSengoku.Sim
         bool QueueAgeUp(int buildingId, AgeTechId ageTechId);
         bool MarketTrade(int team, bool buy, ResourceKind kind);
         bool CastBrushPower(int team, BrushPowerId powerId, float x, float z);
+        bool AreTeamsAllied(int a, int b);
+        bool AreTeamsHostile(int a, int b);
     }
 
     public sealed class StrategicAi
@@ -144,8 +146,9 @@ namespace KamisOfSengoku.Sim
                     if (u.Kind == UnitKind.Villager) _villagers.Add(u);
                     else _military.Add(u);
                 }
-                else if (TeamConstants.IsPlayableTeam(u.Team) || u.Team == TeamConstants.NeutralShumon)
+                else if (sim.AreTeamsHostile(_team, u.Team))
                 {
+                    if (RtsSimulation.IsTrojanDisguised(u)) continue;
                     _hostileUnits.Add(u);
                     if (TeamConstants.IsPlayableTeam(u.Team)) _enemyUnits.Add(u);
                 }
@@ -162,7 +165,7 @@ namespace KamisOfSengoku.Sim
                     _myBuildings.Add(b);
                     if (b.Kind == BuildingKind.TownCenter && b.IsConstructed && tc == null) tc = b;
                 }
-                else if (TeamConstants.IsPlayableTeam(b.Team))
+                else if (TeamConstants.IsPlayableTeam(b.Team) && sim.AreTeamsHostile(_team, b.Team))
                 {
                     _enemyBuildings.Add(b);
                 }
@@ -204,10 +207,10 @@ namespace KamisOfSengoku.Sim
             for (int i = 0; i < sites.Count; i++)
             {
                 var s = sites[i];
-                if (s.OwnerTeam == _team && !s.Contested) continue;
+                if (s.OwnerTeam >= 0 && sim.AreTeamsAllied(_team, s.OwnerTeam) && !s.Contested) continue;
                 float d = Hypot(s.X - basePos.X, s.Z - basePos.Z);
                 // High priority to contest/recapture enemy-held Torii sites!
-                float prio = (s.OwnerTeam >= 0 && s.OwnerTeam != _team) ? 70f : (s.Contested ? 55f : 35f);
+                float prio = (s.OwnerTeam >= 0 && !sim.AreTeamsAllied(_team, s.OwnerTeam)) ? 70f : (s.Contested ? 55f : 35f);
                 float score = prio - d * 0.65f;
                 if (score > bestScore) { bestScore = score; targetSite = s; }
             }
@@ -702,6 +705,11 @@ namespace KamisOfSengoku.Sim
 
             if (player.Age >= 3)
             {
+                if (CountBuildings(BuildingKind.SiegeWorkshop) == 0 && player.Resources.CanAfford(GameData.GetBuilding(BuildingKind.SiegeWorkshop).Cost))
+                {
+                    var swAnchor = new Vec2(basePos.X + (primaryEnemyBase.X - basePos.X) * 0.14f, basePos.Z + (primaryEnemyBase.Z - basePos.Z) * 0.14f);
+                    if (TryBuildNear(sim, swAnchor, BuildingKind.SiegeWorkshop, 5f, 16f)) return;
+                }
                 if (CountBuildings(BuildingKind.Castle) == 0 && player.Resources.Stone >= GameData.GetBuilding(BuildingKind.Castle).Cost.Stone)
                 {
                     var anchor = new Vec2(basePos.X + (primaryEnemyBase.X - basePos.X) * 0.16f, basePos.Z + (primaryEnemyBase.Z - basePos.Z) * 0.16f);
@@ -862,7 +870,7 @@ namespace KamisOfSengoku.Sim
                 player.Resources.Food > nextAge.Cost.Food * 0.72f && _military.Count >= 6)
                 return;
 
-            BuildingEntity? castle = null, stable = null, archery = null, shrine = null, dojo = null;
+            BuildingEntity? castle = null, siegeWorkshop = null, stable = null, archery = null, shrine = null, dojo = null;
             for (int i = 0; i < _myBuildings.Count; i++)
             {
                 var b = _myBuildings[i];
@@ -870,6 +878,7 @@ namespace KamisOfSengoku.Sim
                 switch (b.Kind)
                 {
                     case BuildingKind.Castle: castle ??= b; break;
+                    case BuildingKind.SiegeWorkshop: siegeWorkshop ??= b; break;
                     case BuildingKind.Stable: stable ??= b; break;
                     case BuildingKind.Archery: archery ??= b; break;
                     case BuildingKind.Shrine: shrine ??= b; break;
@@ -906,12 +915,13 @@ namespace KamisOfSengoku.Sim
                 if (k == BuildingKind.Castle || k == BuildingKind.WatchTower || k == BuildingKind.Wall) { enemyHasFort = true; break; }
             }
 
-            int myOzutsu = 0, myDaimyo = 0, mySohei = 0, myUnique = 0;
+            int myOzutsu = 0, myRamCart = 0, myDaimyo = 0, mySohei = 0, myUnique = 0;
             var clanUnique = GameData.GetCiv(player.Civ).UniqueUnit;
             for (int i = 0; i < _military.Count; i++)
             {
                 var k = _military[i].Kind;
                 if (k == UnitKind.Ozutsu) myOzutsu++;
+                else if (k == UnitKind.RamBombCart) myRamCart++;
                 else if (k == UnitKind.Daimyo) myDaimyo++;
                 else if (k == UnitKind.Sohei) mySohei++;
                 if (k == clanUnique) myUnique++;
@@ -932,7 +942,11 @@ namespace KamisOfSengoku.Sim
             if (castle != null)
             {
                 if (player.Age >= 3 && myDaimyo < 1 && CanQueue(castle, UnitKind.Daimyo)) return;
-                if (player.Age >= 4 && myOzutsu < (enemyHasFort ? 3 : 2) && CanQueue(castle, UnitKind.Ozutsu)) return;
+            }
+            if (siegeWorkshop != null)
+            {
+                if (player.Age >= 4 && myOzutsu < (enemyHasFort ? 3 : 2) && CanQueue(siegeWorkshop, UnitKind.Ozutsu)) return;
+                if (player.Age >= 3 && enemyHasFort && myRamCart < 1 && CanQueue(siegeWorkshop, UnitKind.RamBombCart)) return;
             }
 
             if (enemyCav >= 3 && CanQueue(dojo, UnitKind.Ashigaru)) return;

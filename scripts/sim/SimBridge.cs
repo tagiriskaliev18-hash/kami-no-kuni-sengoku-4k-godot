@@ -70,7 +70,7 @@ namespace KamisOfSengoku.Sim
                 EnumCodec.TryParseGameMode(mode, out var gm);
 
                 CivId aiCiv = civ == CivId.Takeda ? CivId.Oda : CivId.Takeda;
-                int clampedCount = Math.Clamp(playerCount, 2, 5);
+                int clampedCount = Math.Clamp(playerCount, 2, TeamConstants.MaxPlayableTeams);
                 var cfg = new GameConfig
                 {
                     PlayerCiv = civ,
@@ -78,6 +78,67 @@ namespace KamisOfSengoku.Sim
                     PlayerCount = clampedCount,
                     Difficulty = diff,
                     Mode = gm,
+                    Seed = seed,
+                    RevealMap = revealMap,
+                    LocalTeam = 0,
+                };
+
+                _localTeam = 0;
+                _mapPlayerCount = clampedCount;
+                _sim = new RtsSimulation(cfg);
+                StartWorkerThreadInternal(_sim);
+            }
+        }
+
+        public void StartMatchWithTeams(
+            string[] slotCivs,
+            int[] teamAlliances,
+            int playerCount = 4,
+            string difficulty = "normal",
+            string mode = "skirmish",
+            int seed = 1337,
+            bool revealMap = false,
+            bool diplomacyMode = false)
+        {
+            lock (_lifecycleLock)
+            {
+                StopMatchInternal();
+                _clientMap = null;
+                _clientFogBytes = null;
+                _clientRevealMap = false;
+                ResetClientWorldState();
+
+                EnumCodec.TryParseDifficulty(difficulty, out var diff);
+                EnumCodec.TryParseGameMode(mode, out var gm);
+                int clampedCount = Math.Clamp(playerCount, 2, TeamConstants.MaxPlayableTeams);
+
+                CivId[] defaultCivs = { CivId.Oda, CivId.Takeda, CivId.Tokugawa, CivId.Iga, CivId.Uesugi, CivId.Oda };
+                var parsedCivs = new CivId[TeamConstants.MaxPlayableTeams];
+                for (int i = 0; i < TeamConstants.MaxPlayableTeams; i++)
+                {
+                    if (slotCivs != null && i < slotCivs.Length && EnumCodec.TryParseCiv(slotCivs[i], out var c))
+                        parsedCivs[i] = c;
+                    else
+                        parsedCivs[i] = defaultCivs[i];
+                }
+
+                var parsedAlliances = new int[TeamConstants.MaxPlayableTeams];
+                for (int i = 0; i < TeamConstants.MaxPlayableTeams; i++)
+                {
+                    int aid = (teamAlliances != null && i < teamAlliances.Length && teamAlliances[i] > 0) ? teamAlliances[i] : (i + 1);
+                    parsedAlliances[i] = diplomacyMode ? (i + 1) : aid;
+                }
+
+                var cfg = new GameConfig
+                {
+                    Mode = gm,
+                    PlayerCiv = parsedCivs[0],
+                    AiCiv = parsedCivs[1],
+                    SlotCivs = parsedCivs,
+                    TeamAlliances = parsedAlliances,
+                    DiplomacyMode = diplomacyMode,
+                    PlayerCount = clampedCount,
+                    Difficulty = diff,
                     Seed = seed,
                     RevealMap = revealMap,
                     LocalTeam = 0,
@@ -102,7 +163,9 @@ namespace KamisOfSengoku.Sim
             int localTeam = 0,
             string difficulty = "normal",
             int seed = 1337,
-            bool revealMap = false)
+            bool revealMap = false,
+            int[]? teamAlliances = null,
+            bool diplomacyMode = false)
         {
             lock (_lifecycleLock)
             {
@@ -114,9 +177,9 @@ namespace KamisOfSengoku.Sim
 
                 EnumCodec.TryParseDifficulty(difficulty, out var diff);
 
-                CivId[] defaultCivs = { CivId.Oda, CivId.Takeda, CivId.Tokugawa, CivId.Iga, CivId.Uesugi };
-                var parsedCivs = new CivId[5];
-                for (int i = 0; i < 5; i++)
+                CivId[] defaultCivs = { CivId.Oda, CivId.Takeda, CivId.Tokugawa, CivId.Iga, CivId.Uesugi, CivId.Oda };
+                var parsedCivs = new CivId[TeamConstants.MaxPlayableTeams];
+                for (int i = 0; i < TeamConstants.MaxPlayableTeams; i++)
                 {
                     if (slotCivs != null && i < slotCivs.Length && EnumCodec.TryParseCiv(slotCivs[i], out var c))
                         parsedCivs[i] = c;
@@ -124,7 +187,7 @@ namespace KamisOfSengoku.Sim
                         parsedCivs[i] = defaultCivs[i];
                 }
 
-                var cleanHumansList = new List<int>(5);
+                var cleanHumansList = new List<int>(TeamConstants.MaxPlayableTeams);
                 if (humanTeams != null)
                 {
                     for (int i = 0; i < humanTeams.Length; i++)
@@ -136,7 +199,7 @@ namespace KamisOfSengoku.Sim
                 }
                 if (cleanHumansList.Count == 0) cleanHumansList.Add(0);
 
-                var cleanActiveList = new List<int>(5);
+                var cleanActiveList = new List<int>(TeamConstants.MaxPlayableTeams);
                 if (activeTeams != null)
                 {
                     for (int i = 0; i < activeTeams.Length; i++)
@@ -158,11 +221,18 @@ namespace KamisOfSengoku.Sim
                 }
                 cleanActiveList.Sort();
 
-                var parsedNames = new string?[5];
-                for (int i = 0; i < 5; i++)
+                var parsedNames = new string?[TeamConstants.MaxPlayableTeams];
+                for (int i = 0; i < TeamConstants.MaxPlayableTeams; i++)
                 {
                     if (playerNames != null && i < playerNames.Length && !string.IsNullOrWhiteSpace(playerNames[i]))
                         parsedNames[i] = playerNames[i];
+                }
+
+                var parsedAlliances = new int[TeamConstants.MaxPlayableTeams];
+                for (int i = 0; i < TeamConstants.MaxPlayableTeams; i++)
+                {
+                    int aid = (teamAlliances != null && i < teamAlliances.Length && teamAlliances[i] > 0) ? teamAlliances[i] : (i + 1);
+                    parsedAlliances[i] = diplomacyMode ? (i + 1) : aid;
                 }
 
                 int maxActiveTeam = 1;
@@ -170,8 +240,8 @@ namespace KamisOfSengoku.Sim
                 {
                     if (cleanActiveList[i] > maxActiveTeam) maxActiveTeam = cleanActiveList[i];
                 }
-                int mapPlayerCount = Math.Clamp(Math.Max(cleanActiveList.Count, maxActiveTeam + 1), 2, 5);
-                int clampedLocal = Math.Clamp(localTeam, 0, 4);
+                int mapPlayerCount = Math.Clamp(Math.Max(cleanActiveList.Count, maxActiveTeam + 1), 2, TeamConstants.MaxPlayableTeams);
+                int clampedLocal = Math.Clamp(localTeam, 0, TeamConstants.MaxPlayableTeams - 1);
 
                 var cfg = new GameConfig
                 {
@@ -179,6 +249,8 @@ namespace KamisOfSengoku.Sim
                     PlayerCiv = parsedCivs[0],
                     AiCiv = parsedCivs[1],
                     SlotCivs = parsedCivs,
+                    TeamAlliances = parsedAlliances,
+                    DiplomacyMode = diplomacyMode,
                     HumanTeams = cleanHumansList.ToArray(),
                     ActiveTeams = cleanActiveList.ToArray(),
                     PlayerNames = parsedNames,
@@ -205,7 +277,8 @@ namespace KamisOfSengoku.Sim
             int playerCount,
             int localTeam,
             int seed,
-            bool revealMap)
+            bool revealMap,
+            int[]? teamAlliances = null)
         {
             lock (_lifecycleLock)
             {
@@ -213,12 +286,12 @@ namespace KamisOfSengoku.Sim
                 _sim = null;
                 _ = slotCivs;
 
-                int clampedCount = Math.Clamp(playerCount, 2, 5);
-                _localTeam = Math.Clamp(localTeam, 0, 4);
+                int clampedCount = Math.Clamp(playerCount, 2, TeamConstants.MaxPlayableTeams);
+                _localTeam = Math.Clamp(localTeam, 0, TeamConstants.MaxPlayableTeams - 1);
                 _mapPlayerCount = clampedCount;
                 _clientRevealMap = revealMap;
                 ResetClientWorldState();
-                _clientMap = MapGenerator.Generate(seed, clampedCount);
+                _clientMap = MapGenerator.Generate(seed, clampedCount, teamAlliances);
 
                 int cells = _clientMap.GridSize * _clientMap.GridSize;
                 _clientFogBytes = new byte[cells];
@@ -235,6 +308,9 @@ namespace KamisOfSengoku.Sim
                 _clientWorldState.Tick = 0;
                 _clientWorldState.ElapsedSeconds = 0f;
                 _clientWorldState.Winner = -1;
+                _clientWorldState.WinningAllianceId = -1;
+                _clientWorldState.WinningTeamsMask = 0;
+                _clientWorldState.DiplomacyMode = false;
                 _clientWorldState.PlayerCount = _mapPlayerCount;
                 _clientWorldState.SacredVictoryTeam = -1;
                 _clientWorldState.SacredVictoryTimer = 0f;
@@ -344,8 +420,10 @@ namespace KamisOfSengoku.Sim
 
         public void SetPaused(bool paused)
         {
-            if (_sim != null) _sim.Paused = paused;
+            _sim?.SetPaused(paused);
         }
+
+        public bool IsPaused() => _sim?.Paused ?? false;
 
         public void SetManualStepMode(bool enabled)
         {
@@ -521,7 +599,7 @@ namespace KamisOfSengoku.Sim
         {
             var map = ActiveMap;
             if (map == null) return Vector3.Zero;
-            Vec2 pos = (team >= 0 && team < 5 && map.HasPlayerBase[team]) ? map.PlayerBases[team] : map.PlayerBase;
+            Vec2 pos = (team >= 0 && team < TeamConstants.MaxPlayableTeams && map.HasPlayerBase[team]) ? map.PlayerBases[team] : map.PlayerBase;
             return new Vector3(pos.X, map.SampleHeight(pos.X, pos.Z), pos.Z);
         }
 
@@ -586,6 +664,9 @@ namespace KamisOfSengoku.Sim
             result["game_speed"] = snap.GameSpeed;
             result["ai_enabled"] = snap.AiEnabled;
             result["winner"] = snap.Winner;
+            result["winning_alliance_id"] = snap.WinningAllianceId;
+            result["winning_teams_mask"] = (int)snap.WinningTeamsMask;
+            result["diplomacy_mode"] = snap.DiplomacyMode;
             result["sacred_victory_team"] = snap.SacredVictoryTeam;
             result["sacred_victory_timer"] = snap.SacredVictoryTimer;
             result["victory_reason"] = snap.VictoryReason;
@@ -598,7 +679,9 @@ namespace KamisOfSengoku.Sim
             result["sim_ms"] = GetSimMs();
 
             // Strictly isolated per-team quest dialogs (viewerTeam >= 0 sees ONLY its own dialog!)
-            int dlgTeam = viewerTeam >= 0 ? Math.Clamp(viewerTeam, 0, 4) : Math.Clamp(_localTeam, 0, 4);
+            int dlgTeam = viewerTeam >= 0
+                ? Math.Clamp(viewerTeam, 0, TeamConstants.MaxPlayableTeams - 1)
+                : Math.Clamp(_localTeam, 0, TeamConstants.MaxPlayableTeams - 1);
 
             // Dynamic Supply-and-Demand Market Quotes (per-team commission + Era IV 0%)
             var qWood = RtsSimulation.GetMarketQuote(snap, dlgTeam, ResourceKind.Wood);
@@ -619,7 +702,7 @@ namespace KamisOfSengoku.Sim
             result["has_commander"] = ((uint)dlgTeam < (uint)snap.Players.Length) && snap.Players[dlgTeam].HasActiveCommander;
 
             var teamDialogsDict = new GDict();
-            for (int t = 0; t < 5 && t < snap.TeamDialogs.Length; t++)
+            for (int t = 0; t < TeamConstants.MaxPlayableTeams && t < snap.TeamDialogs.Length; t++)
             {
                 if (viewerTeam >= 0 && t != dlgTeam) continue;
                 ref readonly var td = ref snap.TeamDialogs[t];
@@ -936,9 +1019,15 @@ namespace KamisOfSengoku.Sim
             for (int i = 0; i < snap.Players.Length; i++)
             {
                 ref readonly var pl = ref snap.Players[i];
+                string colorHex = ((uint)pl.Team < (uint)GameData.TeamColors.Length) ? GameData.TeamColors[pl.Team].Primary : "#7cb4ff";
                 playersArr.Add(new GDict
                 {
                     ["team"] = pl.Team,
+                    ["alliance_id"] = pl.AllianceId,
+                    ["has_market"] = pl.HasMarket,
+                    ["allied_mask"] = (int)pl.AlliedMask,
+                    ["pending_proposal_mask"] = (int)pl.PendingProposalFromMask,
+                    ["color_hex"] = colorHex,
                     ["civ"] = EnumCodec.ToKey(pl.Civ),
                     ["name"] = pl.Name,
                     ["age"] = pl.Age,
@@ -1000,6 +1089,32 @@ namespace KamisOfSengoku.Sim
                 });
             }
             result["solar_suns"] = sunsArr;
+
+            var wavesArr = new GArray();
+            for (int i = 0; i < snap.TsunamiWaves.Length; i++)
+            {
+                ref readonly var w = ref snap.TsunamiWaves[i];
+                wavesArr.Add(new GDict
+                {
+                    ["id"] = w.Id, ["team"] = w.Team, ["pos"] = new Vector3(w.X, w.Y, w.Z),
+                    ["dir_x"] = w.DirX, ["dir_z"] = w.DirZ, ["width"] = w.Width,
+                    ["age"] = w.Age, ["max_life"] = w.MaxLife, ["is_blood"] = w.IsBlood,
+                });
+            }
+            result["tsunami_waves"] = wavesArr;
+
+            var blizzArr = new GArray();
+            for (int i = 0; i < snap.BlizzardZones.Length; i++)
+            {
+                ref readonly var bz = ref snap.BlizzardZones[i];
+                blizzArr.Add(new GDict
+                {
+                    ["id"] = bz.Id, ["team"] = bz.Team,
+                    ["pos"] = new Vector3(bz.X, 0f, bz.Z),
+                    ["radius"] = bz.Radius, ["progress"] = bz.Progress, ["time_remaining"] = bz.TimeRemaining,
+                });
+            }
+            result["blizzard_zones"] = blizzArr;
 
             var treasArr = new GArray();
             for (int i = 0; i < snap.Treasures.Length; i++)
@@ -1320,37 +1435,54 @@ namespace KamisOfSengoku.Sim
 
         public GDict GetHudState()
         {
-            int team = Math.Clamp(_localTeam, 0, 4);
+            int team = Math.Clamp(_localTeam, 0, TeamConstants.MaxPlayableTeams - 1);
             var sim = _sim;
             if (sim != null)
             {
                 var snap = sim.GetLatestSnapshot();
-                return BuildHudStateDict(team, snap.Winner, snap.SacredVictoryTeam, snap.SacredVictoryTimer,
+                return BuildHudStateDict(team, snap.Winner, snap.WinningAllianceId, snap.WinningTeamsMask,
+                    snap.DiplomacyMode, snap.PlayerCount, snap.SacredVictoryTeam, snap.SacredVictoryTimer,
                     snap.VictoryReason, snap.Players, snap.SacredSites);
             }
             lock (_clientWorldLock)
             {
                 if (!_clientWorldState.HasKeyframe)
                     return new GDict();
-                return BuildHudStateDict(team, _clientWorldState.Winner, _clientWorldState.SacredVictoryTeam,
-                    _clientWorldState.SacredVictoryTimer, _clientWorldState.VictoryReason,
-                    _clientWorldState.Players, _clientWorldState.SacredSites);
+                return BuildHudStateDict(team, _clientWorldState.Winner, _clientWorldState.WinningAllianceId,
+                    _clientWorldState.WinningTeamsMask, _clientWorldState.DiplomacyMode, _clientWorldState.PlayerCount,
+                    _clientWorldState.SacredVictoryTeam, _clientWorldState.SacredVictoryTimer,
+                    _clientWorldState.VictoryReason, _clientWorldState.Players, _clientWorldState.SacredSites);
             }
         }
 
         private static GDict BuildHudStateDict(
-            int team, int winner, int sacredVictoryTeam, float sacredVictoryTimer,
+            int team, int winner, int winningAllianceId, byte winningTeamsMask, bool diplomacyMode, int playerCount,
+            int sacredVictoryTeam, float sacredVictoryTimer,
             string victoryReason, PlayerSnap[] players, SacredSiteSnap[] sites)
         {
             int owned = 0;
+            byte localAlliedMask = (byte)(1 << team);
+            int localAllianceId = team + 1;
+            byte localPendingMask = 0;
+            if ((uint)team < (uint)players.Length)
+            {
+                localAlliedMask = players[team].AlliedMask;
+                localAllianceId = players[team].AllianceId;
+                localPendingMask = players[team].PendingProposalFromMask;
+            }
             for (int i = 0; i < sites.Length; i++)
-                if (sites[i].OwnerTeam == team) owned++;
+            {
+                int ot = sites[i].OwnerTeam;
+                if (ot == team || (ot >= 0 && ot < TeamConstants.MaxPlayableTeams && (localAlliedMask & (1 << ot)) != 0))
+                    owned++;
+            }
 
             float bloomCd = 0f, thunderCd = 0f, galeCd = 0f, sunriseCd = 0f, townGuardCd = 0f;
             float brushCostMult = 1.0f;
             float spirit = 0f, maxSpirit = 150f, alignment = 0f;
             int age = 1, pop = 0, popCap = 0, demonCount = 0, demonCap = 15;
             int wood = 0, food = 0, gold = 0, stone = 0;
+            bool hasMarket = false;
             if ((uint)team < (uint)players.Length)
             {
                 ref readonly var pl = ref players[team];
@@ -1368,16 +1500,46 @@ namespace KamisOfSengoku.Sim
                 popCap = pl.PopCap;
                 demonCount = pl.DemonCount;
                 demonCap = pl.DemonCap;
+                hasMarket = pl.HasMarket;
                 wood = (int)MathF.Floor(pl.Resources.Wood);
                 food = (int)MathF.Floor(pl.Resources.Food);
                 gold = (int)MathF.Floor(pl.Resources.Gold);
                 stone = (int)MathF.Floor(pl.Resources.Stone);
             }
 
+            var playersInfo = new GArray();
+            int activeCap = Math.Clamp(playerCount, 2, TeamConstants.MaxPlayableTeams);
+            for (int i = 0; i < activeCap && i < players.Length; i++)
+            {
+                ref readonly var p = ref players[i];
+                string colHex = ((uint)p.Team < (uint)GameData.TeamColors.Length) ? GameData.TeamColors[p.Team].Primary : "#7cb4ff";
+                playersInfo.Add(new GDict
+                {
+                    ["team"] = p.Team,
+                    ["name"] = p.Name,
+                    ["civ"] = EnumCodec.ToKey(p.Civ),
+                    ["alliance_id"] = p.AllianceId,
+                    ["defeated"] = p.Defeated,
+                    ["has_market"] = p.HasMarket,
+                    ["allied_mask"] = (int)p.AlliedMask,
+                    ["pending_proposal_mask"] = (int)p.PendingProposalFromMask,
+                    ["color_hex"] = colHex,
+                });
+            }
+
             return new GDict
             {
                 ["local_team"] = team,
+                ["local_alliance_id"] = localAllianceId,
+                ["local_allied_mask"] = (int)localAlliedMask,
+                ["local_pending_proposal_mask"] = (int)localPendingMask,
+                ["local_has_market"] = hasMarket,
+                ["diplomacy_mode"] = diplomacyMode,
+                ["player_count"] = activeCap,
+                ["players_info"] = playersInfo,
                 ["winner"] = winner,
+                ["winning_alliance_id"] = winningAllianceId,
+                ["winning_teams_mask"] = (int)winningTeamsMask,
                 ["brush_cooldowns"] = new GArray { bloomCd, thunderCd, galeCd, sunriseCd },
                 ["brush_cost_mult"] = brushCostMult,
                 ["town_guard_cd"] = townGuardCd,
@@ -1677,9 +1839,40 @@ namespace KamisOfSengoku.Sim
                 _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.Trade, Team = team, EnforceTeamOwnership = true, ResourceKind = rk, Flag = buy });
         }
 
+        public void CmdSendTributeForTeam(int team, int toTeam, string resource, int amount)
+        {
+            if (EnumCodec.TryParseResource(resource, out var rk))
+                _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.MarketTribute, Team = team, EnforceTeamOwnership = true, TargetId = toTeam, ResourceKind = rk, X = amount });
+        }
+
+        public void CmdProposeDiplomacyForTeam(int team, int targetTeam)
+        {
+            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.DiplomacyPropose, Team = team, EnforceTeamOwnership = true, TargetId = targetTeam });
+        }
+
+        public void CmdRespondDiplomacyForTeam(int team, int proposerTeam, bool accept)
+        {
+            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.DiplomacyRespond, Team = team, EnforceTeamOwnership = true, TargetId = proposerTeam, Flag = accept });
+        }
+
+        public void CmdBreakDiplomacyForTeam(int team, int partnerTeam)
+        {
+            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.DiplomacyBreak, Team = team, EnforceTeamOwnership = true, TargetId = partnerTeam });
+        }
+
+        public void CmdCancelPartnerAttackForTeam(int team, int partnerTeam)
+        {
+            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.CancelPartnerAttack, Team = team, EnforceTeamOwnership = true, TargetId = partnerTeam });
+        }
+
         public void CmdActivateStealthForTeam(int team, int[] ids)
         {
             _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.ActivateStealth, Team = team, EnforceTeamOwnership = true, Ids = ids });
+        }
+
+        public void CmdDetonateCartForTeam(int team, int[] ids)
+        {
+            _sim?.EnqueueCommand(new SimCommand { Kind = SimCommandKind.DetonateCart, Team = team, EnforceTeamOwnership = true, Ids = ids });
         }
 
         public void CmdCastSunmoGiftForTeam(int team)
@@ -1843,8 +2036,29 @@ namespace KamisOfSengoku.Sim
         public void CmdTrade(string resource, bool buy) =>
             CmdTradeForTeam(_localTeam, resource, buy);
 
+        public void CmdSendTribute(int toTeam, string resource, int amount) =>
+            CmdSendTributeForTeam(_localTeam, toTeam, resource, amount);
+
+        public void CmdProposeDiplomacy(int targetTeam) =>
+            CmdProposeDiplomacyForTeam(_localTeam, targetTeam);
+
+        public void CmdRespondDiplomacy(int proposerTeam, bool accept) =>
+            CmdRespondDiplomacyForTeam(_localTeam, proposerTeam, accept);
+
+        public void CmdBreakDiplomacy(int partnerTeam) =>
+            CmdBreakDiplomacyForTeam(_localTeam, partnerTeam);
+
+        public void CmdCancelPartnerAttack(int partnerTeam) =>
+            CmdCancelPartnerAttackForTeam(_localTeam, partnerTeam);
+
+        public bool AreTeamsAllied(int a, int b) => _sim != null ? _sim.AreTeamsAllied(a, b) : (a == b);
+        public bool AreTeamsHostile(int a, int b) => _sim != null ? _sim.AreTeamsHostile(a, b) : (a != b);
+
         public void CmdActivateStealth(int[] ids) =>
             CmdActivateStealthForTeam(_localTeam, ids);
+
+        public void CmdDetonateCart(int[] ids) =>
+            CmdDetonateCartForTeam(_localTeam, ids);
 
         public void CmdCastSunmoGift() =>
             CmdCastSunmoGiftForTeam(_localTeam);
@@ -2007,6 +2221,7 @@ namespace KamisOfSengoku.Sim
                     ["name"] = u.Name,
                     ["name_en"] = u.NameEn,
                     ["description"] = u.Description,
+                    ["description_en"] = u.DescriptionEn,
                     ["model_name"] = u.ModelName,
                     ["icon_path"] = u.IconPath,
                     ["hp"] = u.Hp,
@@ -2041,7 +2256,7 @@ namespace KamisOfSengoku.Sim
                         {
                             ["slot"] = sk.Slot, ["hotkey"] = sk.Hotkey, ["name"] = sk.Name, ["name_en"] = sk.NameEn,
                             ["kanji"] = sk.Kanji, ["short_label"] = sk.ShortLabel, ["icon_path"] = sk.IconPath,
-                            ["mana_cost"] = sk.ManaCost, ["cooldown"] = sk.Cooldown, ["is_ultimate"] = sk.IsUltimate, ["desc"] = sk.Desc,
+                            ["mana_cost"] = sk.ManaCost, ["cooldown"] = sk.Cooldown, ["is_ultimate"] = sk.IsUltimate, ["desc"] = sk.Desc, ["desc_en"] = sk.DescEn,
                         });
                     }
                     d["skills"] = sArr;
@@ -2069,6 +2284,7 @@ namespace KamisOfSengoku.Sim
                     ["name"] = b.Name,
                     ["name_en"] = b.NameEn,
                     ["description"] = b.Description,
+                    ["description_en"] = b.DescriptionEn,
                     ["model_key"] = b.ModelKey,
                     ["model_name"] = b.ModelName,
                     ["icon_path"] = b.IconPath,
@@ -2107,6 +2323,7 @@ namespace KamisOfSengoku.Sim
                     ["kanji"] = c.Kanji,
                     ["subtitle"] = c.Subtitle,
                     ["description"] = c.Description,
+                    ["description_en"] = c.DescriptionEn,
                     ["accent_color"] = c.AccentColor,
                     ["banner_icon"] = c.BannerIcon,
                     ["unique_unit"] = EnumCodec.ToKey(c.UniqueUnit),
@@ -2130,6 +2347,7 @@ namespace KamisOfSengoku.Sim
                     ["name"] = t.Name,
                     ["name_en"] = t.NameEn,
                     ["description"] = t.Description,
+                    ["description_en"] = t.DescriptionEn,
                     ["age_req"] = t.AgeReq,
                     ["researched_at"] = EnumCodec.ToKey(t.ResearchedAt),
                     ["icon_path"] = t.IconPath,
@@ -2156,6 +2374,7 @@ namespace KamisOfSengoku.Sim
                     ["name_en"] = p.NameEn,
                     ["kanji"] = p.Kanji,
                     ["description"] = p.Description,
+                    ["description_en"] = p.DescriptionEn,
                     ["spirit_cost"] = p.SpiritCost,
                     ["cooldown"] = p.Cooldown,
                     ["radius"] = p.Radius,

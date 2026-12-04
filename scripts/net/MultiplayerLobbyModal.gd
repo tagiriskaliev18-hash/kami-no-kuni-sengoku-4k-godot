@@ -23,7 +23,7 @@ class_name MultiplayerLobbyModal
 signal closed()
 signal match_started(init_dict: Dictionary)
 
-const MAX_LOBBY_SLOTS := 5
+const MAX_LOBBY_SLOTS := 6
 const AGE_NAMES := ["I · Яёй", "II · Камакура", "III · Муромати", "IV · Сэнгоку"]
 const AGE_ROMAN := ["I", "II", "III", "IV"]
 
@@ -32,101 +32,161 @@ const CLAN_OPTIONS := [
 	{
 		"key": "oda",
 		"name": "Клан Ода",
+		"name_en": "Clan Oda",
 		"short": "Ода",
+		"short_en": "Oda",
 		"kanji": "織田",
 		"label": "織田 · Клан Ода",
+		"label_en": "織田 · Clan Oda",
 		"color": Color(0.788, 0.192, 0.149, 1.0),
 		"ink_color": Color(0.565, 0.110, 0.075, 1.0),
 		"icon": "icons/civ_oda.png",
 		"unit_icon": "icons/unit_oda_tanegashima.png",
 		"tagline": "Пять лепестков · сталь, строй асигару и залпы тэппо",
+		"tagline_en": "Five Petals · steel, ashigaru lines, and teppo volleys",
 		"description": "Смелые новаторы провинции Овари. Полагаются на дешёвые фаланги асигару и залповых аркебузиров Ода с тактикой стрельбы в три шеренги.",
+		"description_en": "Bold innovators of Owari province. Rely on low-cost ashigaru phalanxes and Oda three-rank tanegashima volley gunners.",
 		"unique_name": "Залповый стрелок Ода",
+		"unique_name_en": "Oda Three-Rank Tanegashima",
 		"unique_role": "Двойной бронебойный залп тэппо с III эпохи",
+		"unique_role_en": "Double armor-piercing teppo volley from Age III",
 		"bonuses": [
 			"Асигару дешевле на 20% и обучаются на 15% быстрее",
 			"Пороховые отряды наносят +15% урона",
 			"Кузницы и додзё быстрее на 15%; лучники юми +1 к дальности",
 		],
+		"bonuses_en": [
+			"Ashigaru 20% cheaper and train 15% faster",
+			"Gunpowder squads deal +15% damage",
+			"Forges & Dojos work 15% faster; Yumi Archers +1 range & fire arrows",
+		],
 	},
 	{
 		"key": "takeda",
 		"name": "Клан Такэда",
+		"name_en": "Clan Takeda",
 		"short": "Такэда",
+		"short_en": "Takeda",
 		"kanji": "武田",
 		"label": "武田 · Клан Такэда",
+		"label_en": "武田 · Clan Takeda",
 		"color": Color(0.851, 0.467, 0.141, 1.0),
 		"ink_color": Color(0.580, 0.275, 0.040, 1.0),
 		"icon": "icons/civ_takeda.png",
 		"unit_icon": "icons/unit_takeda_akazonae.png",
 		"tagline": "Фуринкадзан · красная конница горного ветра",
+		"tagline_en": "Furinkazan · crimson cavalry of the mountain wind",
 		"description": "Повелители горной провинции Каи. Сметают вражеские армии сокрушительной огненной конницей Акадзонаэ и процветают на рисовых террасах.",
+		"description_en": "Lords of Kai province. Sweep enemy armies with fiery Akazonae shock cavalry and prosper on rice terraces.",
 		"unique_name": "Алый Всадник Акадзонаэ",
+		"unique_name_en": "Takeda Akazonae Fire Cavalry",
 		"unique_role": "Огненный разгон со взрывом и оглушением",
+		"unique_role_en": "Fiery shock charge with blast and stun",
 		"bonuses": [
 			"Вся конница получает +20% к здоровью и +10% к скорости",
 			"Рисовые поля дешевле на 25%; охота и ягоды +20% быстрее",
 			"Клан накапливает Дух Ками на 15% быстрее",
 		],
+		"bonuses_en": [
+			"All cavalry gains +20% HP and +10% move speed",
+			"Rice farms cost 25% less wood; hunting & foraging 20% faster",
+			"Generates Kami Spirit 15% faster",
+		],
 	},
 	{
 		"key": "tokugawa",
 		"name": "Клан Токугава",
+		"name_en": "Clan Tokugawa",
 		"short": "Токугава",
+		"short_en": "Tokugawa",
 		"kanji": "徳川",
 		"label": "徳川 · Клан Токугава",
+		"label_en": "徳川 · Clan Tokugawa",
 		"color": Color(0.141, 0.345, 0.659, 1.0),
 		"ink_color": Color(0.105, 0.255, 0.495, 1.0),
 		"icon": "icons/civ_tokugawa.png",
 		"unit_icon": "icons/unit_tokugawa_hatamoto.png",
 		"tagline": "Три листа мальвы · несокрушимые замки и стражи сёгуна",
+		"tagline_en": "Three Hollyhock Leaves · unyielding castles & Shogunate guards",
 		"description": "Терпеливые стратеги и хранители сёгуната. Их каменные цитадели исигаки неприступны, а золотые стражи Хатамото прикрывают союзников броневой аурой.",
+		"description_en": "Patient strategists of the Shogunate. Unbreakable stone citadels and golden Hatamoto guards shielding allies with a defense aura.",
 		"unique_name": "Страж Хатамото",
+		"unique_name_en": "Tokugawa Hatamoto Guard",
 		"unique_role": "Элитная тяжёлая броня и аура защиты союзников −20% урона",
+		"unique_role_en": "Elite heavy armor & allied -20% damage protection aura",
 		"bonuses": [
 			"Прочность всех зданий растёт с эпохами: +10% / +20% / +30% / +40%",
 			"Усадьбы дешевле на 30% по дереву; добыча камня +20%, дерева +10%",
 			"Святилища и усадьбы дают +25% Духа Ками",
 		],
+		"bonuses_en": [
+			"All building HP scales by Age: +10% / +20% / +30% / +40%",
+			"Town Centers cost 30% less wood; stone +20%, wood +10%",
+			"Shrines and Town Centers generate +25% Kami Spirit",
+		],
 	},
 	{
 		"key": "iga",
 		"name": "Клан Ига",
+		"name_en": "Clan Iga",
 		"short": "Ига",
+		"short_en": "Iga",
 		"kanji": "伊賀",
 		"label": "伊賀 · Клан Ига",
+		"label_en": "伊賀 · Clan Iga",
 		"color": Color(0.420, 0.220, 0.671, 1.0),
 		"ink_color": Color(0.325, 0.145, 0.525, 1.0),
 		"icon": "icons/civ_iga.png",
 		"unit_icon": "icons/unit_iga_jonin.png",
 		"tagline": "Тени туманных гор · ниндзюцу, яды и молниеносные засады",
+		"tagline_en": "Shadows of Misty Peaks · ninjutsu, poison, and swift ambushes",
 		"description": "Тайная конфедерация синоби из гор Ига. Их воины стремительно обходят фланги, осыпают врагов отравленными кунаями и богатеют с каждого трофея.",
+		"description_en": "Secret shinobi confederation of Iga. Flank enemies swiftly, shower foes with poisoned kunai, and earn gold per kill.",
 		"unique_name": "Дзёнин Ига",
+		"unique_name_en": "Iga Jonin Shadow Master",
 		"unique_role": "Тройной веер ядовитых кунаев с замедлением и ядом",
+		"unique_role_en": "Triple fan of poisoned kunai with slow & poison DoT",
 		"bonuses": [
 			"Пехота и синоби быстрее на 12%; синоби дешевле на 15% по золоту",
 			"Добыча золота быстрее на 15%; +8 Золота за каждого поверженного",
 			"Дымовой рывок синоби и дзёнинов перезаряжается на 35% быстрее",
 		],
+		"bonuses_en": [
+			"Infantry & Shinobi 12% faster; Shinobi cost 15% less gold",
+			"Gold mining 15% faster; +8 Gold bounty per kill",
+			"Smoke Dash cooldown 35% shorter",
+		],
 	},
 	{
 		"key": "uesugi",
 		"name": "Клан Уэсуги",
+		"name_en": "Clan Uesugi",
 		"short": "Уэсуги",
+		"short_en": "Uesugi",
 		"kanji": "上杉",
 		"label": "上杉 · Клан Уэсуги",
+		"label_en": "上杉 · Clan Uesugi",
 		"color": Color(0.122, 0.478, 0.451, 1.0),
 		"ink_color": Color(0.085, 0.365, 0.345, 1.0),
 		"icon": "icons/civ_uesugi.png",
 		"unit_icon": "icons/unit_uesugi_yamabushi.png",
 		"tagline": "Дракон Этиго · воины Бисямонтэна и мистики ямабуси",
+		"tagline_en": "Dragon of Echigo · warriors of Bishamonten & Yamabushi mystics",
 		"description": "Благородные защитники веры из снежного Этиго. Их самураи и монахи регенерируют в бою, а оммёдзи Ямабуси сокрушают врагов духовными взрывами и лечат войско.",
+		"description_en": "Noble defenders of faith from Echigo. Samurai & monks regenerate while Yamabushi cast AoE spirit blasts and healing.",
 		"unique_name": "Оммёдзи Ямабуси",
+		"unique_name_en": "Uesugi Yamabushi Mystic",
 		"unique_role": "Духовные взрывы по площади и мощное исцеление войска",
+		"unique_role_en": "AoE spirit blasts and strong squad healing",
 		"bonuses": [
 			"Самураи, монахи и ямабуси: +15% здоровья и регенерация +1.5 HP/с",
 			"Святилища и додзё дешевле на 20%; Небесная Кисть −15% к цене",
 			"Поверженный враг восстанавливает +4 Духа Ками",
+		],
+		"bonuses_en": [
+			"Samurai, Monks & Yamabushi: +15% HP & +1.5 HP/s regen",
+			"Shrines & Dojos 20% cheaper; Celestial Brush powers 15% cheaper",
+			"Killing an enemy restores +4 Kami Spirit",
 		],
 	},
 ]
@@ -137,6 +197,7 @@ const TEAM_BAR_COLORS := [
 	Color(0.24, 0.72, 0.44),
 	Color(0.88, 0.64, 0.18),
 	Color(0.62, 0.34, 0.84),
+	Color(0.14, 0.74, 0.78),
 ]
 
 const COL_BG_SUBPANEL := Color(0.115, 0.092, 0.155, 0.95)
@@ -167,6 +228,7 @@ var _create_name_edit: LineEdit
 var _create_players_opt: OptionButton
 var _create_age_opt: OptionButton
 var _create_code_edit: LineEdit
+var _create_dip_check: CheckBox
 var _create_btn: Button
 var _create_selected_civ: String = "oda"
 var _create_clan_btns: Dictionary = {}
@@ -197,6 +259,8 @@ var _players_opt: OptionButton
 var _age_opt: OptionButton
 var _diff_opt: OptionButton
 var _reveal_check: CheckBox
+var _dip_check: CheckBox
+var _team_preset_opt: OptionButton
 var _toggle_ai_btn: Button
 var _launch_btn: Button
 var _client_wait_lbl: Label
@@ -232,12 +296,15 @@ func _ready() -> void:
 		if _has_clan_key(pref):
 			_create_selected_civ = pref
 			_room_local_civ = pref
+		if gs.has_signal("language_changed") and not gs.is_connected("language_changed", _on_gs_language_changed):
+			gs.connect("language_changed", _on_gs_language_changed)
 
 	_build_ui()
 	_resolve_network_manager()
 	_refresh_create_clan_selector()
 	_refresh_room_clan_selector()
-	_update_clan_details_card(_room_clan_card, _room_local_civ, "Ваш клан")
+	_update_clan_details_card(_room_clan_card, _room_local_civ, Loc.t("Ваш клан", "Your Clan"))
+	Loc.apply_to_tree(self)
 
 	var vp := get_viewport()
 	if vp != null and not vp.size_changed.is_connected(_sync_full_viewport_rect):
@@ -286,6 +353,17 @@ func set_network_manager(nm: Node) -> void:
 	_nm = nm
 	_connect_nm_signals()
 	_sync_initial_cloud_state()
+
+
+func _on_gs_language_changed(_lang: String) -> void:
+	Loc.apply_to_tree(self)
+	_refresh_create_clan_selector()
+	_refresh_room_clan_selector()
+	_refresh_room_clan_card_default()
+	if _nm != null and _nm.has_method("get_lobby_state"):
+		_apply_lobby_state(_nm.get_lobby_state())
+		if _nm.get("open_rooms") is Array:
+			_rebuild_open_rooms(_nm.get("open_rooms") as Array)
 
 
 func open_modal() -> void:
@@ -518,7 +596,7 @@ func _build_room_browser_pane() -> void:
 
 	form_grid.add_child(_mk_lbl("Число кланов:"))
 	_create_players_opt = OptionButton.new()
-	for pc in [2, 3, 4, 5]:
+	for pc in [2, 3, 4, 5, 6]:
 		_create_players_opt.add_item(JapaneseUiTheme.format_clan_count(pc), pc)
 	_create_players_opt.select(0)
 	_create_players_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -538,6 +616,12 @@ func _build_room_browser_pane() -> void:
 	_create_code_edit.max_length = 14
 	_create_code_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	form_grid.add_child(_create_code_edit)
+
+	form_grid.add_child(_mk_lbl("Режим:"))
+	_create_dip_check = CheckBox.new()
+	_create_dip_check.text = "Дипломатия (союзы в бою)"
+	_create_dip_check.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	form_grid.add_child(_create_dip_check)
 
 	# Starting Clan Tactile Picker
 	var clan_hdr_row := HBoxContainer.new()
@@ -787,10 +871,10 @@ func _build_active_lobby_pane() -> void:
 		sh.add_child(name_lbl)
 
 		var civ_opt := _make_clan_option()
-		civ_opt.custom_minimum_size = Vector2(164.0, 30.0)
+		civ_opt.custom_minimum_size = Vector2(150.0, 30.0)
 		civ_opt.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		civ_opt.add_theme_font_size_override("font_size", 12)
-		civ_opt.select(i)
+		civ_opt.select(i % CLAN_OPTIONS.size())
 		civ_opt.item_selected.connect(func(sel_idx: int) -> void: _on_slot_civ_changed(slot_idx, sel_idx))
 		civ_opt.get_popup().id_focused.connect(func(id: int) -> void:
 			if id >= 0 and id < CLAN_OPTIONS.size():
@@ -799,8 +883,22 @@ func _build_active_lobby_pane() -> void:
 		civ_opt.get_popup().popup_hide.connect(_on_room_clan_hover_exited)
 		sh.add_child(civ_opt)
 
+		var team_opt := OptionButton.new()
+		team_opt.custom_minimum_size = Vector2(62.0, 28.0)
+		team_opt.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		team_opt.add_theme_font_size_override("font_size", 11)
+		team_opt.tooltip_text = "Команда (1..6)"
+		for ti in range(MAX_LOBBY_SLOTS):
+			team_opt.add_item("К%d" % (ti + 1), ti)
+		team_opt.select(i)
+		team_opt.item_selected.connect(func(sel_team: int) -> void:
+			if not _syncing_ui and _nm != null and _nm.has_method("set_slot_alliance"):
+				_nm.call("set_slot_alliance", slot_idx, sel_team)
+		)
+		sh.add_child(team_opt)
+
 		# Host per-slot AI toggle button (shown on non-human active slots for Host)
-		var ai_toggle := _make_btn("ИИ", Color(0.24, 0.34, 0.48), 58.0, 28.0)
+		var ai_toggle := _make_btn("ИИ", Color(0.24, 0.34, 0.48), 54.0, 28.0)
 		ai_toggle.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		ai_toggle.add_theme_font_size_override("font_size", 11)
 		ai_toggle.visible = false
@@ -822,9 +920,10 @@ func _build_active_lobby_pane() -> void:
 			"badge": badge,
 			"name": name_lbl,
 			"civ_opt": civ_opt,
+			"team_opt": team_opt,
 			"ai_toggle": ai_toggle,
 			"status": status_lbl,
-			"civ_key": str(CLAN_OPTIONS[i]["key"]),
+			"civ_key": str(CLAN_OPTIONS[i % CLAN_OPTIONS.size()]["key"]),
 			"active": false,
 			"ai_enabled": false,
 		})
@@ -937,10 +1036,28 @@ func _build_active_lobby_pane() -> void:
 
 	ctrl_row.add_child(_mk_lbl("Кланы:"))
 	_players_opt = OptionButton.new()
-	for pc in [2, 3, 4, 5]:
+	for pc in [2, 3, 4, 5, 6]:
 		_players_opt.add_item(JapaneseUiTheme.format_clan_count(pc), pc)
 	_players_opt.item_selected.connect(func(_idx: int) -> void: _push_room_config())
 	ctrl_row.add_child(_players_opt)
+
+	_team_preset_opt = OptionButton.new()
+	_team_preset_opt.add_item("FFA", 0)
+	_team_preset_opt.add_item("2v2", 1)
+	_team_preset_opt.add_item("3v3", 2)
+	_team_preset_opt.add_item("1v2", 3)
+	_team_preset_opt.add_item("2v3", 4)
+	_team_preset_opt.add_item("2v2v2", 5)
+	_team_preset_opt.item_selected.connect(func(idx: int) -> void: _on_lobby_team_preset_selected(idx))
+	ctrl_row.add_child(_team_preset_opt)
+
+	_dip_check = CheckBox.new()
+	_dip_check.text = "Дипломатия"
+	_dip_check.toggled.connect(func(on: bool) -> void:
+		if not _syncing_ui and _nm != null and _nm.has_method("set_diplomacy_mode"):
+			_nm.call("set_diplomacy_mode", on)
+	)
+	ctrl_row.add_child(_dip_check)
 
 	ctrl_row.add_child(_mk_lbl("Эпоха:"))
 	_age_opt = OptionButton.new()
@@ -1036,6 +1153,7 @@ func _make_clan_crest_button(cd: Dictionary, icon_sz: float = 36.0) -> Button:
 
 	var name_l := Label.new()
 	name_l.text = str(cd["short"])
+	name_l.set_meta("_loc_en", str(cd.get("short_en", cd["short"])))
 	name_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	name_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	JapaneseUiTheme.style_ui_bold_label(name_l, 12, COL_TEXT_WARM)
@@ -1266,14 +1384,17 @@ func _update_clan_details_card(card: Dictionary, civ_key: String, context_tag: S
 	(card["unit_icon"] as TextureRect).texture = _load_icon(str(cd["unit_icon"]))
 	_recolor_portrait_border(card["unit_frame"] as PanelContainer, col)
 
+	var en := Loc.is_en()
 	var name_lbl: Label = card["name_lbl"]
-	name_lbl.text = "%s  ·  %s" % [str(cd["name"]), str(cd["kanji"])]
+	name_lbl.set_meta("_loc_dynamic", true)
+	name_lbl.text = "%s  ·  %s" % [str(cd["name_en"] if en else cd["name"]), str(cd["kanji"])]
 	name_lbl.add_theme_color_override("font_color", ink_col)
 
 	var ctx_lbl: Label = card["ctx_lbl"]
 	var ctx_pill: PanelContainer = card["ctx_pill"]
-	ctx_lbl.text = context_tag
-	var is_mine := (context_tag == "Ваш клан" or context_tag == "Выбранный клан")
+	ctx_lbl.set_meta("_loc_dynamic", true)
+	ctx_lbl.text = Loc.translate_text(context_tag) if en else context_tag
+	var is_mine := (context_tag == "Ваш клан" or context_tag == "Выбранный клан" or context_tag == "Your Clan")
 	ctx_pill.add_theme_stylebox_override(
 		"panel",
 		_panel_style(
@@ -1284,17 +1405,26 @@ func _update_clan_details_card(card: Dictionary, civ_key: String, context_tag: S
 	)
 	ctx_lbl.add_theme_color_override("font_color", ink_col if is_mine else JapaneseUiTheme.COL_SUMI_SUB)
 
-	(card["tagline_lbl"] as Label).text = str(cd["tagline"])
+	var tag_l := card["tagline_lbl"] as Label
+	tag_l.set_meta("_loc_dynamic", true)
+	tag_l.text = str(cd["tagline_en"] if en else cd["tagline"])
 	(card["accent_bar"] as ColorRect).color = Color(col.r, col.g, col.b, 0.78)
-	(card["desc_lbl"] as Label).text = str(cd["description"])
-	(card["unit_name"] as Label).text = str(cd["unique_name"])
-	(card["unit_role"] as Label).text = str(cd["unique_role"])
+	var desc_l := card["desc_lbl"] as Label
+	desc_l.set_meta("_loc_dynamic", true)
+	desc_l.text = str(cd["description_en"] if en else cd["description"])
+	var un_l := card["unit_name"] as Label
+	un_l.set_meta("_loc_dynamic", true)
+	un_l.text = str(cd["unique_name_en"] if en else cd["unique_name"])
+	var ur_l := card["unit_role"] as Label
+	ur_l.set_meta("_loc_dynamic", true)
+	ur_l.text = str(cd["unique_role_en"] if en else cd["unique_role"])
 
-	var bonuses: Array = cd["bonuses"]
+	var bonuses: Array = cd["bonuses_en"] if en else cd["bonuses"]
 	var b_lbls: Array = card["bonus_labels"]
 	var b_dots: Array = card["bonus_dots"]
 	for i in range(b_lbls.size()):
 		var bl: Label = b_lbls[i]
+		bl.set_meta("_loc_dynamic", true)
 		var bd: Label = b_dots[i]
 		if i < bonuses.size():
 			bl.text = str(bonuses[i])
@@ -1357,13 +1487,19 @@ func _refresh_compact_clan_banner(banner: Dictionary, civ_key: String) -> void:
 	(banner["unit_icon"] as TextureRect).texture = _load_icon(str(cd["unit_icon"]))
 	_recolor_portrait_border(banner["unit_frame"] as PanelContainer, col)
 
+	var en := Loc.is_en()
 	var tl: Label = banner["title"]
-	tl.text = "%s · %s" % [str(cd["name"]), str(cd["kanji"])]
+	tl.set_meta("_loc_dynamic", true)
+	tl.text = "%s · %s" % [str(cd["name_en"] if en else cd["name"]), str(cd["kanji"])]
 	tl.add_theme_color_override("font_color", ink)
 
-	(banner["unique"] as Label).text = "%s — %s" % [str(cd["unique_name"]), str(cd["unique_role"])]
-	var bonuses: Array = cd["bonuses"]
-	(banner["bonus"] as Label).text = "%s  ·  %s" % [str(bonuses[0]), str(bonuses[1])]
+	var ul := banner["unique"] as Label
+	ul.set_meta("_loc_dynamic", true)
+	ul.text = "%s — %s" % [str(cd["unique_name_en"] if en else cd["unique_name"]), str(cd["unique_role_en"] if en else cd["unique_role"])]
+	var bonuses: Array = cd["bonuses_en"] if en else cd["bonuses"]
+	var bl := banner["bonus"] as Label
+	bl.set_meta("_loc_dynamic", true)
+	bl.text = "%s  ·  %s" % [str(bonuses[0]), str(bonuses[1])]
 
 
 func _refresh_create_clan_selector() -> void:
@@ -1395,8 +1531,9 @@ func _set_cloud_badge(connected: bool, status_text: String = "") -> void:
 	if _cloud_status_lbl == null:
 		return
 	if connected:
-		var ping_part := (" (%d мс)" % _cloud_ping_ms) if _cloud_ping_ms > 0 else ""
-		_cloud_status_lbl.text = "● Подключено к Render%s" % ping_part
+		var ping_part := (" (%d %s)" % [_cloud_ping_ms, Loc.t("мс", "ms")]) if _cloud_ping_ms > 0 else ""
+		_cloud_status_lbl.set_meta("_loc_dynamic", true)
+		_cloud_status_lbl.text = (Loc.t("● Подключено к Render%s", "● Connected to Render%s")) % ping_part
 		_cloud_status_lbl.add_theme_color_override("font_color", Color(0.34, 0.92, 0.56))
 		_cloud_pill.add_theme_stylebox_override("panel", _panel_style(Color(0.09, 0.18, 0.13, 0.96), Color(0.32, 0.82, 0.50, 0.82), 1, 14, 6))
 		if _reconnect_btn != null:
@@ -1438,20 +1575,36 @@ func _apply_lobby_state(state: Dictionary) -> void:
 	var is_host := bool(state.get("is_host", role == "host"))
 	var lteam := int(state.get("local_team", 0))
 
-	_room_code_lbl.text = "КОМНАТА: %s" % rcode
-	_room_role_lbl.text = "ХОСТ" if is_host else "ИГРОК · Слот %d" % (lteam + 1)
+	_room_code_lbl.set_meta("_loc_dynamic", true)
+	_room_role_lbl.set_meta("_loc_dynamic", true)
+	_room_code_lbl.text = "%s: %s" % [Loc.t("КОМНАТА", "ROOM"), rcode]
+	_room_role_lbl.text = Loc.t("ХОСТ", "HOST") if is_host else (Loc.t("ИГРОК · Слот %d", "PLAYER · Slot %d") % (lteam + 1))
 
 	var p_show := int(state.get("e2e_ping_ms", 0))
 	if p_show <= 0:
 		p_show = int(state.get("cloud_ping_ms", _cloud_ping_ms))
 	_update_room_ping_label(p_show)
 
-	var pc := clampi(int(state.get("player_count", state.get("map_player_count", 2))), 2, 5)
+	var pc := clampi(int(state.get("player_count", state.get("map_player_count", 2))), 2, MAX_LOBBY_SLOTS)
 	for i in range(_players_opt.item_count):
 		if _players_opt.get_item_id(i) == pc:
 			_players_opt.select(i)
 			break
 	_players_opt.disabled = not is_host
+
+	var is_dip := bool(state.get("diplomacy_mode", false))
+	if _dip_check != null:
+		_dip_check.set_pressed_no_signal(is_dip)
+		_dip_check.disabled = not is_host
+	if _team_preset_opt != null:
+		_team_preset_opt.disabled = (not is_host) or is_dip
+	var ta_raw: Variant = state.get("team_alliances", [0, 1, 2, 3, 4, 5])
+	var ta_arr: Array = []
+	if ta_raw is PackedInt32Array:
+		for v in (ta_raw as PackedInt32Array):
+			ta_arr.append(int(v))
+	elif ta_raw is Array:
+		ta_arr = ta_raw as Array
 
 	var start_age := clampi(int(state.get("starting_age", 1)), 1, 4)
 	for i in range(_age_opt.item_count):
@@ -1482,10 +1635,10 @@ func _apply_lobby_state(state: Dictionary) -> void:
 		var is_slot_host := bool(s.get("is_host", i == 0 and is_human))
 		var is_ai := bool(s.get("is_ai", false))
 		var ai_enabled := bool(s.get("ai_enabled", is_ai))
-		var civ_key := str(s.get("civ", CLAN_OPTIONS[i]["key"]))
+		var civ_key := str(s.get("civ", CLAN_OPTIONS[i % CLAN_OPTIONS.size()]["key"]))
 		var rdy := bool(s.get("ready", false))
 		var pms := int(s.get("ping_ms", 0))
-		var in_match_slot := (i < pc and i < s_arr.size()) or is_human
+		var in_match_slot := (i < pc) or is_human
 
 		if not is_human and in_match_slot and (is_ai or ai_enabled):
 			any_ai_on = true
@@ -1496,6 +1649,7 @@ func _apply_lobby_state(state: Dictionary) -> void:
 		var badge_lbl: Label = ui["badge"]
 		var name_lbl: Label = ui["name"]
 		var civ_opt: OptionButton = ui["civ_opt"]
+		var team_opt: OptionButton = ui["team_opt"]
 		var ai_toggle: Button = ui["ai_toggle"]
 		var status_lbl: Label = ui["status"]
 
@@ -1510,21 +1664,26 @@ func _apply_lobby_state(state: Dictionary) -> void:
 			clan_btn.visible = true
 			kamon_tr.texture = _load_icon(str(cd["icon"]))
 			_style_slot_kamon_btn(clan_btn, clan_col, i == lteam)
-			clan_btn.tooltip_text = "%s · %s\nНажмите, чтобы увидеть описание клана" % [str(cd["name"]), str(cd["kanji"])]
+			clan_btn.tooltip_text = "%s · %s\n%s" % [str(cd["name_en"] if Loc.is_en() else cd["name"]), str(cd["kanji"]), Loc.t("Нажмите, чтобы увидеть описание клана", "Click to view clan dossier")]
 		else:
 			clan_btn.visible = false
 
+		badge_lbl.set_meta("_loc_dynamic", true)
+		name_lbl.set_meta("_loc_dynamic", true)
+		status_lbl.set_meta("_loc_dynamic", true)
+		ai_toggle.set_meta("_loc_dynamic", true)
+
 		if is_human:
-			badge_lbl.text = "ХОСТ" if is_slot_host else "ИГРОК"
+			badge_lbl.text = Loc.t("ХОСТ", "HOST") if is_slot_host else Loc.t("ИГРОК", "PLAYER")
 			badge_lbl.add_theme_color_override("font_color", Color(0.36, 0.92, 0.60) if i == lteam else COL_TEXT_GOLD)
-			name_lbl.text = str(s.get("name", "Игрок")) + (" · Вы" if i == lteam else "")
+			name_lbl.text = str(s.get("name", Loc.t("Игрок", "Player"))) + (Loc.t(" · Вы", " · You") if i == lteam else "")
 			name_lbl.add_theme_color_override("font_color", COL_TEXT_WARM)
 			ai_toggle.visible = false
 			if is_slot_host:
-				status_lbl.text = "✓ Готов"
+				status_lbl.text = Loc.t("✓ Готов", "✓ Ready")
 				status_lbl.add_theme_color_override("font_color", Color(0.34, 0.90, 0.54))
 			else:
-				status_lbl.text = ("%d мс" % pms) if pms > 0 else ("✓ В сети" if rdy else "● В сети")
+				status_lbl.text = ("%d ms" % pms if Loc.is_en() else "%d мс" % pms) if pms > 0 else (Loc.t("✓ В сети", "✓ Online") if rdy else Loc.t("● В сети", "● Online"))
 				status_lbl.add_theme_color_override("font_color", Color(0.34, 0.90, 0.54))
 			if i == lteam:
 				_room_local_civ = civ_key
@@ -1532,32 +1691,32 @@ func _apply_lobby_state(state: Dictionary) -> void:
 			else:
 				slot_panel.add_theme_stylebox_override("panel", _panel_style(COL_BG_SLOT, COL_GOLD_SOFT, 1, 6, 5))
 		elif in_match_slot and (is_ai or ai_enabled):
-			badge_lbl.text = "ИИ БОТ"
+			badge_lbl.text = Loc.t("ИИ БОТ", "AI BOT")
 			badge_lbl.add_theme_color_override("font_color", Color(0.66, 0.78, 0.96))
 			var ai_name := str(s.get("name", ""))
-			name_lbl.text = ai_name if not ai_name.is_empty() else ("Сёгунат ИИ %d" % (i + 1))
+			name_lbl.text = (Loc.translate_text(ai_name) if not ai_name.is_empty() else (Loc.t("Сёгунат ИИ %d", "Shogunate AI %d") % (i + 1)))
 			name_lbl.add_theme_color_override("font_color", COL_TEXT_MUTED)
 			ai_toggle.visible = is_host
-			ai_toggle.text = "ИИ вкл"
+			ai_toggle.text = Loc.t("ИИ вкл", "AI On")
 			_style_btn(ai_toggle, Color(0.22, 0.42, 0.32))
-			status_lbl.text = "✓ Бот"
+			status_lbl.text = Loc.t("✓ Бот", "✓ Bot")
 			status_lbl.add_theme_color_override("font_color", Color(0.62, 0.74, 0.90))
 			slot_panel.add_theme_stylebox_override("panel", _panel_style(COL_BG_SLOT, COL_GOLD_SOFT, 1, 6, 5))
 		elif in_match_slot:
-			badge_lbl.text = "ОТКРЫТ"
+			badge_lbl.text = Loc.t("ОТКРЫТ", "OPEN")
 			badge_lbl.add_theme_color_override("font_color", Color(0.84, 0.72, 0.42))
-			name_lbl.text = "Ожидание игрока…"
+			name_lbl.text = Loc.t("Ожидание игрока…", "Waiting for player…")
 			name_lbl.add_theme_color_override("font_color", Color(0.68, 0.66, 0.72))
 			ai_toggle.visible = is_host
-			ai_toggle.text = "+ ИИ"
+			ai_toggle.text = Loc.t("+ ИИ", "+ AI")
 			_style_btn(ai_toggle, Color(0.32, 0.26, 0.40))
-			status_lbl.text = "○ Ждёт"
+			status_lbl.text = Loc.t("○ Ждёт", "○ Open")
 			status_lbl.add_theme_color_override("font_color", Color(0.76, 0.66, 0.42))
 			slot_panel.add_theme_stylebox_override("panel", _panel_style(Color(0.115, 0.095, 0.155, 0.88), COL_GOLD_SOFT, 1, 6, 5))
 		else:
-			badge_lbl.text = "ЗАКРЫТ"
+			badge_lbl.text = Loc.t("ЗАКРЫТ", "CLOSED")
 			badge_lbl.add_theme_color_override("font_color", Color(0.46, 0.44, 0.52))
-			name_lbl.text = "— Слот не участвует —"
+			name_lbl.text = Loc.t("— Слот не участвует —", "— Slot Disabled —")
 			name_lbl.add_theme_color_override("font_color", Color(0.48, 0.46, 0.54))
 			ai_toggle.visible = false
 			status_lbl.text = "—"
@@ -1567,10 +1726,15 @@ func _apply_lobby_state(state: Dictionary) -> void:
 		_select_clan_by_key(civ_opt, civ_key)
 		civ_opt.visible = bool(ui["active"])
 		civ_opt.disabled = not (i == lteam or (is_host and (is_ai or ai_enabled)))
+		var ally_id := i if is_dip else (clampi(int(ta_arr[i]), 0, MAX_LOBBY_SLOTS - 1) if i < ta_arr.size() else i)
+		team_opt.select(ally_id)
+		team_opt.visible = bool(ui["active"])
+		team_opt.disabled = (not is_host) or is_dip
 
 	_all_ai_enabled_cached = any_ai_on
+	_toggle_ai_btn.set_meta("_loc_dynamic", true)
 	_toggle_ai_btn.visible = is_host
-	_toggle_ai_btn.text = "Убрать ИИ ботов" if any_ai_on else "Включить ИИ ботов"
+	_toggle_ai_btn.text = Loc.t("Убрать ИИ ботов", "Disable AI Bots") if any_ai_on else Loc.t("Включить ИИ ботов", "Enable AI Bots")
 	_style_btn(_toggle_ai_btn, Color(0.46, 0.32, 0.14) if any_ai_on else Color(0.20, 0.46, 0.34))
 
 	_refresh_room_clan_selector()
@@ -1658,6 +1822,31 @@ func _trigger_qa_cloud_room_create() -> void:
 		_nm.create_room("Сёгун Тагир", _qa_pending_clan, 4, 1, "")
 
 
+func _on_lobby_team_preset_selected(idx: int) -> void:
+	if _syncing_ui or _nm == null:
+		return
+	var pc_need := 0
+	var arr := PackedInt32Array([0, 1, 2, 3, 4, 5])
+	match idx:
+		1:
+			pc_need = 4; arr = PackedInt32Array([0, 0, 1, 1, 4, 5])
+		2:
+			pc_need = 6; arr = PackedInt32Array([0, 0, 0, 1, 1, 1])
+		3:
+			pc_need = 3; arr = PackedInt32Array([0, 1, 1, 3, 4, 5])
+		4:
+			pc_need = 5; arr = PackedInt32Array([0, 0, 1, 1, 1, 5])
+		5:
+			pc_need = 6; arr = PackedInt32Array([0, 0, 1, 1, 2, 2])
+		_:
+			pass
+	if _nm.has_method("set_team_alliances"):
+		_nm.call("set_team_alliances", arr)
+	if pc_need >= 2 and _nm.has_method("set_room_config"):
+		var age := _age_opt.get_selected_id() if _age_opt != null else 1
+		_nm.set_room_config(pc_need, age)
+
+
 func _push_room_config() -> void:
 	if _syncing_ui or _nm == null:
 		return
@@ -1682,7 +1871,8 @@ func _on_create_room_pressed() -> void:
 	_room_inspected_civ = ""
 	_room_inspected_context = ""
 	if _nm.has_method("create_room"):
-		_nm.create_room(pname, _create_selected_civ, pc, age, custom_code)
+		var use_dip: bool = (_create_dip_check != null and _create_dip_check.button_pressed)
+		_nm.create_room(pname, _create_selected_civ, pc, age, custom_code, [], use_dip)
 		_set_status("Создание онлайн-комнаты на Render…", Color(0.95, 0.85, 0.56))
 
 

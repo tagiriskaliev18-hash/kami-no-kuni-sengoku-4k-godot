@@ -137,6 +137,9 @@ const SFX_FILES := {
 	"unit_bandit_1": "units/sfx_unit_bandit_1.wav",
 	"unit_bandit_2": "units/sfx_unit_bandit_2.wav",
 	"unit_bandit_3": "units/sfx_unit_bandit_3.wav",
+	"sheep_bleat_1": "units/sfx_sheep_bleat_1.wav",
+	"sheep_bleat_2": "units/sfx_sheep_bleat_2.wav",
+	"sheep_bleat_3": "units/sfx_sheep_bleat_3.wav",
 }
 
 const VARIATION_POOLS := {
@@ -145,6 +148,7 @@ const VARIATION_POOLS := {
 	"bow_twang": ["bow_twang_1", "bow_twang_2"],
 	"teppo_crack": ["teppo_crack_1", "teppo_crack_2"],
 	"horse_neigh": ["horse_neigh_1", "horse_neigh_2"],
+	"sheep_bleat": ["sheep_bleat_1", "sheep_bleat_2", "sheep_bleat_3"],
 }
 
 const UNIT_VOICE_POOLS := {
@@ -166,6 +170,9 @@ const UNIT_VOICE_POOLS := {
 	"unit_hero_onijutsu": ["unit_hero_onijutsu_1", "unit_hero_onijutsu_2", "unit_hero_onijutsu_3"],
 	"unit_hero_dzumamoto": ["unit_hero_dzumamoto_1", "unit_hero_dzumamoto_2", "unit_hero_dzumamoto_3"],
 	"unit_hero_shiro": ["unit_hero_shiro_1", "unit_hero_shiro_2", "unit_hero_shiro_3"],
+	"unit_hero_tanzen": ["unit_samurai_1", "unit_samurai_2", "unit_samurai_3"],
+	"unit_hero_yukihime": ["unit_hero_dzumamoto_1", "unit_hero_dzumamoto_2", "unit_hero_dzumamoto_3"],
+	"unit_ram_bomb_cart": ["sheep_bleat_1", "sheep_bleat_2", "sheep_bleat_3"],
 	"unit_demon_akuryo": ["unit_demon_akuryo_1", "unit_demon_akuryo_2", "unit_demon_akuryo_3"],
 	"unit_demon_jorogumo": ["unit_demon_jorogumo_1", "unit_demon_jorogumo_2", "unit_demon_jorogumo_3"],
 	"unit_demon_ondeko": ["unit_demon_ondeko_1", "unit_demon_ondeko_2", "unit_demon_ondeko_3"],
@@ -602,6 +609,12 @@ func _unit_cue_for_kind(unit_kind: int) -> String:
 			return "unit_terracotta"
 		26:
 			return "unit_bandit"
+		30:
+			return "unit_hero_tanzen"
+		31:
+			return "unit_hero_yukihime"
+		32:
+			return "unit_ram_bomb_cart"
 		_:
 			return "unit_samurai"
 
@@ -699,9 +712,29 @@ func play_sim_event(ev_type: String, detail: String = "") -> void:
 		"shuriken_fired":
 			notify_combat_event(1)
 			play("spear_thrust", -14.0, 0.12, 280)
-		"ozutsu_fired", "cannon_explode":
+		"ozutsu_fired", "cannon_explode", "ram_cart_explode":
 			notify_combat_event(3)
-			play("ozutsu_cannon", -7.5, 0.05, 280)
+			if ev_type == "ram_cart_explode":
+				play("sheep_bleat", -4.5, 0.08, 180)
+			play("ozutsu_cannon", -6.5 if ev_type == "ram_cart_explode" else -7.5, 0.05, 220 if ev_type == "ram_cart_explode" else 280)
+		"ram_cart_defused":
+			play("wood_chop", -10.5, 0.08, 220)
+		"hero_tanzen_windup", "hero_tanzen_leap", "hero_tanzen_water_slash", "hero_tanzen_spin", "hero_tanzen_tsunami":
+			notify_combat_event(1)
+			play("katana_clash", -10.0, 0.08, 240)
+			if ev_type == "hero_tanzen_tsunami":
+				play("brush_gale", -7.5, 0.05, 320)
+		"hero_tanzen_decapitate", "hero_tanzen_blood_ult", "hero_tanzen_blood_eat":
+			notify_combat_event(2)
+			play("iaido_crit", -9.0, 0.05, 280)
+			play("blood_slash", -10.0, 0.06, 280)
+		"hero_tanzen_deflect":
+			play("katana_clash", -9.5, 0.06, 180)
+		"hero_yukihime_slash", "hero_yukihime_lance", "hero_yukihime_ward", "hero_yukihime_blizzard", "hero_yukihime_zero":
+			notify_combat_event(2 if ev_type == "hero_yukihime_zero" else 1)
+			play("brush_gale" if ev_type != "hero_yukihime_slash" else "spear_thrust", -8.5, 0.06, 220)
+			if ev_type == "hero_yukihime_zero":
+				play("iaido_crit", -9.0, 0.04, 300)
 		"projectile_hit":
 			if d == "cannon_explode":
 				notify_combat_event(3)

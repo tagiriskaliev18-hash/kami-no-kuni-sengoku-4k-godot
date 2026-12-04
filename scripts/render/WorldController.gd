@@ -66,6 +66,10 @@ const FLAG_STANCE_STAND_GROUND := 1 << 24
 const FLAG_CARRY_FOOD := 1 << 25
 const FLAG_CARRY_MINERAL := 1 << 26
 const FLAG_REGEN_ORB := 1 << 27
+const FLAG_TANZEN_DEMON_BLOOD := 1 << 28
+const FLAG_TANZEN_SPINNING := 1 << 29
+const FLAG_TANZEN_WINDUP := 1 << 30
+const FLAG_FROZEN := 1 << 31
 
 const ANIM_STATE_NAMES := [
 	"Idle", "Walk", "Run", "Fly", "Attack", "Attack2", "Chop", "Mine", "Farm",
@@ -106,7 +110,7 @@ const UNIT_ANIM_FALLBACKS := {
 	"Awaken": ["Awaken", "Emerge", "Idle"],
 	"Transform": ["Transform", "CastSlam", "Attack", "Idle"],
 	"Eat": ["Eat", "CastDevour", "Attack2", "Attack", "Idle"],
-	"DanceSpin": ["DanceSpin", "Attack", "Run", "Idle"],
+	"DanceSpin": ["DanceSpin", "Idle", "Walk"],
 	"Leap": ["Leap", "Run", "Attack", "Idle"],
 	"Death": ["Death"],
 	"ThrowBomb": ["Idle", "Run", "Attack"],
@@ -178,6 +182,7 @@ var _ground_ring_mats: Array[ShaderMaterial] = []
 var _onijutsu_blade_shader: Shader = null
 var _dragonfire_comets: Dictionary = {} # proj_id -> Dictionary { root, light, tail, core, particles, pos }
 var _solar_orb_comets: Dictionary = {}  # proj_id -> Dictionary { root, corona, ring_a, ring_b, motes, light, pos }
+var _spirit_talisman_comets: Dictionary = {} # proj_id -> Dictionary { root, core, ring_a, ring_b, talismans, light, pos }
 var _flaming_arrow_fx: Dictionary = {}  # proj_id -> Dictionary { root, cone, inner, pos }
 var _active_devour_victims: Dictionary = {} # victim_unit_id -> true (prevents snapping hoisted corpses back to ground)
 var _devour_maw_mesh: SphereMesh = null
@@ -198,6 +203,10 @@ var _hull_shader: Shader
 var _foxfire_particle_mesh: QuadMesh
 var _solar_particle_mesh: QuadMesh
 var _ember_particle_mesh: QuadMesh
+var _snowflake_particle_mesh: QuadMesh
+var _water_droplet_particle_mesh: QuadMesh
+var _tanzen_blade_shader: Shader
+var _yukihime_blade_shader: Shader
 var _soul_smoke_mesh: QuadMesh
 var _dust_particle_mesh: QuadMesh
 var _dust_mm: MultiMeshInstance3D
@@ -365,6 +374,7 @@ var _possess_wisp_violet_mat: StandardMaterial3D
 var _entities_root: Node3D
 var _env_root: Node3D
 var _last_sim_tick: int = -1
+var _last_sim_paused: bool = false
 var _last_net_snap_count: int = -1
 var _mp_host_broadcast_accum: float = 0.067
 var _tick_elapsed: float = 0.0
@@ -495,9 +505,11 @@ func _process(delta: float) -> void:
 			_last_net_snap_count = rx_cnt
 			_poll_and_sync_snapshot(dt)
 	elif sim_bridge != null:
-		# Lock-free zero-alloc tick check every frame: syncs the exact frame C# publishes a new 20Hz tick!
+		# Lock-free zero-alloc tick check every frame: syncs the exact frame C# publishes a new 20Hz tick or pause toggle!
 		var cur_tick: int = int(sim_bridge.GetSimTick())
-		if cur_tick != _last_sim_tick or _last_sim_tick < 0:
+		var cur_paused: bool = bool(sim_bridge.IsPaused()) if sim_bridge.has_method("IsPaused") else false
+		if cur_tick != _last_sim_tick or _last_sim_tick < 0 or cur_paused != _last_sim_paused:
+			_last_sim_paused = cur_paused
 			_poll_and_sync_snapshot(dt)
 	_cull_units_staggered()
 	_interpolate_entities(dt)
@@ -568,15 +580,17 @@ func _init_sim_bridge() -> void:
 	var nm := get_node_or_null("/root/NetworkManager")
 	if nm != null and nm.has_method("is_in_game") and nm.is_in_game():
 		var init: Dictionary = nm.get_pending_match_init()
-		var slot_civs: PackedStringArray = init.get("slot_civs", PackedStringArray(["oda", "takeda", "tokugawa", "iga", "uesugi"]))
+		var slot_civs: PackedStringArray = init.get("slot_civs", PackedStringArray(["oda", "takeda", "tokugawa", "iga", "uesugi", "oda"]))
 		var human_teams: PackedInt32Array = init.get("human_teams", PackedInt32Array([0, 1]))
 		var active_teams: PackedInt32Array = init.get("active_teams", PackedInt32Array([0, 1]))
-		var player_names: PackedStringArray = init.get("player_names", PackedStringArray(["Хост", "Игрок 2", "", "", ""]))
+		var player_names: PackedStringArray = init.get("player_names", PackedStringArray(["Хост", "Игрок 2", "", "", "", ""]))
+		var team_alliances: PackedInt32Array = init.get("team_alliances", PackedInt32Array([0, 1, 2, 3, 4, 5]))
+		var dip_mode: bool = bool(init.get("diplomacy_mode", false))
 		var map_pcount: int = int(init.get("map_player_count", maxi(2, active_teams.size())))
 		var mp_diff: String = str(init.get("difficulty", "normal"))
 		var mp_seed: int = int(init.get("seed", 1337))
 		var mp_rev: bool = bool(init.get("reveal_map", false))
-		local_team = clampi(int(init.get("your_team", 0)), 0, 4)
+		local_team = clampi(int(init.get("your_team", 0)), 0, 5)
 
 		if gs != null:
 			gs.mode = "skirmish"
@@ -584,15 +598,18 @@ func _init_sim_bridge() -> void:
 			gs.seed = mp_seed
 			gs.player_count = map_pcount
 			gs.reveal_map = mp_rev
+			gs.slot_civs = slot_civs
+			gs.team_alliances = team_alliances
+			gs.diplomacy_mode = dip_mode
 
 		if nm.is_net_host():
 			sim_bridge.StartMultiplayerMatch(
 				slot_civs, human_teams, active_teams, player_names,
-				local_team, mp_diff, mp_seed, mp_rev
+				local_team, mp_diff, mp_seed, mp_rev, team_alliances, dip_mode
 			)
 		else:
 			sim_bridge.InitClientDeterministicMap(
-				slot_civs, map_pcount, local_team, mp_seed, mp_rev
+				slot_civs, map_pcount, local_team, mp_seed, mp_rev, team_alliances
 			)
 		if nm.has_method("bind_sim_bridge"):
 			nm.bind_sim_bridge(sim_bridge)
@@ -604,8 +621,21 @@ func _init_sim_bridge() -> void:
 		var gmode := str(gs.mode) if gs != null else "skirmish"
 		var mseed := int(gs.seed) if gs != null else 1337
 		var rev := bool(gs.reveal_map) if gs != null else false
+		var dip_mode: bool = bool(gs.diplomacy_mode) if gs != null else false
+		var slot_civs: PackedStringArray = (gs.slot_civs as PackedStringArray).duplicate() if (gs != null and gs.slot_civs.size() > 0) else PackedStringArray(["oda", "takeda", "tokugawa", "uesugi", "iga", "oda"])
+		if slot_civs.size() < 6:
+			var fallback_c: Array[String] = ["oda", "takeda", "tokugawa", "uesugi", "iga", "oda"]
+			while slot_civs.size() < 6:
+				slot_civs.append(fallback_c[slot_civs.size()])
+		slot_civs[0] = civ
+		var team_alliances: PackedInt32Array = (gs.team_alliances as PackedInt32Array).duplicate() if (gs != null and gs.team_alliances.size() > 0) else PackedInt32Array([0, 1, 2, 3, 4, 5])
+		while team_alliances.size() < 6:
+			team_alliances.append(team_alliances.size())
 
-		sim_bridge.StartMatch(civ, pcount, diff, gmode, mseed, rev)
+		if sim_bridge.has_method("StartMatchWithTeams") and (gmode == "skirmish" or dip_mode or pcount > 2):
+			sim_bridge.StartMatchWithTeams(slot_civs, team_alliances, pcount, diff, gmode, mseed, rev, dip_mode)
+		else:
+			sim_bridge.StartMatch(civ, pcount, diff, gmode, mseed, rev)
 
 	units_meta = sim_bridge.GetAllUnitsMeta()
 	buildings_meta = sim_bridge.GetAllBuildingsMeta()
@@ -650,6 +680,47 @@ func get_local_player_dict() -> Dictionary:
 		if int(p.get("team", -1)) == local_team:
 			return p
 	return players[0] if not players.is_empty() else {}
+
+
+func is_neutral_peace_team(t: int) -> bool:
+	# Playable teams are 0..5; NeutralEdoia=6, NeutralShumon(hostile)=7, NeutralQuest=8, NeutralPeasants=9
+	return t == 6 or t == 8 or t == 9
+
+
+func is_diplomacy_mode() -> bool:
+	if bool(latest_snapshot.get("diplomacy_mode", false)):
+		return true
+	var gs := get_node_or_null("/root/GameSettings")
+	return gs != null and bool(gs.get("diplomacy_mode"))
+
+
+func is_teams_allied(a: int, b: int) -> bool:
+	if a < 0 or b < 0:
+		return false
+	if a == b:
+		return true
+	if sim_bridge != null and sim_bridge.has_method("AreTeamsAllied"):
+		return bool(sim_bridge.call("AreTeamsAllied", a, b))
+	return false
+
+
+func is_allied_team(t: int) -> bool:
+	return t != local_team and t >= 0 and t <= 5 and is_teams_allied(local_team, t)
+
+
+func is_hostile_team(t: int) -> bool:
+	if t < 0 or t == local_team or is_neutral_peace_team(t):
+		return false
+	if t == 7:
+		return true
+	if t >= 0 and t <= 5:
+		return not is_teams_allied(local_team, t)
+	return false
+
+
+func is_enemy_stealthed_hidden(team: int, flags: int) -> bool:
+	# True stealth invisibility: stealthed enemy/rival units are visible ONLY to their owner (ZERO bypass!)
+	return team != local_team and (flags & FLAG_STEALTHED) != 0
 
 
 # =============================================================================
@@ -697,7 +768,17 @@ func _apply_graphics_preset() -> void:
 		_bamboo_particles.amount_ratio = foliage_ratio
 
 
+func can_manual_cycle_time_of_day() -> bool:
+	var nm := get_node_or_null("/root/NetworkManager")
+	if nm != null and nm.has_method("is_in_game") and nm.is_in_game():
+		return false
+	var gs := get_node_or_null("/root/GameSettings")
+	return gs != null and str(gs.get("mode")) == "training"
+
+
 func cycle_time_of_day() -> void:
+	if not can_manual_cycle_time_of_day():
+		return
 	var norm := fposmod(day_cycle_time / CYCLE_DURATION, 1.0)
 	var target_norm := 0.08
 	if norm < 0.17:
@@ -3402,6 +3483,59 @@ func _build_shared_living_vfx_assets() -> void:
 	emat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
 	_ember_particle_mesh.material = emat
 
+	# 3b. Freezing 6-point crystalline snowflake sprite mesh (pure icy white-cyan — ZERO yellow!)
+	var sf_sz := 64
+	var sf_img := Image.create(sf_sz, sf_sz, false, Image.FORMAT_RGBA8)
+	for sy in range(sf_sz):
+		for sx in range(sf_sz):
+			var p := Vector2((float(sx) + 0.5) / float(sf_sz) * 2.0 - 1.0, (float(sy) + 0.5) / float(sf_sz) * 2.0 - 1.0)
+			var r := p.length()
+			if r > 0.96:
+				sf_img.set_pixel(sx, sy, Color(0.92, 0.99, 1.0, 0.0))
+				continue
+			var ang := atan2(p.y, p.x)
+			var sec_angle := fmod(absf(ang) + PI / 6.0, PI / 3.0) - PI / 6.0
+			var lp := Vector2(cos(sec_angle) * r, absf(sin(sec_angle)) * r)
+			var d_arm := lp.y
+			var d_chev1 := absf((lp.x - 0.36) - lp.y) * 0.7071 if (lp.x >= 0.30 and lp.x <= 0.62) else 9.0
+			var d_chev2 := absf((lp.x - 0.64) - lp.y) * 0.7071 if (lp.x >= 0.58 and lp.x <= 0.86) else 9.0
+			var d_shape := minf(d_arm, minf(d_chev1, d_chev2))
+			var line_a := 1.0 - smoothstep(0.032, 0.078, d_shape)
+			var tip_fade := 1.0 - smoothstep(0.76, 0.95, r)
+			var hub_a := 1.0 - smoothstep(0.06, 0.22, r)
+			var a := clampf(maxf(line_a * tip_fade, hub_a * 0.90), 0.0, 1.0)
+			sf_img.set_pixel(sx, sy, Color(0.94, 0.99, 1.0, a))
+	var sf_tex := ImageTexture.create_from_image(sf_img)
+	_snowflake_particle_mesh = QuadMesh.new()
+	_snowflake_particle_mesh.size = Vector2(0.24, 0.24)
+	var sfmat := StandardMaterial3D.new()
+	sfmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	sfmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	sfmat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	sfmat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	sfmat.vertex_color_use_as_albedo = true
+	sfmat.albedo_texture = sf_tex
+	sfmat.albedo_color = Color(0.94, 0.99, 1.0, 1.0)
+	sfmat.emission_enabled = true
+	sfmat.emission = Color(0.76, 0.95, 1.0)
+	sfmat.emission_energy_multiplier = 2.0
+	sfmat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	_snowflake_particle_mesh.material = sfmat
+
+	# 3c. Neutral pure-white water droplet / foam splash sprite (driven purely by ColorRamp — ZERO yellow tint!)
+	_water_droplet_particle_mesh = QuadMesh.new()
+	_water_droplet_particle_mesh.size = Vector2(0.18, 0.18)
+	var wmat := StandardMaterial3D.new()
+	wmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	wmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	wmat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	wmat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	wmat.vertex_color_use_as_albedo = true
+	wmat.albedo_texture = glow_tex
+	wmat.albedo_color = Color.WHITE
+	wmat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	_water_droplet_particle_mesh.material = wmat
+
 	# 4. Akuryo dark crimson-black soul smoke wisp quad
 	_soul_smoke_mesh = QuadMesh.new()
 	_soul_smoke_mesh.size = Vector2(0.32, 0.38)
@@ -3650,11 +3784,19 @@ func _poll_and_sync_snapshot(delta: float) -> void:
 	if not lp.is_empty():
 		_local_player_age = int(lp.get("age", 1))
 
-	# Drain simulation events -> VFX & Japanese procedural Audio (enriched with live attacker class, yaw & local_team!)
-	if not events.is_empty() and vfx_manager != null:
-		var sm := get_node_or_null("/root/SoundManager")
-		vfx_manager.process_events(events, sm, Callable(self, "_lookup_unit_event_info"), local_team)
-		_handle_world_quest_events(events)
+	# Drain simulation events -> Diplomacy UI + VFX & Japanese procedural Audio (enriched with attacker class, yaw, blood_mode & local_team!)
+	if not events.is_empty():
+		var hud_node: Node = get_parent().get_node_or_null("RtsHud") if get_parent() != null else null
+		if hud_node == null and get_tree() != null:
+			hud_node = get_tree().get_first_node_in_group("rts_hud")
+		if hud_node != null and hud_node.has_method("on_diplomacy_event"):
+			for ev in events:
+				if ev is Dictionary and str((ev as Dictionary).get("type", "")).begins_with("diplomacy_"):
+					hud_node.call("on_diplomacy_event", ev)
+		if vfx_manager != null:
+			var sm := get_node_or_null("/root/SoundManager")
+			vfx_manager.process_events(events, sm, Callable(self, "_lookup_unit_event_info"), local_team)
+			_handle_world_quest_events(events)
 
 	# Sync persistent hero VFX (Lava Fissures, Descending Solar Suns & Amaterasu Solar Reveal Beacons)
 	if vfx_manager != null:
@@ -3664,6 +3806,10 @@ func _poll_and_sync_snapshot(delta: float) -> void:
 			Callable(self, "sample_terrain_height"),
 			delta
 		)
+		if vfx_manager.has_method("sync_tsunami_waves"):
+			vfx_manager.call("sync_tsunami_waves", snap.get("tsunami_waves", []), Callable(self, "sample_terrain_height"), delta)
+		if vfx_manager.has_method("sync_blizzard_zones"):
+			vfx_manager.call("sync_blizzard_zones", snap.get("blizzard_zones", []), Callable(self, "sample_terrain_height"), delta)
 		var beacons: Array = []
 		if not is_mp_client and sim_bridge != null and sim_bridge.has_method("GetSolarRevealBeacons"):
 			beacons = (sim_bridge.call("GetSolarRevealBeacons") as Array).duplicate()
@@ -3835,6 +3981,27 @@ func _handle_world_quest_events(events: Array) -> void:
 				target_dict["blast_bounced"] = false
 				target_dict["blast_ang_vel"] = Vector3(randf_range(6.0, 11.5), randf_range(-4.0, 4.0), randf_range(-7.0, 7.0))
 				target_dict["blast_rot"] = Vector3.ZERO
+		elif ev_type == "ram_cart_explode":
+			var c_uid: int = int((ev as Dictionary).get("entity_id", -1))
+			if c_uid >= 0 and _unit_pool.has(c_uid):
+				var crec := _unit_pool[c_uid] as Dictionary
+				crec["cart_exploded"] = true
+				var cn := crec.get("node", null) as Node3D
+				if cn != null and is_instance_valid(cn):
+					cn.visible = false
+				selected_unit_ids.erase(c_uid)
+			var filtered_dying: Array[Dictionary] = []
+			for drec_c in _dying_pool:
+				var duid_c := int(drec_c.get("uid", -1))
+				var dkind_c := int(drec_c.get("kind", -1))
+				var dn_c := drec_c.get("node", null) as Node3D
+				var near_blast := (dkind_c == 32 and dn_c != null and is_instance_valid(dn_c) and Vector2(dn_c.position.x - pos.x, dn_c.position.z - pos.z).length() <= 3.0)
+				if (c_uid >= 0 and duid_c == c_uid) or near_blast:
+					if dn_c != null and is_instance_valid(dn_c):
+						dn_c.queue_free()
+				else:
+					filtered_dying.append(drec_c)
+			_dying_pool = filtered_dying
 		elif ev_type == "projectile_hit":
 			var det: String = str((ev as Dictionary).get("detail", ""))
 			if vfx_manager.has_method("spawn_stuck_arrow"):
@@ -3898,6 +4065,38 @@ func _handle_world_quest_events(events: Array) -> void:
 			var ev_team: int = int((ev as Dictionary).get("team", -1))
 			if ev_team == local_team:
 				tactical_ping.emit(pos, "under_attack")
+		elif ev_type == "hero_tanzen_decapitate":
+			# Mark victim nearest impact as decapitated so its 3D head hides to match the tumbling severed head!
+			var best_uid := -1
+			var best_d2 := 10.24
+			for u_id_v in _unit_pool.keys():
+				var u_rec: Dictionary = _unit_pool[u_id_v]
+				if int(u_rec.get("kind", -1)) == 30:
+					continue
+				var up_v: Vector3 = u_rec.get("target_pos", Vector3.ZERO) as Vector3
+				var dd := Vector2(up_v.x - pos.x, up_v.z - pos.z).length_squared()
+				if dd < best_d2:
+					best_d2 = dd
+					best_uid = int(u_id_v)
+			if best_uid >= 0 and _unit_pool.has(best_uid):
+				var vrec: Dictionary = _unit_pool[best_uid]
+				vrec["decapitated"] = true
+			for drec_d in _dying_pool:
+				if int(drec_d.get("uid", -1)) == best_uid:
+					drec_d["decapitated"] = true
+				else:
+					var dn_d: Node3D = drec_d.get("node", null) as Node3D
+					if dn_d != null and is_instance_valid(dn_d):
+						var dd2 := Vector2(dn_d.position.x - pos.x, dn_d.position.z - pos.z).length_squared()
+						if dd2 < 4.5:
+							drec_d["decapitated"] = true
+							var dskel := drec_d.get("skeleton", null) as Skeleton3D
+							if dskel != null and is_instance_valid(dskel):
+								var hi := dskel.find_bone("Head")
+								if hi < 0:
+									hi = dskel.find_bone("head")
+								if hi >= 0:
+									dskel.set_bone_pose_scale(hi, Vector3(0.01, 0.01, 0.01))
 
 
 func _trigger_tree_chop_shake(ev: Dictionary) -> void:
@@ -4057,11 +4256,13 @@ func _lookup_unit_event_info(entity_id: int) -> Dictionary:
 	var node: Node3D = rec["node"]
 	var pos: Vector3 = node.position if (node != null and is_instance_valid(node)) else (rec["target_pos"] as Vector3)
 	var yaw: float = node.rotation.y if (node != null and is_instance_valid(node)) else float(rec["target_rot"])
+	var fl_ev: int = int(rec.get("flags", 0))
 	return {
 		"kind": int(rec["kind"]),
 		"kind_key": _get_unit_kind_key(int(rec["kind"])),
 		"pos": pos,
 		"yaw": yaw,
+		"blood_mode": (fl_ev & FLAG_TANZEN_DEMON_BLOOD) != 0,
 	}
 
 
@@ -4179,7 +4380,7 @@ func _sync_units(snap: Dictionary) -> void:
 			unode.visible = false
 
 		# First-Sight Enemy Detection Alert (! / 発見! + minimap sonar ping) when hostile enters local FoW!
-		var is_hostile_spotted := (team != local_team) and (team >= 0 and team <= 4 or team == 6) and (fl & FLAG_STEALTHED) == 0 and not garrisoned and hp > 0.0
+		var is_hostile_spotted := is_hostile_team(team) and (fl & FLAG_STEALTHED) == 0 and not garrisoned and hp > 0.0
 		if is_hostile_spotted and _sim_time > 2.2 and not _spotted_enemy_ids.has(uid):
 			if _is_world_pos_visible_fog(pos.x, pos.z):
 				_spotted_enemy_ids[uid] = true
@@ -4187,7 +4388,7 @@ func _sync_units(snap: Dictionary) -> void:
 				if (_sim_time - _last_spot_ping_time) >= 3.5 or far_from_last:
 					_last_spot_ping_time = _sim_time
 					_last_spot_ping_pos = pos
-					var is_major := kind in [8, 9, 15, 16, 17, 18, 19, 20, 21]
+					var is_major := kind in [8, 9, 15, 16, 17, 18, 19, 20, 21, 30, 31]
 					if vfx_manager != null and vfx_manager.has_method("spawn_enemy_spotted"):
 						vfx_manager.call("spawn_enemy_spotted", pos, is_major)
 					tactical_ping.emit(pos, "enemy_spotted")
@@ -4200,12 +4401,13 @@ func _sync_units(snap: Dictionary) -> void:
 			rec["hit_flash"] = 0.45
 			rec["hit_flash_dirty"] = true
 
-		# Spawn water wading ripple when moving across river fords / shallows
-		if not garrisoned and unode != null and unode.visible and _ripple_cooldown <= 0.0 and pos.y <= 0.28 and pos.distance_squared_to(prev_pos) > 0.02:
+		# Spawn water wading ripple when moving across river fords / shallows (hidden if enemy stealthed!)
+		var stealth_hidden_fx := is_enemy_stealthed_hidden(team, fl)
+		if (not stealth_hidden_fx) and (not garrisoned) and unode != null and unode.visible and _ripple_cooldown <= 0.0 and pos.y <= 0.28 and pos.distance_squared_to(prev_pos) > 0.02:
 			_spawn_water_ripple(pos.x, pos.z, 0.72)
 			_ripple_cooldown = 0.22
 		# Subtle footstep / hoof dust puffs when moving across ground
-		elif not garrisoned and unode != null and unode.visible and _dust_spawn_cd <= 0.0 and pos.y > 0.28 and inst_speed > 1.8 and (fl & FLAG_FLYING) == 0:
+		elif (not stealth_hidden_fx) and (not garrisoned) and unode != null and unode.visible and _dust_spawn_cd <= 0.0 and pos.y > 0.28 and inst_speed > 1.8 and (fl & FLAG_FLYING) == 0:
 			var is_cav := kind in [4, 11, 28]
 			_spawn_dust_puff(pos, 1.35 if is_cav else 0.72)
 			_dust_spawn_cd = 0.09 if is_cav else 0.16
@@ -4221,7 +4423,8 @@ func _sync_units(snap: Dictionary) -> void:
 			var n: Node3D = dead_rec["node"]
 			if n != null and is_instance_valid(n):
 				var was_garrisoned := bool(dead_rec.get("garrisoned", false))
-				if n.visible and not was_garrisoned and _dying_pool.size() < MAX_DYING_CORPSES:
+				var is_cart_exploded := bool(dead_rec.get("cart_exploded", false))
+				if n.visible and not was_garrisoned and not is_cart_exploded and _dying_pool.size() < MAX_DYING_CORPSES:
 					_enqueue_dying_unit(dead_rec)
 				else:
 					n.queue_free()
@@ -4238,8 +4441,20 @@ func _enqueue_dying_unit(dead_rec: Dictionary) -> void:
 			if int(existing.get("uid", -1)) == dead_uid:
 				n.queue_free()
 				return
-	# Clear any active IK/stance modifier immediately so dying skeleton collapses freely!
+	# Clear any active IK/stance modifier immediately & hide frost tomb so dying skeleton collapses freely!
 	_clear_unit_additive_pose(dead_rec, dead_rec.get("skeleton", null) as Skeleton3D)
+	var d_hooks: Dictionary = dead_rec.get("hooks", {})
+	var ft_hide := d_hooks.get("frozen_tomb", null) as Node3D
+	if ft_hide != null and is_instance_valid(ft_hide):
+		ft_hide.visible = false
+	if bool(dead_rec.get("decapitated", false)):
+		var dskel0 := dead_rec.get("skeleton", null) as Skeleton3D
+		if dskel0 != null and is_instance_valid(dskel0):
+			var h_idx := dskel0.find_bone("Head")
+			if h_idx < 0:
+				h_idx = dskel0.find_bone("head")
+			if h_idx >= 0:
+				dskel0.set_bone_pose_scale(h_idx, Vector3(0.01, 0.01, 0.01))
 	# Disable clicking & spring physics on dying corpse immediately
 	var pc := n.get_node_or_null("PickCollider")
 	if pc is CollisionObject3D:
@@ -4390,7 +4605,7 @@ func _cull_units_staggered() -> void:
 		var bpos: Vector3 = brec["pos"]
 		var bteam: int = int(brec["team"])
 		var brad_c: float = float(brec.get("radius", 3.0))
-		var b_fog_ok := (bteam == local_team) or reveal_all or _is_building_footprint_explored_fog(bpos.x, bpos.z, brad_c)
+		var b_fog_ok := (bteam == local_team) or is_allied_team(bteam) or reveal_all or _is_building_footprint_explored_fog(bpos.x, bpos.z, brad_c)
 		var bd := cam_pos.distance_to(bpos)
 		# 22m sphere-padded frustum guarantees ZERO roof/wall pop-out on screen edges (2x wider than a Castle!) while culling far behind-camera buildings in StressTest400!
 		var b_in_view := b_fog_ok and (bd <= 265.0) and (
@@ -4453,11 +4668,10 @@ func _evaluate_unit_cull(rec: Dictionary, frustum_planes: Array[Plane], cam_pos:
 	var team: int = int(rec["team"])
 	var is_focal: bool = bool(rec.get("is_focal_star", false))
 	var fl_cull: int = int(rec.get("flags", 0))
-	var is_training: bool = sim_bridge != null and sim_bridge.has_method("IsTrainingMode") and bool(sim_bridge.call("IsTrainingMode"))
-	var enemy_hidden_stealth := (team != local_team) and ((fl_cull & FLAG_STEALTHED) != 0) and (not reveal_all) and (not is_training)
+	var enemy_hidden_stealth := is_enemy_stealthed_hidden(team, fl_cull)
 
 	# Explored-not-visible (fog == 1) shows ONLY static buildings & terrain — ALL enemy and neutral units require live vision (fog == 2)!
-	var fog_vis := (not enemy_hidden_stealth) and ((team == local_team) or reveal_all or _is_world_pos_visible_fog(pos.x, pos.z))
+	var fog_vis := (not enemy_hidden_stealth) and ((team == local_team) or is_allied_team(team) or reveal_all or _is_world_pos_visible_fog(pos.x, pos.z))
 	var d := cam_pos.distance_to(pos)
 	var max_d := (195.0 if is_focal else 165.0) if is_stress else 255.0
 	# 16m sphere-padded frustum guarantees ZERO screen-edge pop-out while skipping off-screen 400-unit skeletal CPU skinning!
@@ -4599,7 +4813,7 @@ func _create_unit_stub(uid: int, kind: int, team: int, pos: Vector3, rot: float)
 	var meta: Dictionary = units_meta[kind] if kind >= 0 and kind < units_meta.size() else {}
 	var rad: float = float(meta.get("radius", 0.5))
 	var sc: float = float(meta.get("scale", 1.0))
-	var is_focal_star: bool = kind in [8, 15, 16, 17, 18, 19, 20, 21, 22]
+	var is_focal_star: bool = kind in [8, 15, 16, 17, 18, 19, 20, 21, 22, 30, 31]
 	var init_hp: float = float(meta.get("hp", 100.0))
 	return {
 		"id": uid,
@@ -4769,8 +4983,14 @@ func _materialize_unit_visual(rec: Dictionary) -> void:
 			var sb := cur as SpringBoneSimulator3D
 			sb.active = false
 			spring_sims.append(sb)
-		elif cur is AnimationPlayer and anim_player == null:
-			anim_player = cur as AnimationPlayer
+		elif cur is AnimationPlayer:
+			var ap_node := cur as AnimationPlayer
+			if anim_player == null:
+				anim_player = ap_node
+			else:
+				var extra_aps: Array = hooks.get("extra_anim_players", [])
+				extra_aps.append(ap_node)
+				hooks["extra_anim_players"] = extra_aps
 		elif cur is AnimationTree and anim_tree == null:
 			anim_tree = cur as AnimationTree
 			anim_tree.active = false
@@ -4826,9 +5046,22 @@ func _materialize_unit_visual(rec: Dictionary) -> void:
 	elif kind == 19:
 		_attach_jorogumo_masterpiece_visuals(node, skeleton, team, tcol, strip_hull, hooks, mesh_surfaces)
 	elif kind == 9:
-		if node.find_child("Ozutsu_Armature", true, false) == null:
+		var is_dc_spawn := (node.find_child("Ozutsu_Armature", true, false) != null)
+		hooks["is_dragon_cannon"] = is_dc_spawn
+		if not is_dc_spawn:
 			_prepare_ozutsu_clean_anim(anim_player)
 		_attach_ozutsu_wheels_and_crew(node, skeleton, team, tcol, sc, hooks)
+	elif kind == 32:
+		var c_wheels: Array = []
+		for wn in ["Cart_Wheel_FL", "Cart_Wheel_FR", "Cart_Wheel_RL", "Cart_Wheel_RR", "Cart_Wheel_L", "Cart_Wheel_R"]:
+			var cw := node.find_child(wn, true, false)
+			if cw != null:
+				c_wheels.append(cw)
+		hooks["cart_wheels"] = c_wheels
+		if hooks.has("extra_anim_players"):
+			for eap_v in (hooks["extra_anim_players"] as Array):
+				if eap_v is AnimationPlayer:
+					_configure_anim_loops(eap_v as AnimationPlayer)
 
 	# Immediately initialize Villager gear, tools, carry props & Jorogumo spider parts on spawn
 	# so villagers NEVER draw 5 overlapping tools + 4 overlapping Era hats!
@@ -4895,6 +5128,10 @@ func _materialize_unit_visual(rec: Dictionary) -> void:
 		var shi_gp := _make_living_flame_emitter(_ember_particle_mesh, 24, 1.30, 0.42, 0.65, 1.55, Color(1.0, 0.86, 0.38, 0.94), Color(0.95, 0.22, 0.05, 0.0), 0.52, 1.25)
 		shi_gp.position = jaw_off
 		jaw_parent.add_child(shi_gp)
+	elif kind == 30: # Hero Tanzen — flowing river-water essence & Blood of Mujin hooks
+		_attach_tanzen_water_effects(node, skeleton, uid, hooks, mesh_surfaces)
+	elif kind == 31: # Hero Yukihime — glacial winter mist & crystalline naginata hooks
+		_attach_yukihime_frost_effects(node, skeleton, uid, hooks, mesh_surfaces)
 	elif kind == 18: # Demon Akuryo — continuous dark crimson-black soul smoke wisp trail!
 		var ak_smoke := _make_living_flame_emitter(_soul_smoke_mesh, 18, 1.35, 0.48, 0.35, 0.95, Color(0.58, 0.06, 0.20, 0.86), Color(0.06, 0.02, 0.08, 0.0), 0.65, 1.45)
 		ak_smoke.position = Vector3(0.0, 0.95, -0.15)
@@ -4914,7 +5151,13 @@ func _materialize_unit_visual(rec: Dictionary) -> void:
 	# Ensure every cyclic clip loops seamlessly, one-shots do NOT loop, and desync Idle phase per unit!
 	if anim_player != null:
 		_configure_anim_loops(anim_player)
-		if kind == 9:
+		if kind == 9 and bool(hooks.get("is_dragon_cannon", false)):
+			_prepare_dragon_cannon_clean_anims(anim_player)
+			if anim_player.has_animation("Idle"):
+				anim_player.speed_scale = 1.0
+				anim_player.play("Idle")
+				rec["last_clip"] = "Idle"
+		elif kind == 9:
 			anim_player.assigned_animation = "Attack"
 			anim_player.speed_scale = 0.0
 			anim_player.seek(0.0, true)
@@ -4955,6 +5198,364 @@ func _materialize_unit_visual(rec: Dictionary) -> void:
 	rec["prev_world_pos"] = pos
 
 	_apply_unit_runtime_hooks(rec, kind, int(rec["anim"]), int(rec["flags"]), team)
+
+
+func _attach_tanzen_water_effects(node: Node3D, _skeleton: Skeleton3D, uid: int, hooks: Dictionary, mesh_surfaces: Array = []) -> void:
+	var growths := node.find_child("Tanzen_Demon_Growths", true, false) as Node3D
+	if growths != null:
+		growths.visible = false
+		hooks["tanzen_growths"] = growths
+	var marks := node.find_child("Tanzen_Face_Markings", true, false) as Node3D
+	if marks != null:
+		marks.visible = false
+		hooks["tanzen_marks"] = marks
+
+	if _tanzen_blade_shader == null:
+		_tanzen_blade_shader = load("res://shaders/tanzen_water_blade.gdshader") as Shader
+
+	# Collect & protect ALL water ribbon surfaces + Mat_TanzenBladeSteel surfaces (remove ribbons from mesh_surfaces so team/hit flash never overrides them!)
+	var blade_mats: Array = []
+	var steel_mats: Array = []
+	for si in range(mesh_surfaces.size() - 1, -1, -1):
+		var entry: Array = mesh_surfaces[si]
+		var mi: MeshInstance3D = entry[0]
+		var sidx: int = int(entry[1])
+		var base_smat: ShaderMaterial = entry[2]
+		if mi == null or not is_instance_valid(mi) or base_smat == null:
+			continue
+		var mname_low: String = str(mi.name).to_lower()
+		var rname_low: String = str(base_smat.resource_name).to_lower()
+		if "tanzen_water_ribbon" in mname_low:
+			var dup_b := ShaderMaterial.new()
+			dup_b.shader = _tanzen_blade_shader if _tanzen_blade_shader != null else base_smat.shader
+			dup_b.set_shader_parameter("blood_mode", 0.0)
+			dup_b.set_shader_parameter("swing_flare", 0.85)
+			mi.set_surface_override_material(sidx, dup_b)
+			blade_mats.append(dup_b)
+			mesh_surfaces.remove_at(si)
+		elif "tanzenbladesteel" in rname_low:
+			var dup_st := base_smat.duplicate() as ShaderMaterial
+			mi.set_surface_override_material(sidx, dup_st)
+			entry[2] = dup_st
+			steel_mats.append(dup_st)
+
+	var rib := node.find_child("Tanzen_Water_Ribbon", true, false) as MeshInstance3D
+	var wmat: ShaderMaterial = blade_mats[0] if not blade_mats.is_empty() else null
+	if wmat == null and rib != null and rib.mesh != null and rib.mesh.get_surface_count() > 0:
+		var sm := rib.get_active_material(0)
+		if sm is ShaderMaterial:
+			wmat = (sm as ShaderMaterial).duplicate() as ShaderMaterial
+			rib.set_surface_override_material(0, wmat)
+			blade_mats.append(wmat)
+	if wmat == null and _tanzen_blade_shader != null:
+		wmat = ShaderMaterial.new()
+		wmat.shader = _tanzen_blade_shader
+
+	# Attach living spinning 3D Hokusai wave helices + world-space water droplet/foam spray directly to the SINGLE katana (`Tanzen_Katana`)!
+	var katana_mi := node.find_child("Tanzen_Katana", true, false) as MeshInstance3D
+	var weapon_attach: Node3D = katana_mi if katana_mi != null else (node.find_child("prop-weapon_R", true, false) as Node3D)
+	if weapon_attach == null:
+		weapon_attach = node
+
+	var blade_start := Vector3(0.0, 0.0, 0.14)
+	var blade_end := Vector3(0.0, 0.0, 1.98)
+	if katana_mi != null and katana_mi.mesh != null:
+		var kaabb: AABB = katana_mi.mesh.get_aabb()
+		var sz := kaabb.size
+		if sz.y >= sz.x and sz.y >= sz.z:
+			var mid_x := kaabb.position.x + sz.x * 0.5
+			var mid_z := kaabb.position.z + sz.z * 0.5
+			blade_start = Vector3(mid_x, kaabb.position.y + sz.y * 0.22, mid_z)
+			blade_end = Vector3(mid_x, kaabb.position.y + sz.y * 0.98, mid_z)
+		elif sz.x >= sz.y and sz.x >= sz.z:
+			var mid_y := kaabb.position.y + sz.y * 0.5
+			var mid_z2 := kaabb.position.z + sz.z * 0.5
+			blade_start = Vector3(kaabb.position.x + sz.x * 0.22, mid_y, mid_z2)
+			blade_end = Vector3(kaabb.position.x + sz.x * 0.98, mid_y, mid_z2)
+		else:
+			var mid_x2 := kaabb.position.x + sz.x * 0.5
+			var mid_y2 := kaabb.position.y + sz.y * 0.5
+			blade_start = Vector3(mid_x2, mid_y2, kaabb.position.z + sz.z * 0.22)
+			blade_end = Vector3(mid_x2, mid_y2, kaabb.position.z + sz.z * 0.98)
+
+	var blade_vec := blade_end - blade_start
+	var blade_len := clampf(blade_vec.length(), 0.75, 3.2)
+	var blade_dir := blade_vec.normalized() if blade_vec.length_squared() > 0.0001 else Vector3.UP
+	var up_ref := Vector3.FORWARD if absf(blade_dir.dot(Vector3.FORWARD)) < 0.92 else Vector3.RIGHT
+	var side_x := up_ref.cross(blade_dir).normalized()
+	var side_z := blade_dir.cross(side_x).normalized()
+	var blade_basis := Basis(side_x, blade_dir, side_z)
+
+	var blade_fx_root := Node3D.new()
+	blade_fx_root.name = "TanzenWaterBladeFX"
+	blade_fx_root.transform = Transform3D(blade_basis, blade_start)
+	weapon_attach.add_child(blade_fx_root)
+
+	var tip_marker := Marker3D.new()
+	tip_marker.name = "TanzenBladeTip"
+	tip_marker.position = Vector3(0.0, blade_len * 0.94, 0.0)
+	blade_fx_root.add_child(tip_marker)
+	hooks["tanzen_blade_tip"] = tip_marker
+
+	var helix_pivot := Node3D.new()
+	helix_pivot.name = "TanzenWaterHelixPivot"
+	blade_fx_root.add_child(helix_pivot)
+	hooks["tanzen_water_helix"] = helix_pivot
+
+	var helix_mat := ShaderMaterial.new()
+	if _tanzen_blade_shader != null:
+		helix_mat.shader = _tanzen_blade_shader
+		helix_mat.set_shader_parameter("flow_speed", 6.5)
+		helix_mat.set_shader_parameter("emission_strength", 4.6)
+		helix_mat.set_shader_parameter("blood_mode", 0.0)
+		helix_mat.set_shader_parameter("swing_flare", 0.95)
+		blade_mats.append(helix_mat)
+
+	var make_wave_helix := func(phase_off: float, rad: float, width: float, turns: float) -> ArrayMesh:
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		var segs := 24
+		for si in range(segs):
+			var t0 := float(si) / float(segs)
+			var t1 := float(si + 1) / float(segs)
+			var y0 := t0 * blade_len
+			var y1 := t1 * blade_len
+			var a0 := t0 * TAU * turns + phase_off
+			var a1 := t1 * TAU * turns + phase_off
+			var r0 := rad * (0.50 + 0.65 * sin(t0 * PI))
+			var r1 := rad * (0.50 + 0.65 * sin(t1 * PI))
+			var w0 := width * (0.28 + 0.82 * sin(t0 * PI))
+			var w1 := width * (0.28 + 0.82 * sin(t1 * PI))
+			var c0 := Vector3(cos(a0) * r0, y0, sin(a0) * r0)
+			var c1 := Vector3(cos(a1) * r1, y1, sin(a1) * r1)
+			var n0 := Vector3(cos(a0), 0.35, sin(a0)).normalized()
+			var n1 := Vector3(cos(a1), 0.35, sin(a1)).normalized()
+			st.set_uv(Vector2(t0, 0.0)); st.set_normal(n0); st.add_vertex(c0 - n0 * w0)
+			st.set_uv(Vector2(t0, 1.0)); st.set_normal(n0); st.add_vertex(c0 + n0 * w0)
+			st.set_uv(Vector2(t1, 1.0)); st.set_normal(n1); st.add_vertex(c1 + n1 * w1)
+			st.set_uv(Vector2(t0, 0.0)); st.set_normal(n0); st.add_vertex(c0 - n0 * w0)
+			st.set_uv(Vector2(t1, 1.0)); st.set_normal(n1); st.add_vertex(c1 + n1 * w1)
+			st.set_uv(Vector2(t1, 0.0)); st.set_normal(n1); st.add_vertex(c1 - n1 * w1)
+		return st.commit()
+
+	for hi in range(2):
+		var hmi := MeshInstance3D.new()
+		hmi.name = "TanzenWaterHelix_%d" % hi
+		hmi.mesh = make_wave_helix.call(float(hi) * PI, 0.14 + float(hi) * 0.04, 0.13, 2.4)
+		hmi.material_override = helix_mat if _tanzen_blade_shader != null else wmat
+		hmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		helix_pivot.add_child(hmi)
+
+	# Live World-Space Water & Foam Spray Trail on Katana (carves rushing ocean droplets when moving/slashing/spinning!)
+	var wgrad_blue := Gradient.new()
+	wgrad_blue.set_offset(0, 0.0); wgrad_blue.set_color(0, Color(0.95, 0.99, 1.0, 0.96))
+	wgrad_blue.add_point(0.35, Color(0.18, 0.84, 1.0, 0.88))
+	wgrad_blue.set_offset(wgrad_blue.get_point_count() - 1, 1.0); wgrad_blue.set_color(wgrad_blue.get_point_count() - 1, Color(0.04, 0.30, 0.78, 0.0))
+	var gt_blue := GradientTexture1D.new(); gt_blue.gradient = wgrad_blue
+
+	var wgrad_blood := Gradient.new()
+	wgrad_blood.set_offset(0, 0.0); wgrad_blood.set_color(0, Color(1.0, 0.82, 0.78, 0.96))
+	wgrad_blood.add_point(0.35, Color(0.96, 0.12, 0.16, 0.90))
+	wgrad_blood.set_offset(wgrad_blood.get_point_count() - 1, 1.0); wgrad_blood.set_color(wgrad_blood.get_point_count() - 1, Color(0.35, 0.02, 0.04, 0.0))
+	var gt_blood := GradientTexture1D.new(); gt_blood.gradient = wgrad_blood
+
+	var blade_gp := GPUParticles3D.new()
+	blade_gp.name = "TanzenWaterBladeParticles"
+	blade_gp.amount = 44
+	blade_gp.lifetime = 0.56
+	blade_gp.preprocess = 0.30
+	blade_gp.local_coords = false
+	blade_gp.position = Vector3(0.0, blade_len * 0.54, 0.0)
+	blade_gp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var wpm := ParticleProcessMaterial.new()
+	wpm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	wpm.emission_box_extents = Vector3(0.10, blade_len * 0.44, 0.10)
+	wpm.direction = Vector3(0.0, 1.0, 0.0)
+	wpm.spread = 45.0
+	wpm.gravity = Vector3(0.0, -1.6, 0.0)
+	wpm.initial_velocity_min = 0.55
+	wpm.initial_velocity_max = 1.75
+	wpm.scale_min = 0.55
+	wpm.scale_max = 1.45
+	wpm.color_ramp = gt_blue
+	blade_gp.process_material = wpm
+	blade_gp.draw_pass_1 = _water_droplet_particle_mesh
+	blade_fx_root.add_child(blade_gp)
+
+	hooks["tanzen_blade_mat"] = wmat
+	hooks["tanzen_blade_mats"] = blade_mats
+	hooks["tanzen_steel_mats"] = steel_mats
+	hooks["tanzen_water_particles"] = blade_gp
+	hooks["tanzen_water_grad_blue"] = gt_blue
+	hooks["tanzen_water_grad_blood"] = gt_blood
+
+	# Gentle cyan water mist motes around feet/katana (NO yellow orbs, NO static TorusMesh ring!)
+	var water_gp := _make_living_flame_emitter(_water_droplet_particle_mesh, 18, 1.25, 0.48, 0.50, 1.15, Color(0.28, 0.88, 1.0, 0.86), Color(0.04, 0.30, 0.72, 0.0), 0.38, 0.85)
+	water_gp.position = Vector3(0.0, 1.00, 0.0)
+	node.add_child(water_gp)
+
+	var tlight := OmniLight3D.new()
+	tlight.name = "TanzenWaterGlow"
+	tlight.position = Vector3(0.50, 1.10, -0.25)
+	tlight.light_color = Color(0.18, 0.80, 1.0)
+	tlight.omni_range = 8.0
+	tlight.omni_attenuation = 1.4
+	tlight.shadow_enabled = false
+	node.add_child(tlight)
+	hooks["tanzen_light"] = tlight
+	_living_lights.append({ "light": tlight, "base": 1.65, "amp": 0.45, "speed": 5.2, "phase": float(uid) * 0.8 })
+
+
+func _attach_yukihime_frost_effects(node: Node3D, _skeleton: Skeleton3D, uid: int, hooks: Dictionary, mesh_surfaces: Array = []) -> void:
+	if _yukihime_blade_shader == null:
+		_yukihime_blade_shader = load("res://shaders/yukihime_frost_blade.gdshader") as Shader
+
+	var fmat: ShaderMaterial = null
+	for si in range(mesh_surfaces.size() - 1, -1, -1):
+		var entry: Array = mesh_surfaces[si]
+		var mi: MeshInstance3D = entry[0]
+		var sidx: int = int(entry[1])
+		var base_smat: ShaderMaterial = entry[2]
+		if mi == null or not is_instance_valid(mi) or base_smat == null:
+			continue
+		if "yukihime_frost_ribbon" in str(mi.name).to_lower():
+			fmat = ShaderMaterial.new()
+			fmat.shader = _yukihime_blade_shader if _yukihime_blade_shader != null else base_smat.shader
+			mi.set_surface_override_material(sidx, fmat)
+			mesh_surfaces.remove_at(si)
+
+	var rib := node.find_child("Yukihime_Frost_Ribbon", true, false) as MeshInstance3D
+	if fmat == null and rib != null and rib.mesh != null and rib.mesh.get_surface_count() > 0:
+		var sm := rib.get_active_material(0)
+		if sm is ShaderMaterial:
+			fmat = (sm as ShaderMaterial).duplicate() as ShaderMaterial
+			rib.set_surface_override_material(0, fmat)
+	if fmat == null and _yukihime_blade_shader != null:
+		fmat = ShaderMaterial.new()
+		fmat.shader = _yukihime_blade_shader
+	hooks["yukihime_blade_mat"] = fmat
+
+	# Attach freezing frost helix & live 6-point crystalline SNOWFLAKE emitter directly onto her spearhead (`Yukihime_Naginata`)!
+	var nag_mi := node.find_child("Yukihime_Naginata", true, false) as MeshInstance3D
+	var nag_attach: Node3D = nag_mi if nag_mi != null else (node.find_child("prop-weapon_R", true, false) as Node3D)
+	if nag_attach == null:
+		nag_attach = node
+
+	var sp_start := Vector3(0.0, 0.0, 1.28)
+	var sp_end := Vector3(0.0, 0.0, 2.34)
+	if nag_mi != null and nag_mi.mesh != null:
+		var naabb: AABB = nag_mi.mesh.get_aabb()
+		var nsz := naabb.size
+		if nsz.y >= nsz.x and nsz.y >= nsz.z:
+			var mx := naabb.position.x + nsz.x * 0.5
+			var mz := naabb.position.z + nsz.z * 0.5
+			sp_start = Vector3(mx, naabb.position.y + nsz.y * 0.54, mz)
+			sp_end = Vector3(mx, naabb.position.y + nsz.y * 0.99, mz)
+		elif nsz.x >= nsz.y and nsz.x >= nsz.z:
+			var my := naabb.position.y + nsz.y * 0.5
+			var mz2 := naabb.position.z + nsz.z * 0.5
+			sp_start = Vector3(naabb.position.x + nsz.x * 0.54, my, mz2)
+			sp_end = Vector3(naabb.position.x + nsz.x * 0.99, my, mz2)
+		else:
+			var mx2 := naabb.position.x + nsz.x * 0.5
+			var my2 := naabb.position.y + nsz.y * 0.5
+			sp_start = Vector3(mx2, my2, naabb.position.z + nsz.z * 0.54)
+			sp_end = Vector3(mx2, my2, naabb.position.z + nsz.z * 0.99)
+
+	var sp_vec := sp_end - sp_start
+	var sp_len := clampf(sp_vec.length(), 0.55, 2.2)
+	var sp_dir := sp_vec.normalized() if sp_vec.length_squared() > 0.0001 else Vector3.UP
+	var sp_up := Vector3.FORWARD if absf(sp_dir.dot(Vector3.FORWARD)) < 0.92 else Vector3.RIGHT
+	var sp_x := sp_up.cross(sp_dir).normalized()
+	var sp_z := sp_dir.cross(sp_x).normalized()
+
+	var frost_fx_root := Node3D.new()
+	frost_fx_root.name = "YukihimeSpearFrostFX"
+	frost_fx_root.transform = Transform3D(Basis(sp_x, sp_dir, sp_z), sp_start)
+	nag_attach.add_child(frost_fx_root)
+
+	var f_helix := Node3D.new()
+	f_helix.name = "YukihimeFrostHelixPivot"
+	frost_fx_root.add_child(f_helix)
+	hooks["yukihime_frost_helix"] = f_helix
+
+	var make_frost_helix := func(phase_off: float, rad: float, width: float, turns: float) -> ArrayMesh:
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		var segs := 20
+		for si in range(segs):
+			var t0 := float(si) / float(segs)
+			var t1 := float(si + 1) / float(segs)
+			var a0 := t0 * TAU * turns + phase_off
+			var a1 := t1 * TAU * turns + phase_off
+			var r0 := rad * (0.45 + 0.65 * sin(t0 * PI))
+			var r1 := rad * (0.45 + 0.65 * sin(t1 * PI))
+			var w0 := width * (0.28 + 0.82 * sin(t0 * PI))
+			var w1 := width * (0.28 + 0.82 * sin(t1 * PI))
+			var c0 := Vector3(cos(a0) * r0, t0 * sp_len, sin(a0) * r0)
+			var c1 := Vector3(cos(a1) * r1, t1 * sp_len, sin(a1) * r1)
+			var n0 := Vector3(cos(a0), 0.35, sin(a0)).normalized()
+			var n1 := Vector3(cos(a1), 0.35, sin(a1)).normalized()
+			st.set_uv(Vector2(t0, 0.0)); st.set_normal(n0); st.add_vertex(c0 - n0 * w0)
+			st.set_uv(Vector2(t0, 1.0)); st.set_normal(n0); st.add_vertex(c0 + n0 * w0)
+			st.set_uv(Vector2(t1, 1.0)); st.set_normal(n1); st.add_vertex(c1 + n1 * w1)
+			st.set_uv(Vector2(t0, 0.0)); st.set_normal(n0); st.add_vertex(c0 - n0 * w0)
+			st.set_uv(Vector2(t1, 1.0)); st.set_normal(n1); st.add_vertex(c1 + n1 * w1)
+			st.set_uv(Vector2(t1, 0.0)); st.set_normal(n1); st.add_vertex(c1 - n1 * w1)
+		return st.commit()
+
+	for hi in range(2):
+		var hmi := MeshInstance3D.new()
+		hmi.name = "YukihimeFrostHelix_%d" % hi
+		hmi.mesh = make_frost_helix.call(float(hi) * PI, 0.11 + float(hi) * 0.04, 0.10, 2.2)
+		hmi.material_override = fmat
+		hmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		f_helix.add_child(hmi)
+
+	# Real 6-Point Freezing Snowflakes drifting & sparkling directly off the ice spearhead (`local_coords = false`)!
+	var spear_sf := GPUParticles3D.new()
+	spear_sf.name = "YukihimeSpearSnowflakes"
+	spear_sf.amount = 42
+	spear_sf.lifetime = 1.35
+	spear_sf.preprocess = 0.45
+	spear_sf.local_coords = false
+	spear_sf.position = Vector3(0.0, sp_len * 0.60, 0.0)
+	spear_sf.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var spm := ParticleProcessMaterial.new()
+	spm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	spm.emission_box_extents = Vector3(0.16, sp_len * 0.48, 0.16)
+	spm.direction = Vector3(0.0, 1.0, 0.0)
+	spm.spread = 115.0
+	spm.gravity = Vector3(0.0, -0.38, 0.0)
+	spm.initial_velocity_min = 0.25
+	spm.initial_velocity_max = 0.95
+	spm.scale_min = 0.65
+	spm.scale_max = 1.45
+	var sf_grad := Gradient.new()
+	sf_grad.set_offset(0, 0.0); sf_grad.set_color(0, Color(0.95, 0.99, 1.0, 0.96))
+	sf_grad.add_point(0.55, Color(0.62, 0.94, 1.0, 0.85))
+	sf_grad.set_offset(sf_grad.get_point_count() - 1, 1.0); sf_grad.set_color(sf_grad.get_point_count() - 1, Color(0.32, 0.80, 1.0, 0.0))
+	var sf_gt := GradientTexture1D.new(); sf_gt.gradient = sf_grad
+	spm.color_ramp = sf_gt
+	spear_sf.process_material = spm
+	spear_sf.draw_pass_1 = _snowflake_particle_mesh
+	frost_fx_root.add_child(spear_sf)
+
+	# Gentle snowflake aura drifting around her robe (using _snowflake_particle_mesh — ZERO yellow orbs!)
+	var frost_gp := _make_living_flame_emitter(_snowflake_particle_mesh, 22, 1.65, 0.72, 0.22, 0.65, Color(0.92, 0.98, 1.0, 0.92), Color(0.38, 0.84, 1.0, 0.0), 0.55, 1.25)
+	frost_gp.position = Vector3(0.0, 1.05, 0.0)
+	node.add_child(frost_gp)
+
+	var ylight := OmniLight3D.new()
+	ylight.name = "YukihimeFrostGlow"
+	ylight.position = Vector3(0.55, 1.15, -0.35)
+	ylight.light_color = Color(0.58, 0.92, 1.0)
+	ylight.omni_range = 8.0
+	ylight.omni_attenuation = 1.4
+	ylight.shadow_enabled = false
+	node.add_child(ylight)
+	hooks["yukihime_light"] = ylight
+	_living_lights.append({ "light": ylight, "base": 1.55, "amp": 0.40, "speed": 4.0, "phase": float(uid) * 0.9 })
 
 
 func _attach_onijutsu_hinokami_flame_blade(node: Node3D, skeleton: Skeleton3D, uid: int, hooks: Dictionary, mesh_surfaces: Array = []) -> void:
@@ -5388,12 +5989,13 @@ func _apply_unit_runtime_hooks(rec: Dictionary, kind: int, anim_id: int, fl: int
 	# 1. Play NLA animation state via AnimationPlayer (smooth crossfade + alternating Attack/Attack2 & class juice!)
 	if anim_id == 23:
 		_clear_unit_additive_pose(rec, rec.get("skeleton", null) as Skeleton3D)
+		_set_archer_kyudo_rig_visible(rec, hooks, false)
 	var ap: AnimationPlayer = rec["anim_player"]
 	if ap != null and not bool(rec["anim_paused"]) and kind != 9:
 		var move_speed: float = maxf(float(rec.get("vel_horiz", 0.0)), float(rec.get("move_speed", 0.0)))
 		var eff_anim_id := anim_id
 		var prev_anim_id := int(rec.get("last_anim", -1))
-		var is_multi_attack: bool = kind in [2, 8, 12, 15, 17] # Samurai, Daimyo, Hatamoto, Onijutsu, Shiro
+		var is_multi_attack: bool = kind in [2, 8, 12, 15, 17, 30, 31] # Samurai, Daimyo, Hatamoto, Onijutsu, Shiro, Tanzen, Yukihime
 		if anim_id == 4 and is_multi_attack and ap.has_animation("Attack2"):
 			var attack_cycle_reset: bool = (prev_anim_id != 4 and prev_anim_id != 5) or (float(rec.get("attack_fx_cd", 0.0)) <= 0.0)
 			if attack_cycle_reset:
@@ -5427,6 +6029,14 @@ func _apply_unit_runtime_hooks(rec: Dictionary, kind: int, anim_id: int, fl: int
 				ap.speed_scale = 0.94 + fmod(float(int(rec["id"])) * 0.037, 0.12)
 			else:
 				ap.speed_scale = 1.0
+			if hooks.has("extra_anim_players"):
+				for eap_v in (hooks["extra_anim_players"] as Array):
+					if eap_v is AnimationPlayer and is_instance_valid(eap_v):
+						var eap := eap_v as AnimationPlayer
+						if eap.has_animation(clip):
+							if eap.current_animation != clip or (not is_oneshot and not eap.is_playing()):
+								eap.play(clip, 0.16)
+							eap.speed_scale = ap.speed_scale
 
 	# 2. Lazy material override for Crimson Demon Copy + Shinobi Shadow-Cloak Stealth + Selected/Hovered hull
 	if kind == 8 and hooks.has("daimyo_menpo_node"):
@@ -5446,8 +6056,8 @@ func _apply_unit_runtime_hooks(rec: Dictionary, kind: int, anim_id: int, fl: int
 		hull_mode = 3 if team == local_team else 4
 	var prev_stealthed := bool(rec.get("stealthed_applied", false))
 	if is_demon_copy != bool(rec["demon_copy_applied"]) or hull_mode != int(rec["last_hull_mode"]) or is_stealthed != prev_stealthed:
-		if is_stealthed and not prev_stealthed and node.visible and vfx_manager != null and vfx_manager.has_method("_spawn_particles"):
-			# Purple ninja smoke-bomb poof the instant Shinobi vanishes into shadow-cloak!
+		if is_stealthed and not prev_stealthed and (not is_enemy_stealthed_hidden(team, fl)) and node.visible and vfx_manager != null and vfx_manager.has_method("_spawn_particles"):
+			# Purple ninja smoke-bomb poof visible ONLY to owner when entering shadow-cloak!
 			vfx_manager.call("_spawn_particles", node.position + Vector3(0.0, 0.95, 0.0), Color(0.42, 0.24, 0.78), 22, 1.4, 3.2, 0.45, 0.55, Vector3(0.0, 0.65, 0.0), 0.75, VfxManager.ParticleKind.CLOUD)
 		rec["demon_copy_applied"] = is_demon_copy
 		rec["stealthed_applied"] = is_stealthed
@@ -5965,8 +6575,8 @@ func _materialize_building_visual(rec: Dictionary) -> void:
 	node.position = draw_pos
 	node.rotation.y = rot
 	node.scale = Vector3.ONE
-	# Goddess Sunmo's Sacred Protective Shield Dome shimmering over the Pacifist Edoia Sanctuary (team 5 Shrine)!
-	if team == 5 and kind == 10:
+	# Goddess Sunmo's Sacred Protective Shield Dome shimmering over the Pacifist Edoia Sanctuary (team 6 Shrine)!
+	if team == 6 and kind == 10:
 		var dome_m := SphereMesh.new()
 		dome_m.radius = 12.5
 		dome_m.height = 14.0
@@ -6912,7 +7522,7 @@ func _refresh_wall_corner_bastions() -> void:
 # =============================================================================
 
 func _get_team_civ_key(team: int) -> String:
-	if team < 0 or team >= 5:
+	if team < 0 or team >= 6:
 		return "" # Neutral hamlets, enterprises & quest structures keep rustic neutral look
 	if _team_civs.has(team):
 		return str(_team_civs[team])
@@ -6923,7 +7533,7 @@ func _get_team_civ_key(team: int) -> String:
 			if not ck.is_empty():
 				_team_civs[team] = ck
 				return ck
-	const FALLBACK_CIVS := ["oda", "takeda", "tokugawa", "uesugi", "iga"]
+	const FALLBACK_CIVS := ["oda", "takeda", "tokugawa", "uesugi", "iga", "oda"]
 	return FALLBACK_CIVS[team % FALLBACK_CIVS.size()]
 
 
@@ -7781,6 +8391,7 @@ func _interpolate_projectiles(interp_t: float) -> void:
 	var seen_bombs: Dictionary = {}
 	var seen_cannonballs: Dictionary = {}
 	var seen_solar_orbs: Dictionary = {}
+	var seen_spirit_talismans: Dictionary = {}
 	var seen_flame_arrows: Dictionary = {}
 	for pid_v in _proj_interp_cache.keys():
 		var prec: Dictionary = _proj_interp_cache[pid_v]
@@ -7820,7 +8431,14 @@ func _interpolate_projectiles(interp_t: float) -> void:
 			_update_solar_orb_comet(spid, pos, dir)
 			continue
 
-		var is_orb: bool = kind in [3, 5, 9, 10, 14] # Boulder/Cannonball, Spirit, Foxfire, Magma
+		# Uesugi Yamabushi 3D Onmyoji Spirit Talisman Vortex + fluttering Ofuda (kind == 5)!
+		if kind == 5:
+			var ypid: int = int(pid_v)
+			seen_spirit_talismans[ypid] = true
+			_update_spirit_talisman_comet(ypid, pos, dir)
+			continue
+
+		var is_orb: bool = kind in [3, 9, 10, 14] # Boulder/Cannonball, Foxfire, Magma
 		if is_orb and orb_mm != null:
 			if o_idx >= o_cap:
 				continue
@@ -7828,7 +8446,6 @@ func _interpolate_projectiles(interp_t: float) -> void:
 			var ocol := Color(0.24, 0.22, 0.22)
 			match kind:
 				3: osc = Vector3(1.15, 1.15, 1.15); ocol = Color(0.22, 0.20, 0.20)  # Cast-Iron Cannonball / Boulder
-				5: osc = Vector3(1.05, 1.05, 1.05); ocol = Color(1.0, 0.88, 0.30)    # Spirit
 				9, 10: osc = Vector3(1.0, 1.0, 1.0); ocol = Color(0.42, 0.92, 1.0)   # Foxfire
 				14: osc = Vector3(1.5, 1.5, 1.5); ocol = Color(0.95, 0.26, 0.06)     # OniMagmaRock
 			orb_mm.set_instance_transform(o_idx, Transform3D(Basis.IDENTITY.scaled(osc), pos))
@@ -7896,6 +8513,14 @@ func _interpolate_projectiles(interp_t: float) -> void:
 				sr.queue_free()
 			_solar_orb_comets.erase(sid)
 
+	for yid in _spirit_talisman_comets.keys():
+		if not seen_spirit_talismans.has(yid):
+			var y_rec: Dictionary = _spirit_talisman_comets[yid]
+			var yr: Node3D = y_rec.get("root", null) as Node3D
+			if yr != null and is_instance_valid(yr):
+				yr.queue_free()
+			_spirit_talisman_comets.erase(yid)
+
 	for fid in _flaming_arrow_fx.keys():
 		if not seen_flame_arrows.has(fid):
 			var f_rec: Dictionary = _flaming_arrow_fx[fid]
@@ -7907,6 +8532,113 @@ func _interpolate_projectiles(interp_t: float) -> void:
 	arrow_mm.visible_instance_count = a_idx
 	if orb_mm != null:
 		orb_mm.visible_instance_count = o_idx
+
+
+func _update_spirit_talisman_comet(pid: int, pos: Vector3, dir: Vector3) -> void:
+	var rec: Dictionary
+	if not _spirit_talisman_comets.has(pid):
+		var root := Node3D.new()
+		root.name = "YamabushiSpiritVortex_%d" % pid
+		_entities_root.add_child(root)
+		if vfx_manager != null and vfx_manager.has_method("spawn_yamabushi_talisman_cast"):
+			var yaw_c := atan2(dir.x, dir.z) if dir.length_squared() > 0.0001 else 0.0
+			vfx_manager.call("spawn_yamabushi_talisman_cast", pos, yaw_c)
+
+		# Glowing golden-jade spirit core
+		var cm := SphereMesh.new()
+		cm.radius = 0.22; cm.height = 0.44; cm.radial_segments = 12; cm.rings = 6
+		var cmat := StandardMaterial3D.new()
+		cmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		cmat.albedo_color = Color(1.0, 0.96, 0.72)
+		cmat.emission_enabled = true
+		cmat.emission = Color(1.0, 0.86, 0.32)
+		cmat.emission_energy_multiplier = 5.2
+		var core := MeshInstance3D.new()
+		core.mesh = cm
+		core.material_override = cmat
+		core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(core)
+
+		# Twin counter-rotating jade-gold seal rings
+		var rmat := StandardMaterial3D.new()
+		rmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		rmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		rmat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		rmat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		rmat.albedo_color = Color(0.38, 0.96, 0.80, 0.85)
+		rmat.emission_enabled = true
+		rmat.emission = Color(0.30, 0.94, 0.76)
+		rmat.emission_energy_multiplier = 3.8
+
+		var tma := TorusMesh.new()
+		tma.inner_radius = 0.36; tma.outer_radius = 0.44; tma.rings = 14; tma.ring_segments = 6
+		var ring_a := MeshInstance3D.new()
+		ring_a.mesh = tma
+		ring_a.material_override = rmat
+		ring_a.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(ring_a)
+
+		var tmb := TorusMesh.new()
+		tmb.inner_radius = 0.48; tmb.outer_radius = 0.56; tmb.rings = 14; tmb.ring_segments = 6
+		var ring_b := MeshInstance3D.new()
+		ring_b.mesh = tmb
+		ring_b.material_override = rmat
+		ring_b.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(ring_b)
+
+		# 3 orbiting vertical Ofuda paper talisman quads
+		var t_pivot := Node3D.new()
+		var qm := QuadMesh.new()
+		qm.size = Vector2(0.18, 0.38)
+		var qmat := StandardMaterial3D.new()
+		qmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		qmat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		qmat.albedo_color = Color(1.0, 0.96, 0.84)
+		qmat.emission_enabled = true
+		qmat.emission = Color(1.0, 0.82, 0.30)
+		qmat.emission_energy_multiplier = 2.6
+		for ti in range(3):
+			var ang := float(ti) * TAU / 3.0
+			var ofuda := MeshInstance3D.new()
+			ofuda.mesh = qm
+			ofuda.material_override = qmat
+			ofuda.position = Vector3(cos(ang) * 0.46, 0.0, sin(ang) * 0.46)
+			ofuda.rotation = Vector3(0.25, -ang, 0.18)
+			ofuda.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			t_pivot.add_child(ofuda)
+		root.add_child(t_pivot)
+
+		var lt := OmniLight3D.new()
+		lt.light_color = Color(1.0, 0.88, 0.42)
+		lt.light_energy = 3.6
+		lt.omni_range = 8.5
+		lt.shadow_enabled = false
+		root.add_child(lt)
+
+		rec = { "root": root, "ring_a": ring_a, "ring_b": ring_b, "talismans": t_pivot, "pos": pos }
+		_spirit_talisman_comets[pid] = rec
+	else:
+		rec = _spirit_talisman_comets[pid]
+
+	var root_n: Node3D = rec["root"] as Node3D
+	if not is_instance_valid(root_n):
+		return
+	root_n.position = pos
+	rec["pos"] = pos
+	if dir.length_squared() > 0.0004:
+		var nd := dir.normalized()
+		var up_v := Vector3.UP if absf(nd.y) < 0.94 else Vector3.RIGHT
+		root_n.basis = Basis.looking_at(nd, up_v)
+	var ph := _sim_time * 10.5 + float(pid) * 1.7
+	var ra: Node3D = rec["ring_a"] as Node3D
+	if is_instance_valid(ra):
+		ra.rotation = Vector3(0.55 + ph * 0.65, ph * 0.9, 0.35)
+	var rb: Node3D = rec["ring_b"] as Node3D
+	if is_instance_valid(rb):
+		rb.rotation = Vector3(-0.72 - ph * 0.55, -ph * 0.8, -0.42)
+	var tp: Node3D = rec["talismans"] as Node3D
+	if is_instance_valid(tp):
+		tp.rotation = Vector3(ph * 0.4, ph * 1.6, 0.0)
 
 
 func _update_solar_orb_comet(pid: int, pos: Vector3, dir: Vector3) -> void:
@@ -8667,6 +9399,7 @@ func _interpolate_entities(delta: float) -> void:
 			continue
 		var uid_i: int = int(rec["id"])
 		var kind: int = int(rec["kind"])
+		var team: int = int(rec.get("team", -1))
 		var fl: int = int(rec["flags"])
 		var anim_id: int = int(rec["anim"])
 		var base_sc: float = float(rec["base_scale"])
@@ -8750,8 +9483,8 @@ func _interpolate_entities(delta: float) -> void:
 			tgt_pos.y += 0.26 + 0.14 * sin(_sim_time * 3.2 + uid_f)
 		elif is_victim_possessed: # Terrified victim levitation during Akuryo possession
 			tgt_pos.y += 0.38
-		elif is_dancing_trance: # Demon Ondeko entranced victim rhythmic dance hop!
-			tgt_pos.y += absf(sin(_sim_time * 9.5 + uid_f)) * 0.24
+		elif is_dancing_trance: # Demon Ondeko entranced victim grounded festival step bounce (never mid-air limp!)
+			tgt_pos.y += absf(sin(_sim_time * 9.5 + uid_f)) * 0.06
 		elif kind == 23 and anim_id == 16: # Terracotta Emerge rise
 			tgt_pos.y -= 0.45
 		elif (kind == 0 or kind == 25 or kind == 29) and anim_id == 10: # Villager Butcher kneeling crouch over deer carcass!
@@ -8833,7 +9566,7 @@ func _interpolate_entities(delta: float) -> void:
 		rec["idle_hold_timer"] = idle_hold
 
 		# Sprint 3B: Terrain-aware Footprints/Hoofprints/Clawprints, River Ford Splashes & Footstep Audio (< 46m)
-		if (not is_flying) and v_horiz > 0.35 and kind != 16 and kind != 18 and vfx_manager != null:
+		if (not is_flying) and (not is_enemy_stealthed_hidden(team, fl)) and v_horiz > 0.35 and kind != 16 and kind != 18 and vfx_manager != null:
 			var dfx := node.position.x - focus_pos.x
 			var dfz := node.position.z - focus_pos.z
 			if dfx * dfx + dfz * dfz <= 2116.0: # 46m radius
@@ -8845,6 +9578,9 @@ func _interpolate_entities(delta: float) -> void:
 					sacc -= stride_int
 					var gh := sample_terrain_height(node.position.x, node.position.z)
 					var cam_d2 := cam_pos.distance_squared_to(node.position)
+					if kind == 31:
+						# Hero Yukihime: frosty cyan crystal snow trail & light icy footprints
+						vfx_manager.call("_spawn_particles", Vector3(node.position.x, gh + 0.14, node.position.z), Color(0.84, 0.97, 1.0), 4, 0.35, 1.6, -1.2, 0.24, Vector3(0.0, 0.8, 0.0), 0.38, VfxManager.ParticleKind.SHARD)
 					if gh <= 0.28:
 						vfx_manager.spawn_water_footstep(Vector3(node.position.x, maxf(0.02, gh), node.position.z), 1.25 if is_cav_stride else 0.92)
 						if _ripple_cooldown <= 0.0:
@@ -8867,11 +9603,39 @@ func _interpolate_entities(delta: float) -> void:
 				rec["stride_acc"] = sacc
 
 		var ap: AnimationPlayer = rec["anim_player"]
+		var is_frozen_unit: bool = (fl & FLAG_FROZEN) != 0 and not is_dead_anim
+		var hooks_fx: Dictionary = rec["hooks"]
+		if is_frozen_unit and vfx_manager != null:
+			var ft_n := hooks_fx.get("frozen_tomb", null) as Node3D
+			if (ft_n == null or not is_instance_valid(ft_n)) and vfx_manager.has_method("create_frozen_tomb_mesh"):
+				ft_n = vfx_manager.call("create_frozen_tomb_mesh") as Node3D
+				if ft_n != null:
+					var ft_sc := clampf(float(rec.get("radius", 0.5)) * 1.65, 0.88, 1.75)
+					ft_n.scale = Vector3.ONE * ft_sc
+					node.add_child(ft_n)
+					hooks_fx["frozen_tomb"] = ft_n
+			if ft_n != null and is_instance_valid(ft_n):
+				ft_n.visible = true
+			rec["was_frozen_tomb"] = true
+		elif bool(rec.get("was_frozen_tomb", false)):
+			rec["was_frozen_tomb"] = false
+			var ft_n_off := hooks_fx.get("frozen_tomb", null) as Node3D
+			if ft_n_off != null and is_instance_valid(ft_n_off):
+				ft_n_off.visible = false
+			if vfx_manager != null and vfx_manager.has_method("spawn_frozen_shatter"):
+				vfx_manager.call("spawn_frozen_shatter", node.position)
 		if ap != null and not bool(rec["anim_paused"]):
-			var cur_clip: String = str(rec.get("last_clip", ""))
-			if cur_clip == "Walk" or cur_clip == "Run" or cur_clip == "Fly" or cur_clip == "Carry":
-				var target_spd := _compute_locomotion_speed_scale(ap, cur_clip, eff_vel, kind)
-				ap.speed_scale = lerpf(ap.speed_scale, target_spd, 1.0 - exp(-9.0 * delta))
+			if is_frozen_unit:
+				ap.speed_scale = 0.0
+				rec["was_frozen_anim"] = true
+			else:
+				if bool(rec.get("was_frozen_anim", false)):
+					ap.speed_scale = 1.0
+					rec["was_frozen_anim"] = false
+				var cur_clip: String = str(rec.get("last_clip", ""))
+				if cur_clip == "Walk" or cur_clip == "Run" or cur_clip == "Fly" or cur_clip == "Carry":
+					var target_spd := _compute_locomotion_speed_scale(ap, cur_clip, eff_vel, kind)
+					ap.speed_scale = lerpf(ap.speed_scale, target_spd, 1.0 - exp(-9.0 * delta))
 
 		var is_blast_controlled := bool(rec.get("blast_active", false)) or bool(rec.get("blast_landed", false))
 		var r1: float = float(rec["target_rot"])
@@ -8949,6 +9713,119 @@ func _interpolate_entities(delta: float) -> void:
 		var hooks: Dictionary = rec["hooks"]
 		var bone_hooks: Dictionary = rec.get("bone_hooks", {})
 		var skel: Skeleton3D = rec["skeleton"]
+
+		# Hero Tanzen: grounded neck-slice windup/decapitation, sword-carved wave tornado spin (NO static Torus ring!), & Blood of Mujin!
+		if kind == 30 and not is_dead_anim:
+			var is_windup: bool = (fl & FLAG_TANZEN_WINDUP) != 0
+			var is_spin: bool = (fl & FLAG_TANZEN_SPINNING) != 0
+			var is_blood: bool = (fl & FLAG_TANZEN_DEMON_BLOOD) != 0
+			var t_helix := hooks.get("tanzen_water_helix", null) as Node3D
+			if t_helix != null and is_instance_valid(t_helix):
+				t_helix.rotate_y(delta * (11.5 if is_spin else 6.8))
+			if is_windup:
+				node.rotation.x = lerpf(node.rotation.x, 0.24, rot_alpha)
+				node.position.y -= 0.14
+			var was_spin: bool = bool(rec.get("tanzen_was_spin", false))
+			rec["tanzen_was_spin"] = is_spin
+			if is_spin:
+				var syaw := wrapf(float(rec.get("tanzen_spin_yaw", node.rotation.y)) + delta * 13.5, -PI, PI)
+				rec["tanzen_spin_yaw"] = syaw
+				node.rotation.y = syaw
+				node.rotation.z = lerpf(node.rotation.z, sin(_sim_time * 9.0 + uid_f) * 0.12, rot_alpha)
+				# Extend right sword arm out horizontally so the single katana visibly carves the wave ring!
+				var spin_pose_bones: Dictionary = rec.get("pose_bones", {})
+				if skel != null and not spin_pose_bones.is_empty():
+					var sp_eulers := {
+						"chest": Vector3(0.08, 0.34, 0.0),
+						"shoulder_R": Vector3(0.0, -0.35, -0.52),
+						"arm_R": Vector3(0.0, -0.25, -1.12),
+						"forearm_R": Vector3(0.14, 0.0, -0.15),
+					}
+					_apply_unit_additive_pose(rec, skel, spin_pose_bones, sp_eulers, 0.92)
+				# Emit live curved crashing wave arcs & foam spray straight from the spinning katana tip!
+				var arc_cd: float = float(rec.get("tanzen_spin_arc_cd", 0.0)) - delta
+				if arc_cd <= 0.0:
+					arc_cd = 0.045
+					if vfx_manager != null:
+						var tip_m := hooks.get("tanzen_blade_tip", null) as Node3D
+						var tip_pos := tip_m.global_position if (tip_m != null and is_instance_valid(tip_m)) else (node.global_position + Vector3(cos(syaw) * 1.9, 1.05, sin(syaw) * 1.9))
+						var tang_dir := Vector3(cos(syaw), 0.0, -sin(syaw)).normalized()
+						vfx_manager.call("spawn_tanzen_sword_wave_arc", tip_pos, tang_dir, is_blood)
+				rec["tanzen_spin_arc_cd"] = arc_cd
+			elif was_spin and skel != null:
+				_clear_unit_additive_pose(rec, skel)
+			var w_gp := hooks.get("tanzen_water_particles", null) as GPUParticles3D
+			if w_gp != null and is_instance_valid(w_gp) and bool(rec.get("tanzen_was_blood", false)) != is_blood:
+				rec["tanzen_was_blood"] = is_blood
+				var wpm_r := w_gp.process_material as ParticleProcessMaterial
+				if wpm_r != null:
+					wpm_r.color_ramp = hooks.get("tanzen_water_grad_blood" if is_blood else "tanzen_water_grad_blue", null) as GradientTexture1D
+			var t_growths := hooks.get("tanzen_growths", null) as Node3D
+			if t_growths != null and is_instance_valid(t_growths):
+				t_growths.visible = is_blood
+			var t_marks := hooks.get("tanzen_marks", null) as Node3D
+			if t_marks != null and is_instance_valid(t_marks):
+				t_marks.visible = is_blood
+			var want_blood := 1.0 if is_blood else 0.0
+			var b_blend := lerpf(float(rec.get("tanzen_blood_blend", want_blood)), want_blood, minf(1.0, delta * 5.5))
+			rec["tanzen_blood_blend"] = b_blend
+			var want_flare := 2.2 if (is_spin or anim_id == 22) else (1.5 if (anim_id == 4 or anim_id == 5 or is_windup) else 0.0)
+			var s_flare := lerpf(float(rec.get("tanzen_flare", 0.0)), want_flare, minf(1.0, delta * 10.0))
+			rec["tanzen_flare"] = s_flare
+			var b_mats: Array = hooks.get("tanzen_blade_mats", [])
+			for bm_v in b_mats:
+				var bm_s := bm_v as ShaderMaterial
+				if bm_s != null:
+					bm_s.set_shader_parameter("blood_mode", b_blend)
+					bm_s.set_shader_parameter("swing_flare", s_flare)
+			var tmat := hooks.get("tanzen_blade_mat", null) as ShaderMaterial
+			if tmat != null and b_mats.is_empty():
+				tmat.set_shader_parameter("blood_mode", b_blend)
+				tmat.set_shader_parameter("swing_flare", s_flare)
+			var st_mats: Array = hooks.get("tanzen_steel_mats", [])
+			var blade_tint := Color(0.86, 0.90, 0.96, 1.0).lerp(Color(0.92, 0.08, 0.14, 1.0), b_blend)
+			for sm_v in st_mats:
+				var sm_s := sm_v as ShaderMaterial
+				if sm_s != null:
+					sm_s.set_shader_parameter("albedo_tint", blade_tint)
+					sm_s.set_shader_parameter("emission_tint", Color(1.0, 0.12, 0.18, 1.0))
+					sm_s.set_shader_parameter("emission_strength", 2.6 * b_blend)
+			var tlight := hooks.get("tanzen_light", null) as OmniLight3D
+			if tlight != null and is_instance_valid(tlight):
+				tlight.light_color = Color(0.18, 0.80, 1.0).lerp(Color(0.98, 0.14, 0.16), b_blend)
+			var target_sc := base_sc * (1.07 if is_blood else 1.0)
+			node.scale = node.scale.lerp(Vector3.ONE * target_sc, smooth_alpha)
+
+		# Hero Yukihime: frost naginata flare + spinning spear frost helix
+		if kind == 31 and not is_dead_anim:
+			var yf_helix := hooks.get("yukihime_frost_helix", null) as Node3D
+			if yf_helix != null and is_instance_valid(yf_helix):
+				yf_helix.rotate_y(delta * 5.2)
+			var y_flare_t := 2.0 if (anim_id == 4 or anim_id == 5 or anim_id == 13 or anim_id == 14) else 0.0
+			var y_flare := lerpf(float(rec.get("yuki_flare", 0.0)), y_flare_t, minf(1.0, delta * 10.0))
+			rec["yuki_flare"] = y_flare
+			var ymat := hooks.get("yukihime_blade_mat", null) as ShaderMaterial
+			if ymat != null:
+				ymat.set_shader_parameter("swing_flare", y_flare)
+
+		# Trojan Ram Bomb Cart: hide completely if detonated, roll wheels smoothly, & emit ambient sheep bleats
+		if kind == 32:
+			if bool(rec.get("cart_exploded", false)):
+				node.visible = false
+			else:
+				if not is_dead_anim and (was_moving or v_horiz > 0.15):
+					var w_ang := float(rec.get("cart_wheel_ang", 0.0)) - eff_vel * delta / 0.50
+					rec["cart_wheel_ang"] = wrapf(w_ang, -TAU, TAU)
+					for wv in (hooks.get("cart_wheels", []) as Array):
+						if wv is Node3D and is_instance_valid(wv):
+							(wv as Node3D).rotation.x = w_ang
+				if not is_dead_anim and node.visible and sm != null and sm.has_method("play"):
+					var bleat_cd := float(rec.get("bleat_cd", randf_range(3.5, 8.5))) - delta
+					if bleat_cd <= 0.0:
+						bleat_cd = randf_range(6.5, 12.5)
+						if node.position.distance_squared_to(focus_pos) <= 1156.0: # <= 34m
+							sm.play("sheep_bleat", -11.0, 0.08, 4500)
+					rec["bleat_cd"] = bleat_cd
 
 		# Ozutsu Siege Trebuchet: 4 rolling wheels, boulder, live crew soldiers & jitter-free single-shot scrub!
 		if kind == 9:
@@ -9074,10 +9951,26 @@ func _interpolate_entities(delta: float) -> void:
 			else:
 				node.scale = node.scale.lerp(Vector3.ONE * base_sc, smooth_alpha)
 
-		# Entranced Dancing Victim spin + sway + continuous glowing soul-drain stream into Demon Ondeko!
+		# Entranced Dancing Victim festival groove pose + spin + continuous glowing soul-drain stream into Demon Ondeko!
 		if is_dancing_trance:
-			node.rotate_y(delta * 5.6)
-			node.rotation.z = sin(_sim_time * 12.0 + uid_f) * 0.24
+			node.rotate_y(delta * 4.4)
+			node.rotation.z = lerpf(node.rotation.z, sin(_sim_time * 7.5 + uid_f) * 0.16, rot_alpha)
+			if skel != null:
+				var d_bones: Dictionary = rec.get("pose_bones", {})
+				if not d_bones.is_empty():
+					var beat := sin(_sim_time * 9.5 + uid_f)
+					var sw := cos(_sim_time * 4.75 + uid_f)
+					var d_eulers := {
+						"hip": Vector3(0.06 * absf(beat), sw * 0.22, sw * 0.14),
+						"spine": Vector3(0.08 * beat, sw * 0.18, -sw * 0.10),
+						"chest": Vector3(0.10 * absf(beat), -sw * 0.26, sw * 0.12),
+						"head": Vector3(0.12 * beat, sw * 0.28, -sw * 0.14),
+						"arm_R": Vector3(-0.78 + beat * 0.36, 0.28 * sw, 0.62 + beat * 0.22),
+						"forearm_R": Vector3(-0.62 + beat * 0.28, 0.0, -0.25),
+						"arm_L": Vector3(-0.78 - beat * 0.36, -0.28 * sw, -0.62 - beat * 0.22),
+						"forearm_L": Vector3(-0.62 - beat * 0.28, 0.0, 0.25),
+					}
+					_apply_unit_additive_pose(rec, skel, d_bones, d_eulers, 1.0)
 			var drainer_id: int = int(rec.get("dance_drained_by", -1))
 			if drainer_id >= 0 and _unit_pool.has(drainer_id) and vfx_manager != null:
 				var dcd := float(rec.get("dance_beam_cd", 0.0)) - delta
@@ -9094,8 +9987,15 @@ func _interpolate_entities(delta: float) -> void:
 		elif is_captive_tied:
 			# Bound hostage gentle distressed struggle against ropes
 			node.rotation.z = sin(_sim_time * 4.2 + uid_f) * 0.075
-		elif anim_id == 22: # Suuiba forward leaping predator pitch
+		elif anim_id == 22 and kind != 30: # Suuiba forward leaping predator pitch (Tanzen never leaps on decapitate)
 			node.rotation.x = 0.42
+
+		if skel != null and bool(rec.get("decapitated", false)):
+			var h_idx_live := skel.find_bone("Head")
+			if h_idx_live < 0:
+				h_idx_live = skel.find_bone("head")
+			if h_idx_live >= 0:
+				skel.set_bone_pose_scale(h_idx_live, Vector3(0.01, 0.01, 0.01))
 
 		# Squad Commander fluttering cloth Sashimono breeze wave
 		if hooks.has("sashimono_banner"):
@@ -9108,6 +10008,7 @@ func _interpolate_entities(delta: float) -> void:
 		# Visually distinct 3D Skeletal Stance Poses (Defensive Block / Aggressive Ready / Stand Ground At Ease),
 		# Authentic Kyudo Bow-Draw & Release on ALL Archers, Bound Captive Pinning, & Villager Work Poses!
 		if skel != null and is_captive_tied:
+			_set_archer_kyudo_rig_visible(rec, hooks, false)
 			var c_bones: Dictionary = rec.get("pose_bones", {})
 			if not c_bones.is_empty():
 				var struggle := sin(_sim_time * 4.4 + uid_f)
@@ -9122,14 +10023,17 @@ func _interpolate_entities(delta: float) -> void:
 					"forearm_L": Vector3(-0.42, 0.35, 0.0),
 				}
 				_apply_unit_additive_pose(rec, skel, c_bones, c_eulers, 1.0)
-		elif anim_id == 23: # Dead unit — keep skeleton modifier 100% off so corpse lies flat on the ground!
+		elif anim_id == 23: # Dead unit — keep skeleton modifier 100% off and hide bow rigs so corpses lie cleanly flat!
+			_set_archer_kyudo_rig_visible(rec, hooks, false)
 			if skel != null and not (rec.get("pose_last_written", {}) as Dictionary).is_empty():
 				_clear_unit_additive_pose(rec, skel)
 		elif skel != null and kind == 11 and not is_dancing_trance and not is_victim_possessed and _animate_akazonae_bomb_throw(rec, node, skel, hooks, anim_id, uid_f, delta):
 			pass
+		elif skel != null and (kind == 3 or kind == 17) and (is_dancing_trance or is_victim_possessed):
+			_set_archer_kyudo_rig_visible(rec, hooks, false)
 		elif skel != null and (kind == 3 or kind == 17) and not is_dancing_trance and not is_victim_possessed:
 			_animate_archer_kyudo_draw(rec, node, skel, hooks, kind, anim_id, fl, was_moving, uid_f, delta)
-		elif skel != null and not is_captive_tied and not is_dancing_trance and not is_victim_possessed and kind != 15 and kind != 16 and kind != 18 and kind != 19 and kind != 20 and kind != 21 and kind != 22 and kind != 26:
+		elif skel != null and not is_captive_tied and not is_dancing_trance and not is_victim_possessed and kind != 15 and kind != 16 and kind != 18 and kind != 19 and kind != 20 and kind != 21 and kind != 22 and kind != 26 and kind != 30 and kind != 31 and kind != 32:
 			var pose_bones: Dictionary = rec.get("pose_bones", {})
 			if not pose_bones.is_empty():
 				var is_villager_rig := (kind == 0 or kind == 25 or kind == 29)
@@ -9378,7 +10282,7 @@ func _update_building_rally_flag() -> void:
 		var bteam := int(brec.get("team", -1))
 		var bkind := int(brec.get("kind", -1))
 		var has_rally := bool(brec.get("has_rally", false))
-		var can_rally := bkind in [0, 6, 7, 8, 10, 15, 16, 17]
+		var can_rally := bkind in [0, 6, 7, 8, 10, 15, 16, 17, 18]
 		if bteam == local_team and has_rally and can_rally:
 			bpos = brec.get("pos", Vector3.ZERO) as Vector3
 			var rx := float(brec.get("rally_x", bpos.x))
@@ -10146,15 +11050,16 @@ func _ensure_archer_kyudo_rig(rec: Dictionary, node: Node3D, skel: Skeleton3D, h
 	brass_mat.metallic = 0.82
 
 	# Control points in bow_root local space (+Y = up along bow, +Z = forward toward target, -Z = back toward archer)
+	# Realistic 1.30m in-scale asymmetric Daikyu (~60/40 upper-to-lower ratio)
 	var bow_pts: Array[Vector3] = [
-		Vector3(0.0, -0.72, -0.22), # Lower tip (moto-hazu)
-		Vector3(0.0, -0.56, -0.05), # Lower reflex curve
-		Vector3(0.0, -0.30, 0.04),  # Lower belly
-		Vector3(0.0,  0.00, 0.05),  # Nigiri grip (held right in hand_L!)
-		Vector3(0.0,  0.34, 0.06),  # Upper belly
-		Vector3(0.0,  0.74, -0.02), # Upper arc
-		Vector3(0.0,  1.04, -0.14), # Upper recurve knee
-		Vector3(0.0,  1.24, -0.24), # Upper tip (ura-hazu)
+		Vector3(0.0, -0.48, -0.15), # Lower tip (moto-hazu)
+		Vector3(0.0, -0.37, -0.04), # Lower reflex curve
+		Vector3(0.0, -0.20, 0.03),  # Lower belly
+		Vector3(0.0,  0.00, 0.04),  # Nigiri grip (held right in hand_L!)
+		Vector3(0.0,  0.23, 0.05),  # Upper belly
+		Vector3(0.0,  0.49, -0.02), # Upper arc
+		Vector3(0.0,  0.69, -0.10), # Upper recurve knee
+		Vector3(0.0,  0.82, -0.17), # Upper tip (ura-hazu)
 	]
 	for seg_i in range(bow_pts.size() - 1):
 		var p0 := bow_pts[seg_i]
@@ -10162,7 +11067,7 @@ func _ensure_archer_kyudo_rig(rec: Dictionary, node: Node3D, skel: Skeleton3D, h
 		var seg_v := p1 - p0
 		var seg_l := seg_v.length()
 		var t_mid := (float(seg_i) + 0.5) / float(bow_pts.size() - 1)
-		var rad := lerpf(0.028, 0.015, absf(t_mid - 0.42) * 1.85)
+		var rad := lerpf(0.022, 0.012, absf(t_mid - 0.42) * 1.85)
 		var cm := CylinderMesh.new()
 		cm.top_radius = rad * 0.94
 		cm.bottom_radius = rad
@@ -10207,9 +11112,9 @@ func _ensure_archer_kyudo_rig(rec: Dictionary, node: Node3D, skel: Skeleton3D, h
 	arrow_root.visible = false
 	root.add_child(arrow_root)
 
-	# Arrow extends along -Z in Godot looking_at convention (0 = nock tail, -0.96 = iron broadhead tip!)
+	# Arrow extends along -Z in Godot looking_at convention (0 = nock tail, -0.80 = iron broadhead tip!)
 	var shaft_m := CylinderMesh.new()
-	shaft_m.top_radius = 0.015; shaft_m.bottom_radius = 0.015; shaft_m.height = 0.98; shaft_m.radial_segments = 6
+	shaft_m.top_radius = 0.012; shaft_m.bottom_radius = 0.012; shaft_m.height = 0.80; shaft_m.radial_segments = 6
 	var shaft_mat := StandardMaterial3D.new()
 	shaft_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	shaft_mat.albedo_color = Color(0.78, 0.58, 0.30)
@@ -10217,12 +11122,12 @@ func _ensure_archer_kyudo_rig(rec: Dictionary, node: Node3D, skel: Skeleton3D, h
 	shaft_mi.mesh = shaft_m
 	shaft_mi.material_override = shaft_mat
 	shaft_mi.rotation_degrees = Vector3(90.0, 0.0, 0.0)
-	shaft_mi.position = Vector3(0.0, 0.0, -0.49)
+	shaft_mi.position = Vector3(0.0, 0.0, -0.40)
 	shaft_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	arrow_root.add_child(shaft_mi)
 
 	var head_m := CylinderMesh.new()
-	head_m.top_radius = 0.002; head_m.bottom_radius = 0.036; head_m.height = 0.14; head_m.radial_segments = 4
+	head_m.top_radius = 0.002; head_m.bottom_radius = 0.028; head_m.height = 0.11; head_m.radial_segments = 4
 	var head_mat := StandardMaterial3D.new()
 	head_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	head_mat.albedo_color = Color(0.86, 0.90, 0.96)
@@ -10230,24 +11135,24 @@ func _ensure_archer_kyudo_rig(rec: Dictionary, node: Node3D, skel: Skeleton3D, h
 	head_mi.mesh = head_m
 	head_mi.material_override = head_mat
 	head_mi.rotation_degrees = Vector3(-90.0, 0.0, 0.0)
-	head_mi.position = Vector3(0.0, 0.0, -1.02)
+	head_mi.position = Vector3(0.0, 0.0, -0.84)
 	head_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	arrow_root.add_child(head_mi)
 
 	var fletch_m := BoxMesh.new()
-	fletch_m.size = Vector3(0.085, 0.016, 0.18)
+	fletch_m.size = Vector3(0.068, 0.014, 0.15)
 	var fletch_mat := StandardMaterial3D.new()
 	fletch_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	fletch_mat.albedo_color = Color(0.98, 0.95, 0.90)
 	var fletch_mi := MeshInstance3D.new()
 	fletch_mi.mesh = fletch_m
 	fletch_mi.material_override = fletch_mat
-	fletch_mi.position = Vector3(0.0, 0.0, -0.10)
+	fletch_mi.position = Vector3(0.0, 0.0, -0.09)
 	fletch_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	arrow_root.add_child(fletch_mi)
 
 	var flame_m := SphereMesh.new()
-	flame_m.radius = 0.075; flame_m.height = 0.18; flame_m.radial_segments = 8; flame_m.rings = 5
+	flame_m.radius = 0.030; flame_m.height = 0.085; flame_m.radial_segments = 8; flame_m.rings = 5
 	var flame_mat := StandardMaterial3D.new()
 	flame_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	flame_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -10255,11 +11160,11 @@ func _ensure_archer_kyudo_rig(rec: Dictionary, node: Node3D, skel: Skeleton3D, h
 	flame_mat.albedo_color = Color(1.0, 0.72, 0.18, 0.95)
 	flame_mat.emission_enabled = true
 	flame_mat.emission = Color(1.0, 0.48, 0.08)
-	flame_mat.emission_energy_multiplier = 4.2
+	flame_mat.emission_energy_multiplier = 3.2
 	var flame_mi := MeshInstance3D.new()
 	flame_mi.mesh = flame_m
 	flame_mi.material_override = flame_mat
-	flame_mi.position = Vector3(0.0, 0.0, -1.04)
+	flame_mi.position = Vector3(0.0, 0.0, -0.86)
 	flame_mi.visible = false
 	flame_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	arrow_root.add_child(flame_mi)
@@ -10307,6 +11212,25 @@ func _ensure_archer_kyudo_rig(rec: Dictionary, node: Node3D, skel: Skeleton3D, h
 	return rig
 
 
+func _set_archer_kyudo_rig_visible(rec: Dictionary, hooks: Dictionary, vis: bool) -> void:
+	for r_var in [hooks.get("kyudo_rig", {}), hooks.get("shiro_foot_rig_kyudo", {})]:
+		if r_var is Dictionary and not (r_var as Dictionary).is_empty():
+			var rroot: Node3D = (r_var as Dictionary).get("root", null) as Node3D
+			if rroot != null and is_instance_valid(rroot):
+				rroot.visible = vis
+	var rig_var: Variant = hooks.get("kyudo_rig", {})
+	if rig_var is Dictionary:
+		var rr: Node3D = (rig_var as Dictionary).get("root", null) as Node3D
+		if rr != null and is_instance_valid(rr):
+			rr.visible = vis
+	if not vis:
+		for smod_v in [rec.get("stance_mod", null), hooks.get("shiro_foot_smod", null)]:
+			var smod := smod_v as SkeletonModifier3D
+			if smod != null and is_instance_valid(smod):
+				smod.set("kyudo_ik_enabled", false)
+				smod.set("kyudo_aim_blend", 0.0)
+
+
 func _animate_archer_kyudo_draw(
 	rec: Dictionary, node: Node3D, skel: Skeleton3D, hooks: Dictionary,
 	kind: int, anim_id: int, fl: int, was_moving: bool, uid_f: float, delta: float
@@ -10331,9 +11255,27 @@ func _animate_archer_kyudo_draw(
 				active_skel = fs
 
 	var atk_prog: float = float(rec.get("attack_progress", 0.0))
+	# Fallback smooth synthetic Kyudo draw cycle on MP clients when anim_id == 4 but attack_progress isn't streamed
+	if anim_id == 4 and atk_prog <= 0.005:
+		var syn_t: float = fposmod(float(rec.get("kyudo_syn_t", 0.0)) + delta * 0.92, 1.35)
+		rec["kyudo_syn_t"] = syn_t
+		atk_prog = syn_t if syn_t < 1.0 else (1.0 + (syn_t - 1.0) / 0.35 * 0.95)
+	elif anim_id != 4:
+		rec["kyudo_syn_t"] = 0.0
+
 	var is_drawing: bool = (atk_prog > 0.005 and atk_prog < 1.0)
 	var is_releasing: bool = (atk_prog >= 1.0 and atk_prog < 1.98)
-	var active_shot: bool = is_drawing or is_releasing
+	var active_shot: bool = is_drawing or is_releasing or (anim_id == 4)
+
+	var aim_hold: float = float(rec.get("kyudo_aim_hold", 0.0))
+	if active_shot:
+		aim_hold = 0.85
+	else:
+		aim_hold = maxf(0.0, aim_hold - delta)
+	rec["kyudo_aim_hold"] = aim_hold
+	var target_aim: float = 1.0 if (active_shot or aim_hold > 0.001) else 0.0
+	var aim_b: float = lerpf(float(rec.get("kyudo_aim_blend", 0.0)), target_aim, clampf(delta * (8.0 if target_aim > 0.5 else 4.2), 0.0, 1.0))
+	rec["kyudo_aim_blend"] = aim_b
 
 	var draw_t := 0.0
 	var rel_t := 0.0
@@ -10377,6 +11319,7 @@ func _animate_archer_kyudo_draw(
 			smod.set("pose_weight", 0.0)
 			smod.set("kyudo_ik_enabled", want_k)
 			smod.set("kyudo_ik_weight", k_w)
+			smod.set("kyudo_aim_blend", aim_b)
 			smod.set("kyudo_active_shot", active_shot)
 			smod.set("kyudo_draw_t", draw_t)
 			smod.set("kyudo_release_t", rel_t)
@@ -10398,9 +11341,10 @@ func _animate_archer_kyudo_draw(
 
 	# Hide bow cleanly if archer is dead
 	var is_dead := (anim_id == 23)
-	rig_root.visible = not is_dead
 	if is_dead:
+		_set_archer_kyudo_rig_visible(rec, hooks, false)
 		return
+	rig_root.visible = true
 
 	# Compute live palm-center positions (prop-weapon_L/R bone if present, else hand + rest palm offset) in active_node local space!
 	var hl_idx: int = int(rig.get("hand_l_idx", -1))
@@ -10409,8 +11353,8 @@ func _animate_archer_kyudo_draw(
 	var pr_idx: int = int(rig.get("prop_r_idx", -1))
 	var poff_l: Vector3 = rig.get("palm_off_l", Vector3(0.0, 0.08, 0.0)) as Vector3
 	var poff_r: Vector3 = rig.get("palm_off_r", Vector3(0.0, 0.08, 0.0)) as Vector3
-	var p_hl := Vector3(0.22, 1.32, 0.56) if active_shot else Vector3(0.32, 1.04, 0.28)
-	var p_hr := Vector3(-0.14, 1.36, lerpf(0.40, 0.04, draw_t)) if active_shot else Vector3(-0.24, 0.98, 0.16)
+	var p_hl := Vector3(0.32, 1.04, 0.28).lerp(Vector3(0.22, 1.32, 0.56), aim_b)
+	var p_hr := Vector3(-0.24, 0.98, 0.16).lerp(Vector3(-0.14, 1.36, lerpf(0.40, 0.04, draw_t)), aim_b)
 	if kind == 17 and not is_dismounted_shiro:
 		p_hl = Vector3(0.18, 2.24, 0.62)
 		p_hr = Vector3(-0.14, 2.28, lerpf(0.46, 0.08, draw_t))
@@ -10429,9 +11373,9 @@ func _animate_archer_kyudo_draw(
 			p_hr = node_inv * (skel_g * (hr_xf.origin + hr_xf.basis.orthonormalized() * poff_r))
 
 	# Keep the Daikyu bow upright right in the archer's left hand!
-	# Slight natural forward cant when marching/idle, crisp vertical aim (+Z toward target) when shooting!
-	var bow_pitch := 0.0 if active_shot else (0.34 if was_moving else 0.16)
-	var bow_roll := 0.04 if active_shot else 0.12
+	# Smooth transition between carry cant and crisp vertical aim!
+	var bow_pitch := lerpf(0.34 if was_moving else 0.16, 0.0, aim_b)
+	var bow_roll := lerpf(0.12, 0.04, aim_b)
 	var bow_xf := Transform3D(Basis.from_euler(Vector3(bow_pitch, 0.0, bow_roll)), p_hl)
 	if bow_root != null and is_instance_valid(bow_root):
 		bow_root.transform = bow_xf
@@ -10488,7 +11432,7 @@ func _animate_archer_kyudo_draw(
 func _make_sacred_aegis_dome_node(unit_kind: int) -> Node3D:
 	# Ornate Japanese Shinto Golden Barrier Dome (Skill 2 — Щит Аматэрасу) on EVERY protected unit!
 	var is_mounted := unit_kind in [4, 11, 17, 22, 28]
-	var is_hero := unit_kind in [15, 16, 17]
+	var is_hero := unit_kind in [15, 16, 17, 30, 31]
 	var rad := 1.85 if unit_kind == 16 else (1.72 if is_mounted else (1.58 if is_hero else 1.18))
 	var center_y := 1.48 if is_mounted else (1.35 if is_hero else 1.06)
 
@@ -10531,7 +11475,7 @@ func _make_sacred_aegis_dome_node(unit_kind: int) -> Node3D:
 func _make_harmony_orbs_crown(unit_kind: int) -> Node3D:
 	# 3 Luminous Golden-Jade Orbs of Harmony + thin golden orbital halo hovering above unit's head (Dzumamoto Skill 1)!
 	var is_mounted := unit_kind in [4, 11, 17, 22, 28]
-	var is_tall := unit_kind in [8, 15, 16, 17, 20, 21]
+	var is_tall := unit_kind in [8, 15, 16, 17, 20, 21, 30, 31]
 	var crown_y := 2.85 if is_mounted else (2.55 if is_tall else 2.22)
 
 	var root := Node3D.new()
@@ -11450,6 +12394,38 @@ func _attach_jorogumo_masterpiece_visuals(
 		hooks["joro_biwa_nodes"] = biwa_nodes
 
 
+func _prepare_dragon_cannon_clean_anims(ap: AnimationPlayer) -> void:
+	if ap == null:
+		return
+	var lib_name := &""
+	var lib := ap.get_animation_library(lib_name)
+	if lib == null:
+		return
+	var cloned_lib := lib.duplicate(false) as AnimationLibrary
+	var changed := false
+	for raw_name in ["Idle", "Walk", "Run", "Attack"]:
+		if not cloned_lib.has_animation(raw_name):
+			continue
+		var src := cloned_lib.get_animation(raw_name)
+		if src == null:
+			continue
+		var clean := src.duplicate(true) as Animation
+		if raw_name == "Attack":
+			clean.loop_mode = Animation.LOOP_NONE
+		else:
+			clean.loop_mode = Animation.LOOP_LINEAR
+			# Strip jittery Cannon_Root / Barrel_Recoil bobbing & broken Wheel_FL..RR flip tracks
+			for ti in range(clean.get_track_count()):
+				var tp := String(clean.track_get_path(ti))
+				if tp.ends_with(":Wheel_FL") or tp.ends_with(":Wheel_FR") or tp.ends_with(":Wheel_RL") or tp.ends_with(":Wheel_RR") or tp.ends_with(":Cannon_Root") or tp.ends_with(":Barrel_Recoil"):
+					clean.track_set_enabled(ti, false)
+		cloned_lib.add_animation(StringName(raw_name), clean)
+		changed = true
+	if changed:
+		ap.remove_animation_library(lib_name)
+		ap.add_animation_library(lib_name, cloned_lib)
+
+
 func _prepare_ozutsu_clean_anim(ap: AnimationPlayer) -> void:
 	if ap == null:
 		return
@@ -11581,8 +12557,15 @@ func _attach_ozutsu_wheels_and_crew(node: Node3D, skeleton: Skeleton3D, team: in
 			pba.add_child(bmi)
 			hooks["ozutsu_boulder"] = bmi
 	else:
-		# Lord Shen Imperial Dragon Cannon: native Skeleton3D Wheel_FL..RR & Barrel_Recoil animations own the rig!
-		pass
+		# Lord Shen Imperial Dragon Cannon: cache Wheel_FL..RR bone indices & rest rotations for smooth procedural spin!
+		if skeleton != null:
+			var dc_wb: Array = []
+			for wn in ["Wheel_FL", "Wheel_FR", "Wheel_RL", "Wheel_RR"]:
+				var bi := skeleton.find_bone(wn)
+				if bi >= 0:
+					dc_wb.append([bi, skeleton.get_bone_rest(bi).basis.get_rotation_quaternion()])
+			if not dc_wb.is_empty():
+				hooks["dc_wheel_bones"] = dc_wb
 
 	# 3. 2 Live Clan Crew Soldiers (unit_ashigaru, scaled back to real human stature 1.0 / base_sc, spears hidden)
 	var crew_pref := _factory.find_prefab("unit_ashigaru")
@@ -11628,6 +12611,18 @@ func _update_ozutsu_crew_and_wheels(
 	rec: Dictionary, hooks: Dictionary, anim_id: int, was_moving: bool,
 	eff_vel: float, v_horiz: float, atk_prog: float, delta: float
 ) -> void:
+	var is_dc := bool(hooks.get("is_dragon_cannon", false))
+	var dc_moving := was_moving
+	if is_dc:
+		var prev_dc_mv := bool(hooks.get("dc_moving", false))
+		if anim_id == 1 or anim_id == 2 or v_horiz > 0.35:
+			dc_moving = true
+		elif v_horiz < 0.12 and anim_id != 1 and anim_id != 2:
+			dc_moving = false
+		else:
+			dc_moving = prev_dc_mv
+		hooks["dc_moving"] = dc_moving
+
 	# 1. Smoothly spin all 4 oak-and-iron wheels proportionally to ground travel!
 	if hooks.has("ozutsu_wheels"):
 		var spin: float = float(rec.get("ozutsu_wheel_spin", 0.0)) + (v_horiz * delta) / 0.36
@@ -11635,10 +12630,22 @@ func _update_ozutsu_crew_and_wheels(
 		for wv in (hooks["ozutsu_wheels"] as Array):
 			if wv is Node3D and is_instance_valid(wv):
 				(wv as Node3D).rotation.x = spin
+	if is_dc and hooks.has("dc_wheel_bones"):
+		var sk_dc: Skeleton3D = rec.get("skeleton", null) as Skeleton3D
+		if sk_dc != null and is_instance_valid(sk_dc):
+			var spin_dc: float = float(hooks.get("dc_wheel_spin", 0.0))
+			if dc_moving and anim_id != 23:
+				spin_dc += (maxf(v_horiz, 0.8 if (anim_id == 1 or anim_id == 2) else 0.0) * delta) / 0.36
+				hooks["dc_wheel_spin"] = spin_dc
+			var rot_x := Quaternion(Vector3.RIGHT, spin_dc)
+			for wb in (hooks["dc_wheel_bones"] as Array):
+				var arr_wb := wb as Array
+				var bi: int = int(arr_wb[0])
+				var rq: Quaternion = arr_wb[1] as Quaternion
+				sk_dc.set_bone_pose_rotation(bi, rot_x * rq)
 
 	# 2. Scrub / play cannon animation cleanly
 	var ap: AnimationPlayer = rec.get("anim_player", null) as AnimationPlayer
-	var is_dc := bool(hooks.get("is_dragon_cannon", false))
 	if ap != null and is_instance_valid(ap):
 		if anim_id == 23:
 			if str(rec.get("last_clip", "")) != "Death" and ap.has_animation("Death"):
@@ -11646,23 +12653,26 @@ func _update_ozutsu_crew_and_wheels(
 				ap.speed_scale = 1.0
 				ap.play("Death", 0.12)
 		elif is_dc:
-			if was_moving:
+			if dc_moving:
 				var mclip := "Run" if (anim_id == 2 and ap.has_animation("Run")) else "Walk"
 				if str(rec.get("last_clip", "")) != mclip and ap.has_animation(mclip):
 					rec["last_clip"] = mclip
 					ap.speed_scale = clampf(eff_vel / 2.2, 0.75, 1.45)
 					ap.play(mclip, 0.12)
-			elif atk_prog > 0.85 and ap.has_animation("Attack"):
-				if str(rec.get("last_clip", "")) != "Attack":
+			else:
+				if atk_prog < 0.35 or anim_id != 4:
+					rec["ozutsu_shot_armed"] = true
+				if atk_prog > 0.82 and bool(rec.get("ozutsu_shot_armed", true)) and ap.has_animation("Attack"):
+					rec["ozutsu_shot_armed"] = false
 					rec["last_clip"] = "Attack"
 					ap.speed_scale = 1.0
-					ap.play("Attack", 0.06)
-			else:
-				if str(rec.get("last_clip", "")) != "Idle" and ap.has_animation("Idle"):
+					ap.play("Attack", 0.05)
+					ap.seek(0.0, true)
+				elif str(rec.get("last_clip", "")) != "Idle" and ap.has_animation("Idle"):
 					if str(rec.get("last_clip", "")) != "Attack" or not ap.is_playing():
 						rec["last_clip"] = "Idle"
 						ap.speed_scale = 1.0
-						ap.play("Idle", 0.16)
+						ap.play("Idle", 0.18)
 		elif ap.has_animation("Attack"):
 			if ap.assigned_animation != "Attack":
 				ap.assigned_animation = "Attack"
@@ -11703,7 +12713,7 @@ func _update_ozutsu_crew_and_wheels(
 				tgt_pos = cn.position
 				tgt_yaw = cn.rotation.y
 				want_clip = "Death"
-			elif was_moving:
+			elif (dc_moving if is_dc else was_moving):
 				tgt_pos = Vector3(s_sign * 0.72, 0.0, 1.56)
 				tgt_yaw = 0.0
 				tgt_pitch = 0.14
@@ -12113,7 +13123,9 @@ func _get_entity_highlight_visual_spec(entity_type: String, entity_id: int) -> D
 			elif bteam == local_team:
 				col = Color(0.76, 0.92, 0.36) if bkind == 5 else Color(1.0, 0.84, 0.28)
 				can_gath = (bkind == 5)
-			elif bteam == 5 or bteam == 7 or bteam == 8:
+			elif is_allied_team(bteam):
+				col = Color(0.28, 0.80, 1.0)
+			elif is_neutral_peace_team(bteam):
 				col = Color(0.34, 0.90, 1.0)
 			else:
 				col = Color(0.96, 0.24, 0.18)
@@ -12131,7 +13143,9 @@ func _get_entity_highlight_visual_spec(entity_type: String, entity_id: int) -> D
 				return { "valid": false }
 			var uteam: int = int(urec.get("team", -1))
 			var col := Color(1.0, 0.84, 0.28) if uteam == local_team else (
-				Color(0.34, 0.90, 1.0) if (uteam == 5 or uteam == 7 or uteam == 8) else Color(0.96, 0.24, 0.18)
+				Color(0.28, 0.80, 1.0) if is_allied_team(uteam) else (
+					Color(0.34, 0.90, 1.0) if is_neutral_peace_team(uteam) else Color(0.96, 0.24, 0.18)
+				)
 			)
 			return {
 				"valid": true, "pos": unode.position,
@@ -12186,7 +13200,9 @@ func _update_selection_and_hp_overlays() -> void:
 			tmm.set_instance_transform(t_idx, Transform3D(Basis.IDENTITY.scaled(Vector3(trad, 1.0, trad)), tpos))
 			if is_sel:
 				var sel_c := Color(1.0, 0.84, 0.28, 0.72) if team == local_team else (
-					Color(0.34, 0.90, 1.0, 0.72) if (team == 5 or team == 7 or team == 8) else Color(0.96, 0.24, 0.18, 0.72)
+					Color(0.28, 0.80, 1.0, 0.72) if is_allied_team(team) else (
+						Color(0.34, 0.90, 1.0, 0.72) if is_neutral_peace_team(team) else Color(0.96, 0.24, 0.18, 0.72)
+					)
 				)
 				tmm.set_instance_color(t_idx, sel_c)
 			else:
@@ -12201,11 +13217,14 @@ func _update_selection_and_hp_overlays() -> void:
 			var enso_pulse := 1.0 + 0.03 * sin(_sim_time * 3.2 + float(uid))
 			var enso_r := rad * enso_pulse
 			rmm.set_instance_transform(r_idx, Transform3D(Basis(Vector3.UP, enso_rot).scaled(Vector3(enso_r, 1.0, enso_r)), pos))
-			var is_ally := team == local_team
-			var is_neutral := team == 5 or team == 7 or team == 8
-			var rcol := Color(1.0, 0.84, 0.28, 0.92) if (is_sel and is_ally) else (
-				Color(0.34, 0.90, 1.0, 0.90) if is_neutral else (
-					Color(0.96, 0.24, 0.18, 0.92) if (not is_ally) else Color(1.0, 0.95, 0.78, 0.78)
+			var is_own := team == local_team
+			var is_ally := is_allied_team(team)
+			var is_neutral := is_neutral_peace_team(team)
+			var rcol := Color(1.0, 0.84, 0.28, 0.92) if (is_sel and is_own) else (
+				Color(0.28, 0.80, 1.0, 0.92) if is_ally else (
+					Color(0.34, 0.90, 1.0, 0.90) if is_neutral else (
+						Color(0.96, 0.24, 0.18, 0.92) if (not is_own) else Color(1.0, 0.95, 0.78, 0.78)
+					)
 				)
 			)
 			rmm.set_instance_color(r_idx, rcol)
@@ -12720,8 +13739,10 @@ func get_entity_inspect_info(entity_type: String, entity_id: int) -> Dictionary:
 			if not icon_p.begins_with("res://") and not icon_p.is_empty():
 				icon_p = "res://assets/" + icon_p
 			var kanji := "建"
-			var cat := "Постройка клана" if bteam == local_team else ("Нейтральная постройка" if (bteam == 5 or bteam == 7 or bteam == 8) else "Вражеская постройка")
-			var col := Color(1.0, 0.84, 0.28) if bteam == local_team else (Color(0.34, 0.90, 1.0) if (bteam == 5 or bteam == 7 or bteam == 8) else Color(0.96, 0.24, 0.18))
+			var is_b_ally := is_allied_team(bteam)
+			var is_b_neu := is_neutral_peace_team(bteam)
+			var cat := "Постройка клана" if bteam == local_team else ("Постройка союзника" if is_b_ally else ("Нейтральная постройка" if is_b_neu else "Вражеская постройка"))
+			var col := Color(1.0, 0.84, 0.28) if bteam == local_team else (Color(0.28, 0.80, 1.0) if is_b_ally else (Color(0.34, 0.90, 1.0) if is_b_neu else Color(0.96, 0.24, 0.18)))
 			var res_cur := 0.0
 			var res_max := 0.0
 			var res_lbl := ""
@@ -12763,15 +13784,15 @@ func get_entity_inspect_info(entity_type: String, entity_id: int) -> Dictionary:
 				can_gath = (bteam == local_team)
 				if bteam == local_team:
 					col = Color(0.76, 0.92, 0.36)
-			elif bteam == 5:
+			elif bteam == 6:
 				kanji = "和"
 				cat = "Город племени Эдуя"
 				bdesc = "Мирный город последователей Богини Суньмо под священным щитом. Подведите воинов, чтобы помочь им против кочевников Шумонов."
-			elif bteam == 7:
+			elif bteam == 8:
 				kanji = "侍"
 				cat = "Усадьба задания"
 				bdesc = "Усадьба благородного самурая. Подведите воина, чтобы узнать о похищенной жене."
-			elif bteam == 6:
+			elif bteam == 7:
 				kanji = "賊"
 				cat = "Лагерь Шумонов"
 
@@ -12781,7 +13802,7 @@ func get_entity_inspect_info(entity_type: String, entity_id: int) -> Dictionary:
 				"hp": float(brec.get("hp", 0.0)), "max_hp": maxf(1.0, float(brec.get("max_hp", 1.0))),
 				"res_cur": res_cur, "res_max": res_max, "res_label": res_lbl,
 				"icon_path": icon_p, "accent_col": col,
-				"can_gather": can_gath, "is_hostile": bteam >= 0 and bteam != local_team and bteam != 5 and bteam != 7 and bteam != 8,
+				"can_gather": can_gath, "is_hostile": is_hostile_team(bteam),
 				"enterprise": ent, "team": bteam, "pos": brec.get("pos", Vector3.ZERO),
 			}
 		"unit":
@@ -12795,16 +13816,19 @@ func get_entity_inspect_info(entity_type: String, entity_id: int) -> Dictionary:
 			var udesc: String = str(meta.get("description", ""))
 			var icon_p: String = str(meta.get("icon_path", "res://assets/icons/unit_samurai.png"))
 			if not icon_p.begins_with("res://") and not icon_p.is_empty():
-				icon_p = "res://assets/" + icon_p
-			var is_neutral := (uteam == 5 or uteam == 7 or uteam == 8)
-			var is_hostile := (uteam != local_team) and (not is_neutral)
+				icon_p = "res://" + icon_p if icon_p.begins_with("assets/") else "res://assets/" + icon_p
+			var is_neutral := is_neutral_peace_team(uteam)
+			var is_ally := is_allied_team(uteam)
+			var is_hostile := is_hostile_team(uteam)
 			var kanji := "兵"
-			var cat := "Отряд клана" if uteam == local_team else ("Нейтральный персонаж" if is_neutral else "Вражеский воин")
-			var col := Color(1.0, 0.84, 0.28) if uteam == local_team else (Color(0.34, 0.90, 1.0) if is_neutral else Color(0.96, 0.24, 0.18))
+			var cat := "Отряд клана" if uteam == local_team else ("Отряд союзника" if is_ally else ("Нейтральный персонаж" if is_neutral else "Вражеский воин"))
+			var col := Color(1.0, 0.84, 0.28) if uteam == local_team else (Color(0.28, 0.80, 1.0) if is_ally else (Color(0.34, 0.90, 1.0) if is_neutral else Color(0.96, 0.24, 0.18)))
 			if uk == 0:
 				kanji = "農"; cat = "Рабочий"
-			elif uk in [15, 16, 17, 22]:
+			elif uk in [15, 16, 17, 22, 30, 31]:
 				kanji = "英"; cat = "Легендарный герой"
+			elif uk == 32:
+				kanji = "羊"; cat = "Осадная диверсия"
 			elif uk in [18, 19, 20, 21]:
 				kanji = "鬼"; cat = "Демон преисподней"
 			elif uk == 24:
@@ -13908,7 +14932,7 @@ func _ground_dead_corpse_by_root_bone(node: Node3D, skel: Skeleton3D, ground_y: 
 		return
 	var g_alpha := 1.0 - exp(-12.0 * delta)
 	var kind: int = int(cache_dict.get("kind", -1))
-	var is_hover_corpse := kind in [15, 16, 17, 18, 19, 20, 21, 22]
+	var is_hover_corpse := kind in [16, 17, 18, 19, 20, 21, 22]
 	if not is_hover_corpse:
 		# Ordinary grounded human/cavalry corpses collapse onto terrain cleanly and MUST NEVER sink below ground_y!
 		node.position.y = lerpf(node.position.y, ground_y, g_alpha)

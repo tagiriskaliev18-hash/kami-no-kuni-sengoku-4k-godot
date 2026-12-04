@@ -50,9 +50,16 @@ static class Program
         allPassed &= RunTestH39_DragonCannonExplosiveCorpseBlastLaunch();
         allPassed &= RunTestH40_PeasantBuildingAttackAndRepairQuestSafety();
         allPassed &= RunTestH41_TutorialModeSetupAndSafeProgression();
+        allPassed &= RunTestH42_HotfixesPauseSnapshotAndLocalizationParity();
+        allPassed &= RunTestH43_HeroTanzenDemonHunterAbilities();
+        allPassed &= RunTestH44_SiegeWorkshopOzutsuAndTrojanRamCart();
+        allPassed &= RunTestH45_HeroYukihimeFrostAbilities();
+        allPassed &= RunTestH46_ClanMaxTwoHeroesCapEpochBalanceAndXpReset();
+        allPassed &= RunTestH47_TeamSkirmishAlliancesVisionNoFriendlyFireAndMarketTribute();
+        allPassed &= RunTestH48_DiplomacyModeStartMenuSharedVisionManualBetrayalAndBreak();
 
         Console.WriteLine(allPassed
-            ? "\nALL 41 OKAMI MASTERPIECE TDD SUITES PASSED!"
+            ? "\nALL 48 OKAMI MASTERPIECE TDD SUITES PASSED!"
             : "\nONE OR MORE OKAMI MASTERPIECE TDD SUITES FAILED!");
         return allPassed ? 0 : 1;
     }
@@ -3302,6 +3309,7 @@ static class Program
         var evBuf = new List<SimEvent>(256);
 
         var sim = new RtsSimulation(new GameConfig { Mode = GameMode.Training, Seed = 1337, PlayerCount = 2, RevealMap = true });
+        sim.Animals.Clear();
         int shiroId = sim.SandboxSpawnUnit("hero_shiro", 0f, 0f, 0);
         var shiro = sim.Units.Find(u => u.Id == shiroId)!;
         shiro.X = 0f; shiro.Z = 0f; shiro.HeroMana = shiro.HeroMaxMana; shiro.Stance = Stance.StandGround;
@@ -4836,6 +4844,7 @@ static class Program
             $"Ozutsu stats updated: Attack={ozMeta.Attack}, Splash={ozMeta.SplashRadius}", failures);
 
         int cId = sim.SandboxSpawnUnit("ozutsu", 0f, 0f, 0);
+        sim.Animals.Clear();
         int v1Id = sim.SandboxSpawnUnit("ashigaru", 10f, 0f, 1);
         int v2Id = sim.SandboxSpawnUnit("ashigaru", 11.2f, 0.8f, 1);
         int survId = sim.SandboxSpawnUnit("samurai", 12.2f, 0f, 1);
@@ -4994,6 +5003,658 @@ static class Program
 
         bool ok = failures.Count == 0;
         Console.WriteLine($"  TutorialMode: scouts={aliveScouts}/3, tcSafe={tcHpAfter >= tcHp0 - 0.1f}, age2Fast={sim.Players[0].Age == 2}, quests={sim.Enterprises.Count}");
+        foreach (var f in failures) Console.WriteLine($"    FAIL: {f}");
+        Console.WriteLine($"  RESULT: {(ok ? "PASS" : "FAIL")}");
+        return ok;
+    }
+
+    static bool RunTestH42_HotfixesPauseSnapshotAndLocalizationParity()
+    {
+        Console.WriteLine("\n[TEST H42] Hotfixes: Pause Instant Dirty Snapshot & Full EN GameData Coverage");
+        var failures = new List<string>();
+
+        var sim = new RtsSimulation(new GameConfig { Mode = GameMode.Skirmish, PlayerCount = 2, Seed = 4242 });
+        sim.SetPaused(true);
+        sim.Step(RtsSimulation.FixedTimestep);
+        Assert(sim.Paused && sim.GetLatestSnapshot().Paused, "SetPaused(true) + Step must publish Paused=true snapshot", failures);
+        sim.SetPaused(false);
+        sim.Step(RtsSimulation.FixedTimestep);
+        Assert(!sim.Paused && !sim.GetLatestSnapshot().Paused, "SetPaused(false) + Step must publish Paused=false snapshot", failures);
+
+        for (int i = 0; i < GameData.Units.Length; i++)
+        {
+            var u = GameData.Units[i];
+            if (u == null) continue;
+            Assert(!string.IsNullOrWhiteSpace(u.NameEn), $"Unit[{i}] {u.Kind} NameEn empty", failures);
+            Assert(!string.IsNullOrWhiteSpace(u.DescriptionEn), $"Unit[{i}] {u.Kind} DescriptionEn empty", failures);
+        }
+        for (int i = 0; i < GameData.Buildings.Length; i++)
+        {
+            var b = GameData.Buildings[i];
+            if (b == null) continue;
+            Assert(!string.IsNullOrWhiteSpace(b.NameEn), $"Building[{i}] {b.Kind} NameEn empty", failures);
+            Assert(!string.IsNullOrWhiteSpace(b.DescriptionEn), $"Building[{i}] {b.Kind} DescriptionEn empty", failures);
+        }
+        foreach (var tid in Enum.GetValues<TechId>())
+        {
+            var t = GameData.GetTech(tid);
+            Assert(!string.IsNullOrWhiteSpace(t.NameEn), $"Tech {tid} NameEn empty", failures);
+            Assert(!string.IsNullOrWhiteSpace(t.DescriptionEn), $"Tech {tid} DescriptionEn empty", failures);
+        }
+
+        bool ok = failures.Count == 0;
+        Console.WriteLine($"  Hotfixes: pauseDirty=OK, units={GameData.Units.Length}, bldgs={GameData.Buildings.Length}");
+        foreach (var f in failures) Console.WriteLine($"    FAIL: {f}");
+        Console.WriteLine($"  RESULT: {(ok ? "PASS" : "FAIL")}");
+        return ok;
+    }
+
+    static bool RunTestH43_HeroTanzenDemonHunterAbilities()
+    {
+        Console.WriteLine("\n[TEST H43] Hero Tanzen: 0.5s Auto-Leap 2x, 30% Passive & 100% Skill 1 Decapitate, Spin Deflect, Tsunami 2s Stun, Ult Blood of Mujin & Immunities");
+        var failures = new List<string>();
+
+        var sim = new RtsSimulation(new GameConfig { Mode = GameMode.Training, PlayerCount = 2, Seed = 5501 });
+        var altar = sim.Buildings.Find(b => b.Team == 0 && b.Kind == BuildingKind.HeroAltar);
+        if (altar == null)
+        {
+            var altId = sim.SandboxPlaceBuilding("hero_altar", -40f, 0f, 0);
+            altar = sim.Buildings.Find(b => b.Id == altId)!;
+        }
+        Assert(Array.IndexOf(GameData.GetBuilding(BuildingKind.HeroAltar).TrainableUnits, UnitKind.HeroTanzen) >= 0,
+            "HeroAltar must list HeroTanzen trainable", failures);
+
+        int tzId = sim.SandboxSpawnUnit("hero_tanzen", 0f, 0f, 0);
+        var tz = sim.Units.Find(u => u.Id == tzId);
+        Assert(tz != null && tz.Kind == UnitKind.HeroTanzen, "HeroTanzen must spawn", failures);
+        if (tz == null) return false;
+
+        // 1. Passive 0.5s windup -> leap 2x damage vs Demon
+        int dmId = sim.SandboxSpawnUnit("demon_akuryo", 6.5f, 0f, 1);
+        var dm = sim.Units.Find(u => u.Id == dmId)!;
+        dm.Hp = 1000f; dm.MaxHp = 1000f;
+        float dmHpBefore = dm.Hp;
+        sim.IssueAttackUnit(new[] { tz.Id }, dm.Id);
+        for (int t = 0; t < 35; t++) sim.Step(RtsSimulation.FixedTimestep);
+        Assert(dm.Hp <= dmHpBefore - 90f, $"Tanzen auto-leap must deal massive 2x Demon burst (before={dmHpBefore}, after={dm.Hp})", failures);
+
+        // 2. Skill 1: 100% Demon decapitation on non-hero Demon
+        int dm1Id = sim.SandboxSpawnUnit("demon_suuiba", tz.X + 5.0f, tz.Z, 1);
+        var dm1 = sim.Units.Find(u => u.Id == dm1Id)!;
+        Assert(sim.CastHeroSkill(0, tz.Id, 0, dm1.X, dm1.Z), "Tanzen Skill 1 must cast", failures);
+        for (int t = 0; t < 30; t++) sim.Step(RtsSimulation.FixedTimestep);
+        Assert(dm1.Hp <= 0f, $"Tanzen Skill 1 must 100% decapitate non-hero Demon (hp={dm1.Hp})", failures);
+
+        // 3. Passive 30% melee decapitation statistically triggers across strikes
+        int decaps = 0;
+        for (int trial = 0; trial < 25; trial++)
+        {
+            int tdId = sim.SandboxSpawnUnit("demon_akuryo", tz.X + 1.1f, tz.Z, 1);
+            var td = sim.Units.Find(u => u.Id == tdId)!;
+            td.Hp = 2000f; td.MaxHp = 2000f;
+            sim.IssueAttackUnit(new[] { tz.Id }, td.Id);
+            for (int t = 0; t < 28; t++) sim.Step(RtsSimulation.FixedTimestep);
+            if (td.Hp <= 0f) decaps++;
+            else td.Hp = 0f;
+        }
+        Assert(decaps >= 1, $"30% passive Demon decapitation must trigger across trials (got {decaps}/25)", failures);
+
+        // 4. Skill 2: Spin AoE + projectile deflection
+        tz.HeroMana = tz.HeroMaxMana;
+        tz.HeroSkillCooldowns[1] = 0f;
+        int enemyYumiId = sim.SandboxSpawnUnit("yumi", tz.X + 8.5f, tz.Z, 1);
+        int enemyMeleeId = sim.SandboxSpawnUnit("ashigaru", tz.X + 1.8f, tz.Z, 1);
+        var enemyYumi = sim.Units.Find(u => u.Id == enemyYumiId)!;
+        var enemyMelee = sim.Units.Find(u => u.Id == enemyMeleeId)!;
+        float meleeHp0 = enemyMelee.Hp;
+        float yumiHp0 = enemyYumi.Hp;
+        Assert(sim.CastHeroSkill(0, tz.Id, 1, tz.X, tz.Z), "Tanzen Skill 2 spin must cast", failures);
+        sim.IssueAttackUnit(new[] { enemyYumi.Id }, tz.Id);
+        for (int t = 0; t < 35; t++) sim.Step(RtsSimulation.FixedTimestep);
+        Assert(enemyMelee.Hp < meleeHp0, $"Spin AoE must damage nearby enemy (hp={enemyMelee.Hp}/{meleeHp0})", failures);
+        Assert(enemyYumi.Hp < yumiHp0 || sim.Units.FindAll(u => u.Id == enemyYumiId)[0].Hp < yumiHp0,
+            "Spin must deflect Yumi arrows back onto attacker", failures);
+
+        // 5. Skill 3: Tsunami wave stuns 2.0s and knocks back
+        tz.HeroMana = tz.HeroMaxMana;
+        tz.HeroSkillCooldowns[2] = 0f;
+        int ashId = sim.SandboxSpawnUnit("samurai", tz.X + 4.0f, tz.Z, 1);
+        var ash = sim.Units.Find(u => u.Id == ashId)!;
+        float ashX0 = ash.X;
+        Assert(sim.CastHeroSkill(0, tz.Id, 2, ash.X, ash.Z), "Tanzen Skill 3 Tsunami must cast", failures);
+        bool sawWave = sim.TsunamiWaves.Count > 0;
+        for (int t = 0; t < 16; t++) sim.Step(RtsSimulation.FixedTimestep);
+        Assert(sawWave, "TsunamiWave entity must spawn", failures);
+        Assert(ash.StunTimer >= 1.1f && ash.X > ashX0 + 0.5f, $"Tsunami must stun and push back (stun={ash.StunTimer:F2}, dx={ash.X - ashX0:F2})", failures);
+
+        // 6. Ult: Blood of Mujin (15s duration, 110s CD, boosts stats, 3.5s devours non-hero non-commander human)
+        var ultMeta = GameData.HeroTanzenSkills[3];
+        Assert(ultMeta.Cooldown == 110f, $"Ult CD must be 110 (got {ultMeta.Cooldown})", failures);
+        var ultSim = new RtsSimulation(new GameConfig { Mode = GameMode.Training, PlayerCount = 2, Seed = 5509 });
+        int utzId = ultSim.SandboxSpawnUnit("hero_tanzen", 0f, 0f, 0);
+        var utz = ultSim.Units.Find(u => u.Id == utzId)!;
+        utz.Stance = Stance.StandGround;
+        float utzMax0 = utz.MaxHp;
+        int fodderId = ultSim.SandboxSpawnUnit("ashigaru", utz.X + 3.2f, utz.Z, 1);
+        int cmdId = ultSim.SandboxSpawnUnit("samurai", utz.X - 3.2f, utz.Z + 1.0f, 1);
+        int eHeroId = ultSim.SandboxSpawnUnit("hero_dzumamoto", utz.X - 3.2f, utz.Z - 1.0f, 1);
+        var fodderU = ultSim.Units.Find(u => u.Id == fodderId)!;
+        var cmdU = ultSim.Units.Find(u => u.Id == cmdId)!;
+        var eHeroU = ultSim.Units.Find(u => u.Id == eHeroId)!;
+        fodderU.Stance = Stance.StandGround;
+        cmdU.Stance = Stance.StandGround; cmdU.IsSquadCommander = true; cmdU.StunTimer = 5f;
+        eHeroU.Stance = Stance.StandGround; eHeroU.StunTimer = 5f;
+        ultSim.Step(RtsSimulation.FixedTimestep);
+        utz.HeroMana = utz.HeroMaxMana;
+        Assert(ultSim.CastHeroSkill(0, utz.Id, 3, utz.X, utz.Z), "Tanzen Ult must cast", failures);
+        Assert(utz.TanzenDemonBloodTimer >= 14.5f && utz.MaxHp > utzMax0, "Ult must last 15s and surge MaxHp", failures);
+        utz.Hp = MathF.Max(1f, utz.MaxHp - 200f);
+        float tzHpBeforeEat = utz.Hp;
+        for (int t = 0; t < 75; t++) ultSim.Step(RtsSimulation.FixedTimestep);
+        var fodderAfter = ultSim.Units.Find(u => u.Id == fodderId);
+        Assert(fodderAfter == null || fodderAfter.Hp <= 0f, "Ult must randomly devour non-hero non-commander enemy human at 3.5s", failures);
+        Assert(cmdU.Hp > 0f && eHeroU.Hp > 0f, "Ult devour must NOT eat Commanders or Heroes", failures);
+        Assert(utz.Hp > tzHpBeforeEat, "Ult devour must heal Tanzen", failures);
+
+        // 7. Demon-Slayer Immunities + Guaranteed Ondeko Leap Decapitation + Blood Tsunami flag
+        var immSim = new RtsSimulation(new GameConfig { Mode = GameMode.Training, PlayerCount = 2, Seed = 5517 });
+        int itzId = immSim.SandboxSpawnUnit("hero_tanzen", 0f, 0f, 0);
+        int iykId = immSim.SandboxSpawnUnit("hero_yukihime", 2.0f, 0f, 0);
+        int akId = immSim.SandboxSpawnUnit("demon_akuryo", 2.4f, 0f, 1);
+        int onId = immSim.SandboxSpawnUnit("demon_ondeko", 3.5f, 0f, 1);
+        var itz = immSim.Units.Find(u => u.Id == itzId)!;
+        var iyk = immSim.Units.Find(u => u.Id == iykId)!;
+        var akU = immSim.Units.Find(u => u.Id == akId)!;
+        var onU = immSim.Units.Find(u => u.Id == onId)!;
+        itz.Stance = Stance.StandGround;
+        iyk.Stance = Stance.StandGround;
+        immSim.IssueAttackUnit(new[] { akId }, itzId);
+        for (int t = 0; t < 25; t++) immSim.Step(RtsSimulation.FixedTimestep);
+        Assert(akU.PossessingTargetId < 0 && itz.PossessedByTeam < 0 && itz.BeingPossessedById < 0,
+            "Akuryo must NEVER possess Hero Tanzen", failures);
+        Assert(itz.DanceDrainedById < 0 && itz.DanceTranceTimer <= 0f && iyk.DanceDrainedById < 0 && iyk.DanceTranceTimer <= 0f,
+            "Ondeko must NEVER force Altar Heroes (Tanzen / Yukihime) to dance", failures);
+        onU.Hp = 350f; onU.MaxHp = 350f;
+        itz.HeroMana = itz.HeroMaxMana;
+        itz.HeroSkillCooldowns[0] = 0f;
+        Assert(immSim.CastHeroSkill(0, itzId, 0, onU.X, onU.Z), "Tanzen Skill 1 onto Ondeko must cast", failures);
+        for (int t = 0; t < 30; t++) immSim.Step(RtsSimulation.FixedTimestep);
+        Assert(onU.Hp <= 0f, $"Tanzen leap onto Ondeko must guarantee decapitation kill (ondekoHp={onU.Hp})", failures);
+        itz.HeroMana = itz.HeroMaxMana;
+        itz.HeroSkillCooldowns[3] = 0f;
+        Assert(immSim.CastHeroSkill(0, itzId, 3, itz.X, itz.Z), "Blood of Mujin Ult must cast", failures);
+        itz.HeroMana = itz.HeroMaxMana;
+        itz.HeroSkillCooldowns[2] = 0f;
+        immSim.CastHeroSkill(0, itzId, 2, itz.X + 4f, itz.Z);
+        Assert(immSim.TsunamiWaves.Exists(w => w.IsBlood), "Tsunami spawned during Blood of Mujin must have IsBlood=true", failures);
+
+        // 7. Single-Target Decapitation Guard: Skill 1 leap onto 3 clustered Demons decapitates ONLY ONE, never mass AoE!
+        var singleSim = new RtsSimulation(new GameConfig { Mode = GameMode.Training, PlayerCount = 2, Seed = 5509 });
+        singleSim.SandboxSetAiEnabled(false);
+        int stzId = singleSim.SandboxSpawnUnit("hero_tanzen", 0f, 0f, 0);
+        int dAId = singleSim.SandboxSpawnUnit("demon_suuiba", 4.5f, 0f, 1);
+        int dBId = singleSim.SandboxSpawnUnit("demon_akuryo", 5.2f, 0.8f, 1);
+        int dCId = singleSim.SandboxSpawnUnit("demon_ondeko", 5.2f, -0.8f, 1);
+        var dA = singleSim.Units.Find(u => u.Id == dAId)!;
+        var dB = singleSim.Units.Find(u => u.Id == dBId)!;
+        var dC = singleSim.Units.Find(u => u.Id == dCId)!;
+        dA.Hp = 1200f; dA.MaxHp = 1200f;
+        dB.Hp = 1200f; dB.MaxHp = 1200f;
+        dC.Hp = 1200f; dC.MaxHp = 1200f;
+        Assert(singleSim.CastHeroSkill(0, stzId, 0, dA.X, dA.Z), "Tanzen Skill 1 onto cluster must cast", failures);
+        for (int t = 0; t < 30; t++) singleSim.Step(RtsSimulation.FixedTimestep);
+        int decapCount = (dA.Hp <= 0f ? 1 : 0) + (dB.Hp <= 0f ? 1 : 0) + (dC.Hp <= 0f ? 1 : 0);
+        Assert(decapCount == 1, $"Tanzen Skill 1 leap must decapitate EXACTLY ONE demon at a time, got {decapCount}/3", failures);
+
+        // 8. Torii Dry-Land Invariant: SacredSites & entrance ToriiSpots must never sit on water or bridges
+        int[] toriiSeeds = { 101, 202, 303, 5501, 6602 };
+        foreach (int seed in toriiSeeds)
+        {
+            var tSim = new RtsSimulation(new GameConfig { Mode = GameMode.Skirmish, PlayerCount = 4, Seed = seed });
+            Assert(tSim.SacredSites.Count == 5, $"Seed {seed} 4p expected 5 SacredSites, got {tSim.SacredSites.Count}", failures);
+            foreach (var site in tSim.SacredSites)
+            {
+                Assert(!tSim.Map.IsWater(site.X, site.Z) && tSim.Map.SampleRawTerrainHeight(site.X, site.Z) >= tSim.Map.WaterY + 0.18f,
+                    $"SacredSite center ({site.X:F1},{site.Z:F1}) in seed {seed} must be dry", failures);
+                for (int s = 0; s < 16; s++)
+                {
+                    float a = (s / 16f) * MathF.PI * 2f;
+                    float rx = site.X + MathF.Cos(a) * 8.5f, rz = site.Z + MathF.Sin(a) * 8.5f;
+                    Assert(!tSim.Map.IsWater(rx, rz) && !tSim.Map.IsOnBridge(rx, rz, 1.0f) &&
+                           tSim.Map.SampleRawTerrainHeight(rx, rz) >= tSim.Map.WaterY + 0.15f,
+                        $"SacredSite perimeter ({rx:F1},{rz:F1}) in seed {seed} touched water/bridge", failures);
+                }
+            }
+            foreach (var ts in tSim.Map.ToriiSpots)
+            {
+                for (int s = 0; s < 8; s++)
+                {
+                    float a = (s / 8f) * MathF.PI * 2f;
+                    float rx = ts.X + MathF.Cos(a) * 5.0f, rz = ts.Z + MathF.Sin(a) * 5.0f;
+                    Assert(!tSim.Map.IsWater(rx, rz) && !tSim.Map.IsOnBridge(rx, rz, 0.8f),
+                        $"Base ToriiSpot ({ts.X:F1},{ts.Z:F1}) in seed {seed} touched water/bridge", failures);
+                }
+            }
+        }
+
+        bool ok = failures.Count == 0;
+        Console.WriteLine($"  Tanzen: decaps={decaps}/25, tsunamiStun={ash.StunTimer:F2}, bloodHpBonus={utz.TanzenBloodBonusHp}");
+        foreach (var f in failures) Console.WriteLine($"    FAIL: {f}");
+        Console.WriteLine($"  RESULT: {(ok ? "PASS" : "FAIL")}");
+        return ok;
+    }
+
+    static bool RunTestH44_SiegeWorkshopOzutsuAndTrojanRamCart()
+    {
+        Console.WriteLine("\n[TEST H44] SiegeWorkshop (Ozutsu moved from Castle, RamBombCart max 5 / 10 HP, Trojan stealth, Spell/Splash vulnerable, Contact & Manual Detonate incl. Friendly/Peasants)");
+        var failures = new List<string>();
+
+        var dojoMeta = GameData.GetBuilding(BuildingKind.Dojo);
+        var castleMeta = GameData.GetBuilding(BuildingKind.Castle);
+        var swMeta = GameData.GetBuilding(BuildingKind.SiegeWorkshop);
+        Assert(Array.IndexOf(dojoMeta.TrainableUnits, UnitKind.Ozutsu) < 0, "Dojo must NOT train Ozutsu", failures);
+        Assert(Array.IndexOf(castleMeta.TrainableUnits, UnitKind.Ozutsu) < 0, "Castle must NOT train Ozutsu anymore", failures);
+        Assert(Array.IndexOf(swMeta.TrainableUnits, UnitKind.Ozutsu) >= 0, "SiegeWorkshop must train Ozutsu", failures);
+        Assert(Array.IndexOf(swMeta.TrainableUnits, UnitKind.RamBombCart) >= 0, "SiegeWorkshop must train RamBombCart", failures);
+
+        var cartMeta = GameData.GetUnit(UnitKind.RamBombCart);
+        Assert(cartMeta.Hp == 10f && cartMeta.MaxCount == 5, $"RamBombCart Hp=10 & MaxCount=5 expected, got {cartMeta.Hp}/{cartMeta.MaxCount}", failures);
+
+        var sim = new RtsSimulation(new GameConfig { Mode = GameMode.Skirmish, PlayerCount = 2, Seed = 6602 });
+        sim.SandboxSetAiEnabled(false);
+        sim.Animals.Clear();
+        sim.Players[0].Age = 4;
+        sim.Players[0].Resources = new Resources(3000, 3000, 3000, 3000);
+        sim.SandboxPlaceBuilding("castle", -42f, 10f, 0);
+        var swId = sim.SandboxPlaceBuilding("siege_workshop", -30f, 10f, 0);
+        var sw2Id = sim.SandboxPlaceBuilding("siege_workshop", -18f, 10f, 0);
+        Assert(swId > 0 && sw2Id > 0, "SiegeWorkshop placement must succeed", failures);
+        Assert(sim.QueueUnit(swId, UnitKind.Ozutsu), "SiegeWorkshop must queue Ozutsu in Age 4", failures);
+        for (int c = 0; c < 5; c++)
+            Assert(sim.QueueUnit(c < 4 ? swId : sw2Id, UnitKind.RamBombCart), $"Should queue RamBombCart #{c + 1}/5", failures);
+        Assert(!sim.QueueUnit(sw2Id, UnitKind.RamBombCart), "6th queued/active RamBombCart must be blocked by MaxCount=5", failures);
+
+        int cartA = sim.SandboxSpawnUnit("ram_bomb_cart", 0f, 0f, 0);
+        int eSam = sim.SandboxSpawnUnit("samurai", 2.5f, 0f, 1);
+        int eYum = sim.SandboxSpawnUnit("yumi", 6.0f, 0f, 1);
+        int eTow = sim.SandboxPlaceBuilding("watch_tower", 0f, 7.0f, 1);
+        var cartU = sim.Units.Find(u => u.Id == cartA)!;
+        sim.IssueAttackUnit(new[] { eSam, eYum }, cartA);
+        for (int t = 0; t < 40; t++) sim.Step(RtsSimulation.FixedTimestep);
+        Assert(cartU.Hp == 10f, $"Enemy troops & tower must NOT attack disguised RamBombCart (hp={cartU.Hp})", failures);
+
+        sim.Players[1].Spirit = 200f;
+        int eBldg = sim.SandboxPlaceBuilding("house", 0f, -2.5f, 1);
+        var eBldgEnt = sim.Buildings.Find(b => b.Id == eBldg)!;
+        float eBldgHpBeforeDefuse = eBldgEnt.Hp;
+        Assert(sim.CastBrushPower(1, BrushPowerId.Thunder, cartU.X, cartU.Z), "Spell Brush Thunder should hit area", failures);
+        sim.Step(RtsSimulation.FixedTimestep);
+        Assert(cartU.Hp <= 0f, "Spell must kill 10 HP RamBombCart", failures);
+        Assert(eBldgEnt.Hp <= eBldgHpBeforeDefuse - 400f, $"Destroying RamBombCart must ALSO trigger its massive explosion (before={eBldgHpBeforeDefuse}, after={eBldgEnt.Hp})", failures);
+
+        int eBldg2 = sim.SandboxPlaceBuilding("house", 3.5f, 18.0f, 1);
+        var eBldg2Ent = sim.Buildings.Find(b => b.Id == eBldg2)!;
+        int cartB = sim.SandboxSpawnUnit("ram_bomb_cart", 3.5f, 14.5f, 0);
+        var cartBU = sim.Units.Find(u => u.Id == cartB)!;
+        float bldgHpBeforeContact = eBldg2Ent.Hp;
+        sim.IssueAttackBuilding(new[] { cartB }, eBldg2);
+        for (int t = 0; t < 45 && cartBU.Hp > 0f; t++) sim.Step(RtsSimulation.FixedTimestep);
+        Assert(cartBU.Hp <= 0f, "Contacting target enemy building must detonate RamBombCart", failures);
+        Assert(eBldg2Ent.Hp <= bldgHpBeforeContact - 400f, $"Cart explosion near building must deal huge siege damage (before={bldgHpBeforeContact}, after={eBldg2Ent.Hp})", failures);
+
+        var manSim = new RtsSimulation(new GameConfig { Mode = GameMode.Skirmish, PlayerCount = 2, Seed = 6609 });
+        manSim.SandboxSetAiEnabled(false);
+        int cartC = manSim.SandboxSpawnUnit("ram_bomb_cart", 0f, 0f, 0);
+        int victim1 = manSim.SandboxSpawnUnit("samurai", 1.8f, 0f, 1);
+        int victim2 = manSim.SandboxSpawnUnit("ashigaru", 0f, 2.0f, 1);
+        int allySamId = manSim.SandboxSpawnUnit("samurai", -2.2f, 0f, 0);
+        int allyHouseId = manSim.SandboxPlaceBuilding("house", -3.2f, 0f, 0);
+        int stormHouseId = manSim.SandboxPlaceBuilding("house", 0f, -3.2f, TeamConstants.NeutralPeasants);
+        var stormHouse = manSim.Buildings.Find(b => b.Id == stormHouseId)!;
+        stormHouse.IsStormDamaged = true;
+        var allyHouse = manSim.Buildings.Find(b => b.Id == allyHouseId)!;
+        float stormHp0 = stormHouse.Hp;
+        float allyHouseHp0 = allyHouse.Hp;
+        manSim.Step(RtsSimulation.FixedTimestep);
+        var cu = manSim.Units.Find(u => u.Id == cartC);
+        var v1 = manSim.Units.Find(u => u.Id == victim1);
+        var v2 = manSim.Units.Find(u => u.Id == victim2);
+        var allySam = manSim.Units.Find(u => u.Id == allySamId)!;
+        float allySamHp0 = allySam.Hp;
+        int detonated = manSim.DetonateCarts(new[] { cartC });
+        Assert(detonated == 1, "Manual DetonateCarts must detonate cartC", failures);
+        Assert((v1 == null || v1.Hp <= 0f) && (v2 == null || v2.Hp <= 0f),
+            $"Detonation must obliterate nearby enemy crowd (v1Hp={v1?.Hp}, v2Hp={v2?.Hp}, cartPos=({cu?.X},{cu?.Z}), v1Pos=({v1?.X},{v1?.Z}))", failures);
+        Assert(allySam.Hp <= 0f || allySam.Hp < allySamHp0 - 150f, $"Detonation must also hit own units (before={allySamHp0}, after={allySam.Hp})", failures);
+        Assert(allyHouse.Hp <= allyHouseHp0 - 300f, $"Detonation must also damage own buildings (before={allyHouseHp0}, after={allyHouse.Hp})", failures);
+        Assert(stormHouse.Hp <= stormHp0 - 300f, $"Detonation must destroy NeutralPeasants storm-damaged houses (before={stormHp0}, after={stormHouse.Hp})", failures);
+
+        // Suuiba is the ONLY unit able to directly target & devour RamBombCart AND spontaneously devours nearby Deer!
+        var suiSim = new RtsSimulation(new GameConfig { Mode = GameMode.Skirmish, PlayerCount = 2, Seed = 6611 });
+        suiSim.SandboxSetAiEnabled(false);
+        int cartS = suiSim.SandboxSpawnUnit("ram_bomb_cart", 0f, 0f, 0);
+        int suiId = suiSim.SandboxSpawnUnit("demon_suuiba", 2.0f, 0f, 1);
+        var cartSU = suiSim.Units.Find(u => u.Id == cartS)!;
+        var suiU = suiSim.Units.Find(u => u.Id == suiId)!;
+        suiSim.IssueAttackUnit(new[] { suiId }, cartS);
+        for (int t = 0; t < 35 && cartSU.Hp > 0f; t++) suiSim.Step(RtsSimulation.FixedTimestep);
+        Assert(cartSU.Hp < 10f || cartSU.Hp <= 0f, $"DemonSuuiba must be able to directly attack disguised RamBombCart (cartHp={cartSU.Hp})", failures);
+
+        suiU.Hp = 100f;
+        suiU.SuuibaLivestockInstinctCooldown = 0f;
+        suiU.Order = new UnitOrder { Kind = OrderKind.Idle };
+        var deer = new AnimalEntity
+        {
+            Id = 987654, Kind = NatureKind.Deer, Team = -1,
+            X = suiU.X + 1.5f, Y = suiU.Y, Z = suiU.Z, Hp = 45f, MaxHp = 45f, FoodRemaining = 260f, Radius = 0.55f
+        };
+        suiSim.Animals.Add(deer);
+        // Set Suuiba close to deer so spontaneous devour triggers cleanly
+        suiSim.Step(RtsSimulation.FixedTimestep);
+        Assert(deer.Dead && deer.FoodRemaining <= 0f, $"Suuiba must spontaneously devour nearby Deer (dead={deer.Dead}, food={deer.FoodRemaining})", failures);
+        Assert(suiU.Hp >= 140f, $"Devouring Deer must heal Suuiba +45 HP (hp={suiU.Hp})", failures);
+
+        bool ok = failures.Count == 0;
+        Console.WriteLine($"  SiegeWorkshop & RamCart: stealthOk=true, contactDmg={bldgHpBeforeContact - eBldgEnt.Hp}, max5Enforced=true");
+        foreach (var f in failures) Console.WriteLine($"    FAIL: {f}");
+        Console.WriteLine($"  RESULT: {(ok ? "PASS" : "FAIL")}");
+        return ok;
+    }
+
+    static bool RunTestH45_HeroYukihimeFrostAbilities()
+    {
+        Console.WriteLine("\n[TEST H45] Hero Yukihime: Altar Hero, Permafrost Cleave, Glacial Lance Freeze, Blizzard Ward Shield, Glacier Storm Zone, Absolute Zero +35% Brittle, Onijutsu Fire-Only Immunity");
+        var failures = new List<string>();
+
+        var sim = new RtsSimulation(new GameConfig { Mode = GameMode.Training, PlayerCount = 2, Seed = 7703 });
+        Assert(Array.IndexOf(GameData.GetBuilding(BuildingKind.HeroAltar).TrainableUnits, UnitKind.HeroYukihime) >= 0,
+            "HeroAltar must list HeroYukihime trainable", failures);
+
+        int ykId = sim.SandboxSpawnUnit("hero_yukihime", 0f, 0f, 0);
+        var yk = sim.Units.Find(u => u.Id == ykId);
+        Assert(yk != null && yk.Kind == UnitKind.HeroYukihime, "HeroYukihime must spawn", failures);
+        if (yk == null) return false;
+
+        int e1 = sim.SandboxSpawnUnit("samurai", 7.0f, 0f, 1);
+        var eu1 = sim.Units.Find(u => u.Id == e1)!;
+        eu1.Hp = 500f; eu1.MaxHp = 500f;
+        sim.Step(RtsSimulation.FixedTimestep);
+        Assert(sim.CastHeroSkill(0, yk.Id, 0, eu1.X, eu1.Z), "Yukihime Skill 1 Glacial Lance must cast", failures);
+        Assert(eu1.FreezeTimer >= 1.9f && eu1.Hp < 500f, $"Glacial Lance must freeze 2s & dmg (freeze={eu1.FreezeTimer}, hp={eu1.Hp})", failures);
+
+        yk.HeroMana = yk.HeroMaxMana;
+        yk.HeroSkillCooldowns[1] = 0f;
+        int allyId = sim.SandboxSpawnUnit("ashigaru", yk.X + 2.0f, yk.Z, 0);
+        var allyU = sim.Units.Find(u => u.Id == allyId)!;
+        sim.Step(RtsSimulation.FixedTimestep);
+        Assert(sim.CastHeroSkill(0, yk.Id, 1, yk.X, yk.Z), "Yukihime Skill 2 Blizzard Ward must cast", failures);
+        Assert(allyU.FrostShieldTimer >= 6.0f && yk.FrostShieldTimer >= 6.0f, "Blizzard Ward must apply FrostShield to allies", failures);
+
+        yk.HeroMana = yk.HeroMaxMana;
+        yk.HeroSkillCooldowns[2] = 0f;
+        int e2 = sim.SandboxSpawnUnit("samurai", 10.0f, 0f, 1);
+        var eu2 = sim.Units.Find(u => u.Id == e2)!;
+        eu2.Hp = 400f; eu2.MaxHp = 400f;
+        sim.Step(RtsSimulation.FixedTimestep);
+        Assert(sim.CastHeroSkill(0, yk.Id, 2, eu2.X, eu2.Z), "Yukihime Skill 3 Glacier Storm must cast", failures);
+        Assert(sim.BlizzardZones.Count > 0, "BlizzardZone entity must spawn", failures);
+        for (int t = 0; t < 25; t++) sim.Step(RtsSimulation.FixedTimestep);
+        Assert(eu2.Hp < 390f && eu2.SlowTimer > 0f, $"Glacier Storm zone must deal DoT and slow (hp={eu2.Hp}, slow={eu2.SlowTimer})", failures);
+
+        yk.HeroMana = yk.HeroMaxMana;
+        yk.HeroSkillCooldowns[3] = 0f;
+        int e3 = sim.SandboxSpawnUnit("daimyo", 5.0f, 5.0f, 1);
+        var eu3 = sim.Units.Find(u => u.Id == e3)!;
+        eu3.Hp = 1000f; eu3.MaxHp = 1000f;
+        sim.Step(RtsSimulation.FixedTimestep);
+        Assert(sim.CastHeroSkill(0, yk.Id, 3, eu3.X, eu3.Z), "Yukihime Skill 4 Absolute Zero must cast", failures);
+        Assert(eu3.FreezeTimer >= 2.8f && eu3.FrostBrittleTimer >= 6.0f && eu3.Hp <= 820f,
+            $"Absolute Zero must freeze 3s, apply Brittle, and deal burst dmg (freeze={eu3.FreezeTimer}, brittle={eu3.FrostBrittleTimer}, hp={eu3.Hp})", failures);
+
+        int oniId = sim.SandboxSpawnUnit("hero_onijutsu", 18.0f, 18.0f, 1);
+        var oniU = sim.Units.Find(u => u.Id == oniId)!;
+        sim.Step(RtsSimulation.FixedTimestep);
+        float hp0 = oniU.Hp;
+        sim.Projectiles.Add(new ProjectileEntity
+        {
+            Id = 999101, Kind = ProjectileKind.Arrow, Team = 0, Damage = 25f, DamageType = DamageType.Pierce,
+            StartPos = new Vec3(oniU.X - 0.5f, oniU.Y + 1f, oniU.Z), Pos = new Vec3(oniU.X - 0.5f, oniU.Y + 1f, oniU.Z),
+            TargetPos = new Vec3(oniU.X, oniU.Y + 1f, oniU.Z), TargetId = oniU.Id, TargetType = PendingTargetType.Unit,
+            Speed = 40f, Progress = 0.9f, IsFlaming = true
+        });
+        for (int t = 0; t < 4; t++) sim.Step(RtsSimulation.FixedTimestep);
+        float hpAfterArrow = oniU.Hp;
+        Assert(hpAfterArrow < hp0 && oniU.BurnTimer <= 0f,
+            $"Onijutsu must take Flaming Arrow pierce dmg without burning (before={hp0}, after={hpAfterArrow}, burn={oniU.BurnTimer})", failures);
+
+        sim.Projectiles.Add(new ProjectileEntity
+        {
+            Id = 999102, Kind = ProjectileKind.Boulder, Team = 0, Damage = 65f, DamageType = DamageType.Siege,
+            SplashRadius = 2.5f, StartPos = new Vec3(oniU.X - 0.5f, oniU.Y + 1f, oniU.Z), Pos = new Vec3(oniU.X - 0.5f, oniU.Y + 1f, oniU.Z),
+            TargetPos = new Vec3(oniU.X, oniU.Y + 1f, oniU.Z), TargetId = oniU.Id, TargetType = PendingTargetType.Unit,
+            Speed = 40f, Progress = 0.9f, IsFlaming = true
+        });
+        for (int t = 0; t < 4; t++) sim.Step(RtsSimulation.FixedTimestep);
+        float hpAfterCannon = oniU.Hp;
+        Assert(hpAfterCannon < hpAfterArrow && oniU.BurnTimer <= 0f,
+            $"Onijutsu must take Ozutsu Cannonball damage without burning (before={hpAfterArrow}, after={hpAfterCannon}, burn={oniU.BurnTimer})", failures);
+
+        sim.Projectiles.Add(new ProjectileEntity
+        {
+            Id = 999103, Kind = ProjectileKind.DragonFireball, Team = 0, Damage = 80f, DamageType = DamageType.Spirit,
+            SplashRadius = 2.0f, StartPos = new Vec3(oniU.X - 0.5f, oniU.Y + 1f, oniU.Z), Pos = new Vec3(oniU.X - 0.5f, oniU.Y + 1f, oniU.Z),
+            TargetPos = new Vec3(oniU.X, oniU.Y + 1f, oniU.Z), TargetId = oniU.Id, TargetType = PendingTargetType.Unit,
+            Speed = 40f, Progress = 0.9f, IsFlaming = true
+        });
+        for (int t = 0; t < 4; t++) sim.Step(RtsSimulation.FixedTimestep);
+        Assert(MathF.Abs(oniU.Hp - hpAfterCannon) < 2.0f && oniU.BurnTimer <= 0f,
+            $"Onijutsu must stay immune to pure DragonFireball & burning (before={hpAfterCannon}, after={oniU.Hp}, burn={oniU.BurnTimer})", failures);
+
+        bool ok = failures.Count == 0;
+        Console.WriteLine($"  Yukihime: lanceFreeze={eu1.FreezeTimer:F2}, shield={allyU.FrostShieldTimer:F2}, blizzZones={sim.BlizzardZones.Count}, brittle={eu3.FrostBrittleTimer:F2}");
+        foreach (var f in failures) Console.WriteLine($"    FAIL: {f}");
+        Console.WriteLine($"  RESULT: {(ok ? "PASS" : "FAIL")}");
+        return ok;
+    }
+
+    static bool RunTestH46_ClanMaxTwoHeroesCapEpochBalanceAndXpReset()
+    {
+        Console.WriteLine("\n[TEST H46] Epoch Hero Balance (Shiro II, Dzumamoto/Onijutsu III, Tanzen/Yukihime IV), Max 2 Heroes/Clan, Strict XP & Reset on Death");
+        var failures = new List<string>();
+
+        Assert(GameData.GetUnit(UnitKind.HeroShiro).AgeReq == 2, "HeroShiro must be Age 2", failures);
+        Assert(GameData.GetUnit(UnitKind.HeroDzumamoto).AgeReq == 3, "HeroDzumamoto must be Age 3", failures);
+        Assert(GameData.GetUnit(UnitKind.HeroOnijutsu).AgeReq == 3, "HeroOnijutsu must be Age 3", failures);
+        Assert(GameData.GetUnit(UnitKind.HeroTanzen).AgeReq == 4, "HeroTanzen must be Age 4", failures);
+        Assert(GameData.GetUnit(UnitKind.HeroYukihime).AgeReq == 4, "HeroYukihime must be Age 4", failures);
+
+        var sim = new RtsSimulation(new GameConfig { Mode = GameMode.Skirmish, PlayerCount = 2, Seed = 8801 });
+        sim.SandboxSetAiEnabled(false);
+        sim.Players[0].Resources = new Resources(5000, 5000, 5000, 5000);
+        sim.SandboxPlaceBuilding("castle", -40f, 0f, 0);
+        int altarId = sim.SandboxPlaceBuilding("hero_altar", -26f, 0f, 0);
+
+        sim.Players[0].Age = 2;
+        Assert(!sim.QueueUnit(altarId, UnitKind.HeroDzumamoto), "Age 3 HeroDzumamoto must be locked in Age 2", failures);
+        Assert(!sim.QueueUnit(altarId, UnitKind.HeroTanzen), "Age 4 HeroTanzen must be locked in Age 2", failures);
+        Assert(sim.QueueUnit(altarId, UnitKind.HeroShiro), "Age 2 HeroShiro must queue cleanly", failures);
+        Assert(!sim.QueueUnit(altarId, UnitKind.HeroShiro), "Duplicate HeroShiro must be rejected", failures);
+
+        sim.Players[0].Age = 4;
+        sim.SandboxPlaceBuilding("house", -34f, 0f, 0);
+        Assert(sim.QueueUnit(altarId, UnitKind.HeroTanzen), "2nd distinct hero (HeroTanzen) must queue in Age 4", failures);
+        Assert(!sim.QueueUnit(altarId, UnitKind.HeroYukihime), "3rd Altar Hero in one clan must be BLOCKED (max 2 heroes per clan)", failures);
+
+        for (int t = 0; t < 1300; t++) sim.Step(RtsSimulation.FixedTimestep);
+        var shiro = sim.Units.Find(u => u.Team == 0 && u.Kind == UnitKind.HeroShiro);
+        var tanzen = sim.Units.Find(u => u.Team == 0 && u.Kind == UnitKind.HeroTanzen);
+        Assert(shiro != null && tanzen != null, "Both summoned heroes must exist simultaneously (2 per clan)", failures);
+        if (shiro != null && tanzen != null)
+        {
+            Assert(tanzen.HeroXpNext >= 260f, $"Stricter Lv1->2 HeroXpNext expected >= 260, got {tanzen.HeroXpNext}", failures);
+            int enemyId = sim.SandboxSpawnUnit("ozutsu", shiro.X + 4f, shiro.Z, 1);
+            shiro.HeroLevel = 5;
+            shiro.Hp = 1f;
+            sim.IssueAttackUnit(new[] { enemyId }, shiro.Id);
+            for (int t = 0; t < 60 && shiro.Hp > 0f; t++) sim.Step(RtsSimulation.FixedTimestep);
+            Assert(shiro.Hp <= 0f, "Shiro must die when taking lethal hit", failures);
+            Assert(sim.Players[0].HeroSavedLevel == 1 && !sim.Players[0].HasHeroSaved, "Dying hero must reset saved level to 1", failures);
+            Assert(sim.QueueUnit(altarId, UnitKind.HeroYukihime), "After 1 hero dies, replacement slot opens for HeroYukihime", failures);
+        }
+
+        bool ok = failures.Count == 0;
+        foreach (var f in failures) Console.WriteLine($"    FAIL: {f}");
+        Console.WriteLine($"  RESULT: {(ok ? "PASS" : "FAIL")}");
+        return ok;
+    }
+
+    static bool RunTestH47_TeamSkirmishAlliancesVisionNoFriendlyFireAndMarketTribute()
+    {
+        Console.WriteLine("\n[TEST H47] Team Skirmish (3v3 6 Players, Shared Vision, Zero Friendly Fire, Market Tribute Both-Markets Rule, Allied Sacred Sites & Victory)");
+        var failures = new List<string>();
+
+        var sim = new RtsSimulation(new GameConfig
+        {
+            Mode = GameMode.Skirmish,
+            PlayerCount = 6,
+            TeamAlliances = new[] { 1, 1, 1, 2, 2, 2 },
+            Seed = 9102,
+            RevealMap = false,
+            EnableSacredVictory = true,
+        });
+        sim.SandboxSetAiEnabled(false);
+
+        for (int t = 0; t < 6; t++)
+            Assert(sim.Map.HasPlayerBase[t], $"6-player match must spawn valid base for slot {t}", failures);
+
+        Assert(sim.AreTeamsAllied(0, 1) && sim.AreTeamsAllied(0, 2) && sim.AreTeamsAllied(3, 5),
+            "Same-alliance teammates must be allied", failures);
+        Assert(!sim.AreTeamsHostile(0, 1) && !sim.AreTeamsAllied(0, 3) && sim.AreTeamsHostile(0, 3),
+            "Allies must not be hostile; cross-alliance teams must be hostile", failures);
+
+        // No friendly fire between locked teammates (manual IssueAttackUnit / IssueAttackBuilding & RamBombCart blast)
+        var b0 = sim.Map.PlayerBases[0];
+        var b3 = sim.Map.PlayerBases[3];
+        int sam0 = sim.SandboxSpawnUnit("samurai", b0.X + 4f, b0.Z, 0);
+        int sam1 = sim.SandboxSpawnUnit("samurai", b0.X + 6f, b0.Z, 1);
+        int house1 = sim.SandboxPlaceBuilding("house", b0.X + 8f, b0.Z, 1);
+        var sam1U = sim.Units.Find(u => u.Id == sam1)!;
+        var house1B = sim.Buildings.Find(b => b.Id == house1)!;
+        sim.IssueAttackUnit(new[] { sam0 }, sam1);
+        sim.IssueAttackBuilding(new[] { sam0 }, house1);
+        for (int s = 0; s < 25; s++) sim.Step(RtsSimulation.FixedTimestep);
+        Assert(sam1U.Hp == sam1U.MaxHp && house1B.Hp == house1B.MaxHp,
+            "Locked-team allies must NEVER attack or damage each other", failures);
+
+        int cart0 = sim.SandboxSpawnUnit("ram_bomb_cart", b0.X + 7f, b0.Z, 0);
+        sim.DetonateCarts(new[] { cart0 });
+        Assert(sam1U.Hp == sam1U.MaxHp && house1B.Hp == house1B.MaxHp,
+            "RamBombCart blast must spare allied teammates' units and buildings", failures);
+
+        // Shared Vision: revealing via Team 1 scout reveals Fog for Team 0, NOT for Team 3
+        float sx = Math.Clamp(b3.X - 24f, -MapData.MapHalf + 14f, MapData.MapHalf - 14f);
+        float sz = Math.Clamp(b3.Z, -MapData.MapHalf + 14f, MapData.MapHalf - 14f);
+        Assert(!sim.Fog.IsVisible(0, sx, sz), "Spot near enemy base should start in Fog for Team 0", failures);
+        sim.SandboxSpawnUnit("shinobi", sx, sz, 1);
+        Assert(sim.Fog.IsVisible(0, sx, sz), "Ally Team 1's unit vision MUST be shared with Team 0!", failures);
+
+        // Market Tribute: fails without sender Market, fails without recipient Market, succeeds once BOTH have Markets!
+        sim.Players[0].Resources = new Resources(1000, 1000, 1000, 1000);
+        sim.Players[1].Resources = new Resources(100, 100, 100, 100);
+        Assert(!sim.SendMarketTribute(0, 1, ResourceKind.Wood, 200f, out _), "Tribute must fail when neither ally has Market", failures);
+        sim.SandboxPlaceBuilding("market", b0.X - 8f, b0.Z, 0);
+        Assert(!sim.SendMarketTribute(0, 1, ResourceKind.Wood, 200f, out _), "Tribute must fail when recipient ally has NO Market", failures);
+        var b1 = sim.Map.PlayerBases[1];
+        sim.SandboxPlaceBuilding("market", b1.X - 8f, b1.Z, 1);
+        Assert(!sim.SendMarketTribute(0, 3, ResourceKind.Wood, 200f, out _), "Tribute to hostile enemy must fail", failures);
+        Assert(sim.SendMarketTribute(0, 1, ResourceKind.Gold, 250f, out _), "Tribute between allies with BOTH Markets must succeed!", failures);
+        Assert(MathF.Abs(sim.Players[1].Resources.Gold - 350f) < 0.5f && MathF.Abs(sim.Players[0].Resources.Gold - 750f) < 0.5f,
+            "Tribute must accurately transfer 250 gold without loss", failures);
+
+        // Victory triggers only when opposing alliance is eliminated
+        for (int bi = 0; bi < sim.Buildings.Count; bi++)
+            if (sim.Buildings[bi].Team >= 3 && sim.Buildings[bi].Team <= 5) sim.Buildings[bi].Hp = 0f;
+        for (int ui = 0; ui < sim.Units.Count; ui++)
+            if (sim.Units[ui].Team >= 3 && sim.Units[ui].Team <= 5) sim.Units[ui].Hp = 0f;
+        sim.Step(RtsSimulation.FixedTimestep);
+        Assert(sim.Winner == 0 && sim.WinningAllianceId == 1,
+            $"Eliminating Alliance 2 must crown Alliance 1 winner (Winner={sim.Winner}, WinAid={sim.WinningAllianceId})", failures);
+
+        bool ok = failures.Count == 0;
+        foreach (var f in failures) Console.WriteLine($"    FAIL: {f}");
+        Console.WriteLine($"  RESULT: {(ok ? "PASS" : "FAIL")}");
+        return ok;
+    }
+
+    static bool RunTestH48_DiplomacyModeStartMenuSharedVisionManualBetrayalAndBreak()
+    {
+        Console.WriteLine("\n[TEST H48] Diplomacy Mode (Dynamic Alliances, Shared Vision, Aggressive Stance No Auto-Attack, Manual Betrayal Warning & Break Cuts Vision)");
+        var failures = new List<string>();
+
+        var sim = new RtsSimulation(new GameConfig
+        {
+            Mode = GameMode.Skirmish,
+            PlayerCount = 3,
+            HumanTeams = new[] { 0, 1 },
+            DiplomacyMode = true,
+            Seed = 9203,
+            RevealMap = false,
+        });
+        sim.SandboxSetAiEnabled(false);
+
+        Assert(sim.AreTeamsHostile(0, 1) && sim.AreTeamsHostile(0, 2) && sim.AreTeamsHostile(1, 2),
+            "In Diplomacy Mode all clans start hostile", failures);
+
+        // Team 0 proposes to Team 1 (Human -> pending until RespondDiplomacy accepts)
+        Assert(sim.ProposeDiplomacy(0, 1), "ProposeDiplomacy(0, 1) should succeed", failures);
+        Assert((sim.GetPendingProposalFromMask(1) & (1 << 0)) != 0, "Team 1 must see pending proposal from Team 0", failures);
+        Assert(sim.AreTeamsHostile(0, 1), "Must stay hostile until Team 1 accepts", failures);
+
+        Assert(sim.RespondDiplomacy(1, 0, true), "RespondDiplomacy accept must succeed", failures);
+        Assert(sim.AreTeamsAllied(0, 1) && !sim.AreTeamsHostile(0, 1), "Team 0 & Team 1 must now be allied partners", failures);
+
+        // Shared vision turns ON immediately
+        var b1 = sim.Map.PlayerBases[1];
+        float vProbeX = b1.X;
+        float vProbeZ = b1.Z;
+        Assert(sim.Fog.IsVisible(0, vProbeX, vProbeZ), "Partners in Diplomacy Mode must share live vision immediately!", failures);
+
+        // Aggressive-stance units placed right next to partner far from b1 MUST NOT auto-attack!
+        var b0 = sim.Map.PlayerBases[0];
+        int u0Id = sim.SandboxSpawnUnit("samurai", b0.X + 4.5f, b0.Z + 4.5f, 0);
+        int u1Id = sim.SandboxSpawnUnit("samurai", b0.X + 6.3f, b0.Z + 4.5f, 1);
+        var u0 = sim.Units.Find(u => u.Id == u0Id)!;
+        var u1 = sim.Units.Find(u => u.Id == u1Id)!;
+        u0.Stance = Stance.Aggressive;
+        u1.Stance = Stance.Aggressive;
+        for (int s = 0; s < 30; s++) sim.Step(RtsSimulation.FixedTimestep);
+        Assert(u0.Order.Kind != OrderKind.AttackUnit && u1.Order.Kind != OrderKind.AttackUnit && u0.Hp == u0.MaxHp && u1.Hp == u1.MaxHp,
+            $"Aggressive-stance units MUST NOT auto-attack Diplomacy partner (u0Ord={u0.Order.Kind}, u0={u0.Hp}/{u0.MaxHp}, u1={u1.Hp}/{u1.MaxHp})", failures);
+
+        // Player-only manual attack on partner works and emits DiplomacyBetrayalWarning to BOTH!
+        var evBuf = new List<SimEvent>(128);
+        sim.DrainEvents(evBuf, 128);
+        evBuf.Clear();
+        sim.IssueAttackUnit(new[] { u0Id }, u1Id);
+        for (int s = 0; s < 25 && u1.Hp == u1.MaxHp; s++) sim.Step(RtsSimulation.FixedTimestep);
+        Assert(u1.Hp < u1.MaxHp, "Manual player attack order against Diplomacy partner must deal damage", failures);
+
+        sim.DrainEvents(evBuf, 128);
+        bool warnedVictim = false, warnedAttacker = false;
+        foreach (var ev in evBuf)
+        {
+            if (ev.Type == SimEventType.DiplomacyBetrayalWarning && ev.Team == 1) warnedVictim = true;
+            if (ev.Type == SimEventType.DiplomacyBetrayalWarning && ev.Team == 0) warnedAttacker = true;
+        }
+        Assert(warnedVictim && warnedAttacker,
+            $"Betrayal warning must fire for BOTH victim and attacker (victim={warnedVictim}, attacker={warnedAttacker})", failures);
+
+        // Breaking alliance immediately cuts shared vision and turns them into enemies again
+        Assert(sim.BreakDiplomacy(1, 0), "BreakDiplomacy must succeed", failures);
+        Assert(!sim.AreTeamsAllied(0, 1) && sim.AreTeamsHostile(0, 1), "Broken partners must become hostile immediately", failures);
+        Assert(!sim.Fog.IsVisible(0, b1.X, b1.Z), "Breaking alliance must IMMEDIATELY revoke shared vision of partner's base!", failures);
+
+        bool ok = failures.Count == 0;
         foreach (var f in failures) Console.WriteLine($"    FAIL: {f}");
         Console.WriteLine($"  RESULT: {(ok ? "PASS" : "FAIL")}");
         return ok;

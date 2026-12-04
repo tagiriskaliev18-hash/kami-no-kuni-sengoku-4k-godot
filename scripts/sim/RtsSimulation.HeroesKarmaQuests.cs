@@ -125,7 +125,7 @@ namespace KamisOfSengoku.Sim
 
             bool IsTreasureSpotValid(float cx, float cz)
             {
-                if (Map.IsWater(cx, cz) || Map.SampleHeight(cx, cz) < 0.35f || Map.SampleNormal(cx, cz).Y < 0.85f) return false;
+                if (Map.IsWater(cx, cz) || Map.IsOnBridge(cx, cz, 4.0f) || Map.SampleHeight(cx, cz) < 0.35f || Map.SampleNormal(cx, cz).Y < 0.85f) return false;
                 if (!IsSpotSafeForTreasureOrHostile(cx, cz, 36.0f, 18.0f)) return false;
                 for (int r = 0; r < Resources.Count; r++)
                     if (Hypot(Resources[r].X - cx, Resources[r].Z - cz) < 3.6f) return false;
@@ -479,9 +479,12 @@ namespace KamisOfSengoku.Sim
                 for (int k = 0; k < _brushTargets.Count; k++)
                 {
                     var u = _brushTargets[k];
-                    if (u.Team != team || u.Hp <= 0f) continue;
-                    u.Hp = MathF.Min(u.MaxHp, u.Hp + 150f);
-                    u.BuffTimer = MathF.Max(u.BuffTimer, 12f);
+                    if (AreTeamsAllied(team, u.Team) && u.Hp > 0f)
+                    {
+                        u.Hp = MathF.Min(u.MaxHp, u.Hp + 150f);
+                        u.BuffTimer = MathF.Max(u.BuffTimer, 12f);
+                    }
+                    else continue;
                 }
                 EmitEvent(SimEventType.BrushBloom, team, cx, cy, cz, -1, "bloom");
                 return true;
@@ -516,13 +519,13 @@ namespace KamisOfSengoku.Sim
                     Radius = 20f,
                     TimeRemaining = 14f,
                 });
-                Fog.Update(0f, Units, Buildings, true, SolarReveals);
+                Fog.Update(0f, Units, Buildings, true, SolarReveals, ComputeAlliedMasks());
 
                 for (int k = 0; k < _brushTargets.Count; k++)
                 {
                     var u = _brushTargets[k];
                     if (u.Hp <= 0f || u.GarrisonedInId >= 0) continue;
-                    if (u.Team == team)
+                    if (AreTeamsAllied(team, u.Team))
                     {
                         u.Hp = MathF.Min(u.MaxHp, u.Hp + 35f);
                         u.SolarBuffTimer = MathF.Max(u.SolarBuffTimer, 10f);
@@ -554,7 +557,7 @@ namespace KamisOfSengoku.Sim
             {
                 var u = _brushTargets[k];
                 if (u.Hp <= 0f) continue;
-                if (u.Team == team)
+                if (AreTeamsAllied(team, u.Team))
                 {
                     u.BuffTimer = MathF.Max(u.BuffTimer, 12f);
                 }
@@ -572,25 +575,31 @@ namespace KamisOfSengoku.Sim
         // ALTAR HEROES (LEVEL 1-10 + ALL 12 SKILLS)
         // =========================================================================
 
-        public bool HasActiveOrQueuedAltarHero(int team)
+        public const int MaxAltarHeroesPerClan = 2;
+
+        public int CountActiveOrQueuedAltarHeroes(int team)
         {
+            int count = 0;
             for (int i = 0; i < Units.Count; i++)
-                if (Units[i].Team == team && Units[i].Hp > 0f && GameData.GetUnit(Units[i].Kind).IsAltarHero) return true;
+                if (Units[i].Team == team && Units[i].Hp > 0f && GameData.GetUnit(Units[i].Kind).IsAltarHero) count++;
             for (int i = 0; i < Buildings.Count; i++)
             {
                 var b = Buildings[i];
                 if (b.Team != team || b.Hp <= 0f) continue;
                 for (int q = 0; q < b.Queue.Count; q++)
-                    if (b.Queue[q].Kind == ProductionKind.Unit && GameData.GetUnit((UnitKind)b.Queue[q].ItemId).IsAltarHero) return true;
+                    if (b.Queue[q].Kind == ProductionKind.Unit && GameData.GetUnit((UnitKind)b.Queue[q].ItemId).IsAltarHero) count++;
             }
-            return false;
+            return count;
         }
+
+        public bool HasActiveOrQueuedAltarHero(int team) => CountActiveOrQueuedAltarHeroes(team) > 0;
 
         private void ApplyHeroLevelStats(UnitEntity u, int level, bool refillVitals)
         {
             level = Math.Clamp(level, 1, 10);
             u.HeroLevel = level;
-            u.HeroXpNext = 120f + (level - 1) * 90f;
+            int lvlOffset = level - 1;
+            u.HeroXpNext = 260f + lvlOffset * 180f + lvlOffset * lvlOffset * 45f;
             u.HeroAttrFire = 14 + (level - 1) * 3;
             u.HeroAttrSteel = 12 + (level - 1) * 2;
             u.HeroAttrSpirit = 12 + (level - 1) * 3;
@@ -662,10 +671,12 @@ namespace KamisOfSengoku.Sim
                     for (int k = 0; k < _brushTargets.Count; k++)
                     {
                         var ally = _brushTargets[k];
-                        if (ally.Team != team || ally.Hp <= 0f) continue;
-                        ally.Hp = MathF.Min(ally.MaxHp, ally.Hp + instantHeal);
-                        ally.RegenOrbTimer = MathF.Max(ally.RegenOrbTimer, 10f);
-                        ally.RegenOrbTickTimer = 0.5f;
+                        if (AreTeamsAllied(team, ally.Team) && ally.Hp > 0f)
+                        {
+                            ally.Hp = MathF.Min(ally.MaxHp, ally.Hp + instantHeal);
+                            ally.RegenOrbTimer = MathF.Max(ally.RegenOrbTimer, 10f);
+                            ally.RegenOrbTickTimer = 0.5f;
+                        }
                     }
                     EmitEvent(SimEventType.HeroSolarOrbs, team, hero.X, hero.Y + 1.4f, hero.Z, hero.Id);
                     return true;
@@ -684,7 +695,7 @@ namespace KamisOfSengoku.Sim
                     for (int k = 0; k < _brushTargets.Count; k++)
                     {
                         var ally = _brushTargets[k];
-                        if (ally.Team == team && ally.Hp > 0f)
+                        if (AreTeamsAllied(team, ally.Team) && ally.Hp > 0f)
                             ally.InvulnerableTimer = MathF.Max(ally.InvulnerableTimer, 5.0f);
                     }
                     EmitEvent(SimEventType.HeroSolarAegis, team, hero.X, hero.Y + 1.2f, hero.Z, hero.Id);
@@ -898,6 +909,270 @@ namespace KamisOfSengoku.Sim
                 }
                 EmitEvent(SimEventType.HeroDragonSplit, team, hero.X, hero.Y + 1.4f, hero.Z, dragon.Id);
                 return true;
+            }
+
+            // ---------------- HERO: TANZEN (DEMON HUNTER) ----------------
+            if (hero.Kind == UnitKind.HeroTanzen)
+            {
+                if (slot == 0) // Waterfall Decapitation Leap (0.5s windup -> double-damage leap + 100% Demon decapitation)
+                {
+                    UnitEntity? tgtDemon = null;
+                    if (targetUnitId >= 0 && _unitById.TryGetValue(targetUnitId, out var hoveredU) &&
+                        AreTeamsHostile(team, hoveredU.Team) && hoveredU.Hp > 0f && hoveredU.GarrisonedInId < 0)
+                    {
+                        tgtDemon = hoveredU;
+                    }
+                    else
+                    {
+                        float bestD = 5.0f;
+                        _spatial.QueryRadius(targetX, targetZ, 5.0f, Units, _brushScratch);
+                        CopySpatialUnits(_brushScratch, _brushTargets);
+                        for (int k = 0; k < _brushTargets.Count; k++)
+                        {
+                            var cand = _brushTargets[k];
+                            if (!AreTeamsHostile(team, cand.Team) || cand.Hp <= 0f || cand.GarrisonedInId >= 0) continue;
+                            float d = Hypot(cand.X - targetX, cand.Z - targetZ);
+                            if (IsDemonUnit(cand)) d *= 0.45f; // Strongly prioritize demons near cursor
+                            if (d < bestD) { bestD = d; tgtDemon = cand; }
+                        }
+                    }
+
+                    float lx = tgtDemon != null ? tgtDemon.X : targetX;
+                    float lz = tgtDemon != null ? tgtDemon.Z : targetZ;
+                    float dxL = lx - hero.X, dzL = lz - hero.Z;
+                    float distL = Hypot(dxL, dzL);
+                    if (distL > 13.5f && distL > 0.01f)
+                    {
+                        lx = hero.X + (dxL / distL) * 13.5f;
+                        lz = hero.Z + (dzL / distL) * 13.5f;
+                    }
+                    lx = Math.Clamp(lx, -MapData.MapHalf + 2.5f, MapData.MapHalf - 2.5f);
+                    lz = Math.Clamp(lz, -MapData.MapHalf + 2.5f, MapData.MapHalf - 2.5f);
+
+                    hero.HeroMana -= meta.ManaCost;
+                    hero.HeroSkillCooldowns[0] = meta.Cooldown * cdMult;
+                    CancelPendingAttack(hero);
+                    hero.Waypoints.Clear();
+                    hero.Vx = 0f; hero.Vz = 0f;
+                    if (distL > 0.05f) hero.Rotation = MathF.Atan2(lx - hero.X, lz - hero.Z);
+                    hero.TanzenLeapWindupTimer = 0.50f;
+                    hero.TanzenLeapTargetId = tgtDemon?.Id ?? -1;
+                    hero.TanzenLeapEndX = lx;
+                    hero.TanzenLeapEndZ = lz;
+                    hero.TanzenLeapIsSkill1 = true;
+                    EmitEvent(SimEventType.HeroTanzenWindup, team, hero.X, hero.Y + 0.9f, hero.Z, hero.Id);
+                    return true;
+                }
+                if (slot == 1) // Whirlpool Blade Fury (4.2s spinning AoE + 100% projectile deflection)
+                {
+                    hero.HeroMana -= meta.ManaCost;
+                    hero.HeroSkillCooldowns[1] = meta.Cooldown * cdMult;
+                    hero.TanzenSpinTimer = 4.2f;
+                    hero.TanzenSpinTickTimer = 0.02f;
+                    EmitEvent(SimEventType.HeroTanzenSpin, team, hero.X, hero.Y + 0.9f, hero.Z, hero.Id, hero.TanzenDemonBloodTimer > 0f ? "blood" : "");
+                    return true;
+                }
+                if (slot == 2) // Great Wave Tsunami (sweeping river tsunami: light dmg + 2s stun + pushback)
+                {
+                    float dxT = targetX - hero.X, dzT = targetZ - hero.Z;
+                    float lenT = Hypot(dxT, dzT);
+                    float dirX = lenT > 0.25f ? dxT / lenT : MathF.Sin(hero.Rotation);
+                    float dirZ = lenT > 0.25f ? dzT / lenT : MathF.Cos(hero.Rotation);
+                    hero.Rotation = MathF.Atan2(dirX, dirZ);
+                    hero.HeroMana -= meta.ManaCost;
+                    hero.HeroSkillCooldowns[2] = meta.Cooldown * cdMult;
+                    CancelPendingAttack(hero);
+                    hero.HeroCastAnimState = UnitAnimState.CastSlam;
+                    hero.HeroCastAnimTimer = 0.55f;
+
+                    bool isBlood = hero.TanzenDemonBloodTimer > 0f;
+                    float wx = Math.Clamp(hero.X + dirX * 1.4f, -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
+                    float wz = Math.Clamp(hero.Z + dirZ * 1.4f, -MapData.MapHalf + 2f, MapData.MapHalf - 2f);
+                    TsunamiWaves.Add(new TsunamiWaveEntity
+                    {
+                        Id = _nextId++, Team = team, CasterUnitId = hero.Id,
+                        X = wx, Y = Map.SampleHeight(wx, wz), Z = wz,
+                        DirX = dirX, DirZ = dirZ, Width = 8.4f,
+                        Age = 0f, MaxLife = 1.55f, Speed = 13.0f,
+                        Damage = 44f + lvl * 5f, IsBlood = isBlood,
+                    });
+                    EmitEvent(SimEventType.HeroTanzenTsunami, team, wx, Map.SampleHeight(wx, wz) + 0.9f, wz, hero.Id, isBlood ? "blood" : "");
+                    return true;
+                }
+                // Slot 3: ULT Blood of Mujin (15s half-demon surge, CD 110s, random human devour every 3.5s)
+                hero.HeroMana -= meta.ManaCost;
+                hero.HeroSkillCooldowns[3] = meta.Cooldown * cdMult;
+                CancelPendingAttack(hero);
+                hero.HeroCastAnimState = UnitAnimState.CastSummon;
+                hero.HeroCastAnimTimer = 0.80f;
+                const float bonusHp = 350f;
+                if (hero.TanzenDemonBloodTimer <= 0f)
+                {
+                    hero.MaxHp += bonusHp;
+                    hero.TanzenBloodBonusHp = bonusHp;
+                }
+                hero.TanzenDemonBloodTimer = 15.0f;
+                hero.TanzenBloodEatTimer = 3.5f;
+                hero.Hp = MathF.Min(hero.MaxHp, hero.Hp + 220f);
+                EmitEvent(SimEventType.HeroTanzenBloodUlt, team, hero.X, hero.Y + 1.1f, hero.Z, hero.Id);
+                return true;
+            }
+
+            // ---------------- HERO: YUKIHIME (FROST EMPRESS) ----------------
+            if (hero.Kind == UnitKind.HeroYukihime)
+            {
+                if (slot == 0) // Slot 0: Glacial Lance (15m line x 2.4m half-width -> 105 Spirit dmg + 2.0s freeze/stun + 4.0s slow)
+                {
+                    float dirX = MathF.Sin(hero.Rotation), dirZ = MathF.Cos(hero.Rotation);
+                    float dx = targetX - hero.X, dz = targetZ - hero.Z;
+                    float len = Hypot(dx, dz);
+                    if (len > 0.35f) { dirX = dx / len; dirZ = dz / len; }
+                    hero.Rotation = MathF.Atan2(dirX, dirZ);
+                    hero.HeroMana -= meta.ManaCost;
+                    hero.HeroSkillCooldowns[0] = meta.Cooldown * cdMult;
+                    CancelPendingAttack(hero);
+                    hero.HeroCastAnimState = UnitAnimState.CastSlam;
+                    hero.HeroCastAnimTimer = 0.45f;
+
+                    const float lanceLen = 15.0f;
+                    const float lanceHalfW = 2.4f;
+                    float perpX = -dirZ, perpZ = dirX;
+                    float dmg = 105f + (lvl - 1) * 14f;
+                    _spatial.QueryRadius(hero.X + dirX * (lanceLen * 0.5f), hero.Z + dirZ * (lanceLen * 0.5f), lanceLen * 0.65f + lanceHalfW, Units, _sunScratch);
+                    CopySpatialUnits(_sunScratch, _sunTargets);
+                    for (int k = 0; k < _sunTargets.Count; k++)
+                    {
+                        var u = _sunTargets[k];
+                        if (u.Hp <= 0f || u.GarrisonedInId >= 0 || !AreTeamsHostile(team, u.Team)) continue;
+                        float relX = u.X - hero.X, relZ = u.Z - hero.Z;
+                        float along = relX * dirX + relZ * dirZ;
+                        float across = MathF.Abs(relX * perpX + relZ * perpZ);
+                        if (along >= -0.8f && along <= lanceLen + u.Radius && across <= lanceHalfW + u.Radius)
+                        {
+                            ApplyDamageToUnit(u, dmg, DamageType.Spirit, team, 0.32f, false, hero.Id);
+                            if (u.Hp > 0f && u.InvulnerableTimer <= 0f)
+                            {
+                                u.FreezeTimer = MathF.Max(u.FreezeTimer, 2.0f);
+                                u.StunTimer = MathF.Max(u.StunTimer, 2.0f);
+                                u.SlowTimer = MathF.Max(u.SlowTimer, 4.0f);
+                            }
+                        }
+                    }
+                    float tipX = Math.Clamp(hero.X + dirX * lanceLen, -MapData.MapHalf + 1.5f, MapData.MapHalf - 1.5f);
+                    float tipZ = Math.Clamp(hero.Z + dirZ * lanceLen, -MapData.MapHalf + 1.5f, MapData.MapHalf - 1.5f);
+                    EmitEvent(SimEventType.HeroYukihimeLance, team, hero.X + dirX * 1.2f, hero.Y + 1.1f, hero.Z + dirZ * 1.2f, hero.Id,
+                        $"{tipX.ToString("F2", System.Globalization.CultureInfo.InvariantCulture)}|{tipZ.ToString("F2", System.Globalization.CultureInfo.InvariantCulture)}");
+                    return true;
+                }
+                if (slot == 1) // Slot 1: Blizzard Ward (7.5m: -35% incoming dmg to allies & +25% spd to Yukihime for 6.5s, 65 dmg & 1.2s freeze to foes)
+                {
+                    hero.HeroMana -= meta.ManaCost;
+                    hero.HeroSkillCooldowns[1] = meta.Cooldown * cdMult;
+                    CancelPendingAttack(hero);
+                    hero.HeroCastAnimState = UnitAnimState.CastSummon;
+                    hero.HeroCastAnimTimer = 0.42f;
+
+                    float dmg = 65f + (lvl - 1) * 9f;
+                    _spatial.QueryRadius(hero.X, hero.Z, 7.5f, Units, _sunScratch);
+                    CopySpatialUnits(_sunScratch, _sunTargets);
+                    for (int k = 0; k < _sunTargets.Count; k++)
+                    {
+                        var u = _sunTargets[k];
+                        if (u.Hp <= 0f || u.GarrisonedInId >= 0) continue;
+                        if (AreTeamsAllied(team, u.Team))
+                        {
+                            u.FrostShieldTimer = MathF.Max(u.FrostShieldTimer, 6.5f);
+                        }
+                        else if (AreTeamsHostile(team, u.Team))
+                        {
+                            ApplyDamageToUnit(u, dmg, DamageType.Spirit, team, 0.28f, false, hero.Id);
+                            if (u.Hp > 0f && u.InvulnerableTimer <= 0f)
+                            {
+                                u.FreezeTimer = MathF.Max(u.FreezeTimer, 1.2f);
+                                u.StunTimer = MathF.Max(u.StunTimer, 1.2f);
+                                u.SlowTimer = MathF.Max(u.SlowTimer, 3.5f);
+                            }
+                        }
+                    }
+                    hero.FrostShieldTimer = MathF.Max(hero.FrostShieldTimer, 6.5f);
+                    EmitEvent(SimEventType.HeroYukihimeWard, team, hero.X, hero.Y + 1.0f, hero.Z, hero.Id);
+                    return true;
+                }
+                if (slot == 2) // Slot 2: Glacier Spire Storm (persistent 5.5m blizzard zone at clamped 16m range, 6s, 28 DPS / 0.5s ticks)
+                {
+                    float dx = targetX - hero.X, dz = targetZ - hero.Z;
+                    float len = Hypot(dx, dz);
+                    float cx = len > 16f ? hero.X + (dx / len) * 16f : targetX;
+                    float cz = len > 16f ? hero.Z + (dz / len) * 16f : targetZ;
+                    cx = Math.Clamp(cx, -MapData.MapHalf + 2.5f, MapData.MapHalf - 2.5f);
+                    cz = Math.Clamp(cz, -MapData.MapHalf + 2.5f, MapData.MapHalf - 2.5f);
+
+                    hero.Rotation = len > 0.25f ? MathF.Atan2(dx, dz) : hero.Rotation;
+                    hero.HeroMana -= meta.ManaCost;
+                    hero.HeroSkillCooldowns[2] = meta.Cooldown * cdMult;
+                    CancelPendingAttack(hero);
+                    hero.HeroCastAnimState = UnitAnimState.CastSummon;
+                    hero.HeroCastAnimTimer = 0.45f;
+
+                    BlizzardZones.Add(new BlizzardZoneEntity
+                    {
+                        Id = _nextId++,
+                        Team = team,
+                        X = cx,
+                        Z = cz,
+                        Radius = 5.5f,
+                        Duration = 6.0f,
+                        MaxDuration = 6.0f,
+                        Dps = 28f + (lvl - 1) * 4f,
+                        TickAccum = 0.05f, // First tick fires immediately
+                    });
+                    EmitEvent(SimEventType.HeroYukihimeBlizzard, team, cx, Map.SampleHeight(cx, cz) + 0.6f, cz, hero.Id);
+                    return true;
+                }
+                // Slot 3: ULT Absolute Zero (10.5m radius at clamped 14m range: 185 dmg to units, 90 to bldgs, 3.0s freeze/stun, 6.5s FrostBrittle)
+                {
+                    float dx = targetX - hero.X, dz = targetZ - hero.Z;
+                    float len = Hypot(dx, dz);
+                    float cx = len > 14f ? hero.X + (dx / len) * 14f : targetX;
+                    float cz = len > 14f ? hero.Z + (dz / len) * 14f : targetZ;
+                    cx = Math.Clamp(cx, -MapData.MapHalf + 2.5f, MapData.MapHalf - 2.5f);
+                    cz = Math.Clamp(cz, -MapData.MapHalf + 2.5f, MapData.MapHalf - 2.5f);
+
+                    hero.Rotation = len > 0.25f ? MathF.Atan2(dx, dz) : hero.Rotation;
+                    hero.HeroMana -= meta.ManaCost;
+                    hero.HeroSkillCooldowns[3] = meta.Cooldown * cdMult;
+                    CancelPendingAttack(hero);
+                    hero.HeroCastAnimState = UnitAnimState.CastSlam;
+                    hero.HeroCastAnimTimer = 0.65f;
+
+                    float unitDmg = 185f + (lvl - 1) * 22f;
+                    const float zeroRad = 10.5f;
+                    _spatial.QueryRadius(cx, cz, zeroRad, Units, _sunScratch);
+                    CopySpatialUnits(_sunScratch, _sunTargets);
+                    for (int k = 0; k < _sunTargets.Count; k++)
+                    {
+                        var u = _sunTargets[k];
+                        if (u.Hp <= 0f || u.GarrisonedInId >= 0 || !AreTeamsHostile(team, u.Team)) continue;
+                        if (u.InvulnerableTimer <= 0f)
+                        {
+                            u.FreezeTimer = MathF.Max(u.FreezeTimer, 3.0f);
+                            u.StunTimer = MathF.Max(u.StunTimer, 3.0f);
+                            u.FrostBrittleTimer = MathF.Max(u.FrostBrittleTimer, 6.5f);
+                            u.SlowTimer = MathF.Max(u.SlowTimer, 6.5f);
+                        }
+                        ApplyDamageToUnit(u, unitDmg, DamageType.Spirit, team, 0.38f, false, hero.Id);
+                    }
+                    for (int bi = Buildings.Count - 1; bi >= 0; bi--)
+                    {
+                        var b = Buildings[bi];
+                        if (b.Hp <= 0f || !AreTeamsHostile(team, b.Team)) continue;
+                        if (b.Team == TeamConstants.NeutralPeasants && b.IsStormDamaged) continue;
+                        if (ComputeDistanceToBuildingSurface(b, cx, cz) <= zeroRad)
+                            ApplyDamageToBuilding(b, 90f, DamageType.Siege, team);
+                    }
+                    EmitEvent(SimEventType.HeroYukihimeZero, team, cx, Map.SampleHeight(cx, cz) + 0.8f, cz, hero.Id);
+                    return true;
+                }
             }
 
             // ---------------- HERO: DEMON ONIJUTSU ----------------
@@ -1196,11 +1471,78 @@ namespace KamisOfSengoku.Sim
                     for (int k = 0; k < _sunTargets.Count; k++)
                     {
                         var ally = _sunTargets[k];
-                        if (ally.Team == s.Team && ally.Hp > 0f) ally.SolarBuffTimer = MathF.Max(ally.SolarBuffTimer, 8.0f);
+                        if (AreTeamsAllied(s.Team, ally.Team) && ally.Hp > 0f) ally.SolarBuffTimer = MathF.Max(ally.SolarBuffTimer, 8.0f);
                     }
                     if (strikeCount == 0) EmitEvent(SimEventType.HeroSolarZenithStrike, s.Team, s.X, s.Y - 3.5f, s.Z, s.CasterUnitId);
                 }
                 if (s.Age >= s.MaxLife) SolarSuns.RemoveAt(i);
+            }
+        }
+
+        private void UpdateTsunamiWaves(float dt)
+        {
+            for (int i = TsunamiWaves.Count - 1; i >= 0; i--)
+            {
+                var w = TsunamiWaves[i];
+                w.Age += dt;
+                w.X = Math.Clamp(w.X + w.DirX * w.Speed * dt, -MapData.MapHalf + 1f, MapData.MapHalf - 1f);
+                w.Z = Math.Clamp(w.Z + w.DirZ * w.Speed * dt, -MapData.MapHalf + 1f, MapData.MapHalf - 1f);
+                w.Y = Map.SampleHeight(w.X, w.Z);
+
+                float halfW = w.Width * 0.52f;
+                float perpX = -w.DirZ, perpZ = w.DirX;
+                _spatial.QueryRadius(w.X, w.Z, halfW + 2.4f, Units, _sunScratch);
+                CopySpatialUnits(_sunScratch, _sunTargets);
+                for (int k = 0; k < _sunTargets.Count; k++)
+                {
+                    var u = _sunTargets[k];
+                    if (u.Hp <= 0f || u.GarrisonedInId >= 0 || !AreTeamsHostile(w.Team, u.Team) || w.HitUnitIds.Contains(u.Id))
+                        continue;
+                    float relX = u.X - w.X, relZ = u.Z - w.Z;
+                    float along = relX * w.DirX + relZ * w.DirZ;
+                    float across = MathF.Abs(relX * perpX + relZ * perpZ);
+                    if (MathF.Abs(along) <= 2.35f + u.Radius && across <= halfW + u.Radius)
+                    {
+                        w.HitUnitIds.Add(u.Id);
+                        float dmg = IsDemonUnit(u) ? MathF.Round(w.Damage * 1.45f) : w.Damage;
+                        ApplyDamageToUnit(u, dmg, DamageType.Spirit, w.Team, 0.30f, false, w.CasterUnitId);
+                        if (u.Hp > 0f && u.InvulnerableTimer <= 0f)
+                        {
+                            u.StunTimer = MathF.Max(u.StunTimer, 2.0f);
+                            u.SlowTimer = MathF.Max(u.SlowTimer, 2.8f);
+                            u.KnockVx += w.DirX * 11.8f;
+                            u.KnockVz += w.DirZ * 11.8f;
+                        }
+                    }
+                }
+                if (w.Age >= w.MaxLife) TsunamiWaves.RemoveAt(i);
+            }
+        }
+
+        private void UpdateBlizzardZones(float dt)
+        {
+            for (int i = BlizzardZones.Count - 1; i >= 0; i--)
+            {
+                var bz = BlizzardZones[i];
+                bz.Duration -= dt;
+                bz.TickAccum -= dt;
+                if (bz.TickAccum <= 0f)
+                {
+                    bz.TickAccum += 0.5f;
+                    float tickDmg = bz.Dps * 0.5f;
+                    _spatial.QueryRadius(bz.X, bz.Z, bz.Radius, Units, _sunScratch);
+                    CopySpatialUnits(_sunScratch, _sunTargets);
+                    for (int k = 0; k < _sunTargets.Count; k++)
+                    {
+                        var u = _sunTargets[k];
+                        if (u.Hp <= 0f || u.GarrisonedInId >= 0 || !AreTeamsHostile(bz.Team, u.Team)) continue;
+                        if (u.InvulnerableTimer <= 0f)
+                            u.SlowTimer = MathF.Max(u.SlowTimer, 1.6f);
+                        ApplyDamageToUnit(u, tickDmg, DamageType.Spirit, bz.Team, 0.18f, false, -1);
+                    }
+                }
+                if (bz.Duration <= 0f)
+                    BlizzardZones.RemoveAt(i);
             }
         }
 
@@ -1983,7 +2325,7 @@ namespace KamisOfSengoku.Sim
             for (int i = 0; i < Enterprises.Count; i++)
             {
                 var ent = Enterprises[i];
-                for (int t = 0; t < 5; t++)
+                for (int t = 0; t < TeamConstants.MaxPlayableTeams; t++)
                     if (ent.DeclineCooldownByTeam[t] > 0f)
                         ent.DeclineCooldownByTeam[t] = MathF.Max(0f, ent.DeclineCooldownByTeam[t] - stepDt);
 
@@ -2589,11 +2931,33 @@ namespace KamisOfSengoku.Sim
                 "Храм Цукуёми · 月読",
             };
 
+            bool IsDryFootprint(float px, float pz, bool checkWalkable)
+            {
+                if (MathF.Abs(px) > MapData.MapHalf - 8f || MathF.Abs(pz) > MapData.MapHalf - 8f) return false;
+                if (Map.IsWater(px, pz) || Map.IsOnBridge(px, pz, 1.5f)) return false;
+                if (Map.SampleRawTerrainHeight(px, pz) < Map.WaterY + 0.18f) return false;
+                if (checkWalkable && (Map.SampleNormal(px, pz).Y < 0.72f || !Nav.IsWorldWalkable(px, pz))) return false;
+                return true;
+            }
+
             bool IsSpotClearForSacredSite(float x, float z, float minBldgDist)
             {
                 if (MathF.Abs(x) > MapData.MapHalf - 16f || MathF.Abs(z) > MapData.MapHalf - 16f) return false;
-                if (Map.IsWater(x, z) || Map.SampleHeight(x, z) < 0.25f || Map.SampleNormal(x, z).Y < 0.80f) return false;
-                if (!Nav.IsWorldWalkable(x, z)) return false;
+                if (Map.IsWater(x, z) || Map.IsOnBridge(x, z, 2.5f) || Map.SampleRawTerrainHeight(x, z) < Map.WaterY + 0.22f ||
+                    Map.SampleNormal(x, z).Y < 0.80f || !Nav.IsWorldWalkable(x, z)) return false;
+
+                // Inner ring (4.5m: Torii pillars, banners & fox statues) must be 100% dry & walkable;
+                // Outer ring (9.0m: full 7.5m golden capture aura + shore margin) must be 100% dry & bridge-free!
+                for (int s = 0; s < 8; s++)
+                {
+                    float a = (s / 8f) * MathF.PI * 2f;
+                    if (!IsDryFootprint(x + MathF.Cos(a) * 4.5f, z + MathF.Sin(a) * 4.5f, checkWalkable: true)) return false;
+                }
+                for (int s = 0; s < 16; s++)
+                {
+                    float a = (s / 16f) * MathF.PI * 2f;
+                    if (!IsDryFootprint(x + MathF.Cos(a) * 9.0f, z + MathF.Sin(a) * 9.0f, checkWalkable: false)) return false;
+                }
 
                 for (int t = 0; t < Map.PlayerCount; t++)
                 {
@@ -2645,9 +3009,9 @@ namespace KamisOfSengoku.Sim
 
             bool TryPlaceNear(float gx, float gz, float minBldgDist, out float outX, out float outZ)
             {
-                for (float rad = 0f; rad <= 26f; rad += 2.5f)
+                for (float rad = 0f; rad <= 38f; rad += 2.5f)
                 {
-                    int steps = rad == 0f ? 1 : 12;
+                    int steps = rad == 0f ? 1 : 16;
                     for (int s = 0; s < steps; s++)
                     {
                         float ang = (s / (float)steps) * MathF.PI * 2f;
@@ -2666,7 +3030,7 @@ namespace KamisOfSengoku.Sim
                 return false;
             }
 
-            var candidates = new List<Vec2>(28);
+            var candidates = new List<Vec2>(32);
 
             Vec2[] symmetricAnchors =
             {
@@ -2676,6 +3040,7 @@ namespace KamisOfSengoku.Sim
                 new(-132f, -52f), new(132f, 52f), new(-52f, 132f), new(52f, -132f),
                 new(-146f, 0f), new(146f, 0f), new(0f, -146f), new(0f, 146f),
                 new(-138f, -124f), new(138f, 124f), new(-138f, 124f), new(138f, -124f),
+                new(-68f, -148f), new(68f, 148f), new(-148f, 68f), new(148f, -68f),
             };
             candidates.AddRange(symmetricAnchors);
 
@@ -2728,8 +3093,8 @@ namespace KamisOfSengoku.Sim
         {
             if (SacredSites.Count == 0) return;
 
-            Span<int> present = stackalloc int[5];
-            Span<bool> boosted = stackalloc bool[5];
+            Span<int> present = stackalloc int[TeamConstants.MaxPlayableTeams];
+            Span<bool> boosted = stackalloc bool[TeamConstants.MaxPlayableTeams];
 
             for (int si = 0; si < SacredSites.Count; si++)
             {
@@ -2767,27 +3132,39 @@ namespace KamisOfSengoku.Sim
                     site.Progress = 0f;
                 }
 
-                int teamsPresent = 0;
                 int activeTeam = -1;
-                for (int t = 0; t < 5; t++)
+                for (int t = 0; t < TeamConstants.MaxPlayableTeams; t++)
                 {
                     if (present[t] > 0)
                     {
-                        teamsPresent++;
-                        activeTeam = t;
+                        if (activeTeam < 0) activeTeam = t;
                     }
                 }
+                int distinctGroups = 0;
+                for (int a = 0; a < TeamConstants.MaxPlayableTeams; a++)
+                {
+                    if (present[a] <= 0) continue;
+                    bool alreadyGrouped = false;
+                    for (int b = 0; b < a; b++)
+                    {
+                        if (present[b] > 0 && AreTeamsAllied(a, b)) { alreadyGrouped = true; break; }
+                    }
+                    if (!alreadyGrouped) distinctGroups++;
+                }
 
-                if (teamsPresent >= 2)
+                if (distinctGroups >= 2)
                 {
                     site.Contested = true;
                 }
-                else if (teamsPresent == 1 && activeTeam >= 0)
+                else if (distinctGroups == 1 && activeTeam >= 0)
                 {
                     site.Contested = false;
-                    float captureStep = (dt / 15f) * (boosted[activeTeam] ? 1.45f : 1.0f);
+                    bool anyBoost = false;
+                    for (int t = 0; t < TeamConstants.MaxPlayableTeams; t++)
+                        if (present[t] > 0 && boosted[t]) { anyBoost = true; break; }
+                    float captureStep = (dt / 15f) * (anyBoost ? 1.45f : 1.0f);
 
-                    if (site.OwnerTeam >= 0 && site.OwnerTeam != activeTeam)
+                    if (site.OwnerTeam >= 0 && !AreTeamsAllied(site.OwnerTeam, activeTeam))
                     {
                         // Rival clan neutralizes & recaptures enemy-held Torii site!
                         site.CapturingTeam = activeTeam;
@@ -2803,7 +3180,7 @@ namespace KamisOfSengoku.Sim
                     }
                     else if (site.OwnerTeam < 0)
                     {
-                        if (site.CapturingTeam >= 0 && site.CapturingTeam != activeTeam)
+                        if (site.CapturingTeam >= 0 && !AreTeamsAllied(site.CapturingTeam, activeTeam))
                         {
                             site.Progress = MathF.Max(0f, site.Progress - captureStep);
                             if (site.Progress <= 0f)
@@ -2870,7 +3247,7 @@ namespace KamisOfSengoku.Sim
                 for (int si = 0; si < SacredSites.Count; si++)
                 {
                     var s = SacredSites[si];
-                    if (s.OwnerTeam != t || s.Contested || s.Progress < 1f - 1e-6f)
+                    if (s.OwnerTeam < 0 || !AreTeamsAllied(t, s.OwnerTeam) || s.Contested || s.Progress < 1f - 1e-6f)
                     {
                         ownsAllUncontested = false;
                         break;
@@ -2890,18 +3267,26 @@ namespace KamisOfSengoku.Sim
             {
                 if (SacredVictoryTeam != dominantTeam)
                 {
-                    if (SacredVictoryTeam >= 0)
+                    if (SacredVictoryTeam >= 0 && !AreTeamsAllied(SacredVictoryTeam, dominantTeam))
                         EmitEvent(SimEventType.SacredVictoryBroken, SacredVictoryTeam, anchor.X, anchorY, anchor.Z, -1, "");
-                    SacredVictoryTeam = dominantTeam;
-                    SacredVictoryTimer = 180f;
-                    EmitEvent(SimEventType.SacredVictoryStarted, dominantTeam, anchor.X, anchorY, anchor.Z, -1, "180");
+                    if (SacredVictoryTeam < 0 || !AreTeamsAllied(SacredVictoryTeam, dominantTeam))
+                    {
+                        SacredVictoryTeam = dominantTeam;
+                        SacredVictoryTimer = 180f;
+                        EmitEvent(SimEventType.SacredVictoryStarted, dominantTeam, anchor.X, anchorY, anchor.Z, -1, "180");
+                    }
                 }
-                else if (Winner < 0)
+                if (Winner < 0)
                 {
                     SacredVictoryTimer = MathF.Max(0f, SacredVictoryTimer - dt);
                     if (SacredVictoryTimer <= 0f)
                     {
-                        Winner = dominantTeam;
+                        byte winMask = 0;
+                        for (int i = 0; i < _activeTeams.Length; i++)
+                            if (AreTeamsAllied(dominantTeam, _activeTeams[i])) winMask |= (byte)(1 << _activeTeams[i]);
+                        WinningTeamsMask = winMask;
+                        WinningAllianceId = Players[dominantTeam].AllianceId;
+                        Winner = AreTeamsAllied(dominantTeam, Config.LocalTeam) ? Config.LocalTeam : dominantTeam;
                         VictoryReason = "sacred";
                     }
                 }

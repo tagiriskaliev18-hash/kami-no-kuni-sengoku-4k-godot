@@ -1879,11 +1879,11 @@ transitions = ["Start", "Idle", SubResource("AnimationNodeStateMachineTransition
 radius = 1.4794533
 height = 3.106852
 
-[node name="unit_ozutsu" type="Node3D" unique_id=851213581]
+[node name="unit_ozutsu" type="Node3D" unique_id=1816493605]
 
-[node name="Ozutsu_Armature" type="Node3D" parent="." unique_id=596739313]
+[node name="Ozutsu_Armature" type="Node3D" parent="." unique_id=1287103684]
 
-[node name="Skeleton3D" type="Skeleton3D" parent="Ozutsu_Armature" unique_id=906310177]
+[node name="Skeleton3D" type="Skeleton3D" parent="Ozutsu_Armature" unique_id=1438769253]
 bones/0/name = "Cannon_Root"
 bones/0/parent = -1
 bones/0/rest = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0)
@@ -1934,43 +1934,43 @@ bones/6/position = Vector3(0.74, 0.38, -0.62)
 bones/6/rotation = Quaternion(0.5, 0.5, 0.5, -0.5)
 bones/6/scale = Vector3(1, 0.99999994, 1)
 
-[node name="Ozutsu_Hull" type="MeshInstance3D" parent="Ozutsu_Armature/Skeleton3D" unique_id=742175001]
+[node name="Ozutsu_Hull" type="MeshInstance3D" parent="Ozutsu_Armature/Skeleton3D" unique_id=605227215]
 mesh = SubResource("ArrayMesh_b7ico")
 skin = SubResource("Skin_pkvvh")
 skeleton = NodePath("..")
 
-[node name="OzutsuWheel_FL" type="MeshInstance3D" parent="Ozutsu_Armature/Skeleton3D" unique_id=746675325]
+[node name="OzutsuWheel_FL" type="MeshInstance3D" parent="Ozutsu_Armature/Skeleton3D" unique_id=52337744]
 mesh = SubResource("ArrayMesh_5uni0")
 skin = SubResource("Skin_pkvvh")
 skeleton = NodePath("..")
 
-[node name="OzutsuWheel_FR" type="MeshInstance3D" parent="Ozutsu_Armature/Skeleton3D" unique_id=799081396]
+[node name="OzutsuWheel_FR" type="MeshInstance3D" parent="Ozutsu_Armature/Skeleton3D" unique_id=603811387]
 mesh = SubResource("ArrayMesh_yguj3")
 skin = SubResource("Skin_pkvvh")
 skeleton = NodePath("..")
 
-[node name="OzutsuWheel_RL" type="MeshInstance3D" parent="Ozutsu_Armature/Skeleton3D" unique_id=507673621]
+[node name="OzutsuWheel_RL" type="MeshInstance3D" parent="Ozutsu_Armature/Skeleton3D" unique_id=1030884039]
 mesh = SubResource("ArrayMesh_ivkfq")
 skin = SubResource("Skin_pkvvh")
 skeleton = NodePath("..")
 
-[node name="OzutsuWheel_RR" type="MeshInstance3D" parent="Ozutsu_Armature/Skeleton3D" unique_id=845723518]
+[node name="OzutsuWheel_RR" type="MeshInstance3D" parent="Ozutsu_Armature/Skeleton3D" unique_id=543151579]
 mesh = SubResource("ArrayMesh_57fib")
 skin = SubResource("Skin_pkvvh")
 skeleton = NodePath("..")
 
-[node name="AnimationPlayer" type="AnimationPlayer" parent="." unique_id=194784751]
+[node name="AnimationPlayer" type="AnimationPlayer" parent="." unique_id=689643146]
 libraries/ = SubResource("AnimationLibrary_3olt3")
 
-[node name="AnimationTree" type="AnimationTree" parent="." unique_id=1305247820]
+[node name="AnimationTree" type="AnimationTree" parent="." unique_id=1790397497]
 active = false
 tree_root = SubResource("AnimationNodeStateMachine_bvkkw")
 anim_player = NodePath("../AnimationPlayer")
 
-[node name="PickCollider" type="StaticBody3D" parent="." unique_id=1102779170]
+[node name="PickCollider" type="StaticBody3D" parent="." unique_id=1981740985]
 collision_layer = 2
 collision_mask = 0
 
-[node name="Shape" type="CollisionShape3D" parent="PickCollider" unique_id=1095556947]
+[node name="Shape" type="CollisionShape3D" parent="PickCollider" unique_id=1424610694]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.553426, 0.49250066)
 shape = SubResource("CapsuleShape3D_yafs5")

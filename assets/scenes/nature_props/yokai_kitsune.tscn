@@ -2159,11 +2159,11 @@ transitions = ["Start", "Idle", SubResource("AnimationNodeStateMachineTransition
 radius = 0.93603593
 height = 1.9656755
 
-[node name="yokai_kitsune" type="Node3D" unique_id=120665488]
+[node name="yokai_kitsune" type="Node3D" unique_id=1583445011]
 
-[node name="Yako_Armature" type="Node3D" parent="." unique_id=1175034378]
+[node name="Yako_Armature" type="Node3D" parent="." unique_id=2126691215]
 
-[node name="Skeleton3D" type="Skeleton3D" parent="Yako_Armature" unique_id=1912029943]
+[node name="Skeleton3D" type="Skeleton3D" parent="Yako_Armature" unique_id=1730060474]
 bones/0/name = "Root"
 bones/0/parent = -1
 bones/0/rest = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0)
@@ -2473,23 +2473,23 @@ bones/43/position = Vector3(-1.8626451e-09, 0.29748952, 6.2864274e-09)
 bones/43/rotation = Quaternion(-0.72368604, 0.016649969, -0.0068966495, 0.689894)
 bones/43/scale = Vector3(0.9999999, 1, 1)
 
-[node name="Yako_Kitsune_Mesh" type="MeshInstance3D" parent="Yako_Armature/Skeleton3D" unique_id=2038153390]
+[node name="Yako_Kitsune_Mesh" type="MeshInstance3D" parent="Yako_Armature/Skeleton3D" unique_id=1818431373]
 mesh = SubResource("ArrayMesh_56ce5")
 skin = SubResource("Skin_pxpm2")
 skeleton = NodePath("..")
 
-[node name="AnimationPlayer" type="AnimationPlayer" parent="." unique_id=423699315]
+[node name="AnimationPlayer" type="AnimationPlayer" parent="." unique_id=1172393994]
 libraries/ = SubResource("AnimationLibrary_kmx22")
 
-[node name="AnimationTree" type="AnimationTree" parent="." unique_id=1049800913]
+[node name="AnimationTree" type="AnimationTree" parent="." unique_id=559555591]
 active = false
 tree_root = SubResource("AnimationNodeStateMachine_r542n")
 anim_player = NodePath("../AnimationPlayer")
 
-[node name="PickCollider" type="StaticBody3D" parent="." unique_id=763198704]
+[node name="PickCollider" type="StaticBody3D" parent="." unique_id=270592641]
 collision_layer = 2
 collision_mask = 0
 
-[node name="Shape" type="CollisionShape3D" parent="PickCollider" unique_id=34747882]
+[node name="Shape" type="CollisionShape3D" parent="PickCollider" unique_id=1945989356]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.98283774, -0.12286949)
 shape = SubResource("CapsuleShape3D_a38j4")

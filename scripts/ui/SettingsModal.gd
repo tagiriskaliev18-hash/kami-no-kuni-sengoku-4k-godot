@@ -22,6 +22,8 @@ var _active_view: String = "settings" # "pause" | "settings"
 var _backdrop: ColorRect
 var _pause_card: PanelContainer
 var _settings_card: PanelContainer
+var _pause_title_lbl: Label
+var _pause_restart_btn: Button
 
 # Settings controls
 var _preset_opt: OptionButton
@@ -82,6 +84,17 @@ func _ready() -> void:
 	if vp != null and not vp.size_changed.is_connected(_sync_full_viewport_rect):
 		vp.size_changed.connect(_sync_full_viewport_rect)
 	_sync_full_viewport_rect()
+
+	var gs := get_node_or_null("/root/GameSettings")
+	if gs != null and gs.has_signal("language_changed") and not gs.is_connected("language_changed", _on_gs_language_changed):
+		gs.connect("language_changed", _on_gs_language_changed)
+
+
+func _on_gs_language_changed(_lang: String) -> void:
+	if _hud_h_val_lbl != null:
+		_hud_h_val_lbl.text = Loc.t("%d пикс.", "%d px") % int(round(_local_hud_h))
+	_refresh_mp_pause_controls()
+	Loc.apply_to_tree(self)
 
 
 func _sync_full_viewport_rect() -> void:
@@ -147,7 +160,7 @@ func set_hud_height_external(height_px: float) -> void:
 	if _hud_h_slider != null:
 		_hud_h_slider.set_value_no_signal(_local_hud_h)
 	if _hud_h_val_lbl != null:
-		_hud_h_val_lbl.text = "%d пикс." % int(round(_local_hud_h))
+		_hud_h_val_lbl.text = Loc.t("%d пикс.", "%d px") % int(round(_local_hud_h))
 
 
 func set_perf_overlay_external(enabled: bool) -> void:
@@ -212,9 +225,11 @@ func _build_pause_card(parent: Control) -> void:
 
 	var title := Label.new()
 	title.text = "Пауза"
+	title.set_meta("_loc_dynamic", true)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	JapaneseUiTheme.style_display_label(title, 28, JapaneseUiTheme.COL_GOLD_BRIGHT, true)
 	title_v.add_child(title)
+	_pause_title_lbl = title
 
 	head.add_child(JapaneseUiTheme.make_hanko_stamp(Vector2(40.0, 40.0), 6.0))
 
@@ -242,6 +257,7 @@ func _build_pause_card(parent: Control) -> void:
 		restart_requested.emit()
 	)
 	vb.add_child(restart_btn)
+	_pause_restart_btn = restart_btn
 
 	var menu_btn := _make_pause_btn("В главное меню", false, Color(1.0, 0.84, 0.80))
 	menu_btn.pressed.connect(func() -> void:
@@ -504,6 +520,7 @@ func _make_slider_row(parent: Control, label_txt: String, min_v: float, max_v: f
 	vl.custom_minimum_size = Vector2(74.0, 0.0)
 	vl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	vl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	vl.set_meta("_loc_dynamic", true)
 	JapaneseUiTheme.style_ui_bold_label(vl, 14, JapaneseUiTheme.COL_GOLD_BRIGHT)
 	row.add_child(vl)
 	return { "slider": sl, "val": vl }
@@ -524,6 +541,18 @@ func _make_footer_btn(label: String, is_hanko: bool, min_sz: Vector2) -> Button:
 # =============================================================================
 # 4. Safe Bidirectional Sync with GameSettings
 # =============================================================================
+
+func _refresh_mp_pause_controls() -> void:
+	var nm := get_node_or_null("/root/NetworkManager")
+	var in_mp: bool = nm != null and nm.has_method("is_in_game") and nm.is_in_game()
+	var is_client: bool = nm != null and nm.has_method("is_net_client") and nm.is_net_client()
+	if _pause_title_lbl != null:
+		_pause_title_lbl.text = Loc.t("Меню", "Menu") if in_mp else Loc.t("Пауза", "Pause")
+	if _pause_restart_btn != null:
+		_pause_restart_btn.visible = not in_mp
+	if _reveal_check != null:
+		_reveal_check.visible = _in_match and not is_client
+
 
 func sync_from_settings() -> void:
 	var gs := get_node_or_null("/root/GameSettings")
@@ -595,6 +624,7 @@ func sync_from_settings() -> void:
 
 	if _lang_opt != null:
 		_lang_opt.select(1 if gs.is_english() else 0)
+	_refresh_mp_pause_controls()
 	Loc.apply_to_tree(self)
 
 
@@ -602,6 +632,9 @@ func _on_lang_selected(idx: int) -> void:
 	var gs := get_node_or_null("/root/GameSettings")
 	if gs != null and gs.has_method("set_language"):
 		gs.set_language("en" if idx == 1 else "ru")
+	if _hud_h_val_lbl != null:
+		_hud_h_val_lbl.text = Loc.t("%d пикс.", "%d px") % int(round(_local_hud_h))
+	_refresh_mp_pause_controls()
 	Loc.apply_to_tree(self)
 
 
@@ -659,7 +692,7 @@ func _on_perf_toggled(on: bool) -> void:
 func _on_hud_height_changed(val: float) -> void:
 	_local_hud_h = clampf(val, 124.0, 320.0)
 	if _hud_h_val_lbl != null:
-		_hud_h_val_lbl.text = "%d пикс." % int(round(_local_hud_h))
+		_hud_h_val_lbl.text = Loc.t("%d пикс.", "%d px") % int(round(_local_hud_h))
 	Engine.set_meta("knk_hud_bottom_height", _local_hud_h)
 	var gs := get_node_or_null("/root/GameSettings")
 	if gs != null:

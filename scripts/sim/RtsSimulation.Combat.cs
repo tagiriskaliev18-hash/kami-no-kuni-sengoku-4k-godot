@@ -44,6 +44,9 @@ namespace KamisOfSengoku.Sim
                 if (u.BuffTimer > 0f) u.BuffTimer = MathF.Max(0f, u.BuffTimer - dt);
                 if (u.StunTimer > 0f) u.StunTimer = MathF.Max(0f, u.StunTimer - dt);
                 if (u.SlowTimer > 0f) u.SlowTimer = MathF.Max(0f, u.SlowTimer - dt);
+                if (u.FreezeTimer > 0f) u.FreezeTimer = MathF.Max(0f, u.FreezeTimer - dt);
+                if (u.FrostBrittleTimer > 0f) u.FrostBrittleTimer = MathF.Max(0f, u.FrostBrittleTimer - dt);
+                if (u.FrostShieldTimer > 0f) u.FrostShieldTimer = MathF.Max(0f, u.FrostShieldTimer - dt);
                 if (u.InvulnerableTimer > 0f) u.InvulnerableTimer = MathF.Max(0f, u.InvulnerableTimer - dt);
                 if (u.TranscendenceTimer > 0f) u.TranscendenceTimer = MathF.Max(0f, u.TranscendenceTimer - dt);
                 if (u.CurseTimer > 0f) u.CurseTimer = MathF.Max(0f, u.CurseTimer - dt);
@@ -61,7 +64,7 @@ namespace KamisOfSengoku.Sim
                         int idx = _hatamotoAuraScratch[k];
                         if ((uint)idx >= (uint)uc) continue;
                         var ally = Units[idx];
-                        if (ally.Team == u.Team && ally.Hp > 0f && ally.GarrisonedInId < 0 &&
+                        if (AreTeamsAllied(u.Team, ally.Team) && ally.Hp > 0f && ally.GarrisonedInId < 0 &&
                             ally.Kind != UnitKind.Villager && ally.Kind != UnitKind.PeacefulPeasant)
                             ally.CommanderAuraTimer = MathF.Max(ally.CommanderAuraTimer, 0.55f);
                     }
@@ -116,6 +119,7 @@ namespace KamisOfSengoku.Sim
                     foreach (var tid in player.ResearchedTechs)
                         regen += GameData.GetTech(tid).Effects.HeroRegenBonus;
                 }
+                if (u.TanzenDemonBloodTimer > 0f) regen += 26f;
                 if (regen > 0f && u.Hp < u.MaxHp)
                     u.Hp = MathF.Min(u.MaxHp, u.Hp + regen * dt);
 
@@ -399,18 +403,32 @@ namespace KamisOfSengoku.Sim
                     }
                 }
 
-                // Dancing trance victim (held by Ondeko)
+                // Dancing trance victim (held by Ondeko — preserve midair suspension if caught mid-flight!)
                 if (u.DanceTranceTimer > 0f)
                 {
                     u.DanceTranceTimer = MathF.Max(0f, u.DanceTranceTimer - dt);
                     u.AnimState = UnitAnimState.DanceSpin;
                     u.Vx = 0f; u.Vz = 0f;
-                    if (u.DanceTranceTimer <= 0f) u.DanceDrainedById = -1;
+                    float gyTrance = Map.SampleHeight(u.X, u.Z);
+                    if (u.Y > gyTrance + 0.30f || u.SuuibaLeapTimer > 0f)
+                    {
+                        u.SuuibaLeapTimer = 0f;
+                        u.Y = MathF.Max(u.Y, gyTrance + 1.35f);
+                    }
+                    if (u.DanceTranceTimer <= 0f)
+                    {
+                        u.DanceDrainedById = -1;
+                        u.Y = gyTrance;
+                    }
                     continue;
                 }
 
                 // Demon Suuiba backline blood-leap
                 if (u.Kind == UnitKind.DemonSuuiba && UpdateSuuibaLeap(u, dt))
+                    continue;
+
+                // Hero Tanzen Water-Breathing Leap / Spin / Blood of Mujin
+                if (u.Kind == UnitKind.HeroTanzen && UpdateTanzenAbilities(u, dt))
                     continue;
 
                 // Apply knockback decay
@@ -449,11 +467,19 @@ namespace KamisOfSengoku.Sim
                     continue;
                 }
 
-                if (u.StunTimer > 0f || u.GrappledByAnimalId >= 0)
+                if (u.StunTimer > 0f || u.FreezeTimer > 0f || u.GrappledByAnimalId >= 0)
                 {
                     u.Vx = 0f; u.Vz = 0f;
                     CancelPendingAttack(u);
                     continue;
+                }
+
+                // Trojan Ram Bomb Cart automatic contact detonation when directed into enemies or enemy structures
+                if (u.Kind == UnitKind.RamBombCart && SunmoPeaceTimer <= 0f &&
+                    (u.Order.Kind == OrderKind.Move || u.Order.Kind == OrderKind.AttackMove))
+                {
+                    if (CheckRamBombCartContactDetonation(u))
+                        continue;
                 }
 
                 // Tied captive villagers bound to wooden stakes MUST NEVER walk, flee, or perform orders until freed!
@@ -539,7 +565,7 @@ namespace KamisOfSengoku.Sim
                         int idx = _spatialScratch[k];
                         if ((uint)idx >= (uint)unitCount) continue;
                         var ally = Units[idx];
-                        if (ally.Team == u.Team && ally.Hp > 0f && ally.Hp < ally.MaxHp)
+                        if (AreTeamsAllied(u.Team, ally.Team) && ally.Hp > 0f && ally.Hp < ally.MaxHp)
                         {
                             ally.Hp = MathF.Min(ally.MaxHp, ally.Hp + stats.HealRate * healMult);
                             healedAny = true;
@@ -554,7 +580,7 @@ namespace KamisOfSengoku.Sim
                     bool pendingValid = false;
                     if (u.PendingAttackTargetType == PendingTargetType.Unit &&
                         _unitById.TryGetValue(u.PendingAttackTargetId, out var ptu) &&
-                        ptu.Hp > 0f && ptu.GarrisonedInId < 0 && ptu.StealthTimer <= 0f)
+                        ptu.Hp > 0f && ptu.GarrisonedInId < 0 && ptu.StealthTimer <= 0f && !IsTrojanDisguisedFor(ptu, u.Kind))
                     {
                         pendingValid = true;
                         u.Rotation = MathF.Atan2(ptu.X - u.X, ptu.Z - u.Z);
@@ -727,22 +753,33 @@ namespace KamisOfSengoku.Sim
                         break;
 
                     case OrderKind.AttackUnit:
-                        if (_unitById.TryGetValue(next.TargetId, out var tu) && tu.Hp > 0f && tu.GarrisonedInId < 0 && AreTeamsHostile(u.Team, tu.Team))
+                        if (_unitById.TryGetValue(next.TargetId, out var tu) && tu.Hp > 0f && tu.GarrisonedInId < 0 &&
+                            !IsTrojanDisguisedFor(tu, u.Kind) &&
+                            (AreTeamsHostile(u.Team, tu.Team) || (Config.DiplomacyMode && next.AllowPartnerAttack && AreTeamsAllied(u.Team, tu.Team))))
                         {
                             u.IsAutoAcquireOrder = false;
                             u.HasGuardPos = false;
-                            u.Order = new UnitOrder { Kind = OrderKind.AttackUnit, TargetId = tu.Id, HasTargetPos = true, TargetPos = new Vec2(tu.X, tu.Z) };
+                            u.Order = new UnitOrder
+                            {
+                                Kind = OrderKind.AttackUnit, TargetId = tu.Id, HasTargetPos = true, TargetPos = new Vec2(tu.X, tu.Z),
+                                AllowPartnerAttack = next.AllowPartnerAttack,
+                            };
                             AssignUnitPath(u, tu.X, tu.Z, false);
                             return true;
                         }
                         break;
 
                     case OrderKind.AttackBuilding:
-                        if (_buildingById.TryGetValue(next.TargetId, out var tb) && tb.Hp > 0f && AreTeamsHostile(u.Team, tb.Team))
+                        if (_buildingById.TryGetValue(next.TargetId, out var tb) && tb.Hp > 0f &&
+                            (AreTeamsHostile(u.Team, tb.Team) || (Config.DiplomacyMode && next.AllowPartnerAttack && AreTeamsAllied(u.Team, tb.Team))))
                         {
                             u.IsAutoAcquireOrder = false;
                             u.HasGuardPos = false;
-                            u.Order = new UnitOrder { Kind = OrderKind.AttackBuilding, TargetId = tb.Id, HasTargetPos = true, TargetPos = new Vec2(tb.X, tb.Z) };
+                            u.Order = new UnitOrder
+                            {
+                                Kind = OrderKind.AttackBuilding, TargetId = tb.Id, HasTargetPos = true, TargetPos = new Vec2(tb.X, tb.Z),
+                                AllowPartnerAttack = next.AllowPartnerAttack,
+                            };
                             AssignUnitPath(u, tb.X, tb.Z, false);
                             return true;
                         }
@@ -2035,7 +2072,7 @@ namespace KamisOfSengoku.Sim
                 int idx = _retaliateScratch[k];
                 if ((uint)idx >= (uint)uCount) continue;
                 var cand = Units[idx];
-                if (cand.Hp <= 0f || cand.GarrisonedInId >= 0 || cand.StealthTimer > 0f || cand.Team == v.Team) continue;
+                if (cand.Hp <= 0f || cand.GarrisonedInId >= 0 || cand.StealthTimer > 0f || IsTrojanDisguised(cand) || cand.Team == v.Team) continue;
                 if (cand.Team == TeamConstants.NeutralPeasants || cand.Team == TeamConstants.NeutralEdoia || cand.Team == TeamConstants.NeutralQuest) continue;
                 if (!AreTeamsHostile(v.Team, cand.Team)) continue;
                 if (cand.Kind == UnitKind.Villager && cand.Order.Kind != OrderKind.AttackUnit) continue;
@@ -2239,7 +2276,7 @@ namespace KamisOfSengoku.Sim
             // Prioritize threatening enemy combat units first, then enemy villagers, NEVER unprovoked neutrals
             var enemy = FindNearestHostileUnit(
                 u.X, u.Z, u.Team, aggroRange, stats.MinRange, !IsMeleeOnlyAttacker(u.Kind),
-                allowNeutralShumon: false, prioritizeCombat: true);
+                allowNeutralShumon: false, prioritizeCombat: true, canTargetTrojan: u.Kind == UnitKind.DemonSuuiba);
             if (enemy != null)
             {
                 // Akuryo immediately initiates 0.72s possession dive when closing within 4.8m
@@ -2283,9 +2320,30 @@ namespace KamisOfSengoku.Sim
 
         private void ProcessAttackUnitOrder(UnitEntity u, UnitStats stats, float dt)
         {
-            if (SunmoPeaceTimer > 0f || !_unitById.TryGetValue(u.Order.TargetId, out var target) ||
-                target.Hp <= 0f || target.GarrisonedInId >= 0 || !AreTeamsHostile(u.Team, target.Team) ||
-                (target.StealthTimer > 0f && target.Team != u.Team))
+            bool allowCartTarget = u.Kind == UnitKind.RamBombCart;
+            bool partnerAttackAllowed = false;
+            bool validTarget = _unitById.TryGetValue(u.Order.TargetId, out var target) &&
+                               target.Hp > 0f && target.GarrisonedInId < 0 &&
+                               (target.StealthTimer <= 0f || target.Team == u.Team) &&
+                               !IsTrojanDisguisedFor(target, u.Kind);
+            if (validTarget)
+            {
+                bool alliedTgt = target!.Team != u.Team && AreTeamsAllied(u.Team, target.Team);
+                if (alliedTgt)
+                {
+                    partnerAttackAllowed = Config.DiplomacyMode && u.Order.AllowPartnerAttack && !u.IsAutoAcquireOrder;
+                    validTarget = partnerAttackAllowed;
+                }
+                else if (allowCartTarget)
+                {
+                    validTarget = target.Team != TeamConstants.NeutralEdoia && target.Team != TeamConstants.NeutralQuest;
+                }
+                else
+                {
+                    validTarget = AreTeamsHostile(u.Team, target.Team);
+                }
+            }
+            if (SunmoPeaceTimer > 0f || !validTarget || target == null)
             {
                 CancelPendingAttack(u);
                 u.IsAutoAcquireOrder = false;
@@ -2330,6 +2388,20 @@ namespace KamisOfSengoku.Sim
 
             float dist = Hypot(target.X - u.X, target.Z - u.Z);
 
+            // Trojan Ram Bomb Cart: walks up to target unit and detonates cleanly!
+            if (u.Kind == UnitKind.RamBombCart)
+            {
+                if (dist <= target.Radius + u.Radius + 1.25f)
+                {
+                    DetonateRamBombCart(u);
+                    return;
+                }
+                if (u.Waypoints.Count == 0 || (Tick + u.Id) % 8 == 0)
+                    AssignUnitPath(u, target.X, target.Z, false);
+                MoveAlongWaypoints(u, stats, dt);
+                return;
+            }
+
             // Demon Akuryo 1-time 0.72s possession dive initiation within 4.8m!
             if (CanAkuryoPossess(u, target) && dist <= 4.8f)
             {
@@ -2365,7 +2437,7 @@ namespace KamisOfSengoku.Sim
                     int idx = _spatialScratch[k];
                     if ((uint)idx >= (uint)unitCount) continue;
                     var ally = Units[idx];
-                    if (ally.Team == u.Team && ally.Hp > 0f) ally.BuffTimer = MathF.Max(ally.BuffTimer, 8f);
+                    if (AreTeamsAllied(u.Team, ally.Team) && ally.Hp > 0f) ally.BuffTimer = MathF.Max(ally.BuffTimer, 8f);
                 }
                 EmitEvent(SimEventType.WarCry, u.Team, u.X, u.Y + 1.5f, u.Z, u.Id);
             }
@@ -2421,8 +2493,19 @@ namespace KamisOfSengoku.Sim
 
         private void ProcessAttackBuildingOrder(UnitEntity u, UnitStats stats, float dt)
         {
-            if (SunmoPeaceTimer > 0f || !_buildingById.TryGetValue(u.Order.TargetId, out var b) ||
-                b.Hp <= 0f || !AreTeamsHostile(u.Team, b.Team))
+            bool allowCartTarget = u.Kind == UnitKind.RamBombCart;
+            bool validBldg = _buildingById.TryGetValue(u.Order.TargetId, out var b) && b.Hp > 0f;
+            if (validBldg)
+            {
+                bool alliedBldg = b!.Team != u.Team && AreTeamsAllied(u.Team, b.Team);
+                if (alliedBldg)
+                    validBldg = Config.DiplomacyMode && u.Order.AllowPartnerAttack && !u.IsAutoAcquireOrder;
+                else if (allowCartTarget)
+                    validBldg = b.Team != TeamConstants.NeutralEdoia && b.Team != TeamConstants.NeutralQuest;
+                else
+                    validBldg = AreTeamsHostile(u.Team, b.Team);
+            }
+            if (SunmoPeaceTimer > 0f || !validBldg || b == null)
             {
                 CancelPendingAttack(u);
                 u.IsAutoAcquireOrder = false;
@@ -2432,6 +2515,20 @@ namespace KamisOfSengoku.Sim
             }
             float effRange = GetEffectiveUnitRange(u);
             float dist = Hypot(b.X - u.X, b.Z - u.Z);
+
+            // Trojan Ram Bomb Cart: rolls right against the enemy building and detonates for massive siege blast!
+            if (u.Kind == UnitKind.RamBombCart)
+            {
+                if (ComputeDistanceToBuildingSurface(b, u.X, u.Z) <= u.Radius + 1.45f || dist <= b.Radius + u.Radius + 1.45f)
+                {
+                    DetonateRamBombCart(u);
+                    return;
+                }
+                if (u.Waypoints.Count == 0)
+                    AssignApproachPath(u, b.X, b.Z, b.Radius * 1.1f + u.Radius + 0.55f, false);
+                MoveAlongWaypoints(u, stats, dt);
+                return;
+            }
 
             // Takeda Akazonae Firebomb throw while closing in (3.8m..12.2m) against enemy buildings!
             if (u.Kind == UnitKind.TakedaAkazonae && u.FireBombCooldown <= 0f && u.PendingAttackTimer <= 0f &&
@@ -3480,6 +3577,9 @@ namespace KamisOfSengoku.Sim
             if (u.BuffTimer > 0f) spd *= 1.2f;
             if (u.StealthTimer > 0f) spd *= 1.2f;
             if (u.FlyingTimer > 0f && u.Kind == UnitKind.HeroShiro) spd *= 1.42f;
+            if (u.TanzenSpinTimer > 0f) spd *= 1.18f;
+            if (u.TanzenDemonBloodTimer > 0f) spd *= 1.22f;
+            if (u.Kind == UnitKind.HeroYukihime && u.FrostShieldTimer > 0f) spd *= 1.25f;
             if (u.SlowTimer > 0f) spd *= 0.55f;
             if (u.Kind == UnitKind.DemonJorogumo && u.JorogumoMutated) spd *= 1.12f;
             if (!ignoreFormationCap && u.FormationMoveSpeedCap > 0f &&
@@ -3520,6 +3620,7 @@ namespace KamisOfSengoku.Sim
             float rate = stats.AttackRate;
             if (u.BuffTimer > 0f) rate *= 0.8f;
             if (u.SolarBuffTimer > 0f) rate /= 1.4f;
+            if (u.TanzenDemonBloodTimer > 0f) rate /= 1.25f;
             return MathF.Max(0.25f, rate);
         }
 
@@ -3846,6 +3947,51 @@ namespace KamisOfSengoku.Sim
                 return;
             }
 
+            // Tanzen Water-Breathing sweeping katana cleave + 30% passive Demon decapitation!
+            if (u.Kind == UnitKind.HeroTanzen)
+            {
+                u.ComboCount++;
+                ApplyDamageToUnit(target, damage, stats.DamageType, u.Team, 0.28f, false, u.Id);
+                ApplyKnockback(target, u.X, u.Z, 2.8f);
+                TryTanzenDecapitateDemon(u, target, guaranteed: false);
+
+                _spatial.QueryRadius(target.X, target.Z, 2.35f, Units, _cleaveScratch);
+                CopySpatialUnits(_cleaveScratch, _cleaveTargets);
+                for (int k = 0; k < _cleaveTargets.Count; k++)
+                {
+                    var o = _cleaveTargets[k];
+                    if (o.Id == target.Id || o.Hp <= 0f || !AreTeamsHostile(u.Team, o.Team) || IsAirborneUnit(o)) continue;
+                    float arcDmg = MathF.Round(ComputeUnitAttackOutput(u, o).damage * 0.52f);
+                    ApplyDamageToUnit(o, arcDmg, stats.DamageType, u.Team, 0.22f, false, u.Id);
+                    ApplyKnockback(o, u.X, u.Z, 2.2f);
+                }
+                EmitEvent(SimEventType.HeroTanzenWaterSlash, u.Team, target.X, target.Y + 1.0f, target.Z, u.Id, u.TanzenDemonBloodTimer > 0f ? $"blood|{target.Id}" : target.Id.ToString());
+                return;
+            }
+
+            // Yukihime Frost Naginata sweeping cleave + Permafrost chill
+            if (u.Kind == UnitKind.HeroYukihime)
+            {
+                u.ComboCount++;
+                ApplyDamageToUnit(target, damage, stats.DamageType, u.Team, 0.28f, false, u.Id);
+                if (target.Hp > 0f && target.InvulnerableTimer <= 0f)
+                    target.SlowTimer = MathF.Max(target.SlowTimer, 3.0f);
+
+                _spatial.QueryRadius(target.X, target.Z, 2.4f, Units, _cleaveScratch);
+                CopySpatialUnits(_cleaveScratch, _cleaveTargets);
+                for (int k = 0; k < _cleaveTargets.Count; k++)
+                {
+                    var o = _cleaveTargets[k];
+                    if (o.Id == target.Id || o.Hp <= 0f || !AreTeamsHostile(u.Team, o.Team) || IsAirborneUnit(o)) continue;
+                    float arcDmg = MathF.Round(ComputeUnitAttackOutput(u, o).damage * 0.35f);
+                    ApplyDamageToUnit(o, arcDmg, stats.DamageType, u.Team, 0.20f, false, u.Id);
+                    if (o.Hp > 0f && o.InvulnerableTimer <= 0f)
+                        o.SlowTimer = MathF.Max(o.SlowTimer, 3.0f);
+                }
+                EmitEvent(SimEventType.HeroYukihimeSlash, u.Team, target.X, target.Y + 1.0f, target.Z, u.Id, target.Id.ToString());
+                return;
+            }
+
             // Samurai / Hatamoto 3rd-hit Iaido Crit + 2-target cleave
             if (u.Kind == UnitKind.Samurai || u.Kind == UnitKind.TokugawaHatamoto)
             {
@@ -4053,6 +4199,7 @@ namespace KamisOfSengoku.Sim
             if (HasDaimyoAura(attacker)) atk = MathF.Round(atk * 1.2f);
             else if (attacker.IsSquadCommander || attacker.CommanderAuraTimer > 0f) atk = MathF.Round(atk * 1.15f);
             if (attacker.SolarBuffTimer > 0f) atk = MathF.Round(atk * 1.4f);
+            if (attacker.TanzenDemonBloodTimer > 0f) atk = MathF.Round(atk * 1.55f);
 
             bool isDemon = IsDemonUnit(attacker);
             if (!isDemon && player.Alignment >= 400f) atk = MathF.Round(atk * 1.18f);
@@ -4240,15 +4387,24 @@ namespace KamisOfSengoku.Sim
             };
 
             float finalDmg = MathF.Max(1f, MathF.Round((rawDamage - armor) * hatamotoMit));
+            if (target.FrostBrittleTimer > 0f) finalDmg = MathF.Max(1f, MathF.Round(finalDmg * 1.35f));
+            if (target.FrostShieldTimer > 0f) finalDmg = MathF.Max(1f, MathF.Round(finalDmg * 0.65f));
             target.Hp = MathF.Max(0f, target.Hp - finalDmg);
             target.HitFlashTimer = MathF.Max(target.HitFlashTimer, flashDuration);
             if (target.Hp > 0f && attackerTeam != target.Team && target.Team != TeamConstants.NeutralPeasants)
                 target.HurtTimer = MathF.Max(target.HurtTimer, 3.5f);
 
             MaybeEmitUnderAttack(target.Team, target.X, target.Y, target.Z, target.Id);
+            NotifyDiplomacyPartnerHit(attackerTeam, target.Team, target.Hp <= 0f);
 
             if (target.Hp <= 0f)
             {
+                if (target.Kind == UnitKind.RamBombCart)
+                {
+                    if (target.AnimState != UnitAnimState.Death)
+                        DetonateRamBombCart(target, fromDeath: true, killerTeam: attackerTeam, killerUnitId: killerUnitId);
+                    return;
+                }
                 HandleUnitDeath(target, attackerTeam, killerUnitId);
                 return;
             }
@@ -4271,7 +4427,7 @@ namespace KamisOfSengoku.Sim
 
             // Smart Villager Self-Preservation: playable villagers flee immediately when struck by hostile forces/predators!
             if (target.Kind == UnitKind.Villager && TeamConstants.IsPlayableTeam(target.Team) &&
-                attackerTeam != target.Team && SunmoPeaceTimer <= 0f)
+                attackerTeam != target.Team && !AreTeamsAllied(attackerTeam, target.Team) && SunmoPeaceTimer <= 0f)
             {
                 if (target.ManualOrderGraceTimer <= 0f)
                 {
@@ -4308,7 +4464,7 @@ namespace KamisOfSengoku.Sim
                 bool targetMeleeOnly = IsMeleeOnlyAttacker(target.Kind);
                 UnitEntity? attacker = null;
                 if (killerUnitId >= 0 && _unitById.TryGetValue(killerUnitId, out var kCand) &&
-                    kCand.Hp > 0f && kCand.GarrisonedInId < 0 && kCand.StealthTimer <= 0f &&
+                    kCand.Hp > 0f && kCand.GarrisonedInId < 0 && kCand.StealthTimer <= 0f && !IsTrojanDisguised(kCand) &&
                     AreTeamsHostile(target.Team, kCand.Team) &&
                     (!IsAirborneUnit(kCand) || !targetMeleeOnly))
                 {
@@ -4325,7 +4481,7 @@ namespace KamisOfSengoku.Sim
                         int idx = _retaliateScratch[k];
                         if ((uint)idx >= (uint)uCount) continue;
                         var cand = Units[idx];
-                        if (cand.Hp <= 0f || cand.GarrisonedInId >= 0 || cand.StealthTimer > 0f) continue;
+                        if (cand.Hp <= 0f || cand.GarrisonedInId >= 0 || cand.StealthTimer > 0f || IsTrojanDisguised(cand)) continue;
                         if (cand.Team != attackerTeam || !AreTeamsHostile(target.Team, cand.Team)) continue;
                         if (IsAirborneUnit(cand) && targetMeleeOnly) continue;
                         float d = Hypot(cand.X - target.X, cand.Z - target.Z);
@@ -4634,7 +4790,7 @@ namespace KamisOfSengoku.Sim
             }
 
             // 3. 1.25s cinematic Demon Feast after mortal kill (STRICTLY ONE regular demon per corpse; Hero Onijutsu uses Skill 3 only!)
-            if (!IsDemonUnit(target) && !target.CorpseConsumed && target.DevouredByHeroId < 0)
+            if (!IsDemonUnit(target) && target.Kind != UnitKind.RamBombCart && !target.CorpseConsumed && target.DevouredByHeroId < 0)
             {
                 UnitEntity? demonKiller = null;
                 if (killerUnitId >= 0 && _unitById.TryGetValue(killerUnitId, out var k) &&
@@ -4666,13 +4822,15 @@ namespace KamisOfSengoku.Sim
                     StartDemonCorpseFeast(demonKiller, target);
             }
 
-            // Hero save & Shiro-Kansai fate-link
+            // Hero save & reset level on death + Shiro-Kansai fate-link
             if (stats.IsAltarHero)
             {
-                creditPlayer.HasHeroSaved = true;
+                creditPlayer.HasHeroSaved = false;
                 creditPlayer.HeroSavedKind = target.Kind;
-                creditPlayer.HeroSavedLevel = target.HeroLevel;
-                creditPlayer.HeroSavedXp = target.HeroXp;
+                creditPlayer.HeroSavedLevel = 1;
+                creditPlayer.HeroSavedXp = 0f;
+                target.HeroLevel = 1;
+                target.HeroXp = 0f;
                 if (target.Kind == UnitKind.HeroShiro)
                 {
                     for (int i = 0; i < Units.Count; i++)
@@ -4692,7 +4850,7 @@ namespace KamisOfSengoku.Sim
                 ownerShiro.ShiroDismountedTimer = 0f;
                 EmitEvent(SimEventType.HeroDragonReunite, ownerShiro.Team, ownerShiro.X, ownerShiro.Y + 1.6f, ownerShiro.Z, ownerShiro.Id);
             }
-            else if (target.Kind != UnitKind.Daimyo && target.Kind != UnitKind.TerracottaWarrior && !target.IsDemonCopy)
+            else if (target.Kind != UnitKind.Daimyo && target.Kind != UnitKind.TerracottaWarrior && target.Kind != UnitKind.RamBombCart && !target.IsDemonCopy)
             {
                 _fallenUnits.Add((target.Kind, creditTeam));
                 if (_fallenUnits.Count > 64) _fallenUnits.RemoveAt(0);
@@ -4750,6 +4908,7 @@ namespace KamisOfSengoku.Sim
             float armor = damageType == DamageType.Melee ? mArmor : damageType == DamageType.Pierce ? pArmor : damageType == DamageType.Gunpowder ? MathF.Floor(pArmor * 0.5f) : 0f;
             target.Hp = MathF.Max(0f, target.Hp - MathF.Max(1f, rawDamage - armor));
             MaybeEmitUnderAttack(target.Team, target.X, target.Y, target.Z, target.Id);
+            NotifyDiplomacyPartnerHit(attackerTeam, target.Team, target.Hp <= 0f);
             if (target.Hp > 0f && target.Team == TeamConstants.NeutralPeasants && TeamConstants.IsPlayableTeam(attackerTeam) && target.Kind != BuildingKind.Farm)
                 TriggerPeasantBuildingAlarm(target, attackerTeam);
             if (target.Hp <= 0f)
@@ -4843,6 +5002,7 @@ namespace KamisOfSengoku.Sim
                    target.DevouredByHeroId < 0 &&
                    target.InvulnerableTimer <= 0f &&
                    target.Kind != UnitKind.DemonAkuryo &&
+                   target.Kind != UnitKind.HeroTanzen &&
                    target.Kind != UnitKind.Daimyo &&
                    target.Kind != UnitKind.KansaiDragon &&
                    !target.IsSquadCommander &&
@@ -5033,7 +5193,11 @@ namespace KamisOfSengoku.Sim
                 var v = Units[idx];
                 if (v.DanceDrainedById == u.Id && v.Hp > 0f)
                 {
-                    if (Hypot(v.X - u.X, v.Z - u.Z) > 8.5f) { v.DanceDrainedById = -1; v.DanceTranceTimer = 0f; }
+                    if (GameData.GetUnit(v.Kind).IsAltarHero || v.Kind == UnitKind.HeroTanzen || Hypot(v.X - u.X, v.Z - u.Z) > 8.5f)
+                    {
+                        v.DanceDrainedById = -1;
+                        v.DanceTranceTimer = 0f;
+                    }
                     else { _ondekoTargets.Add(v); activeCount++; }
                 }
             }
@@ -5050,8 +5214,9 @@ namespace KamisOfSengoku.Sim
                     if (v.Hp <= 0f || !AreTeamsHostile(u.Team, v.Team) ||
                         v.Team == TeamConstants.NeutralPeasants || v.Team == TeamConstants.NeutralEdoia || v.Team == TeamConstants.NeutralQuest ||
                         (!attackingShumon && v.Team == TeamConstants.NeutralShumon) ||
+                        GameData.GetUnit(v.Kind).IsAltarHero || v.Kind == UnitKind.HeroTanzen ||
                         v.Kind == UnitKind.KansaiDragon || IsAirborneUnit(v) || v.InvulnerableTimer > 0f ||
-                        v.StealthTimer > 0f || v.DanceDrainedById >= 0)
+                        v.StealthTimer > 0f || IsTrojanDisguised(v) || v.DanceDrainedById >= 0)
                         continue;
                     if (Hypot(v.X - u.X, v.Z - u.Z) <= 7.4f)
                     {
@@ -5204,11 +5369,12 @@ namespace KamisOfSengoku.Sim
                         e.Team == TeamConstants.NeutralShumon || IsAirborneUnit(e) || e.StealthTimer > 0f) continue;
                     float d = Hypot(e.X - u.X, e.Z - u.Z);
                     if (d < 3.2f || d > 18.5f) continue;
+                    bool isRamCart = e.Kind == UnitKind.RamBombCart;
                     var ac = GameData.GetUnit(e.Kind).ArmorClasses;
                     bool isSiege = (ac & ArmorClass.Siege) != 0;
                     bool isRanged = (ac & (ArmorClass.Archer | ArmorClass.Gunpowder)) != 0;
                     bool isMonk = (ac & ArmorClass.Monk) != 0;
-                    if (!isSiege && !isRanged && !isMonk) continue;
+                    if (!isRamCart && !isSiege && !isRanged && !isMonk) continue;
                     if (u.Order.Kind == OrderKind.Move && u.Order.HasTargetPos)
                     {
                         float toOrdX = u.Order.TargetPos.X - u.X;
@@ -5217,7 +5383,7 @@ namespace KamisOfSengoku.Sim
                         float toPreyZ = e.Z - u.Z;
                         if (toOrdX * toPreyX + toOrdZ * toPreyZ <= 0f) continue;
                     }
-                    float prio = isSiege ? 30f : isRanged ? 22f : 12f;
+                    float prio = isRamCart ? 36f : isSiege ? 30f : isRanged ? 22f : 12f;
                     float score = prio - d * 0.85f;
                     if (score > bestScore) { bestScore = score; prey = e; }
                 }
@@ -5246,6 +5412,335 @@ namespace KamisOfSengoku.Sim
                     return true;
                 }
             }
+
+            // Spontaneous Livestock/Deer Devour instinct: Suuiba loves eating livestock!
+            u.SuuibaLivestockInstinctCooldown = MathF.Max(0f, u.SuuibaLivestockInstinctCooldown - dt);
+            if (u.SuuibaLeapTimer <= 0f && SunmoPeaceTimer <= 0f && u.Stance != Stance.StandGround &&
+                u.Order.Kind != OrderKind.AttackUnit && u.Order.Kind != OrderKind.AttackBuilding &&
+                u.SuuibaLivestockInstinctCooldown <= 0f)
+            {
+                AnimalEntity? nearestDeer = null;
+                float bestDeerDist = 11.5f;
+                for (int ai = 0; ai < Animals.Count; ai++)
+                {
+                    var a = Animals[ai];
+                    if (a.Dead || a.Hp <= 0f || a.Kind != NatureKind.Deer) continue;
+                    float ad = Hypot(a.X - u.X, a.Z - u.Z);
+                    if (ad <= bestDeerDist)
+                    {
+                        bestDeerDist = ad;
+                        nearestDeer = a;
+                    }
+                }
+                if (nearestDeer != null)
+                {
+                    if (bestDeerDist <= 2.55f)
+                    {
+                        nearestDeer.Hp = 0f;
+                        nearestDeer.Dead = true;
+                        nearestDeer.FoodRemaining = 0f;
+                        nearestDeer.DeathTimer = 99f;
+                        u.Hp = MathF.Min(u.MaxHp, u.Hp + 45f);
+                        u.Rotation = MathF.Atan2(nearestDeer.X - u.X, nearestDeer.Z - u.Z);
+                        u.AnimState = UnitAnimState.Attack;
+                        u.SuuibaLivestockInstinctCooldown = 14.0f + _rng.NextFloat() * 8.0f;
+                        if (u.Order.Kind == OrderKind.AttackAnimal && u.Order.TargetId == nearestDeer.Id)
+                            u.Order = new UnitOrder { Kind = OrderKind.Idle };
+                        EmitEvent(SimEventType.DemonFeastKill, u.Team, nearestDeer.X, nearestDeer.Y + 0.8f, nearestDeer.Z, u.Id);
+                        EmitEvent(SimEventType.DemonSuuibaBloodNova, u.Team, nearestDeer.X, nearestDeer.Y + 0.7f, nearestDeer.Z, u.Id);
+                        return true;
+                    }
+                    else if (u.Order.Kind != OrderKind.AttackAnimal)
+                    {
+                        if (_rng.NextFloat() < 0.45f)
+                        {
+                            u.SuuibaLivestockInstinctCooldown = 12.0f + _rng.NextFloat() * 6.0f;
+                            u.Order = new UnitOrder
+                            {
+                                Kind = OrderKind.AttackAnimal,
+                                TargetId = nearestDeer.Id,
+                                HasTargetPos = true,
+                                TargetPos = new Vec2(nearestDeer.X, nearestDeer.Z),
+                            };
+                            u.IsAutoAcquireOrder = true;
+                            if (u.SuuibaLeapCooldown <= 0f && bestDeerDist >= 3.2f)
+                            {
+                                float ldx = nearestDeer.X - u.X;
+                                float ldz = nearestDeer.Z - u.Z;
+                                float lLen = MathF.Max(0.1f, MathF.Sqrt(ldx * ldx + ldz * ldz));
+                                float landX = Math.Clamp(nearestDeer.X - (ldx / lLen) * 1.15f, -MapData.MapHalf + 2.5f, MapData.MapHalf - 2.5f);
+                                float landZ = Math.Clamp(nearestDeer.Z - (ldz / lLen) * 1.15f, -MapData.MapHalf + 2.5f, MapData.MapHalf - 2.5f);
+                                u.SuuibaLeapCooldown = 6.5f;
+                                u.SuuibaLeapDuration = 0.55f;
+                                u.SuuibaLeapTimer = 0.55f;
+                                u.SuuibaLeapStartX = u.X; u.SuuibaLeapStartZ = u.Z;
+                                u.SuuibaLeapEndX = landX; u.SuuibaLeapEndZ = landZ;
+                                u.Rotation = MathF.Atan2(landX - u.X, landZ - u.Z);
+                                u.AnimState = UnitAnimState.Leap;
+                                CancelPendingAttack(u);
+                                EmitEvent(SimEventType.DemonSuuibaLeap, u.Team, u.X, u.Y + 0.5f, u.Z, u.Id);
+                                return true;
+                            }
+                            AssignUnitPath(u, nearestDeer.X, nearestDeer.Z, false);
+                        }
+                        else
+                        {
+                            u.SuuibaLivestockInstinctCooldown = 2.5f;
+                        }
+                    }
+                }
+            }
+            return false;
+        }
+
+        private void NotifyDiplomacyPartnerHit(int attackerTeam, int targetTeam, bool killed)
+        {
+            if (!Config.DiplomacyMode || !TeamConstants.IsPlayableTeam(attackerTeam) || !TeamConstants.IsPlayableTeam(targetTeam))
+                return;
+            if (attackerTeam == targetTeam || !AreTeamsAllied(attackerTeam, targetTeam))
+                return;
+
+            string detail = $"{attackerTeam}:{targetTeam}:{Players[attackerTeam].Name}:{Players[targetTeam].Name}";
+            if (_betrayalPromptCooldown[attackerTeam, targetTeam] <= 0f)
+            {
+                _betrayalPromptCooldown[attackerTeam, targetTeam] = killed ? 2.5f : 12.0f;
+                EmitEvent(SimEventType.DiplomacyBetrayalWarning, targetTeam, 0f, 0f, 0f, attackerTeam, detail);
+                EmitEvent(SimEventType.DiplomacyBetrayalWarning, attackerTeam, 0f, 0f, 0f, targetTeam, detail);
+            }
+            else if (killed && !_humanTeams.Contains(targetTeam))
+            {
+                // AI partner only tolerated a minor warning; killing a unit/building makes AI immediately break pact!
+                BreakDiplomacy(targetTeam, attackerTeam);
+            }
+        }
+
+        private bool TryTanzenDecapitateDemon(UnitEntity tanzen, UnitEntity target, bool guaranteed)
+        {
+            if (target.Hp <= 0f || !IsDemonUnit(target))
+                return false;
+            bool targetIsHero = GameData.GetUnit(target.Kind).IsAltarHero;
+            if (target.InvulnerableTimer > 0f && (targetIsHero || !guaranteed))
+                return false;
+            if (!guaranteed && _rng.NextInt(100) >= 30)
+                return false;
+
+            if (!targetIsHero)
+            {
+                ApplyDamageToUnit(target, target.Hp + 99999f, DamageType.Spirit, tanzen.Team, 0.40f, false, tanzen.Id);
+            }
+            else
+            {
+                float burst = guaranteed ? MathF.Max(target.MaxHp * 0.58f, 280f) : 140f;
+                if (target.Hp <= target.MaxHp * 0.45f) burst = target.Hp + 99999f;
+                ApplyDamageToUnit(target, burst, DamageType.Spirit, tanzen.Team, 0.36f, false, tanzen.Id);
+            }
+            EmitEvent(SimEventType.HeroTanzenDecapitate, tanzen.Team, target.X, target.Y + 1.15f, target.Z, tanzen.Id, target.Id.ToString());
+            return true;
+        }
+
+        private bool UpdateTanzenAbilities(UnitEntity u, float dt)
+        {
+            if (u.TanzenAutoLeapCooldown > 0f) u.TanzenAutoLeapCooldown = MathF.Max(0f, u.TanzenAutoLeapCooldown - dt);
+
+            // 1. Ultimate: Blood of Mujin duration, expiry, and 3.5s random enemy human devour
+            if (u.TanzenDemonBloodTimer > 0f)
+            {
+                u.TanzenDemonBloodTimer = MathF.Max(0f, u.TanzenDemonBloodTimer - dt);
+                u.TanzenBloodEatTimer -= dt;
+                if (u.TanzenBloodEatTimer <= 0f)
+                {
+                    u.TanzenBloodEatTimer = 3.5f;
+                    _spatial.QueryRadius(u.X, u.Z, 6.8f, Units, _cleaveScratch);
+                    CopySpatialUnits(_cleaveScratch, _cleaveTargets);
+                    List<UnitEntity>? edibleHumans = null;
+                    for (int k = 0; k < _cleaveTargets.Count; k++)
+                    {
+                        var v = _cleaveTargets[k];
+                        if (v.Hp <= 0f || v.GarrisonedInId >= 0 || !AreTeamsHostile(u.Team, v.Team)) continue;
+                        if (IsDemonUnit(v) || v.IsSquadCommander || v.Kind == UnitKind.Daimyo ||
+                            v.Kind == UnitKind.TerracottaWarrior || v.Kind == UnitKind.KansaiDragon) continue;
+                        var vStats = GameData.GetUnit(v.Kind);
+                        if (vStats.IsAltarHero || vStats.HasClass(ArmorClass.Siege)) continue;
+                        edibleHumans ??= new List<UnitEntity>(8);
+                        edibleHumans.Add(v);
+                    }
+                    if (edibleHumans != null && edibleHumans.Count > 0)
+                    {
+                        var prey = edibleHumans[_rng.NextInt(edibleHumans.Count)];
+                        u.Rotation = MathF.Atan2(prey.X - u.X, prey.Z - u.Z);
+                        ApplyDamageToUnit(prey, prey.Hp + 99999f, DamageType.Spirit, u.Team, 0.35f, false, u.Id);
+                        u.Hp = MathF.Min(u.MaxHp, u.Hp + 95f);
+                        EmitEvent(SimEventType.HeroTanzenBloodEat, u.Team, prey.X, prey.Y + 0.9f, prey.Z, u.Id, prey.Id.ToString());
+                    }
+                }
+                if (u.TanzenDemonBloodTimer <= 0f && u.TanzenBloodBonusHp > 0f)
+                {
+                    u.MaxHp = MathF.Max(1f, u.MaxHp - u.TanzenBloodBonusHp);
+                    u.TanzenBloodBonusHp = 0f;
+                    u.Hp = Math.Clamp(u.Hp, 1f, u.MaxHp);
+                }
+            }
+
+            // 2. Skill 2: Whirlpool Blade Fury AoE water slash (Tanzen keeps moving freely!)
+            if (u.TanzenSpinTimer > 0f)
+            {
+                u.TanzenSpinTimer = MathF.Max(0f, u.TanzenSpinTimer - dt);
+                u.TanzenSpinTickTimer -= dt;
+                if (u.TanzenSpinTickTimer <= 0f)
+                {
+                    u.TanzenSpinTickTimer = 0.35f;
+                    int lvl = Math.Max(1, u.HeroLevel);
+                    float spinDmg = 26f + lvl * 4f;
+                    _spatial.QueryRadius(u.X, u.Z, 3.8f, Units, _cleaveScratch);
+                    CopySpatialUnits(_cleaveScratch, _cleaveTargets);
+                    for (int k = 0; k < _cleaveTargets.Count; k++)
+                    {
+                        var e = _cleaveTargets[k];
+                        if (e.Hp <= 0f || e.GarrisonedInId >= 0 || !AreTeamsHostile(u.Team, e.Team) || IsAirborneUnit(e)) continue;
+                        if (Hypot(e.X - u.X, e.Z - u.Z) <= 3.7f + e.Radius * 0.4f)
+                        {
+                            float dHit = IsDemonUnit(e) ? spinDmg * 1.9f : spinDmg;
+                            ApplyDamageToUnit(e, dHit, DamageType.Melee, u.Team, 0.16f, false, u.Id);
+                        }
+                    }
+                    EmitEvent(SimEventType.HeroTanzenSpin, u.Team, u.X, u.Y + 0.85f, u.Z, u.Id, u.TanzenDemonBloodTimer > 0f ? "blood" : "");
+                }
+            }
+
+            // 3. 0.5s Charged Water-Sword Windup -> Launch Leap!
+            if (u.TanzenLeapWindupTimer > 0f)
+            {
+                u.TanzenLeapWindupTimer = MathF.Max(0f, u.TanzenLeapWindupTimer - dt);
+                u.Vx = 0f; u.Vz = 0f;
+                CancelPendingAttack(u);
+                if (u.TanzenLeapTargetId >= 0 && _unitById.TryGetValue(u.TanzenLeapTargetId, out var lt) && lt.Hp > 0f && lt.GarrisonedInId < 0)
+                {
+                    u.TanzenLeapEndX = Math.Clamp(lt.X, -MapData.MapHalf + 2.5f, MapData.MapHalf - 2.5f);
+                    u.TanzenLeapEndZ = Math.Clamp(lt.Z, -MapData.MapHalf + 2.5f, MapData.MapHalf - 2.5f);
+                }
+                float dxW = u.TanzenLeapEndX - u.X, dzW = u.TanzenLeapEndZ - u.Z;
+                if (dxW * dxW + dzW * dzW > 0.01f) u.Rotation = MathF.Atan2(dxW, dzW);
+                u.AnimState = UnitAnimState.Idle;
+                u.Y = Map.SampleHeight(u.X, u.Z);
+                if (u.TanzenLeapWindupTimer <= 0f)
+                {
+                    u.TanzenLeapDuration = 0.42f;
+                    u.TanzenLeapTimer = 0.42f;
+                    u.TanzenLeapStartX = u.X;
+                    u.TanzenLeapStartZ = u.Z;
+                    u.AnimState = UnitAnimState.Leap;
+                    EmitEvent(SimEventType.HeroTanzenLeap, u.Team, u.X, u.Y + 0.8f, u.Z, u.Id);
+                }
+                return true;
+            }
+
+            // 4. Parabolic Dash-Leap & Double-Damage Demon-Cleaving Landing!
+            if (u.TanzenLeapTimer > 0f)
+            {
+                float dur = MathF.Max(0.2f, u.TanzenLeapDuration);
+                u.TanzenLeapTimer = MathF.Max(0f, u.TanzenLeapTimer - dt);
+                if (u.TanzenLeapTimer > 0.08f && u.TanzenLeapTargetId >= 0 &&
+                    _unitById.TryGetValue(u.TanzenLeapTargetId, out var ltTrack) && ltTrack.Hp > 0f && ltTrack.GarrisonedInId < 0)
+                {
+                    u.TanzenLeapEndX = Math.Clamp(ltTrack.X, -MapData.MapHalf + 2.5f, MapData.MapHalf - 2.5f);
+                    u.TanzenLeapEndZ = Math.Clamp(ltTrack.Z, -MapData.MapHalf + 2.5f, MapData.MapHalf - 2.5f);
+                }
+                float p = Math.Clamp(1f - u.TanzenLeapTimer / dur, 0f, 1f);
+                u.X = u.TanzenLeapStartX + (u.TanzenLeapEndX - u.TanzenLeapStartX) * p;
+                u.Z = u.TanzenLeapStartZ + (u.TanzenLeapEndZ - u.TanzenLeapStartZ) * p;
+                u.Y = Map.SampleHeight(u.X, u.Z) + MathF.Sin(p * MathF.PI) * 2.85f;
+                u.AnimState = UnitAnimState.Leap;
+                u.Vx = 0f; u.Vz = 0f;
+                if (u.TanzenLeapTimer <= 0f)
+                {
+                    u.X = u.TanzenLeapEndX;
+                    u.Z = u.TanzenLeapEndZ;
+                    u.Y = Map.SampleHeight(u.X, u.Z);
+                    int leapTargetId = u.TanzenLeapTargetId;
+                    u.TanzenLeapIsSkill1 = false;
+                    u.TanzenLeapTargetId = -1;
+
+                    _spatial.QueryRadius(u.X, u.Z, 4.2f, Units, _cleaveScratch);
+                    CopySpatialUnits(_cleaveScratch, _cleaveTargets);
+                    // Decapitate at most ONE Demon per leap (prefer focused target, else closest Demon).
+                    UnitEntity? singleDecapTarget = null;
+                    float bestDecapDist = float.MaxValue;
+                    for (int k = 0; k < _cleaveTargets.Count; k++)
+                    {
+                        var e = _cleaveTargets[k];
+                        if (e.Hp <= 0f || e.GarrisonedInId >= 0 || !AreTeamsHostile(u.Team, e.Team) ||
+                            IsAirborneUnit(e) || !IsDemonUnit(e)) continue;
+                        float d = Hypot(e.X - u.X, e.Z - u.Z);
+                        if (d > 4.0f + e.Radius * 0.5f) continue;
+                        if (e.Id == leapTargetId)
+                        {
+                            singleDecapTarget = e;
+                            break;
+                        }
+                        if (d < bestDecapDist)
+                        {
+                            bestDecapDist = d;
+                            singleDecapTarget = e;
+                        }
+                    }
+
+                    for (int k = 0; k < _cleaveTargets.Count; k++)
+                    {
+                        var e = _cleaveTargets[k];
+                        if (e.Hp <= 0f || e.GarrisonedInId >= 0 || !AreTeamsHostile(u.Team, e.Team) || IsAirborneUnit(e)) continue;
+                        if (Hypot(e.X - u.X, e.Z - u.Z) <= 4.0f + e.Radius * 0.5f)
+                        {
+                            bool decapitated = ReferenceEquals(e, singleDecapTarget) && TryTanzenDecapitateDemon(u, e, guaranteed: true);
+                            if (!decapitated)
+                            {
+                                float leapDmg = MathF.Round(ComputeUnitAttackOutput(u, e).damage * 2.0f);
+                                ApplyDamageToUnit(e, leapDmg, DamageType.Melee, u.Team, 0.34f, false, u.Id);
+                                if (e.Hp > 0f) ApplyKnockback(e, u.X, u.Z, 5.4f);
+                            }
+                        }
+                    }
+                    u.HeroCastAnimState = UnitAnimState.Attack2;
+                    u.HeroCastAnimTimer = 0.28f;
+                    EmitEvent(SimEventType.HeroTanzenWaterSlash, u.Team, u.X, u.Y + 1.0f, u.Z, u.Id, u.TanzenDemonBloodTimer > 0f ? "blood|leap_cleave" : "leap_cleave");
+                }
+                return true;
+            }
+
+            // 5. Passive Demon Hunter Auto-Leap: spots nearby Demon (2.4..11.5m), prepares 0.5s then leaps!
+            if (u.TanzenAutoLeapCooldown <= 0f && SunmoPeaceTimer <= 0f && u.Stance != Stance.StandGround &&
+                u.StunTimer <= 0f && u.GrappledByAnimalId < 0)
+            {
+                UnitEntity? nearDemon = null;
+                float bestD = 11.5f;
+                _spatial.QueryRadius(u.X, u.Z, 11.5f, Units, _cleaveScratch);
+                int uCount = Units.Count;
+                for (int k = 0; k < _cleaveScratch.Count; k++)
+                {
+                    int idx = _cleaveScratch[k];
+                    if ((uint)idx >= (uint)uCount) continue;
+                    var cand = Units[idx];
+                    if (cand.Hp <= 0f || cand.GarrisonedInId >= 0 || !AreTeamsHostile(u.Team, cand.Team) ||
+                        cand.StealthTimer > 0f || IsTrojanDisguised(cand) || !IsDemonUnit(cand) || IsAirborneUnit(cand)) continue;
+                    float d = Hypot(cand.X - u.X, cand.Z - u.Z);
+                    if (d >= 2.4f && d < bestD) { bestD = d; nearDemon = cand; }
+                }
+                if (nearDemon != null)
+                {
+                    u.TanzenAutoLeapCooldown = 7.5f;
+                    u.TanzenLeapWindupTimer = 0.50f;
+                    u.TanzenLeapTargetId = nearDemon.Id;
+                    u.TanzenLeapEndX = Math.Clamp(nearDemon.X, -MapData.MapHalf + 2.5f, MapData.MapHalf - 2.5f);
+                    u.TanzenLeapEndZ = Math.Clamp(nearDemon.Z, -MapData.MapHalf + 2.5f, MapData.MapHalf - 2.5f);
+                    u.TanzenLeapIsSkill1 = false;
+                    CancelPendingAttack(u);
+                    u.Waypoints.Clear();
+                    u.Vx = 0f; u.Vz = 0f;
+                    u.Rotation = MathF.Atan2(u.TanzenLeapEndX - u.X, u.TanzenLeapEndZ - u.Z);
+                    EmitEvent(SimEventType.HeroTanzenWindup, u.Team, u.X, u.Y + 0.9f, u.Z, u.Id);
+                    return true;
+                }
+            }
+
             return false;
         }
 
@@ -5307,6 +5802,45 @@ namespace KamisOfSengoku.Sim
                         latZ = (dx / hLen) * curve;
                     }
                     p.Pos = new Vec3(p.StartPos.X + dx * t + latX, p.StartPos.Y + dy * t + arc, p.StartPos.Z + dz * t + latZ);
+
+                    // Hero Tanzen Skill 2 (Whirlpool Blade Fury): deflects incoming hostile projectiles back!
+                    bool deflected = false;
+                    for (int ti = 0; ti < Units.Count; ti++)
+                    {
+                        var tu2 = Units[ti];
+                        if (tu2.Kind != UnitKind.HeroTanzen || tu2.Hp <= 0f || tu2.TanzenSpinTimer <= 0f) continue;
+                        if (p.Team >= 0 && !AreTeamsHostile(tu2.Team, p.Team)) continue;
+                        if (p.SourceUnitId == tu2.Id) continue;
+                        float pdx = p.Pos.X - tu2.X, pdz = p.Pos.Z - tu2.Z;
+                        if (pdx * pdx + pdz * pdz <= 3.85f * 3.85f && MathF.Abs(p.Pos.Y - (tu2.Y + 1.1f)) <= 4.2f)
+                        {
+                            int origShooterId = p.SourceUnitId;
+                            Vec3 backTarget = new(
+                                tu2.X + (p.StartPos.X - tu2.X),
+                                MathF.Max(Map.SampleHeight(p.StartPos.X, p.StartPos.Z) + 0.9f, p.StartPos.Y),
+                                tu2.Z + (p.StartPos.Z - tu2.Z));
+                            int newTargetId = -1;
+                            PendingTargetType newTargetType = PendingTargetType.Ground;
+                            if (origShooterId >= 0 && _unitById.TryGetValue(origShooterId, out var shooter) && shooter.Hp > 0f && AreTeamsHostile(tu2.Team, shooter.Team))
+                            {
+                                newTargetId = shooter.Id;
+                                newTargetType = PendingTargetType.Unit;
+                                backTarget = new Vec3(shooter.X, shooter.Y + 0.9f, shooter.Z);
+                            }
+                            p.Team = tu2.Team;
+                            p.SourceUnitId = tu2.Id;
+                            p.StartPos = p.Pos;
+                            p.TargetPos = backTarget;
+                            p.TargetId = newTargetId;
+                            p.TargetType = newTargetType;
+                            p.Progress = 0.02f;
+                            p.Speed *= 1.25f;
+                            EmitEvent(SimEventType.HeroTanzenDeflect, tu2.Team, p.Pos.X, p.Pos.Y, p.Pos.Z, tu2.Id);
+                            deflected = true;
+                            break;
+                        }
+                    }
+                    if (deflected) continue;
                 }
             }
         }
@@ -5314,7 +5848,8 @@ namespace KamisOfSengoku.Sim
         private void ResolveProjectileImpact(ProjectileEntity p)
         {
             bool isCannon = (p.Kind == ProjectileKind.Boulder);
-            bool isFireProj = p.IsFlaming || isCannon || p.Kind == ProjectileKind.DragonFireball || p.Kind == ProjectileKind.OniMagmaRock || p.Kind == ProjectileKind.FireBomb;
+            bool isPureFireProj = p.Kind == ProjectileKind.DragonFireball || p.Kind == ProjectileKind.OniMagmaRock || p.Kind == ProjectileKind.FireBomb;
+            bool isFireProj = p.IsFlaming || isCannon || isPureFireProj;
             float burnDps = p.Kind == ProjectileKind.DragonFireball ? 16f : (p.Kind == ProjectileKind.FireBomb ? 11f : (isCannon ? 9f : 8f));
             float effKnockback = isCannon ? MathF.Max(p.KnockbackForce, 3.8f) : p.KnockbackForce;
             if (p.SplashRadius > 0.1f)
@@ -5331,7 +5866,7 @@ namespace KamisOfSengoku.Sim
                     if (d <= p.SplashRadius + u.Radius)
                     {
                         float falloff = 1f - (d / (p.SplashRadius + u.Radius)) * 0.45f;
-                        ApplyDamageToUnit(u, MathF.Max(1f, MathF.Round(p.Damage * falloff)), p.DamageType, p.Team, 0.22f, isFireProj, p.SourceUnitId);
+                        ApplyDamageToUnit(u, MathF.Max(1f, MathF.Round(p.Damage * falloff)), p.DamageType, p.Team, 0.22f, isPureFireProj, p.SourceUnitId);
                         if (isCannon && u.Hp <= 0f)
                         {
                             EmitEvent(SimEventType.CorpseBlastLaunch, Math.Max(0, p.Team), p.TargetPos.X, p.TargetPos.Y, p.TargetPos.Z, u.Id);
@@ -5361,7 +5896,7 @@ namespace KamisOfSengoku.Sim
             }
             else if (p.TargetType == PendingTargetType.Unit && _unitById.TryGetValue(p.TargetId, out var u) && u.Hp > 0f)
             {
-                ApplyDamageToUnit(u, p.Damage, p.DamageType, p.Team, 0.22f, isFireProj, p.SourceUnitId);
+                ApplyDamageToUnit(u, p.Damage, p.DamageType, p.Team, 0.22f, isPureFireProj, p.SourceUnitId);
                 if (isCannon && u.Hp <= 0f)
                 {
                     EmitEvent(SimEventType.CorpseBlastLaunch, Math.Max(0, p.Team), p.TargetPos.X, p.TargetPos.Y, p.TargetPos.Z, u.Id);
@@ -5498,7 +6033,16 @@ namespace KamisOfSengoku.Sim
                 if (animal.GrappleTargetId >= 0 && _unitById.TryGetValue(animal.GrappleTargetId, out var g))
                     g.GrappledByAnimalId = -1;
 
-                if (animal.Kind == NatureKind.Deer)
+                if (animal.Kind == NatureKind.Deer && attacker != null && attacker.Kind == UnitKind.DemonSuuiba)
+                {
+                    animal.FoodRemaining = 0f;
+                    animal.DeathTimer = 99f;
+                    attacker.Hp = MathF.Min(attacker.MaxHp, attacker.Hp + 45f);
+                    attacker.SuuibaLivestockInstinctCooldown = 14.0f + _rng.NextFloat() * 8.0f;
+                    EmitEvent(SimEventType.DemonFeastKill, attacker.Team, animal.X, animal.Y + 0.8f, animal.Z, attacker.Id);
+                    EmitEvent(SimEventType.DemonSuuibaBloodNova, attacker.Team, animal.X, animal.Y + 0.7f, animal.Z, attacker.Id);
+                }
+                else if (animal.Kind == NatureKind.Deer)
                 {
                     animal.FoodRemaining = animal.FoodRemaining > 1f ? animal.FoodRemaining : 260f;
                     var carcass = new ResourceNode
@@ -5621,7 +6165,7 @@ namespace KamisOfSengoku.Sim
                             int idx = _spatialScratch[k];
                             if ((uint)idx >= (uint)uCount) continue;
                             var u = Units[idx];
-                            if (u.Hp <= 0f || u.GarrisonedInId >= 0 || u.StealthTimer > 0f) continue;
+                            if (u.Hp <= 0f || u.GarrisonedInId >= 0 || u.StealthTimer > 0f || IsTrojanDisguised(u)) continue;
                             float d = Hypot(u.X - a.X, u.Z - a.Z);
                             if (d <= spookDist) { spookDist = d; spookUnit = u; }
                         }
@@ -5780,7 +6324,7 @@ namespace KamisOfSengoku.Sim
                     {
                         if (_unitById.TryGetValue(a.TargetUnitId, out var curTarget) &&
                             curTarget.Hp > 0f && curTarget.GarrisonedInId < 0 &&
-                            TeamConstants.IsPlayableTeam(curTarget.Team) && curTarget.StealthTimer <= 0f &&
+                            TeamConstants.IsPlayableTeam(curTarget.Team) && curTarget.StealthTimer <= 0f && !IsTrojanDisguised(curTarget) &&
                             (!IsAirborneUnit(curTarget) || canHitAir) &&
                             Hypot(curTarget.X - a.HomePos.X, curTarget.Z - a.HomePos.Z) <= leashRad &&
                             Hypot(a.X - a.HomePos.X, a.Z - a.HomePos.Z) <= leashRad)
@@ -5803,7 +6347,7 @@ namespace KamisOfSengoku.Sim
                             int idx = _spatialScratch[k];
                             if ((uint)idx >= (uint)uCount) continue;
                             var u = Units[idx];
-                            if (!TeamConstants.IsPlayableTeam(u.Team) || u.Hp <= 0f || u.GarrisonedInId >= 0 || u.StealthTimer > 0f) continue;
+                            if (!TeamConstants.IsPlayableTeam(u.Team) || u.Hp <= 0f || u.GarrisonedInId >= 0 || u.StealthTimer > 0f || IsTrojanDisguised(u)) continue;
                             if (IsAirborneUnit(u) && !canHitAir) continue;
                             if (Hypot(u.X - a.HomePos.X, u.Z - a.HomePos.Z) > aggroRad) continue;
                             float d = Hypot(u.X - a.X, u.Z - a.Z);
@@ -5946,7 +6490,7 @@ namespace KamisOfSengoku.Sim
 
         private UnitEntity? FindNearestHostileUnit(
             float x, float z, int myTeam, float maxRange, float minRange, bool canHitAir,
-            bool allowNeutralShumon = true, bool prioritizeCombat = false)
+            bool allowNeutralShumon = true, bool prioritizeCombat = false, bool canTargetTrojan = false)
         {
             _spatial.QueryRadius(x, z, maxRange, Units, _spatialScratch);
             UnitEntity? bestCombat = null;
@@ -5963,7 +6507,7 @@ namespace KamisOfSengoku.Sim
                 if (u.Hp <= 0f || u.GarrisonedInId >= 0 || !AreTeamsHostile(myTeam, u.Team)) continue;
                 if (u.Team == TeamConstants.NeutralPeasants || u.Team == TeamConstants.NeutralEdoia || u.Team == TeamConstants.NeutralQuest) continue;
                 if (!allowNeutralShumon && u.Team == TeamConstants.NeutralShumon) continue;
-                if (u.StealthTimer > 0f) continue;
+                if (u.StealthTimer > 0f || (!canTargetTrojan && IsTrojanDisguised(u))) continue;
                 if (!canHitAir && IsAirborneUnit(u)) continue;
                 float d = Hypot(u.X - x, u.Z - z);
                 if (d < minRange || d > maxRange) continue;
@@ -6017,6 +6561,120 @@ namespace KamisOfSengoku.Sim
                 if (d <= bestD) { bestD = d; best = a; }
             }
             return best;
+        }
+
+        // =========================================================================
+        // TROJAN RAM BOMB CART (STEALTH DISGUISE & EXPLOSIVE DETONATION)
+        // =========================================================================
+
+        internal static bool IsTrojanDisguised(UnitEntity u) => u.Kind == UnitKind.RamBombCart;
+        internal static bool IsTrojanDisguisedFor(UnitEntity target, UnitKind attackerKind) =>
+            IsTrojanDisguised(target) && attackerKind != UnitKind.DemonSuuiba && attackerKind != UnitKind.RamBombCart;
+
+        public int DetonateCarts(IReadOnlyList<int> unitIds)
+        {
+            int count = 0;
+            for (int i = 0; i < unitIds.Count; i++)
+            {
+                if (_unitById.TryGetValue(unitIds[i], out var u) && u.Kind == UnitKind.RamBombCart && u.Hp > 0f && u.GarrisonedInId < 0)
+                {
+                    DetonateRamBombCart(u);
+                    count++;
+                }
+            }
+            return count;
+        }
+
+        private bool CheckRamBombCartContactDetonation(UnitEntity cart)
+        {
+            if (cart.Hp <= 0f || cart.Kind != UnitKind.RamBombCart || cart.GarrisonedInId >= 0) return false;
+            int orderedUnitId = cart.Order.Kind == OrderKind.AttackUnit ? cart.Order.TargetId : -1;
+            int orderedBldgId = cart.Order.Kind == OrderKind.AttackBuilding ? cart.Order.TargetId : -1;
+            _spatial.QueryRadius(cart.X, cart.Z, cart.Radius + 2.2f, Units, _cleaveScratch);
+            int uCount = Units.Count;
+            for (int k = 0; k < _cleaveScratch.Count; k++)
+            {
+                int idx = _cleaveScratch[k];
+                if ((uint)idx >= (uint)uCount) continue;
+                var enemy = Units[idx];
+                if (enemy.Id == cart.Id || enemy.Hp <= 0f || enemy.GarrisonedInId >= 0 || IsAirborneUnit(enemy)) continue;
+                if (enemy.Team == TeamConstants.NeutralEdoia || enemy.Team == TeamConstants.NeutralQuest) continue;
+                bool isExplicitTarget = enemy.Id == orderedUnitId;
+                if (!isExplicitTarget && (!AreTeamsHostile(cart.Team, enemy.Team) || enemy.Team == TeamConstants.NeutralPeasants)) continue;
+                if (Hypot(enemy.X - cart.X, enemy.Z - cart.Z) <= cart.Radius + enemy.Radius + 0.95f)
+                {
+                    DetonateRamBombCart(cart);
+                    return true;
+                }
+            }
+            for (int bi = 0; bi < Buildings.Count; bi++)
+            {
+                var b = Buildings[bi];
+                if (b.Hp <= 0f || b.Team == TeamConstants.NeutralEdoia || b.Team == TeamConstants.NeutralQuest) continue;
+                bool isExplicitTarget = b.Id == orderedBldgId;
+                if (!isExplicitTarget && (!AreTeamsHostile(cart.Team, b.Team) || b.Team == TeamConstants.NeutralPeasants)) continue;
+                if (ComputeDistanceToBuildingSurface(b, cart.X, cart.Z) <= cart.Radius + 1.05f)
+                {
+                    DetonateRamBombCart(cart);
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private void DetonateRamBombCart(UnitEntity cart, bool fromDeath = false, int killerTeam = -1, int killerUnitId = -1)
+        {
+            if (cart.Kind != UnitKind.RamBombCart || cart.AnimState == UnitAnimState.Death) return;
+            if (!fromDeath && cart.Hp <= 0f) return;
+            float cx = cart.X, cy = cart.Y, cz = cart.Z;
+            int team = cart.Team;
+            int cartId = cart.Id;
+
+            cart.Vx = 0f;
+            cart.Vz = 0f;
+            cart.Waypoints.Clear();
+            cart.QueuedOrders.Clear();
+            cart.Hp = 0f;
+            cart.AnimState = UnitAnimState.Death;
+            HandleUnitDeath(cart, killerTeam >= 0 ? killerTeam : team, killerUnitId);
+
+            // Massive AoE blast vs ALL units (enemies, NeutralPeasants, AND own/allied units! 265 dmg with 55% edge falloff)
+            const float unitBlastRad = 6.0f;
+            _spatial.QueryRadius(cx, cz, unitBlastRad, Units, _cleaveScratch);
+            var localTargets = new List<UnitEntity>(_cleaveScratch.Count);
+            CopySpatialUnits(_cleaveScratch, localTargets);
+            for (int k = 0; k < localTargets.Count; k++)
+            {
+                var u = localTargets[k];
+                if (u.Id == cartId || u.Hp <= 0f || u.GarrisonedInId >= 0) continue;
+                if (u.Team == TeamConstants.NeutralEdoia || u.Team == TeamConstants.NeutralQuest) continue;
+                if (u.Team != team && AreTeamsAllied(team, u.Team)) continue;
+                float d = Hypot(u.X - cx, u.Z - cz);
+                float falloff = Math.Clamp(1.0f - 0.45f * (d / unitBlastRad), 0.55f, 1.0f);
+                ApplyDamageToUnit(u, MathF.Round(265f * falloff), DamageType.Siege, team, 0.36f, false, cartId);
+                if (u.Hp > 0f)
+                {
+                    IgniteUnit(u, 3.5f, 9f, team, cartId);
+                    ApplyKnockback(u, cx, cz, 4.2f * falloff);
+                }
+            }
+
+            // Devastating Siege bonus vs ALL buildings (enemies, NeutralPeasants incl. storm-damaged houses, AND own buildings — NEVER teammates!)
+            const float bldgBlastRad = 6.6f;
+            for (int bi = Buildings.Count - 1; bi >= 0; bi--)
+            {
+                var b = Buildings[bi];
+                if (b.Hp <= 0f || b.Team == TeamConstants.NeutralEdoia || b.Team == TeamConstants.NeutralQuest) continue;
+                if (b.Team != team && AreTeamsAllied(team, b.Team)) continue;
+                float edgeD = ComputeDistanceToBuildingSurface(b, cx, cz);
+                if (edgeD <= bldgBlastRad)
+                {
+                    float bFalloff = Math.Clamp(1.0f - 0.35f * (edgeD / bldgBlastRad), 0.65f, 1.0f);
+                    ApplyDamageToBuilding(b, MathF.Round(680f * bFalloff), DamageType.Siege, team);
+                }
+            }
+
+            EmitEvent(SimEventType.RamCartExplode, team, cx, cy + 0.6f, cz, cartId);
         }
     }
 }

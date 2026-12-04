@@ -27,34 +27,44 @@ const KEYART_FILENAME := "main_menu_keyart.png"
 
 const CLAN_DEFS := [
 	{
-		"key": "oda", "name": "Клан Ода", "short": "Ода", "kanji": "織田", "color": "#c93126",
+		"key": "oda", "name": "Клан Ода", "name_en": "Clan Oda", "short": "Ода", "short_en": "Oda", "kanji": "織田", "color": "#c93126",
 		"icon": "icons/civ_oda.png", "unit_icon": "icons/unit_oda_tanegashima.png",
 		"unique": "Залповый стрелок Ода — двойной залп тэппо",
-		"bonuses": "Асигару дешевле на 20%  ·  Стрелки +15% к урону  ·  Кузницы на 15% быстрее"
+		"unique_en": "Oda Three-Rank Tanegashima — double armor-piercing teppo volley",
+		"bonuses": "Асигару дешевле на 20%  ·  Стрелки +15% к урону  ·  Кузницы на 15% быстрее",
+		"bonuses_en": "Ashigaru 20% cheaper  ·  Gunpowder +15% damage  ·  Forges 15% faster"
 	},
 	{
-		"key": "takeda", "name": "Клан Такэда", "short": "Такэда", "kanji": "武田", "color": "#d97724",
+		"key": "takeda", "name": "Клан Такэда", "name_en": "Clan Takeda", "short": "Такэда", "short_en": "Takeda", "kanji": "武田", "color": "#d97724",
 		"icon": "icons/civ_takeda.png", "unit_icon": "icons/unit_takeda_akazonae.png",
 		"unique": "Алый всадник Акадзонаэ — огненный натиск",
-		"bonuses": "Конница +20% здоровья и +10% скорости  ·  Фермы дешевле на 25%  ·  Дух +15%"
+		"unique_en": "Takeda Akazonae — fiery shock cavalry charge",
+		"bonuses": "Конница +20% здоровья и +10% скорости  ·  Фермы дешевле на 25%  ·  Дух +15%",
+		"bonuses_en": "Cavalry +20% HP & +10% speed  ·  Farms 25% cheaper  ·  Spirit +15%"
 	},
 	{
-		"key": "tokugawa", "name": "Клан Токугава", "short": "Токугава", "kanji": "徳川", "color": "#2458a8",
+		"key": "tokugawa", "name": "Клан Токугава", "name_en": "Clan Tokugawa", "short": "Токугава", "short_en": "Tokugawa", "kanji": "徳川", "color": "#2458a8",
 		"icon": "icons/civ_tokugawa.png", "unit_icon": "icons/unit_tokugawa_hatamoto.png",
 		"unique": "Страж Хатамото — элитная броня и аура защиты",
-		"bonuses": "Прочность зданий растёт с эпохой  ·  Добыча камня +20%  ·  Святилища +25% духа"
+		"unique_en": "Hatamoto Guard — heavy armor & allied damage reduction aura",
+		"bonuses": "Прочность зданий растёт с эпохой  ·  Добыча камня +20%  ·  Святилища +25% духа",
+		"bonuses_en": "Building HP scales per Age  ·  Stone +20%  ·  Shrines +25% Spirit"
 	},
 	{
-		"key": "iga", "name": "Клан Ига", "short": "Ига", "kanji": "伊賀", "color": "#6b38ab",
+		"key": "iga", "name": "Клан Ига", "name_en": "Clan Iga", "short": "Ига", "short_en": "Iga", "kanji": "伊賀", "color": "#6b38ab",
 		"icon": "icons/civ_iga.png", "unit_icon": "icons/unit_iga_jonin.png",
 		"unique": "Дзёнин Ига — веер ядовитых кунаев",
-		"bonuses": "Пехота быстрее на 12%  ·  Золото за каждого поверженного  ·  Быстрый рывок"
+		"unique_en": "Iga Jonin — triple fan of poisoned kunai",
+		"bonuses": "Пехота быстрее на 12%  ·  Золото за каждого поверженного  ·  Быстрый рывок",
+		"bonuses_en": "Infantry 12% faster  ·  Gold bounty per kill  ·  Faster smoke dash"
 	},
 	{
-		"key": "uesugi", "name": "Клан Уэсуги", "short": "Уэсуги", "kanji": "上杉", "color": "#1f7a73",
+		"key": "uesugi", "name": "Клан Уэсуги", "name_en": "Clan Uesugi", "short": "Уэсуги", "short_en": "Uesugi", "kanji": "上杉", "color": "#1f7a73",
 		"icon": "icons/civ_uesugi.png", "unit_icon": "icons/unit_uesugi_yamabushi.png",
 		"unique": "Оммёдзи Ямабуси — духовные взрывы и исцеление",
-		"bonuses": "Самураи и монахи +15% здоровья  ·  Силы Кисти дешевле на 15%  ·  Дух в бою"
+		"unique_en": "Yamabushi Mystic — ranged AoE spirit orbs & healing",
+		"bonuses": "Самураи и монахи +15% здоровья  ·  Силы Кисти дешевле на 15%  ·  Дух в бою",
+		"bonuses_en": "Samurai & Monks +15% HP & regen  ·  Brush powers 15% cheaper  ·  Spirit on kill"
 	},
 ]
 
@@ -93,7 +103,26 @@ var _training_clan_bonuses: Label
 # Skirmish parameters
 var _diff_opt: OptionButton
 var _players_opt: OptionButton
+var _team_mode_opt: OptionButton
+var _roster_box: VBoxContainer
+var _roster_rows: Array[Dictionary] = []
+var _team_warn_lbl: Label
+var _skirmish_cta: Button
 var _reveal_check: CheckBox
+var _current_team_mode_key: String = "ffa"
+var _syncing_skirmish_teams: bool = false
+
+const TEAM_PRESETS := [
+	{"key": "ffa", "label": "Каждый за себя (FFA)", "label_en": "Free For All (FFA)", "players": 0, "teams": []},
+	{"key": "diplomacy", "label": "Дипломатия (союзы в бою)", "label_en": "Diplomacy (Dynamic Alliances)", "players": 0, "teams": []},
+	{"key": "2v2", "label": "Команды 2 на 2", "label_en": "Teams 2 vs 2", "players": 4, "teams": [0, 0, 1, 1]},
+	{"key": "3v3", "label": "Команды 3 на 3", "label_en": "Teams 3 vs 3", "players": 6, "teams": [0, 0, 0, 1, 1, 1]},
+	{"key": "1v2", "label": "Команды 1 на 2", "label_en": "Teams 1 vs 2", "players": 3, "teams": [0, 1, 1]},
+	{"key": "2v1", "label": "Команды 2 на 1", "label_en": "Teams 2 vs 1", "players": 3, "teams": [0, 0, 1]},
+	{"key": "2v3", "label": "Команды 2 на 3", "label_en": "Teams 2 vs 3", "players": 5, "teams": [0, 0, 1, 1, 1]},
+	{"key": "2v2v2", "label": "Команды 2 на 2 на 2", "label_en": "Teams 2 vs 2 vs 2", "players": 6, "teams": [0, 0, 1, 1, 2, 2]},
+	{"key": "custom", "label": "Вручную", "label_en": "Custom Teams", "players": 0, "teams": []},
+]
 
 
 func _ready() -> void:
@@ -365,7 +394,7 @@ func _build_home_page() -> void:
 	col.add_child(nav_stack)
 
 	var nav_items := [
-		{ "label": "Новая битва",   "action": func() -> void: _switch_page(MenuPage.SKIRMISH) },
+		{ "label": "Новая битва",   "action": func() -> void: _open_skirmish_preset("ffa") },
 		{ "label": "Обучение",      "action": func() -> void: _launch_match("tutorial") },
 		{ "label": "Сетевая игра",  "action": func() -> void: _switch_page(MenuPage.MULTIPLAYER) },
 		{ "label": "Тренировка",    "action": func() -> void: _switch_page(MenuPage.TRAINING) },
@@ -577,6 +606,7 @@ func _populate_clan_picker(parent: VBoxContainer, btn_dict: Dictionary) -> Dicti
 
 		var n_lbl := Label.new()
 		n_lbl.text = str(cd["short"])
+		n_lbl.set_meta("_loc_en", str(cd["short_en"]))
 		n_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		JapaneseUiTheme.style_sumi_label(n_lbl, 14, JapaneseUiTheme.COL_SUMI_INK, true)
 		n_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -628,15 +658,18 @@ func _populate_clan_picker(parent: VBoxContainer, btn_dict: Dictionary) -> Dicti
 	ph.add_child(tv)
 
 	var c_title := Label.new()
+	c_title.set_meta("_loc_dynamic", true)
 	JapaneseUiTheme.style_display_label(c_title, 18, JapaneseUiTheme.COL_CRIMSON_INK, false)
 	tv.add_child(c_title)
 
 	var c_uniq := Label.new()
+	c_uniq.set_meta("_loc_dynamic", true)
 	c_uniq.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	JapaneseUiTheme.style_sumi_label(c_uniq, 14, JapaneseUiTheme.COL_SUMI_INK, true)
 	tv.add_child(c_uniq)
 
 	var c_bon := Label.new()
+	c_bon.set_meta("_loc_dynamic", true)
 	c_bon.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	JapaneseUiTheme.style_sumi_label(c_bon, 14, JapaneseUiTheme.COL_SUMI_SUB, false)
 	tv.add_child(c_bon)
@@ -684,12 +717,101 @@ func _build_skirmish_page() -> void:
 	_players_opt = OptionButton.new()
 	_players_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_players_opt.custom_minimum_size = Vector2(0.0, 40.0)
-	for pc in [2, 3, 4, 5]:
+	for pc in [2, 3, 4, 5, 6]:
 		_players_opt.add_item(JapaneseUiTheme.format_clan_count(pc), pc)
 	_players_opt.select(0)
 	_players_opt.add_theme_font_size_override("font_size", 15)
+	_players_opt.item_selected.connect(func(_i: int) -> void: _on_skirmish_players_changed())
 	JapaneseUiTheme.apply_urushi_button(_players_opt, Color.WHITE, 14, 6, false, false)
 	cfg.add_child(_players_opt)
+
+	cfg.add_child(_make_washi_field_label("Формат команд"))
+	_team_mode_opt = OptionButton.new()
+	_team_mode_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_team_mode_opt.custom_minimum_size = Vector2(0.0, 40.0)
+	for tidx in range(TEAM_PRESETS.size()):
+		var tp: Dictionary = TEAM_PRESETS[tidx]
+		_team_mode_opt.add_item(str(tp["label"]), tidx)
+	_team_mode_opt.select(0)
+	_team_mode_opt.add_theme_font_size_override("font_size", 15)
+	_team_mode_opt.item_selected.connect(func(idx: int) -> void: _on_team_mode_selected(idx))
+	JapaneseUiTheme.apply_urushi_button(_team_mode_opt, Color.WHITE, 14, 6, false, false)
+	cfg.add_child(_team_mode_opt)
+
+	var roster_panel := PanelContainer.new()
+	var rp_st := StyleBoxFlat.new()
+	rp_st.bg_color = Color(0.945, 0.896, 0.796, 0.90)
+	rp_st.border_color = Color(0.62, 0.48, 0.28, 0.55)
+	rp_st.set_border_width_all(1)
+	rp_st.set_corner_radius_all(8)
+	rp_st.set_content_margin_all(10)
+	roster_panel.add_theme_stylebox_override("panel", rp_st)
+	body.add_child(roster_panel)
+
+	var rv_outer := VBoxContainer.new()
+	rv_outer.add_theme_constant_override("separation", 6)
+	roster_panel.add_child(rv_outer)
+
+	var rh_lbl := Label.new()
+	rh_lbl.text = "СОСТАВ КОМАНД И КЛАНЫ"
+	JapaneseUiTheme.style_ui_bold_label(rh_lbl, 12, JapaneseUiTheme.COL_CRIMSON_INK)
+	rv_outer.add_child(rh_lbl)
+
+	_roster_box = VBoxContainer.new()
+	_roster_box.add_theme_constant_override("separation", 4)
+	rv_outer.add_child(_roster_box)
+
+	var default_cycle := ["oda", "takeda", "tokugawa", "iga", "uesugi", "oda"]
+	_roster_rows.clear()
+	for sidx in range(6):
+		var rrow := HBoxContainer.new()
+		rrow.add_theme_constant_override("separation", 8)
+		_roster_box.add_child(rrow)
+
+		var sl_lbl := Label.new()
+		sl_lbl.custom_minimum_size = Vector2(96.0, 0.0)
+		sl_lbl.text = "Игрок (Вы)" if sidx == 0 else ("ИИ #%d" % sidx)
+		JapaneseUiTheme.style_sumi_label(sl_lbl, 13, JapaneseUiTheme.COL_CRIMSON_INK if sidx == 0 else JapaneseUiTheme.COL_SUMI_INK, sidx == 0)
+		rrow.add_child(sl_lbl)
+
+		var c_opt := OptionButton.new()
+		c_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		c_opt.custom_minimum_size = Vector2(0.0, 30.0)
+		c_opt.add_theme_font_size_override("font_size", 13)
+		for cd_i in range(CLAN_DEFS.size()):
+			var cd: Dictionary = CLAN_DEFS[cd_i]
+			c_opt.add_item("%s · %s" % [str(cd["name"]), str(cd["kanji"])], cd_i)
+		var def_civ: String = default_cycle[sidx]
+		for cd_i in range(CLAN_DEFS.size()):
+			if str(CLAN_DEFS[cd_i]["key"]) == def_civ:
+				c_opt.select(cd_i)
+				break
+		var row_slot := sidx
+		c_opt.item_selected.connect(func(cidx: int) -> void:
+			if row_slot == 0 and cidx >= 0 and cidx < CLAN_DEFS.size():
+				_selected_civ = str(CLAN_DEFS[cidx]["key"])
+				_refresh_clan_visuals()
+		)
+		JapaneseUiTheme.apply_urushi_button(c_opt, Color.WHITE, 12, 4, false, false)
+		rrow.add_child(c_opt)
+
+		var t_opt := OptionButton.new()
+		t_opt.custom_minimum_size = Vector2(130.0, 30.0)
+		t_opt.add_theme_font_size_override("font_size", 13)
+		for team_i in range(6):
+			t_opt.add_item("Команда %d" % (team_i + 1), team_i)
+		t_opt.select(sidx)
+		t_opt.item_selected.connect(func(_ti: int) -> void: _on_roster_team_changed())
+		JapaneseUiTheme.apply_urushi_button(t_opt, Color.WHITE, 12, 4, false, false)
+		rrow.add_child(t_opt)
+
+		_roster_rows.append({"row": rrow, "label": sl_lbl, "civ": c_opt, "team": t_opt})
+
+	_team_warn_lbl = Label.new()
+	_team_warn_lbl.visible = false
+	_team_warn_lbl.text = "Выберите минимум 2 разные команды для запуска битвы."
+	JapaneseUiTheme.style_sumi_label(_team_warn_lbl, 13, JapaneseUiTheme.COL_CRIMSON_INK, true)
+	rv_outer.add_child(_team_warn_lbl)
 
 	_reveal_check = CheckBox.new()
 	_reveal_check.text = "Открыть карту"
@@ -703,14 +825,15 @@ func _build_skirmish_page() -> void:
 	_reveal_check.add_theme_color_override("font_hover_pressed_color", JapaneseUiTheme.COL_CRIMSON_INK)
 	body.add_child(_reveal_check)
 
-	var cta := Button.new()
-	cta.text = "Начать поход"
-	cta.custom_minimum_size = Vector2(280.0, 54.0)
-	cta.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	cta.add_theme_font_size_override("font_size", 20)
-	JapaneseUiTheme.apply_hanko_button(cta, 26, 8, Color.WHITE, true)
-	cta.pressed.connect(func() -> void: _launch_match("skirmish"))
-	body.add_child(cta)
+	_skirmish_cta = Button.new()
+	_skirmish_cta.text = "Начать поход"
+	_skirmish_cta.custom_minimum_size = Vector2(280.0, 54.0)
+	_skirmish_cta.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_skirmish_cta.add_theme_font_size_override("font_size", 20)
+	JapaneseUiTheme.apply_hanko_button(_skirmish_cta, 26, 8, Color.WHITE, true)
+	_skirmish_cta.pressed.connect(func() -> void: _launch_match("skirmish"))
+	body.add_child(_skirmish_cta)
+	_sync_skirmish_roster()
 
 
 func _build_training_page() -> void:
@@ -794,10 +917,12 @@ func _switch_page(target: int, instant: bool = false) -> void:
 			JapaneseUiTheme.reveal_modal_centered(_home_page, 0.20)
 	elif target == MenuPage.SKIRMISH:
 		_refresh_clan_visuals()
+		Loc.apply_to_tree(self)
 		if not instant:
 			JapaneseUiTheme.reveal_modal_centered(_skirmish_page, 0.18)
 	elif target == MenuPage.TRAINING:
 		_refresh_clan_visuals()
+		Loc.apply_to_tree(self)
 		if not instant:
 			JapaneseUiTheme.reveal_modal_centered(_training_page, 0.18)
 	elif target == MenuPage.SETTINGS:
@@ -808,6 +933,7 @@ func _switch_page(target: int, instant: bool = false) -> void:
 
 
 func _refresh_clan_visuals() -> void:
+	var en := Loc.is_en()
 	for cd in CLAN_DEFS:
 		var ckey: String = str(cd["key"])
 		var is_sel := (ckey == _selected_civ)
@@ -820,9 +946,10 @@ func _refresh_clan_visuals() -> void:
 
 		if is_sel:
 			var utex := GameSettings.load_icon(str(cd["unit_icon"]))
-			var full_title := "%s  ·  %s" % [str(cd["name"]), str(cd["kanji"])]
-			var uniq_str := "Уникальный воин: %s" % str(cd["unique"])
-			var bon_str := str(cd["bonuses"])
+			var cname := str(cd["name_en"]) if en else str(cd["name"])
+			var full_title := "%s  ·  %s" % [cname, str(cd["kanji"])]
+			var uniq_str := ("Unique Unit: %s" % str(cd["unique_en"])) if en else ("Уникальный воин: %s" % str(cd["unique"]))
+			var bon_str := str(cd["bonuses_en"]) if en else str(cd["bonuses"])
 
 			if _skirmish_unit_icon != null:
 				_skirmish_unit_icon.texture = utex
@@ -834,6 +961,110 @@ func _refresh_clan_visuals() -> void:
 				_training_clan_title.text = full_title
 				_training_clan_unique.text = uniq_str
 				_training_clan_bonuses.text = bon_str
+
+	if not _roster_rows.is_empty():
+		var c_opt0: OptionButton = _roster_rows[0]["civ"]
+		for cd_i in range(CLAN_DEFS.size()):
+			if str(CLAN_DEFS[cd_i]["key"]) == _selected_civ:
+				c_opt0.select(cd_i)
+				break
+
+
+func _open_skirmish_preset(preset_key: String) -> void:
+	_current_team_mode_key = preset_key
+	if _team_mode_opt != null:
+		for i in range(TEAM_PRESETS.size()):
+			if str(TEAM_PRESETS[i]["key"]) == preset_key:
+				_syncing_skirmish_teams = true
+				_team_mode_opt.select(i)
+				_syncing_skirmish_teams = false
+				_on_team_mode_selected(i)
+				break
+	_switch_page(MenuPage.SKIRMISH)
+
+
+func _on_team_mode_selected(idx: int) -> void:
+	if _syncing_skirmish_teams or idx < 0 or idx >= TEAM_PRESETS.size():
+		return
+	var tp: Dictionary = TEAM_PRESETS[idx]
+	var key: String = str(tp["key"])
+	_current_team_mode_key = key
+	_syncing_skirmish_teams = true
+	var p_need := int(tp.get("players", 0))
+	if p_need >= 2 and _players_opt != null:
+		for pi in range(_players_opt.item_count):
+			if _players_opt.get_item_id(pi) == p_need:
+				_players_opt.select(pi)
+				break
+	var teams_arr: Array = tp.get("teams", [])
+	for sidx in range(_roster_rows.size()):
+		var t_opt: OptionButton = _roster_rows[sidx]["team"]
+		if key == "ffa" or key == "diplomacy":
+			t_opt.select(sidx)
+		elif not teams_arr.is_empty() and sidx < teams_arr.size():
+			t_opt.select(clampi(int(teams_arr[sidx]), 0, 5))
+		elif key != "custom":
+			t_opt.select(sidx)
+	_syncing_skirmish_teams = false
+	_sync_skirmish_roster()
+
+
+func _on_skirmish_players_changed() -> void:
+	if _syncing_skirmish_teams:
+		return
+	if _current_team_mode_key != "ffa" and _current_team_mode_key != "diplomacy" and _current_team_mode_key != "custom":
+		_current_team_mode_key = "custom"
+		if _team_mode_opt != null:
+			_syncing_skirmish_teams = true
+			_team_mode_opt.select(TEAM_PRESETS.size() - 1)
+			_syncing_skirmish_teams = false
+	_sync_skirmish_roster()
+
+
+func _on_roster_team_changed() -> void:
+	if _syncing_skirmish_teams:
+		return
+	_current_team_mode_key = "custom"
+	if _team_mode_opt != null:
+		_syncing_skirmish_teams = true
+		_team_mode_opt.select(TEAM_PRESETS.size() - 1)
+		_syncing_skirmish_teams = false
+	_validate_skirmish_teams()
+
+
+func _sync_skirmish_roster() -> void:
+	var pc := _players_opt.get_selected_id() if _players_opt != null else 2
+	var is_dip := (_current_team_mode_key == "diplomacy")
+	for sidx in range(_roster_rows.size()):
+		var rdict: Dictionary = _roster_rows[sidx]
+		var rrow: Control = rdict["row"]
+		var t_opt: OptionButton = rdict["team"]
+		rrow.visible = (sidx < pc)
+		t_opt.disabled = is_dip
+		if is_dip:
+			t_opt.select(sidx)
+	_validate_skirmish_teams()
+
+
+func _validate_skirmish_teams() -> bool:
+	var pc := _players_opt.get_selected_id() if _players_opt != null else 2
+	var is_dip := (_current_team_mode_key == "diplomacy")
+	if is_dip:
+		if _team_warn_lbl != null:
+			_team_warn_lbl.visible = false
+		if _skirmish_cta != null:
+			_skirmish_cta.disabled = false
+		return true
+	var distinct := {}
+	for sidx in range(mini(pc, _roster_rows.size())):
+		var t_opt: OptionButton = _roster_rows[sidx]["team"]
+		distinct[t_opt.get_selected_id()] = true
+	var ok := distinct.size() >= 2
+	if _team_warn_lbl != null:
+		_team_warn_lbl.visible = not ok
+	if _skirmish_cta != null:
+		_skirmish_cta.disabled = not ok
+	return ok
 
 
 func _open_multiplayer_lobby() -> void:
@@ -871,12 +1102,30 @@ func _on_mp_match_started(init_dict: Dictionary) -> void:
 		gs.reveal_map = bool(init_dict.get("reveal_map", false))
 		gs.seed = int(init_dict.get("seed", gs.seed))
 		gs.start_at_night = false
+		gs.diplomacy_mode = bool(init_dict.get("diplomacy_mode", false))
+		var ta: Variant = init_dict.get("team_alliances", PackedInt32Array())
+		if ta is PackedInt32Array:
+			gs.team_alliances = ta as PackedInt32Array
+		elif ta is Array:
+			var tap := PackedInt32Array()
+			for v in (ta as Array):
+				tap.append(int(v))
+			gs.team_alliances = tap
+		else:
+			gs.team_alliances = PackedInt32Array()
 		var slot_civs: Variant = init_dict.get("slot_civs", [])
 		var my_team: int = int(init_dict.get("your_team", 0))
-		if slot_civs is PackedStringArray and my_team >= 0 and my_team < (slot_civs as PackedStringArray).size():
-			gs.player_civ = str((slot_civs as PackedStringArray)[my_team])
-		elif slot_civs is Array and my_team >= 0 and my_team < (slot_civs as Array).size():
-			gs.player_civ = str((slot_civs as Array)[my_team])
+		if slot_civs is PackedStringArray:
+			gs.slot_civs = slot_civs as PackedStringArray
+			if my_team >= 0 and my_team < (slot_civs as PackedStringArray).size():
+				gs.player_civ = str((slot_civs as PackedStringArray)[my_team])
+		elif slot_civs is Array:
+			var scp := PackedStringArray()
+			for v in (slot_civs as Array):
+				scp.append(str(v))
+			gs.slot_civs = scp
+			if my_team >= 0 and my_team < scp.size():
+				gs.player_civ = str(scp[my_team])
 
 	get_tree().change_scene_to_file("res://scenes/main_battlefield.tscn")
 
@@ -903,6 +1152,9 @@ func _launch_match(mode_name: String) -> void:
 			gs.difficulty = "easy"
 			gs.player_count = 2
 			gs.reveal_map = true
+			gs.diplomacy_mode = false
+			gs.team_alliances = PackedInt32Array()
+			gs.slot_civs = PackedStringArray()
 		elif mode_name == "tutorial":
 			gs.player_civ = "oda"
 			gs.difficulty = "easy"
@@ -910,11 +1162,32 @@ func _launch_match(mode_name: String) -> void:
 			gs.reveal_map = false
 			gs.seed = 202607
 			gs.seed_explicit = true
+			gs.diplomacy_mode = false
+			gs.team_alliances = PackedInt32Array()
+			gs.slot_civs = PackedStringArray()
 		else:
+			if not _validate_skirmish_teams():
+				return
 			var diffs := ["easy", "normal", "hard"]
 			gs.difficulty = diffs[clampi(_diff_opt.selected if _diff_opt != null else 1, 0, 2)]
 			gs.player_count = _players_opt.get_selected_id() if _players_opt != null else 2
 			gs.reveal_map = _reveal_check.button_pressed if _reveal_check != null else false
+			gs.diplomacy_mode = (_current_team_mode_key == "diplomacy")
+			var sc := PackedStringArray()
+			var ta := PackedInt32Array()
+			for sidx in range(6):
+				if sidx < _roster_rows.size():
+					var c_opt: OptionButton = _roster_rows[sidx]["civ"]
+					var t_opt: OptionButton = _roster_rows[sidx]["team"]
+					var ci := clampi(c_opt.get_selected_id(), 0, CLAN_DEFS.size() - 1)
+					var ckey := _selected_civ if sidx == 0 else str(CLAN_DEFS[ci]["key"])
+					sc.append(ckey)
+					ta.append(sidx if gs.diplomacy_mode else clampi(t_opt.get_selected_id(), 0, 5))
+				else:
+					sc.append(_selected_civ if sidx == 0 else str(CLAN_DEFS[sidx % CLAN_DEFS.size()]["key"]))
+					ta.append(sidx)
+			gs.slot_civs = sc
+			gs.team_alliances = ta
 
 	get_tree().change_scene_to_file("res://scenes/main_battlefield.tscn")
 

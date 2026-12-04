@@ -415,15 +415,15 @@ shadow_mesh = SubResource("ArrayMesh_puojt")
 radius = 0.42
 height = 0.882
 
-[node name="prop_samurai_menpo" type="Node3D" unique_id=608729938]
+[node name="prop_samurai_menpo" type="Node3D" unique_id=1319263014]
 
-[node name="Samurai_Menpo" type="MeshInstance3D" parent="." unique_id=1027756877]
+[node name="Samurai_Menpo" type="MeshInstance3D" parent="." unique_id=1785096936]
 mesh = SubResource("ArrayMesh_mkrni")
 
-[node name="PickCollider" type="StaticBody3D" parent="." unique_id=1226825743]
+[node name="PickCollider" type="StaticBody3D" parent="." unique_id=796398568]
 collision_layer = 2
 collision_mask = 0
 
-[node name="Shape" type="CollisionShape3D" parent="PickCollider" unique_id=1365904352]
+[node name="Shape" type="CollisionShape3D" parent="PickCollider" unique_id=95864285]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.441, 0.30375916)
 shape = SubResource("CapsuleShape3D_evh74")

@@ -29,6 +29,9 @@ const COL_ALLY_MID := Color(0.965, 0.769, 0.271, 1.0)  # #f6c445
 const COL_ALLY_LOW := Color(1.0, 0.267, 0.282, 1.0)    # #ff4448
 const COL_ENEMY_HP := Color(0.910, 0.220, 0.220, 1.0)  # #e83838
 const COL_ENEMY_SEL := Color(1.0, 0.32, 0.28, 1.0)
+const COL_TEAMMATE_HP := Color(0.28, 0.78, 1.0, 1.0)   # Sky-Blue allied partner/teammate
+const COL_TEAMMATE_SEL := Color(0.55, 0.90, 1.0, 1.0)
+const COL_BORDER_TEAMMATE := Color(0.22, 0.62, 0.88, 0.94)
 const COL_NEUTRAL_TEAL := Color(0.28, 0.82, 0.74, 1.0)
 const COL_NEUTRAL_GOLD := Color(0.92, 0.76, 0.32, 1.0)
 
@@ -303,6 +306,10 @@ func _draw() -> void:
 
 		var kind: int = int(rec.get("kind", 0))
 		var flags: int = int(rec.get("flags", 0))
+		if uteam_chk != local_team and (kind == 5 or kind == 13) and (flags & (1 << 5)) != 0:
+			continue
+		if kind == 32 and uteam_chk != local_team and ratio >= 0.995 and not is_sel:
+			continue
 		var joro_m: float = float(rec.get("joro_morph", 0.0))
 		var head_y := _get_unit_head_y(kind, flags, joro_m)
 		var anchor := Vector3(node.position.x, node.position.y + head_y, node.position.z)
@@ -312,7 +319,7 @@ func _draw() -> void:
 		if sp.x < -90.0 or sp.x > vp_size.x + 90.0 or sp.y < -60.0 or sp.y > vp_size.y + 60.0:
 			continue
 
-		var is_altar_hero: bool = (kind == 15 or kind == 16 or kind == 17)
+		var is_altar_hero: bool = (kind == 15 or kind == 16 or kind == 17 or kind == 30 or kind == 31)
 		var is_hero_tier: bool = is_altar_hero or kind == 8 or kind == 22
 		var is_cav_or_demon: bool = (kind in [4, 11, 28, 18, 19, 20, 21])
 
@@ -513,13 +520,14 @@ func _draw_hp_bar_rect(
 	team: int, local_team: int, emphasized: bool, s: float
 ) -> void:
 	_had_visible_bars = true
-	var is_ally := (team == local_team)
-	var is_neutral := (team == 5 or team == 7 or team == 8)
+	var is_mine := (team == local_team)
+	var is_teammate: bool = (not is_mine) and team >= 0 and team < 6 and world != null and world.has_method("is_allied_team") and bool(world.call("is_allied_team", team))
+	var is_neutral := (team == 6 or team == 7 or team == 8 or team == 9)
 
 	var bg_col: Color
 	var border_col: Color
 	var fill_col: Color
-	if is_ally:
+	if is_mine:
 		bg_col = COL_BG_DARK
 		border_col = COL_BORDER_ALLY_SEL if emphasized else COL_BORDER_ALLY
 		if ratio > 0.55:
@@ -528,10 +536,14 @@ func _draw_hp_bar_rect(
 			fill_col = COL_ALLY_MID
 		else:
 			fill_col = COL_ALLY_LOW
+	elif is_teammate:
+		bg_col = COL_BG_DARK
+		border_col = COL_TEAMMATE_SEL if emphasized else COL_BORDER_TEAMMATE
+		fill_col = COL_TEAMMATE_SEL if emphasized else COL_TEAMMATE_HP
 	elif is_neutral:
 		bg_col = COL_BG_NEUTRAL
 		border_col = COL_BORDER_NEUTRAL
-		fill_col = COL_NEUTRAL_GOLD if (team == 5 or team == 7) else COL_NEUTRAL_TEAL
+		fill_col = COL_NEUTRAL_GOLD if (team == 6 or team == 8) else COL_NEUTRAL_TEAL
 	else:
 		bg_col = COL_BG_ENEMY
 		border_col = COL_BORDER_ENEMY_SEL if emphasized else COL_BORDER_ENEMY

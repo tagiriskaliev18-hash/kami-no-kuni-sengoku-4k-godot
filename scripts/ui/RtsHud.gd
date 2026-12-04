@@ -22,27 +22,31 @@ class_name RtsHud
 # =============================================================================
 
 const AGE_META := {
-	1: { "roman": "I",   "name": "Яёй",      "kanji": "弥生", "icon": "icons/age_feudal.png" },
-	2: { "roman": "II",  "name": "Хэйан",    "kanji": "平安", "icon": "icons/age_heian.png" },
-	3: { "roman": "III", "name": "Камакура", "kanji": "鎌倉", "icon": "icons/age_kamakura.png" },
-	4: { "roman": "IV",  "name": "Сэнгоку",  "kanji": "戦国", "icon": "icons/age_sengoku.png" },
+	1: { "roman": "I",   "name": "Яёй",      "name_en": "Yayoi",    "kanji": "弥生", "icon": "icons/age_feudal.png" },
+	2: { "roman": "II",  "name": "Хэйан",    "name_en": "Heian",    "kanji": "平安", "icon": "icons/age_heian.png" },
+	3: { "roman": "III", "name": "Камакура", "name_en": "Kamakura", "kanji": "鎌倉", "icon": "icons/age_kamakura.png" },
+	4: { "roman": "IV",  "name": "Сэнгоку",  "name_en": "Sengoku",  "kanji": "戦国", "icon": "icons/age_sengoku.png" },
 }
 
 const BUILD_CATEGORIES := [
 	{
 		"name": "Экономика",
+		"name_en": "Economy",
 		"keys": ["town_center", "tc", "house", "farm", "mill", "lumber_camp", "mining_camp", "market"],
 	},
 	{
 		"name": "Армия",
-		"keys": ["dojo", "archery", "stable", "forge", "castle"],
+		"name_en": "Military",
+		"keys": ["dojo", "archery", "stable", "siege_workshop", "forge", "castle"],
 	},
 	{
 		"name": "Оборона",
+		"name_en": "Defense",
 		"keys": ["watch_tower", "tower", "wall", "gate"],
 	},
 	{
 		"name": "Духи",
+		"name_en": "Spirits",
 		"keys": ["shrine", "hero_altar", "demon_barracks"],
 	},
 ]
@@ -50,27 +54,32 @@ const BUILD_CATEGORIES := [
 const SANDBOX_UNIT_CATEGORIES := [
 	{
 		"name": "Воины",
-		"keys": ["villager", "ashigaru", "samurai", "yumi", "cavalry", "shinobi", "sohei", "teppo", "daimyo", "ozutsu"],
+		"name_en": "Warriors",
+		"keys": ["villager", "ashigaru", "samurai", "yumi", "cavalry", "shinobi", "sohei", "teppo", "daimyo", "ozutsu", "ram_bomb_cart"],
 	},
 	{
 		"name": "Кланы",
+		"name_en": "Clans",
 		"keys": ["oda_tanegashima", "takeda_akazonae", "tokugawa_hatamoto", "iga_jonin", "uesugi_yamabushi"],
 	},
 	{
 		"name": "Герои",
-		"keys": ["hero_dzumamoto", "hero_shiro", "hero_onijutsu", "kansai_dragon", "terracotta_warrior"],
+		"name_en": "Heroes",
+		"keys": ["hero_dzumamoto", "hero_shiro", "hero_onijutsu", "hero_tanzen", "hero_yukihime", "kansai_dragon", "terracotta_warrior"],
 	},
 	{
 		"name": "Демоны",
+		"name_en": "Demons",
 		"keys": ["demon_akuryo", "demon_jorogumo", "demon_ondeko", "demon_suuiba"],
 	},
 	{
 		"name": "Здания",
+		"name_en": "Buildings",
 		"is_buildings": true,
 		"keys": [
 			"town_center", "house", "farm", "mill", "lumber_camp", "mining_camp",
 			"market", "forge", "dojo", "archery", "stable", "shrine",
-			"hero_altar", "demon_barracks", "castle", "watch_tower", "wall", "gate",
+			"hero_altar", "demon_barracks", "siege_workshop", "castle", "watch_tower", "wall", "gate",
 		],
 	},
 ]
@@ -234,6 +243,9 @@ var _lbl_timer: Label
 var _btn_pause: Button
 var _btn_speed: Button
 var _btn_time: Button
+var _last_time_phase_raw: String = ""
+var _mp_pause_banner: PanelContainer
+var _mp_pause_lbl: Label
 var _net_ping_pill: PanelContainer
 var _net_ping_lbl: Label
 var _net_ping_accum: float = 0.0
@@ -389,6 +401,34 @@ var _market_buy_sub_lbls: Dictionary = {}
 var _market_sell_sub_lbls: Dictionary = {}
 var _market_buy_btns: Dictionary = {}
 var _market_sell_btns: Dictionary = {}
+var _market_tribute_box: VBoxContainer = null
+var _market_tribute_sig: String = ""
+
+# Diplomacy UI controls & modals
+var _dip_top_bar: HBoxContainer = null
+var _dip_panel_btn: Button = null
+var _dip_break_top_btn: Button = null
+var _dip_council_modal: PanelContainer = null
+var _dip_council_list: VBoxContainer = null
+var _dip_council_selected: Dictionary = {}
+var _dip_council_shown: bool = false
+var _dip_panel: PanelContainer = null
+var _dip_panel_list: VBoxContainer = null
+var _dip_panel_sig: String = ""
+var _dip_break_modal: PanelContainer = null
+var _dip_break_body: Label = null
+var _dip_break_picks: VBoxContainer = null
+var _dip_break_target: int = -1
+var _dip_betrayal_modal: PanelContainer = null
+var _dip_betrayal_title: Label = null
+var _dip_betrayal_body: Label = null
+var _dip_betrayal_partner: int = -1
+var _dip_betrayal_is_attacker: bool = false
+var _dip_betrayal_yes_btn: Button = null
+var _dip_betrayal_no_btn: Button = null
+var _dip_offer_bar: PanelContainer = null
+var _dip_offer_lbl: Label = null
+var _dip_offer_from: int = -1
 var _quest_tracker_expanded: bool = true
 var _quest_tracker_sig: String = ""
 var _quest_detail_panel: PanelContainer
@@ -573,6 +613,7 @@ func setup(p_world: WorldController, p_cam: RtsCameraInput) -> void:
 	_build_build_cursor_pill()
 	_build_karma_scroll_modal()
 	_build_victory_overlay()
+	_build_diplomacy_ui()
 	_build_smart_tooltip_system()
 
 	_settings_modal = SettingsModal.new(true)
@@ -651,24 +692,37 @@ func _exit_tree() -> void:
 		gs.disconnect("perf_overlay_changed", _on_gs_perf_overlay_changed)
 
 
-var _loc_refresh_accum: float = 0.0
-
-
 func _on_gs_language_changed(_lang: String) -> void:
 	Loc.apply_to_tree(self)
 	if _settings_modal != null and is_instance_valid(_settings_modal):
 		Loc.apply_to_tree(_settings_modal)
+	_cmd_signature = ""
+	_last_pills_sig = ""
+	_sel_multi_sig = ""
+	_smart_tip_last_sig = ""
+	_clan_popup_civ_loaded = ""
+	if not _last_time_phase_raw.is_empty():
+		_on_time_phase_changed(_last_time_phase_raw)
+	if _sandbox_toggle_btn != null and is_instance_valid(_sandbox_toggle_btn):
+		_sandbox_toggle_btn.text = Loc.t("Песочница ▾", "Sandbox ▾") if _sandbox_expanded else Loc.t("Песочница ▸", "Sandbox ▸")
+	if _sandbox_ai_btn != null and is_instance_valid(_sandbox_ai_btn):
+		_sandbox_ai_btn.text = Loc.t("ИИ: Вкл", "AI: On") if _sandbox_ai_enabled else Loc.t("ИИ: Выкл", "AI: Off")
+	if _sandbox_tab_btns.size() == SANDBOX_UNIT_CATEGORIES.size():
+		for ci in range(_sandbox_tab_btns.size()):
+			var cat: Dictionary = SANDBOX_UNIT_CATEGORIES[ci]
+			_sandbox_tab_btns[ci].text = Loc.meta_name(cat)
+	if _sandbox_panel != null and is_instance_valid(_sandbox_panel):
+		_rebuild_sandbox_unit_grid()
+	_refresh_hud_live()
+	_refresh_selection_and_commands(true)
+	_refresh_network_ping_pill()
+	if _smart_tooltip_panel != null and _smart_tooltip_panel.visible and _smart_tip_owner != null and is_instance_valid(_smart_tip_owner):
+		_show_smart_tooltip_for(_smart_tip_owner)
 
 
 func _process(delta: float) -> void:
 	if world == null:
 		return
-
-	if Loc.is_en():
-		_loc_refresh_accum += delta
-		if _loc_refresh_accum >= 0.35:
-			_loc_refresh_accum = 0.0
-			Loc.apply_to_tree(self)
 
 	# Smoothly fade multiplayer chat history when chat input is closed and idle
 	if _chat_log_panel != null and _chat_root != null and _chat_root.visible:
@@ -913,6 +967,18 @@ func _unhandled_input(event: InputEvent) -> void:
 				_play_click()
 				get_viewport().set_input_as_handled()
 				return
+			elif k == KEY_B:
+				var has_cart := false
+				for suid in world.selected_unit_ids:
+					var srec := world.get_unit_record(suid)
+					if not srec.is_empty() and int(srec.get("team", -1)) == world.local_team and int(srec.get("kind", -1)) == 32:
+						has_cart = true
+						break
+				if has_cart:
+					_cmd_detonate_cart(world.selected_unit_ids)
+					_play_click()
+					get_viewport().set_input_as_handled()
+					return
 
 	# Selected building hotkeys: [R] Rally Point, [1..4] Train unit slot (only when no units selected!)
 	if world.selected_building_id >= 0 and world.selected_unit_ids.is_empty():
@@ -1635,6 +1701,7 @@ func _build_top_resource_pill_bar() -> void:
 
 	_torii_lbl = Label.new()
 	_torii_lbl.text = "Тории 0/3"
+	_torii_lbl.set_meta("_loc_dynamic", true)
 	_torii_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	JapaneseUiTheme.style_ui_bold_label(_torii_lbl, 13, COL_HEADING)
 	torii_row.add_child(_torii_lbl)
@@ -1650,6 +1717,7 @@ func _build_top_resource_pill_bar() -> void:
 
 	_net_ping_lbl = Label.new()
 	_net_ping_lbl.text = "● Render · 0 ms"
+	_net_ping_lbl.set_meta("_loc_dynamic", true)
 	JapaneseUiTheme.style_ui_bold_label(_net_ping_lbl, 12, Color(0.30, 0.90, 0.56))
 	_net_ping_pill.add_child(_net_ping_lbl)
 
@@ -1670,6 +1738,7 @@ func _build_top_resource_pill_bar() -> void:
 
 	_lbl_era = Label.new()
 	_lbl_era.text = "I · 弥生 Яёй"
+	_lbl_era.set_meta("_loc_dynamic", true)
 	JapaneseUiTheme.style_display_label(_lbl_era, 14, COL_GOLD_BRIGHT, false)
 	era_box.add_child(_lbl_era)
 
@@ -1677,26 +1746,31 @@ func _build_top_resource_pill_bar() -> void:
 
 	_lbl_timer = Label.new()
 	_lbl_timer.text = "00:00"
+	_lbl_timer.set_meta("_loc_dynamic", true)
 	_lbl_timer.custom_minimum_size = Vector2(52.0, 0.0)
 	_lbl_timer.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	JapaneseUiTheme.style_ui_bold_label(_lbl_timer, 15, COL_HEADING, true)
 	hbox.add_child(_lbl_timer)
 
 	_btn_pause = _make_compact_btn("Пауза", "", Vector2(66, 32), COL_LACQUER_CARD, 13, false, false)
+	_btn_pause.set_meta("_loc_dynamic", true)
 	_btn_pause.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_btn_pause.tooltip_text = "Пауза / Продолжить"
 	_btn_pause.pressed.connect(_toggle_sim_pause)
 	hbox.add_child(_btn_pause)
 
 	_btn_speed = _make_compact_btn("1.0x", "", Vector2(52, 32), COL_LACQUER_CARD, 13, false, false)
+	_btn_speed.set_meta("_loc_dynamic", true)
 	_btn_speed.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_btn_speed.tooltip_text = "Скорость игры"
 	_btn_speed.pressed.connect(_cycle_speed)
 	hbox.add_child(_btn_speed)
 
 	_btn_time = _make_compact_btn("День", "", Vector2(72, 32), COL_LACQUER_CARD, 13, false, false)
+	_btn_time.set_meta("_loc_dynamic", true)
 	_btn_time.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_btn_time.tooltip_text = "Сменить время суток [T]"
+	_btn_time.visible = (world != null and world.can_manual_cycle_time_of_day())
 	_btn_time.pressed.connect(func() -> void:
 		world.cycle_time_of_day()
 		_play_click()
@@ -1710,6 +1784,28 @@ func _build_top_resource_pill_bar() -> void:
 	pause_btn.tooltip_text = "Пауза и настройки [Esc]"
 	pause_btn.pressed.connect(toggle_pause_modal)
 	hbox.add_child(pause_btn)
+
+	# Non-interactive Multiplayer Pause Banner below top bar
+	_mp_pause_banner = PanelContainer.new()
+	_mp_pause_banner.name = "MultiplayerPauseBanner"
+	_mp_pause_banner.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	_mp_pause_banner.offset_left = -220.0
+	_mp_pause_banner.offset_right = 220.0
+	_mp_pause_banner.offset_top = 68.0
+	_mp_pause_banner.offset_bottom = 104.0
+	_mp_pause_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_mp_pause_banner.visible = false
+	_mp_pause_banner.add_theme_stylebox_override("panel", _make_lacquer_style(COL_LACQUER_DEEP, COL_GOLD_BRIGHT, 8, 2, 16, 6))
+	_root.add_child(_mp_pause_banner)
+
+	_mp_pause_lbl = Label.new()
+	_mp_pause_lbl.text = "ПАУЗА · Хост приостановил матч"
+	_mp_pause_lbl.set_meta("_loc_dynamic", true)
+	_mp_pause_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_mp_pause_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_mp_pause_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	JapaneseUiTheme.style_ui_bold_label(_mp_pause_lbl, 14, COL_GOLD_BRIGHT, true)
+	_mp_pause_banner.add_child(_mp_pause_lbl)
 
 
 func _add_res_chip(parent: Control, res_key: String, label_ru: String, tooltip: String, val_col: Color) -> Label:
@@ -2190,6 +2286,7 @@ func _populate_center_command_dock() -> void:
 
 	_sel_name_lbl = Label.new()
 	_sel_name_lbl.text = "Клан Сэнгоку"
+	_sel_name_lbl.set_meta("_loc_dynamic", true)
 	_sel_name_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_sel_name_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_sel_name_lbl.clip_text = false
@@ -2229,6 +2326,7 @@ func _populate_center_command_dock() -> void:
 
 	_sel_role_lbl = Label.new()
 	_sel_role_lbl.text = "Ками но Куни"
+	_sel_role_lbl.set_meta("_loc_dynamic", true)
 	_sel_role_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_sel_role_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_sel_role_lbl.clip_text = false
@@ -2282,6 +2380,7 @@ func _populate_center_command_dock() -> void:
 	_sel_pane.add_child(_sel_queue_box)
 
 	_sel_queue_lbl = Label.new()
+	_sel_queue_lbl.set_meta("_loc_dynamic", true)
 	JapaneseUiTheme.style_ui_bold_label(_sel_queue_lbl, 12, COL_SPIRIT)
 	_sel_queue_box.add_child(_sel_queue_lbl)
 
@@ -2294,6 +2393,7 @@ func _populate_center_command_dock() -> void:
 	_sel_pane.add_child(_sel_desc_scroll)
 
 	_sel_desc_lbl = Label.new()
+	_sel_desc_lbl.set_meta("_loc_dynamic", true)
 	_sel_desc_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_sel_desc_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_sel_desc_lbl.add_theme_font_size_override("font_size", 13)
@@ -2367,6 +2467,7 @@ func _populate_center_command_dock() -> void:
 	_sel_pane.add_child(_sel_multi_box)
 
 	_sel_multi_summary = Label.new()
+	_sel_multi_summary.set_meta("_loc_dynamic", true)
 	_sel_multi_summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_sel_multi_summary.add_theme_font_size_override("font_size", 12)
 	_sel_multi_summary.add_theme_color_override("font_color", COL_IVORY)
@@ -3327,7 +3428,8 @@ func _apply_karma_plaque_states(plaques: Array[Dictionary], score: float, _is_ki
 
 func _build_training_sandbox_panel() -> void:
 	_sandbox_expanded = false
-	_sandbox_toggle_btn = _make_compact_btn("Песочница ▸", "icons/age_sengoku.png", Vector2(168, 36), Color(0.16, 0.13, 0.08, 0.95), 14, true, false)
+	_sandbox_toggle_btn = _make_compact_btn(Loc.t("Песочница ▸", "Sandbox ▸"), "icons/age_sengoku.png", Vector2(168, 36), Color(0.16, 0.13, 0.08, 0.95), 14, true, false)
+	_sandbox_toggle_btn.set_meta("_loc_dynamic", true)
 	JapaneseUiTheme.apply_urushi_button(_sandbox_toggle_btn, Color(1.06, 0.98, 0.84), 12, 5, true, true)
 	_sandbox_toggle_btn.set_anchors_preset(Control.PRESET_TOP_RIGHT)
 	_sandbox_toggle_btn.offset_left = -180
@@ -3362,7 +3464,8 @@ func _build_training_sandbox_panel() -> void:
 	JapaneseUiTheme.style_display_label(h_lbl, 16, COL_GOLD_BRIGHT, false)
 	hdr.add_child(h_lbl)
 	_sandbox_hint_lbl = Label.new()
-	_sandbox_hint_lbl.text = "Спавн в центре экрана"
+	_sandbox_hint_lbl.set_meta("_loc_dynamic", true)
+	_sandbox_hint_lbl.text = Loc.t("Спавн в центре экрана", "Spawn at screen center")
 	_sandbox_hint_lbl.add_theme_font_size_override("font_size", 12)
 	_sandbox_hint_lbl.add_theme_color_override("font_color", COL_MUTED)
 	hdr.add_child(_sandbox_hint_lbl)
@@ -3493,11 +3596,12 @@ func _build_training_sandbox_panel() -> void:
 	)
 	qa_grid.add_child(b_del)
 
-	_sandbox_ai_btn = _make_compact_btn("ИИ: Выкл", "", Vector2(0, 27), Color(0.14, 0.13, 0.19, 0.94), 11, false, false)
+	_sandbox_ai_btn = _make_compact_btn(Loc.t("ИИ: Выкл", "AI: Off"), "", Vector2(0, 27), Color(0.14, 0.13, 0.19, 0.94), 11, false, false)
+	_sandbox_ai_btn.set_meta("_loc_dynamic", true)
 	_sandbox_ai_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_sandbox_ai_btn.pressed.connect(func() -> void:
 		_sandbox_ai_enabled = not _sandbox_ai_enabled
-		_sandbox_ai_btn.text = "ИИ: Вкл" if _sandbox_ai_enabled else "ИИ: Выкл"
+		_sandbox_ai_btn.text = Loc.t("ИИ: Вкл", "AI: On") if _sandbox_ai_enabled else Loc.t("ИИ: Выкл", "AI: Off")
 		_apply_button_styles(_sandbox_ai_btn, Color(0.14, 0.13, 0.19, 0.94), COL_GOLD_SOFT, 6, 1, 6, 4, _sandbox_ai_enabled)
 		_sandbox_quick_toggle_ai(_sandbox_ai_enabled)
 		_play_click()
@@ -3514,7 +3618,8 @@ func _build_training_sandbox_panel() -> void:
 	_sandbox_tab_btns.clear()
 	for ci in range(SANDBOX_UNIT_CATEGORIES.size()):
 		var cat: Dictionary = SANDBOX_UNIT_CATEGORIES[ci]
-		var tb := _make_compact_btn(str(cat["name"]), "", Vector2(0, 26), COL_LACQUER_CARD, 11, ci == _sandbox_cat_idx, false)
+		var tb := _make_compact_btn(Loc.meta_name(cat), "", Vector2(0, 26), COL_LACQUER_CARD, 11, ci == _sandbox_cat_idx, false)
+		tb.set_meta("_loc_dynamic", true)
 		tb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		var cap_ci: int = ci
 		tb.pressed.connect(func() -> void:
@@ -3545,7 +3650,7 @@ func _toggle_sandbox_panel() -> void:
 		return
 	_sandbox_expanded = not _sandbox_expanded
 	_sandbox_panel.visible = _sandbox_expanded
-	_sandbox_toggle_btn.text = "Песочница ▾" if _sandbox_expanded else "Песочница ▸"
+	_sandbox_toggle_btn.text = Loc.t("Песочница ▾", "Sandbox ▾") if _sandbox_expanded else Loc.t("Песочница ▸", "Sandbox ▸")
 	_update_responsive_layout()
 	_play_click()
 
@@ -3583,18 +3688,23 @@ func _rebuild_sandbox_unit_grid() -> void:
 	var keys: Array = cat["keys"]
 	var is_bldgs: bool = bool(cat.get("is_buildings", false))
 	if _sandbox_hint_lbl != null:
-		_sandbox_hint_lbl.text = "ЛКМ по карте · Space поворот" if is_bldgs else "Спавн в центре экрана"
+		_sandbox_hint_lbl.text = Loc.t("ЛКМ по карте · Space поворот", "LMB on map · Space to rotate") if is_bldgs else Loc.t("Спавн в центре экрана", "Spawn at screen center")
 	if is_bldgs:
 		for raw_k in keys:
 			var bkey: String = str(raw_k)
 			var bmeta := _find_building_meta_by_key(bkey)
-			var bname: String = str(bmeta.get("name", bkey))
+			var bname: String = Loc.meta_name(bmeta)
+			if bname.is_empty():
+				bname = bkey
 			var bicon: String = str(bmeta.get("icon_path", "icons/bldg_jp_tc.png"))
 			var bhp: int = int(bmeta.get("hp", 500))
-			var sub_txt: String = "HP %d · Мгновенно" % bhp
+			var sub_txt: String = Loc.t("HP %d · Мгновенно", "HP %d · Instant") % bhp
 			var accent := Color(0.20, 0.10, 0.13, 0.94) if bkey == "demon_barracks" else (Color(0.18, 0.15, 0.08, 0.94) if (bkey == "castle" or bkey == "hero_altar" or bkey == "town_center") else COL_LACQUER_CARD)
 			var btn := _make_cmd_tile(bname, sub_txt, bicon, Vector2(226, 76), accent, false, false, COL_GOLD_BRIGHT if bkey == "castle" else COL_MUTED)
-			btn.tooltip_text = "%s (%s)\n%s\nЛКМ — выбрать место на карте (Shift+ЛКМ — несколько подряд, Space — поворот)" % [bname, sub_txt, str(bmeta.get("description", ""))]
+			btn.tooltip_text = Loc.t(
+				"%s (%s)\n%s\nЛКМ — выбрать место на карте (Shift+ЛКМ — несколько подряд, Space — поворот)",
+				"%s (%s)\n%s\nLMB — place on map (Shift+LMB — chain place, Space — rotate)"
+			) % [bname, sub_txt, Loc.meta_desc(bmeta)]
 			var cap_bkey: String = bkey
 			var cap_rad: float = float(bmeta.get("radius", 2.4))
 			var cap_name: String = bname
@@ -3609,16 +3719,18 @@ func _rebuild_sandbox_unit_grid() -> void:
 		var umeta := _find_unit_meta_by_key(ukey)
 		var ukind: int = int(umeta.get("kind", umeta.get("index", -1)))
 		var as_cmd: bool = _sandbox_as_commander and _is_commander_eligible_kind(ukind)
-		var uname: String = str(umeta.get("name", ukey))
+		var uname: String = Loc.meta_name(umeta)
+		if uname.is_empty():
+			uname = ukey
 		var uicon: String = str(umeta.get("icon_path", "icons/unit_samurai.png"))
 		var base_hp: int = int(umeta.get("hp", 0))
 		var show_hp: int = int(round(float(base_hp) * 1.30)) if as_cmd else base_hp
 		if as_cmd:
-			uname = "★ Генерал Даймё" if ukind == 8 else ("★ %s" % uname)
-		var stat_sub: String = ("HP %d · Командир" % show_hp) if as_cmd else ("HP %d · АТК %.0f" % [show_hp, float(umeta.get("attack", 0))])
+			uname = Loc.t("★ Генерал Даймё", "★ Daimyo General") if ukind == 8 else ("★ %s" % uname)
+		var stat_sub: String = (Loc.t("HP %d · Командир", "HP %d · Commander") % show_hp) if as_cmd else (Loc.t("HP %d · АТК %.0f", "HP %d · ATK %.0f") % [show_hp, float(umeta.get("attack", 0))])
 		var accent := Color(0.24, 0.165, 0.06, 0.96) if as_cmd else (Color(0.18, 0.09, 0.11, 0.94) if _sandbox_cat_idx == 3 else (Color(0.19, 0.14, 0.08, 0.94) if _sandbox_cat_idx == 2 else COL_LACQUER_CARD))
 		var btn := _make_cmd_tile(uname, stat_sub, uicon, Vector2(226, 76), accent, false, as_cmd, COL_GOLD_BRIGHT if as_cmd else COL_MUTED)
-		var sb_desc: String = str(umeta.get("description", "")).strip_edges()
+		var sb_desc: String = Loc.meta_desc(umeta).strip_edges()
 		var sb_strong_vs: String = _format_unit_strong_vs(umeta)
 		var sb_tip: String = "%s\n%s" % [uname, stat_sub]
 		if not sb_desc.is_empty():
@@ -4305,6 +4417,7 @@ func _build_victory_overlay() -> void:
 	head.add_child(JapaneseUiTheme.make_hanko_stamp(Vector2(50.0, 50.0), -7.0))
 
 	_victory_title = Label.new()
+	_victory_title.set_meta("_loc_dynamic", true)
 	_victory_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_victory_title.add_theme_font_size_override("font_size", 30)
 	_victory_title.add_theme_color_override("font_color", JapaneseUiTheme.COL_VERMILION)
@@ -4315,6 +4428,7 @@ func _build_victory_overlay() -> void:
 	vb.add_child(JapaneseUiTheme.make_brush_divider(10.0, Color(0.76, 0.44, 0.18, 0.92)))
 
 	_victory_subtitle = Label.new()
+	_victory_subtitle.set_meta("_loc_dynamic", true)
 	_victory_subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_victory_subtitle.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_victory_subtitle.visible = false
@@ -4322,6 +4436,7 @@ func _build_victory_overlay() -> void:
 	vb.add_child(_victory_subtitle)
 
 	_victory_stats = Label.new()
+	_victory_stats.set_meta("_loc_dynamic", true)
 	_victory_stats.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_victory_stats.add_theme_font_size_override("font_size", 15)
 	_victory_stats.add_theme_color_override("font_color", JapaneseUiTheme.COL_SUMI_INK)
@@ -4354,7 +4469,13 @@ func _refresh_hud_live() -> void:
 
 	var is_paused_sim: bool = bool(snap.get("paused", false))
 	if _btn_pause != null and not _paused_by_modal:
-		_btn_pause.text = "Пуск" if is_paused_sim else "Пауза"
+		_btn_pause.text = Loc.t("Пуск", "Resume") if is_paused_sim else Loc.t("Пауза", "Pause")
+		_apply_button_styles(_btn_pause, COL_LACQUER_CARD, COL_GOLD_SOFT, 6, 1, 8, 4, is_paused_sim)
+	if _mp_pause_banner != null and _mp_pause_lbl != null:
+		var show_mp_pause: bool = _is_net_in_game() and is_paused_sim
+		_mp_pause_banner.visible = show_mp_pause
+		if show_mp_pause:
+			_mp_pause_lbl.text = Loc.t("ПАУЗА · Хост приостановил матч", "PAUSED · Host paused the match") if _is_net_client() else Loc.t("ПАУЗА · Вы приостановили матч", "PAUSED · You paused the match")
 
 	var lp := world.get_local_player_dict()
 	if not lp.is_empty():
@@ -4370,7 +4491,7 @@ func _refresh_hud_live() -> void:
 
 		var age: int = clampi(int(lp.get("age", 1)), 1, 4)
 		var am: Dictionary = AGE_META[age]
-		_lbl_era.text = "%s · %s %s" % [am["roman"], am["kanji"], am["name"]]
+		_lbl_era.text = "%s · %s %s" % [am["roman"], am["kanji"], Loc.meta_name(am)]
 		var etex := _load_icon(str(am["icon"]))
 		if etex != null:
 			_era_icon.texture = etex
@@ -4433,13 +4554,13 @@ func _refresh_hud_live() -> void:
 				_brush_status_lbls[i].text = "%.0f сек" % cd_v
 				_brush_status_lbls[i].add_theme_color_override("font_color", COL_GOLD_BRIGHT)
 			elif need_sp:
-				_brush_status_lbls[i].text = "%.0f Духа" % costs[i]
+				_brush_status_lbls[i].text = Loc.t("%.0f Духа", "%.0f Spirit") % costs[i]
 				_brush_status_lbls[i].add_theme_color_override("font_color", Color(0.92, 0.48, 0.44))
 			elif is_armed:
-				_brush_status_lbls[i].text = "Готова"
+				_brush_status_lbls[i].text = Loc.t("Готова", "Ready")
 				_brush_status_lbls[i].add_theme_color_override("font_color", COL_GOLD_BRIGHT)
 			else:
-				_brush_status_lbls[i].text = ("Свободно" if free_brush else "%.0f Духа" % costs[i])
+				_brush_status_lbls[i].text = (Loc.t("Свободно", "Free") if free_brush else (Loc.t("%.0f Духа", "%.0f Spirit") % costs[i]))
 				_brush_status_lbls[i].add_theme_color_override("font_color", COL_SPIRIT)
 
 		# Top-Bar Sacred Torii Counter & 180s Ascension Countdown Pill
@@ -4451,31 +4572,35 @@ func _refresh_hud_live() -> void:
 		# Goddess Sunmo Ability Medallion [U] & Global Ceasefire Top Banner
 		_refresh_sunmo_ui(lp, snap)
 
-		# Victory / Defeat check (with Sacred Ascension subtitle!)
+		# Live Diplomacy bar, Start Council & Modals (active in Diplomacy Mode)
+		_refresh_diplomacy_live(hud_st, snap)
+
+		# Victory / Defeat check (with Sacred Ascension & Allied Team Victory!)
 		var winner: int = int(snap.get("winner", -1))
 		if winner >= 0 and not _victory_overlay.visible:
 			_victory_overlay.visible = true
-			var won: bool = (winner == world.local_team)
+			var w_mask: int = int(hud_st.get("winning_teams_mask", snap.get("winning_teams_mask", 0)))
+			var won: bool = ((w_mask & (1 << world.local_team)) != 0) if w_mask != 0 else (winner == world.local_team)
 			var v_reason: String = str(hud_st.get("victory_reason", "")).strip_edges().to_lower()
 			if v_reason.is_empty():
 				v_reason = str(snap.get("victory_reason", "")).strip_edges().to_lower()
 			var is_sacred_win: bool = (v_reason == "sacred")
-			_victory_title.text = "ПОБЕДА КЛАНА · 勝利!" if won else "ПОРАЖЕНИЕ · 敗北"
+			_victory_title.text = Loc.t("ПОБЕДА КЛАНА · 勝利!", "CLAN VICTORY · 勝利!") if won else Loc.t("ПОРАЖЕНИЕ · 敗北", "DEFEAT · 敗北")
 			_victory_title.add_theme_color_override("font_color", Color(0.68, 0.44, 0.08) if won else JapaneseUiTheme.COL_VERMILION)
 			if _victory_subtitle != null:
 				if is_sacred_win:
 					_victory_subtitle.visible = true
-					_victory_subtitle.text = "Божественное Вознесение — все 3 Священных Тории под защитой Ками!"
+					_victory_subtitle.text = Loc.t("Божественное Вознесение — все 3 Священных Тории под защитой Ками!", "Sacred Ascension — all 3 Sacred Torii protected by the Kami!")
 				else:
 					_victory_subtitle.visible = false
-			_victory_stats.text = "Повержено врагов: %d  |  Потери: %d  |  Время: %s" % [
+			_victory_stats.text = Loc.t("Повержено врагов: %d  |  Потери: %d  |  Время: %s", "Enemies slain: %d  |  Losses: %d  |  Time: %s") % [
 				int(lp.get("kills", 0)), int(lp.get("losses", 0)), _lbl_timer.text
 			]
 			if _calligraphy_banner != null:
-				var banner_sub: String = "Божественное Вознесение · 3 Священных Тории" if is_sacred_win else ("Слава векам Сэнгоку" if won else "Клан пал в битве")
+				var banner_sub: String = Loc.t("Божественное Вознесение · 3 Священных Тории", "Sacred Ascension · 3 Sacred Torii") if is_sacred_win else (Loc.t("Слава векам Сэнгоку", "Glory to the Sengoku Ages") if won else Loc.t("Клан пал в битве", "The clan fell in battle"))
 				_calligraphy_banner.show_callout(
 					"昇天" if (is_sacred_win and won) else ("勝利" if won else "敗北"),
-					"ПОБЕДА КЛАНА!" if won else "ПОРАЖЕНИЕ",
+					Loc.t("ПОБЕДА КЛАНА!", "CLAN VICTORY!") if won else Loc.t("ПОРАЖЕНИЕ", "DEFEAT"),
 					banner_sub,
 					COL_GOLD_BRIGHT if won else COL_ONI,
 					2.4,
@@ -4643,21 +4768,23 @@ func _refresh_selection_and_commands(force_rebuild_cmds: bool) -> void:
 			if ptex != null:
 				_sel_portrait.texture = ptex
 			var is_cmd: bool = (int(rec.get("flags", 0)) & (1 << 19)) != 0
-			var base_name: String = str(meta.get("name", "Воин"))
+			var base_name: String = Loc.meta_name(meta)
+			if base_name.is_empty():
+				base_name = Loc.t("Воин", "Warrior")
 			if is_cmd:
-				_sel_name_lbl.text = "Генерал Даймё" if kind == 8 else ("Командир · %s" % base_name)
+				_sel_name_lbl.text = Loc.t("Генерал Даймё", "Daimyo General") if kind == 8 else (Loc.t("Командир · %s", "Commander · %s") % base_name)
 			else:
 				_sel_name_lbl.text = base_name
 			if is_cmd and kind == 8 and team == world.local_team:
-				_sel_role_lbl.text = "Генерал · Аура Бусидо (+20% АТК, +10% скр., +1 броня)"
+				_sel_role_lbl.text = Loc.t("Генерал · Аура Бусидо (+20% АТК, +10% скр., +1 броня)", "General · Bushido Aura (+20% ATK, +10% Spd, +1 Armor)")
 			elif is_cmd and team == world.local_team:
-				_sel_role_lbl.text = "Командир отряда · Аура (+15% АТК, +10% скр., +1 броня)"
+				_sel_role_lbl.text = Loc.t("Командир отряда · Аура (+15% АТК, +10% скр., +1 броня)", "Squad Commander · Aura (+15% ATK, +10% Spd, +1 Armor)")
 			else:
 				_sel_role_lbl.text = _get_unit_role_badge(kind, meta, team)
 			_set_hp_bar_live(float(rec.get("hp", 0.0)), float(rec.get("max_hp", 1.0)))
 
 			var is_ally: bool = (team == world.local_team)
-			var is_altar_hero: bool = is_ally and (kind in [15, 16, 17] or bool(meta.get("is_hero", false)))
+			var is_altar_hero: bool = is_ally and (kind in [15, 16, 17, 30, 31] or bool(meta.get("is_hero", false)))
 			_sel_mana_wrap.visible = is_altar_hero
 			if is_altar_hero:
 				_active_hero_id = uid
@@ -4668,46 +4795,51 @@ func _refresh_selection_and_commands(force_rebuild_cmds: bool) -> void:
 				eff_atk_v = base_atk_v
 			var atk_delta: float = eff_atk_v - base_atk_v
 			var atk_col: Color = Color(0.56, 1.0, 0.62) if atk_delta > 0.5 else (Color(1.0, 0.45, 0.42) if atk_delta < -0.5 else Color(0.98, 0.74, 0.44))
-			var atk_tip_body: String = ("Итоговый урон за удар: %.0f\nБазовый: %.0f · Модификатор: %+.0f (ауры, технологии, эффекты)" % [eff_atk_v, base_atk_v, atk_delta]) if absf(atk_delta) >= 0.5 else ("Урон за один удар: %.0f." % eff_atk_v)
+			var atk_tip_body: String = (Loc.t("Итоговый урон за удар: %.0f\nБазовый: %.0f · Модификатор: %+.0f (ауры, технологии, эффекты)", "Final damage per hit: %.0f\nBase: %.0f · Modifier: %+.0f (auras, techs, effects)") % [eff_atk_v, base_atk_v, atk_delta]) if absf(atk_delta) >= 0.5 else (Loc.t("Урон за один удар: %.0f.", "Damage per strike: %.0f.") % eff_atk_v)
 			var ma_v: float = float(meta.get("melee_armor", 0.0))
 			var pa_v: float = float(meta.get("pierce_armor", 0.0))
 			var rng_v: float = float(meta.get("range", 1.0))
 			var spd_v: float = float(meta.get("move_speed", 4.0))
-			var upills_sig: String = "u_%d_%d_%d_%.0f_%.0f_%.0f_%.1f_%.1f" % [uid, kind, 1 if is_cmd else 0, eff_atk_v, ma_v, pa_v, rng_v, spd_v]
+			var upills_sig: String = "u_%d_%d_%d_%.0f_%.0f_%.0f_%.1f_%.1f_%s" % [uid, kind, 1 if is_cmd else 0, eff_atk_v, ma_v, pa_v, rng_v, spd_v, Loc.lang()]
 			if force_rebuild_cmds or _last_pills_sig != upills_sig:
 				_last_pills_sig = upills_sig
+				var is_ram_cart: bool = (kind == 32)
+				var dmg_pill_val: String = "265/680" if is_ram_cart else ("%.0f" % eff_atk_v)
+				var dmg_pill_title: String = Loc.t("Подрыв · Войска / Здания", "Blast · Troops / Buildings") if is_ram_cart else Loc.t("Атака · Урон за удар", "Attack · Damage per Hit")
+				var dmg_pill_kanji: String = "爆" if is_ram_cart else "攻"
+				var dmg_pill_body: String = Loc.t("Взрыв скрытого динамита: 265 ед. по войскам и 680 ед. по зданиям по площади.", "Hidden dynamite blast: 265 AoE damage to troops and 680 AoE damage to buildings.") if is_ram_cart else atk_tip_body
 				_set_stat_pills([
 					{
 						"icon": "ic_dmg.png",
-						"v": "%.0f" % eff_atk_v,
-						"col": atk_col,
-						"tip_title": "Атака · Урон за удар",
-						"tip_kanji": "攻",
-						"tip_body": atk_tip_body,
+						"v": dmg_pill_val,
+						"col": COL_VERMILION if is_ram_cart else atk_col,
+						"tip_title": dmg_pill_title,
+						"tip_kanji": dmg_pill_kanji,
+						"tip_body": dmg_pill_body,
 					},
 					{
 						"icon": "ic_armor.png",
 						"v": "%.0f/%.0f" % [ma_v, pa_v],
 						"col": Color(0.75, 0.85, 0.96),
-						"tip_title": "Броня · Ближний бой / Стрелы",
+						"tip_title": Loc.t("Броня · Ближний бой / Стрелы", "Armor · Melee / Pierce"),
 						"tip_kanji": "防",
-						"tip_body": "Защита от ближнего боя: %.0f\nЗащита от стрел и выстрелов: %.0f" % [ma_v, pa_v],
+						"tip_body": Loc.t("Защита от ближнего боя: %.0f\nЗащита от стрел и выстрелов: %.0f", "Melee Armor: %.0f\nPierce / Ranged Armor: %.0f") % [ma_v, pa_v],
 					},
 					{
 						"icon": "ic_range.png",
 						"v": "%.1f" % rng_v,
 						"col": Color(0.84, 0.90, 0.72),
-						"tip_title": "Дальность атаки",
+						"tip_title": Loc.t("Дальность атаки", "Attack Range"),
 						"tip_kanji": "射",
-						"tip_body": "Дистанция поражения цели: %.1f м." % rng_v,
+						"tip_body": Loc.t("Дистанция поражения цели: %.1f м.", "Attack reach: %.1f m.") % rng_v,
 					},
 					{
 						"icon": "ic_speed.png",
 						"v": "%.1f" % spd_v,
 						"col": COL_SPIRIT,
-						"tip_title": "Скорость передвижения",
+						"tip_title": Loc.t("Скорость передвижения", "Movement Speed"),
 						"tip_kanji": "速",
-						"tip_body": "Скорость движения по полю боя: %.1f м/с." % spd_v,
+						"tip_body": Loc.t("Скорость движения по полю боя: %.1f м/с.", "Battlefield speed: %.1f m/s.") % spd_v,
 					},
 				])
 
@@ -4715,9 +4847,9 @@ func _refresh_selection_and_commands(force_rebuild_cmds: bool) -> void:
 			_sel_queue_box.visible = false
 			_sel_multi_box.visible = false
 			_sel_desc_scroll.visible = true
-			var desc: String = str(meta.get("description", "")).strip_edges()
+			var desc: String = Loc.meta_desc(meta).strip_edges()
 			if desc.is_empty():
-				desc = "Воин эпохи Сэнгоку, верный знамени своего клана."
+				desc = Loc.t("Воин эпохи Сэнгоку, верный знамени своего клана.", "Sengoku era warrior loyal to their clan banner.")
 			var strong_vs: String = _format_unit_strong_vs(meta)
 			_sel_desc_lbl.text = (strong_vs + "\n" + desc) if not strong_vs.is_empty() else desc
 
@@ -4733,7 +4865,8 @@ func _refresh_selection_and_commands(force_rebuild_cmds: bool) -> void:
 				sig = "hero_%d_%d_s%d_m0" % [uid, kind, sunmo_flag]
 			else:
 				var has_st: int = 1 if kind in [5, 13] else 0
-				sig = "mil_st%d_sm%d_m0" % [has_st, sunmo_flag]
+				var has_det: int = 1 if kind == 32 else 0
+				sig = "mil_st%d_det%d_sm%d_m0" % [has_st, has_det, sunmo_flag]
 
 			_rebuild_command_deck_if_needed(sig, force_rebuild_cmds, lp, rec)
 
@@ -4753,8 +4886,8 @@ func _refresh_selection_and_commands(force_rebuild_cmds: bool) -> void:
 		var ptex := _load_icon(str(lead_meta.get("icon_path", "icons/unit_samurai.png")))
 		if ptex != null:
 			_sel_portrait.texture = ptex
-		_sel_name_lbl.text = "Отряд: %d воинов" % uids.size()
-		_sel_role_lbl.text = "Клик по портрету — выделить бойца"
+		_sel_name_lbl.text = Loc.t("Отряд: %d воинов", "Squad: %d warriors") % uids.size()
+		_sel_role_lbl.text = Loc.t("Клик по портрету — выделить бойца", "Click portrait to select warrior")
 		_sel_hp_wrap.visible = false
 		_sel_mana_wrap.visible = false
 		_sel_pills_row.visible = false
@@ -4765,6 +4898,7 @@ func _refresh_selection_and_commands(force_rebuild_cmds: bool) -> void:
 		var has_villager: bool = false
 		var has_military: bool = false
 		var has_stealth: bool = false
+		var has_detonate: bool = false
 		var counts_by_name: Dictionary = {}
 		var multi_sig_parts: PackedStringArray = PackedStringArray()
 		for uid in uids:
@@ -4778,8 +4912,12 @@ func _refresh_selection_and_commands(force_rebuild_cmds: bool) -> void:
 				has_military = true
 			if k in [5, 13]:
 				has_stealth = true
+			if k == 32:
+				has_detonate = true
 			var m: Dictionary = world.units_meta[k] if k >= 0 and k < world.units_meta.size() else {}
-			var nm: String = str(m.get("name", "Воин"))
+			var nm: String = Loc.meta_name(m)
+			if nm.is_empty():
+				nm = Loc.t("Воин", "Warrior")
 			counts_by_name[nm] = int(counts_by_name.get(nm, 0)) + 1
 			multi_sig_parts.append(str(uid))
 
@@ -4806,7 +4944,7 @@ func _refresh_selection_and_commands(force_rebuild_cmds: bool) -> void:
 		if has_villager and not _mixed_show_orders:
 			sig = "mvill_%d_cat%d_a%d_o%d" % [1 if has_military else 0, _build_cat_idx, cur_age, oni_unlocked]
 		else:
-			sig = "mmil_v%d_st%d_sm%d_m1" % [1 if has_villager else 0, 1 if has_stealth else 0, sunmo_flag]
+			sig = "mmil_v%d_st%d_det%d_sm%d_m1" % [1 if has_villager else 0, 1 if has_stealth else 0, 1 if has_detonate else 0, sunmo_flag]
 
 		_rebuild_command_deck_if_needed(sig, force_rebuild_cmds, lp, lead_rec)
 		if not has_villager or _mixed_show_orders:
@@ -4828,7 +4966,9 @@ func _refresh_selection_and_commands(force_rebuild_cmds: bool) -> void:
 			var ptex := _load_icon(str(bmeta.get("icon_path", "icons/bldg_jp_tc.png")))
 			if ptex != null:
 				_sel_portrait.texture = ptex
-			_sel_name_lbl.text = str(bmeta.get("name", "Постройка"))
+			_sel_name_lbl.text = Loc.meta_name(bmeta)
+			if _sel_name_lbl.text.is_empty():
+				_sel_name_lbl.text = Loc.t("Постройка", "Building")
 			_sel_role_lbl.text = _get_building_role_badge(bmeta, rec)
 			_set_hp_bar_live(float(rec.get("hp", 0.0)), float(rec.get("max_hp", 1.0)))
 			_sel_mana_wrap.visible = false
@@ -4904,11 +5044,11 @@ func _refresh_selection_and_commands(force_rebuild_cmds: bool) -> void:
 				"icon": "ic_scroll.png",
 				"v": str(AGE_META[b_age]["roman"]),
 				"col": COL_GOLD_BRIGHT,
-				"tip_title": "Эпоха постройки",
+				"tip_title": Loc.t("Эпоха постройки", "Building Era"),
 				"tip_kanji": "代",
-				"tip_body": "Доступна начиная с Эпохи %s (%s)." % [str(AGE_META[b_age]["roman"]), str(AGE_META[b_age]["name"])],
+				"tip_body": Loc.t("Доступна начиная с Эпохи %s (%s).", "Available starting in Era %s (%s).") % [str(AGE_META[b_age]["roman"]), Loc.meta_name(AGE_META[b_age])],
 			})
-			var bpills_sig: String = "b_%d_%d_%d_%d_%d" % [bid, gar, pop_prov, farm_rem, farm_max]
+			var bpills_sig: String = "b_%d_%d_%d_%d_%d_%s" % [bid, gar, pop_prov, farm_rem, farm_max, Loc.lang()]
 			if force_rebuild_cmds or _last_pills_sig != bpills_sig:
 				_last_pills_sig = bpills_sig
 				_set_stat_pills(pills)
@@ -4916,12 +5056,12 @@ func _refresh_selection_and_commands(force_rebuild_cmds: bool) -> void:
 			var qcount: int = int(qinfo.get("queue_count", 0))
 			if qcount > 0:
 				_sel_queue_box.visible = true
-				_sel_queue_lbl.text = "В очереди: %d" % qcount
+				_sel_queue_lbl.text = Loc.t("В очереди: %d", "Queued: %d") % qcount
 				_sel_queue_bar.max_value = maxf(0.1, float(qinfo.get("total", 1.0)))
 				_sel_queue_bar.value = float(qinfo.get("progress", 0.0))
 			elif is_farm and farm_rem >= 0 and (int(rec.get("flags", 0)) & 1) != 0:
 				_sel_queue_box.visible = true
-				_sel_queue_lbl.text = "Запас риса: %d / %d" % [farm_rem, farm_max]
+				_sel_queue_lbl.text = Loc.t("Запас риса: %d / %d", "Rice Stock: %d / %d") % [farm_rem, farm_max]
 				_sel_queue_bar.max_value = float(farm_max)
 				_sel_queue_bar.value = float(farm_rem)
 			else:
@@ -4930,14 +5070,15 @@ func _refresh_selection_and_commands(force_rebuild_cmds: bool) -> void:
 			_set_idle_clan_mode(false)
 			_sel_multi_box.visible = false
 			_sel_desc_scroll.visible = true
-			var bdesc: String = str(bmeta.get("description", "")).strip_edges()
-			_sel_desc_lbl.text = bdesc if not bdesc.is_empty() else "Укрепление и хозяйственная постройка клана Сэнгоку."
+			var bdesc: String = Loc.meta_desc(bmeta).strip_edges()
+			_sel_desc_lbl.text = bdesc if not bdesc.is_empty() else Loc.t("Укрепление и хозяйственная постройка клана Сэнгоку.", "Sengoku clan stronghold and civic building.")
 
 			var gate_locked: int = 1 if (int(rec.get("flags", 0)) & 4) != 0 else 0
 			var gar_cnt_sig: int = int(qinfo.get("garrison_count", 0))
 			var bell_sig: int = 1 if bool(qinfo.get("town_bell_active", false)) else 0
 			var oni500_sig: int = 1 if (bkind == 17 and (maxf(0.0, -float(lp.get("alignment", 0.0))) > 500.0 or int(lp.get("demon_cap", 0)) >= 20)) else 0
-			var sig: String = "bldg_%d_%d_t%d_a%d_gl%d_g%d_tb%d_o5_%d" % [bid, bkind, team, cur_age, gate_locked, gar_cnt_sig, bell_sig, oni500_sig]
+			var hc_sig: int = _count_local_heroes_total() if bkind == 16 else 0
+			var sig: String = "bldg_%d_%d_t%d_a%d_gl%d_g%d_tb%d_o5_%d_hc%d" % [bid, bkind, team, cur_age, gate_locked, gar_cnt_sig, bell_sig, oni500_sig, hc_sig]
 			_rebuild_command_deck_if_needed(sig, force_rebuild_cmds, lp, rec)
 			if bkind == 11 and team == world.local_team:
 				_update_market_ui_live(lp)
@@ -4960,10 +5101,12 @@ func _refresh_selection_and_commands(force_rebuild_cmds: bool) -> void:
 	var ctex := _load_icon(str(cmeta.get("banner_icon", "icons/civ_oda.png")))
 	if ctex != null:
 		_sel_portrait.texture = ctex
-	var cname: String = str(cmeta.get("name", "Клан Сэнгоку"))
+	var cname: String = Loc.meta_name(cmeta)
+	if cname.is_empty():
+		cname = Loc.t("Клан Сэнгоку", "Sengoku Clan")
 	var ckanji: String = str(cmeta.get("kanji", "戦国"))
 	_sel_name_lbl.text = "%s · %s" % [cname, ckanji]
-	_sel_role_lbl.text = str(cmeta.get("subtitle", "Ками но Куни"))
+	_sel_role_lbl.text = Loc.translate_text(str(cmeta.get("subtitle", "Ками но Куни")))
 	_sel_hp_wrap.visible = false
 	_sel_mana_wrap.visible = false
 	_sel_pills_row.visible = false
@@ -4978,7 +5121,7 @@ func _refresh_selection_and_commands(force_rebuild_cmds: bool) -> void:
 func _make_multi_unit_badge(uid: int, meta: Dictionary, hp_ratio: float) -> Button:
 	var b := Button.new()
 	b.custom_minimum_size = Vector2(54.0, 54.0)
-	b.tooltip_text = "%s · %d%% HP\nКлик — выбрать бойца" % [str(meta.get("name", "Воин")), int(round(hp_ratio * 100.0))]
+	b.tooltip_text = Loc.t("%s · %d%% HP\nКлик — выбрать бойца", "%s · %d%% HP\nClick — select warrior") % [Loc.meta_name(meta) if not Loc.meta_name(meta).is_empty() else Loc.t("Воин", "Warrior"), int(round(hp_ratio * 100.0))]
 	_apply_button_styles(b, COL_LACQUER_DEEP, COL_GOLD_LINE, 6, 1, 2, 2)
 
 	var pbox := _make_ink_icon_badge(str(meta.get("icon_path", "icons/unit_samurai.png")), 42.0, 38.0, COL_GOLD_SOFT, false, false)
@@ -5066,9 +5209,10 @@ func _rebuild_command_deck_if_needed(sig: String, force: bool, lp: Dictionary, r
 		_build_cmd_military_deck(lp, true, false, false, false)
 	elif sig.begins_with("mil_") or sig.begins_with("mmil_"):
 		var has_st: bool = sig.contains("_st1_")
+		var has_det: bool = sig.contains("_det1_")
 		var has_vill_back: bool = sig.begins_with("mmil_v1_")
 		var is_multi: bool = sig.ends_with("_m1")
-		_build_cmd_military_deck(lp, false, has_st, has_vill_back, is_multi)
+		_build_cmd_military_deck(lp, false, has_st, has_vill_back, is_multi, has_det)
 	elif sig.begins_with("bldg_"):
 		_build_cmd_building_deck(lp, rec)
 	elif sig.begins_with("enterprise_"):
@@ -5078,7 +5222,7 @@ func _rebuild_command_deck_if_needed(sig: String, force: bool, lp: Dictionary, r
 	elif sig.begins_with("neutral_npc_"):
 		_build_cmd_neutral_npc_notice()
 	elif sig.begins_with("enemy_unit_"):
-		_build_cmd_enemy_notice("ВРАЖЕСКИЙ ОТРЯД", "Выберите своих воинов и нажмите ПКМ по цели для атаки.")
+		_build_cmd_enemy_notice(Loc.t("ВРАЖЕСКИЙ ОТРЯД", "ENEMY SQUAD"), Loc.t("Выберите своих воинов и нажмите ПКМ по цели для атаки.", "Select your warriors and right-click the target to attack."))
 	else:
 		_build_cmd_idle_macro_deck()
 
@@ -5149,7 +5293,7 @@ func _build_cmd_construction_deck(lp: Dictionary, has_mixed_military: bool) -> v
 	for ci in range(BUILD_CATEGORIES.size()):
 		var cat: Dictionary = BUILD_CATEGORIES[ci]
 		var active: bool = (ci == _build_cat_idx)
-		var tb := _make_compact_btn(str(cat["name"]), "", Vector2(82, 26), COL_LACQUER_CARD, 12, active, false)
+		var tb := _make_compact_btn(Loc.meta_name(cat), "", Vector2(82, 26), COL_LACQUER_CARD, 12, active, false)
 		tb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		var cap_ci: int = ci
 		tb.pressed.connect(func() -> void:
@@ -5161,7 +5305,7 @@ func _build_cmd_construction_deck(lp: Dictionary, has_mixed_military: bool) -> v
 		top_bar.add_child(tb)
 
 	if has_mixed_military:
-		var ob := _make_compact_btn("Отряд →", "", Vector2(74, 26), Color(0.16, 0.12, 0.22, 0.94), 11, false, false)
+		var ob := _make_compact_btn(Loc.t("Отряд →", "Squad →"), "", Vector2(74, 26), Color(0.16, 0.12, 0.22, 0.94), 11, false, false)
 		ob.pressed.connect(func() -> void:
 			_mixed_show_orders = true
 			_refresh_selection_and_commands(true)
@@ -5243,7 +5387,9 @@ func _build_cmd_construction_deck(lp: Dictionary, has_mixed_military: bool) -> v
 	for it in items:
 		var actual_key: String = str(it["key"])
 		var bmeta: Dictionary = it["meta"]
-		var bname: String = str(bmeta.get("name", actual_key))
+		var bname: String = Loc.meta_name(bmeta)
+		if bname.is_empty():
+			bname = actual_key
 		var age_req: int = int(bmeta.get("age_req", 1))
 		var oni_req: float = float(bmeta.get("required_oni_karma", 0.0))
 		var locked_oni: bool = (not is_training) and (oni_req > 0.0 and (-alignment) < oni_req)
@@ -5259,19 +5405,19 @@ func _build_cmd_construction_deck(lp: Dictionary, has_mixed_military: bool) -> v
 			if tc_cur >= tc_cap:
 				locked_tc_cap = true
 				if cur_age < 2:
-					tc_cap_note = "Лимит %d/%d · II эп." % [tc_cur, tc_cap]
+					tc_cap_note = Loc.t("Лимит %d/%d · II эп.", "Cap %d/%d · Age II") % [tc_cur, tc_cap]
 				elif cur_age < 4:
-					tc_cap_note = "Лимит %d/%d · IV эп." % [tc_cur, tc_cap]
+					tc_cap_note = Loc.t("Лимит %d/%d · IV эп.", "Cap %d/%d · Age IV") % [tc_cur, tc_cap]
 				else:
-					tc_cap_note = "Макс. %d/%d" % [tc_cur, tc_cap]
+					tc_cap_note = Loc.t("Макс. %d/%d", "Max %d/%d") % [tc_cur, tc_cap]
 		var locked: bool = locked_oni or locked_age or locked_tc_cap
 
 		var lock_txt: String = ""
 		if locked_oni:
-			lock_txt = "Они ≥ %.0f" % oni_req
+			lock_txt = Loc.t("Они ≥ %.0f", "Oni ≥ %.0f") % oni_req
 		elif locked_age:
 			var r_age: int = clampi(age_req, 1, 4)
-			lock_txt = "Эпоха %s" % str(AGE_META[r_age]["roman"])
+			lock_txt = Loc.t("Эпоха %s", "Age %s") % str(AGE_META[r_age]["roman"])
 		elif locked_tc_cap:
 			lock_txt = tc_cap_note
 
@@ -5281,10 +5427,10 @@ func _build_cmd_construction_deck(lp: Dictionary, has_mixed_military: bool) -> v
 		var tip_payload := {
 			"title": bname,
 			"costs": bmeta,
-			"body": str(bmeta.get("description", "")) + "\nПоворот чертежа: [R] / [Space] · Привязка к зданию и очередь: [Shift]",
+			"body": Loc.meta_desc(bmeta) + "\n" + Loc.t("Поворот чертежа: [R] / [Space] · Привязка к зданию и очередь: [Shift]", "Rotate blueprint: [R] / [Space] · Snap & Queue: [Shift]"),
 		}
 		if not lock_txt.is_empty():
-			tip_payload["status"] = "Требуется: %s" % lock_txt
+			tip_payload["status"] = Loc.t("Требуется: %s", "Requires: %s") % lock_txt
 			tip_payload["status_col"] = Color(0.95, 0.56, 0.44)
 		_bind_smart_tooltip(tile, tip_payload)
 		var cap_bk: String = actual_key
@@ -5297,12 +5443,12 @@ func _build_cmd_construction_deck(lp: Dictionary, has_mixed_military: bool) -> v
 		grid.add_child(tile)
 
 
-func _build_cmd_military_deck(lp: Dictionary, is_hero: bool, has_stealth: bool, has_villager_tab: bool, show_formations: bool) -> void:
+func _build_cmd_military_deck(lp: Dictionary, is_hero: bool, has_stealth: bool, has_villager_tab: bool, show_formations: bool, has_detonate: bool = false) -> void:
 	var show_sunmo: bool = bool(lp.get("sunmo_unlocked", false)) or _is_training_mode()
 	# Commanders can ONLY be summoned from Barracks (Dojo / Archery / Stable), NEVER from regular units!
 	var cmd_cand: Dictionary = {}
 	var has_commander: bool = false
-	var specials_count: int = (1 if has_stealth else 0) + (1 if show_sunmo else 0)
+	var specials_count: int = (1 if has_stealth else 0) + (1 if has_detonate else 0) + (1 if show_sunmo else 0)
 	var has_specials: bool = (specials_count > 0)
 	var use_two_rows: bool = (not is_hero) and (show_formations or specials_count >= 2)
 
@@ -5546,7 +5692,7 @@ func _build_cmd_military_deck(lp: Dictionary, is_hero: bool, has_stealth: bool, 
 			var sep_top := _make_hairline_v(COL_GOLD_LINE)
 			sep_top.size_flags_vertical = Control.SIZE_EXPAND_FILL
 			row_top.add_child(sep_top)
-			_populate_cmd_specials_cluster(row_top, tile_sz, tile_sep, cmd_cand, has_stealth, show_sunmo, specials_count, compact_deck)
+			_populate_cmd_specials_cluster(row_top, tile_sz, tile_sep, cmd_cand, has_stealth, show_sunmo, specials_count, compact_deck, has_detonate)
 
 		var row_bot := HBoxContainer.new()
 		row_bot.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -5615,7 +5761,7 @@ func _build_cmd_military_deck(lp: Dictionary, is_hero: bool, has_stealth: bool, 
 		var sep_h2 := _make_hairline_v(COL_GOLD_LINE)
 		sep_h2.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		row_top.add_child(sep_h2)
-		_populate_cmd_specials_cluster(row_top, tile_sz, tile_sep, cmd_cand, has_stealth, show_sunmo, specials_count, compact_deck)
+		_populate_cmd_specials_cluster(row_top, tile_sz, tile_sep, cmd_cand, has_stealth, show_sunmo, specials_count, compact_deck, has_detonate)
 
 	# --- CLUSTER 3: Строй / Построения (Line, Box, Scatter — shown for multi-unit squads!) ---
 	if show_formations:
@@ -5683,7 +5829,8 @@ func _populate_cmd_specials_cluster(
 	has_stealth: bool,
 	show_sunmo: bool,
 	specials_count: int = 1,
-	compact: bool = false
+	compact: bool = false,
+	has_detonate: bool = false
 ) -> void:
 	var stretch_w: float = maxf(1.0, float(specials_count))
 	var g_spec := _make_cmd_art_cluster(parent_row, "Особые · 秘", tile_sep, stretch_w, compact)
@@ -5729,6 +5876,26 @@ func _populate_cmd_specials_cluster(
 			_play_click()
 		)
 		_btn_stealth = st_btn
+
+	if has_detonate:
+		var det_btn := _add_captioned_art_tile(
+			g_spec, "unit_ram_bomb_cart.png", "B", Loc.t("Взрыв 265/680", "Blast 265/680"), tile_sz, Color(0.42, 0.11, 0.08, 0.96),
+			{
+				"title": Loc.t("Подрыв бараньей повозки [B]", "Detonate Trojan Ram Cart [B]"),
+				"kanji": "爆破",
+				"hotkey": "B",
+				"icon": "unit_ram_bomb_cart.png",
+				"body": Loc.t(
+					"Мгновенно подрывает скрытый динамит под баранами: 265 урона войскам / 680 зданиям.\nВНИМАНИЕ: задевает врагов, СВОИ войска и мирных крестьян (союзники не страдают).",
+					"Detonates hidden dynamite: 265 dmg vs troops / 680 vs buildings.\nWARNING: hits enemies, YOUR OWN units/buildings, and neutral peasants (allied teammates are spared)."
+				),
+			},
+			false, compact
+		)
+		det_btn.pressed.connect(func() -> void:
+			_cmd_detonate_cart(world.selected_unit_ids)
+			_play_click()
+		)
 
 	if show_sunmo:
 		var sm_btn := _add_captioned_art_tile(
@@ -5951,28 +6118,28 @@ func _update_hero_skill_bar_live(hero_id: int, meta: Dictionary) -> void:
 		var cd_v: float = cds[i] if i < cds.size() else 0.0
 		var max_cd: float = maxf(1.0, float(sk.get("cooldown", 15.0)))
 		var mcost: float = float(sk.get("mana_cost", 0.0))
-		var short_nm: String = str(sk.get("short_label", sk.get("name", "Навык")))
+		var short_nm: String = Loc.translate_text(str(sk.get("short_label", Loc.meta_name(sk))))
 		_hero_skill_title_lbls[i].text = short_nm
 		var no_mana: bool = mana < mcost
 		var on_cd: bool = cd_v > 0.1
 		var is_targeting: bool = (active_target_slot == i) and not on_cd and not no_mana
 		var sk_tip := {
-			"title": str(sk.get("name", "Навык")),
+			"title": Loc.meta_name(sk),
 			"kanji": str(sk.get("kanji", "")),
 			"hotkey": str(i + 1),
 			"mana": int(round(mcost)),
 			"cd": int(round(max_cd)),
-			"body": str(sk.get("desc", "")),
+			"body": Loc.meta_desc(sk),
 			"is_ultimate": (i == 3),
 		}
 		if on_cd:
-			sk_tip["status"] = "Перезарядка: %.1f сек" % cd_v if cd_v < 5.0 else "Перезарядка: %.0f сек" % cd_v
+			sk_tip["status"] = Loc.t("Перезарядка: %.1f сек", "Cooldown: %.1f s") % cd_v if cd_v < 5.0 else (Loc.t("Перезарядка: %.0f сек", "Cooldown: %.0f s") % cd_v)
 			sk_tip["status_col"] = COL_GOLD_BRIGHT
 		elif no_mana:
-			sk_tip["status"] = "Недостаточно маны (%d / %d)" % [int(mana), int(round(mcost))]
+			sk_tip["status"] = Loc.t("Недостаточно маны (%d / %d)", "Not enough mana (%d / %d)") % [int(mana), int(round(mcost))]
 			sk_tip["status_col"] = Color(0.95, 0.48, 0.44)
 		elif is_targeting:
-			sk_tip["status"] = "Выберите цель на поле боя (ЛКМ)"
+			sk_tip["status"] = Loc.t("Выберите цель на поле боя (ЛКМ)", "Select target on battlefield (LMB)")
 			sk_tip["status_col"] = COL_SPIRIT
 		_bind_smart_tooltip(btn, sk_tip)
 		var tex := _load_icon(str(sk.get("icon_path", "")))
@@ -6258,9 +6425,10 @@ func _build_cmd_building_deck(lp: Dictionary, rec: Dictionary) -> void:
 	var cmd_meta: Dictionary = _find_unit_meta_by_key(cmd_unit_key) if not cmd_unit_key.is_empty() else {}
 	var show_cmd_card: bool = not cmd_meta.is_empty()
 
+	var hero_cap_cnt: int = _count_local_heroes_total() if bkind == 16 else 0
 	if not visible_units.is_empty() or show_cmd_card:
 		var t_hdr := Label.new()
-		t_hdr.text = "ОБУЧЕНИЕ"
+		t_hdr.text = ("ГЕРОИ КЛАНА · %d / 2" % hero_cap_cnt) if bkind == 16 else "ОБУЧЕНИЕ"
 		t_hdr.add_theme_font_size_override("font_size", 10)
 		t_hdr.add_theme_color_override("font_color", COL_GOLD_BRIGHT)
 		stack.add_child(t_hdr)
@@ -6281,10 +6449,14 @@ func _build_cmd_building_deck(lp: Dictionary, rec: Dictionary) -> void:
 			var entry: Dictionary = visible_units[ui]
 			var ukey: String = str(entry["key"])
 			var umeta: Dictionary = entry["meta"]
-			var uname: String = str(umeta.get("name", ukey))
+			var uname: String = Loc.meta_name(umeta)
+			if uname.is_empty():
+				uname = ukey
 			var age_req: int = int(umeta.get("age_req", 1))
-			var locked: bool = (not is_training) and (cur_age < age_req)
-			var lock_txt: String = "Эпоха %s" % str(AGE_META[clampi(age_req, 1, 4)]["roman"]) if locked else ""
+			var hero_cap_locked: bool = (bkind == 16 and hero_cap_cnt >= 2)
+			var age_locked: bool = (not is_training) and (cur_age < age_req)
+			var locked: bool = age_locked or hero_cap_locked
+			var lock_txt: String = "Лимит 2/2" if (hero_cap_locked and not age_locked) else ((Loc.t("Эпоха %s", "Age %s") % str(AGE_META[clampi(age_req, 1, 4)]["roman"])) if age_locked else "")
 			var hk: String = "[%d]" % (ui + 1) if ui < 4 else ""
 			var is_demon_u: bool = ukey.begins_with("demon_")
 			if ui < 4:
@@ -6307,14 +6479,14 @@ func _build_cmd_building_deck(lp: Dictionary, rec: Dictionary) -> void:
 				JapaneseUiTheme.style_ui_bold_label(p2_lbl, 11, COL_GOLD_BRIGHT, true)
 				p2_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 				ubtn.add_child(p2_lbl)
-			var u_body: String = str(umeta.get("description", "")).strip_edges()
+			var u_body: String = Loc.meta_desc(umeta).strip_edges()
 			var u_strong_vs: String = _format_unit_strong_vs(umeta)
 			if not u_strong_vs.is_empty():
 				u_body = (u_body + "\n" + u_strong_vs) if not u_body.is_empty() else u_strong_vs
-			var u_sub: String = "Эпоха %s" % str(AGE_META[clampi(age_req, 1, 4)]["roman"])
+			var u_sub: String = Loc.t("Эпоха %s", "Age %s") % str(AGE_META[clampi(age_req, 1, 4)]["roman"])
 			if is_demon_u:
-				u_sub = (u_sub + " · макс. 5 +2") if has_oni_plus2 else (u_sub + " · макс. 5 вида")
-				u_body += "\nУчитывается в лимите армии демонов Они (15 базово / по 5 вида; +2 к лимиту каждого вида (5 → 7), если карма Они выше 500)."
+				u_sub = (u_sub + Loc.t(" · макс. 5 +2", " · max 5 +2")) if has_oni_plus2 else (u_sub + Loc.t(" · макс. 5 вида", " · max 5/type"))
+				u_body += "\n" + Loc.t("Учитывается в лимите армии демонов Они (15 базово / по 5 вида; +2 к лимиту каждого вида (5 → 7), если карма Они выше 500).", "Counts toward the Oni Demon army cap (15 base / 5 per type; +2 cap per type (5 → 7) when Oni Karma exceeds 500).")
 			var u_tip := {
 				"title": uname,
 				"hotkey": str(ui + 1) if ui < 4 else "",
@@ -6323,7 +6495,10 @@ func _build_cmd_building_deck(lp: Dictionary, rec: Dictionary) -> void:
 				"subtitle": u_sub,
 				"body": u_body,
 			}
-			if locked:
+			if hero_cap_locked:
+				u_tip["status"] = "Лимит героев клана: 2 / 2 (нажмите чтобы освободить слот после гибели героя)"
+				u_tip["status_col"] = Color(0.95, 0.56, 0.44)
+			elif age_locked:
 				u_tip["status"] = "Требуется: %s" % lock_txt
 				u_tip["status_col"] = Color(0.95, 0.56, 0.44)
 			elif is_demon_u and has_oni_plus2:
@@ -6424,6 +6599,12 @@ func _build_cmd_building_deck(lp: Dictionary, rec: Dictionary) -> void:
 			if sell_b.has_meta("_sub_lbl"):
 				_market_sell_sub_lbls[rk] = sell_b.get_meta("_sub_lbl") as Label
 
+		_market_tribute_box = VBoxContainer.new()
+		_market_tribute_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_market_tribute_box.add_theme_constant_override("separation", 5)
+		stack.add_child(_market_tribute_box)
+		_market_tribute_sig = ""
+
 		_update_market_ui_live(lp)
 
 	if has_age_up or not tech_list.is_empty():
@@ -6442,9 +6623,10 @@ func _build_cmd_building_deck(lp: Dictionary, rec: Dictionary) -> void:
 
 		if has_age_up:
 			var next_age: int = cur_age + 1
+			var next_age_name: String = Loc.meta_name(AGE_META[next_age])
 			var age_btn := _make_cmd_tile(
-				"Эпоха %s · %s" % [str(AGE_META[next_age]["roman"]), str(AGE_META[next_age]["name"])],
-				"Переход в новую эпоху",
+				Loc.t("Эпоха %s · %s", "Age %s · %s") % [str(AGE_META[next_age]["roman"]), next_age_name],
+				Loc.t("Переход в новую эпоху", "Advance to next era"),
 				str(AGE_META[next_age]["icon"]),
 				Vector2(168, 54),
 				Color(0.24, 0.18, 0.07, 0.95),
@@ -6452,7 +6634,7 @@ func _build_cmd_building_deck(lp: Dictionary, rec: Dictionary) -> void:
 				false,
 				COL_GOLD_BRIGHT
 			)
-			age_btn.tooltip_text = "Переход в эпоху %s (%s)" % [AGE_META[next_age]["name"], AGE_META[next_age]["kanji"]]
+			age_btn.tooltip_text = Loc.t("Переход в эпоху %s (%s)", "Advance to %s Age (%s)") % [next_age_name, AGE_META[next_age]["kanji"]]
 			age_btn.pressed.connect(func() -> void:
 				_cmd_age_up(bid)
 				_play_click()
@@ -6464,19 +6646,21 @@ func _build_cmd_building_deck(lp: Dictionary, rec: Dictionary) -> void:
 			var tmeta := _find_tech_meta_by_key(tkey)
 			if tmeta.is_empty():
 				continue
-			var tname: String = str(tmeta.get("name", tkey))
+			var tname: String = Loc.meta_name(tmeta)
+			if tname.is_empty():
+				tname = tkey
 			var age_req: int = int(tmeta.get("age_req", 1))
 			var locked: bool = (not is_training) and (cur_age < age_req)
-			var lock_txt: String = "Эпоха %s" % str(AGE_META[clampi(age_req, 1, 4)]["roman"]) if locked else ""
+			var lock_txt: String = (Loc.t("Эпоха %s", "Age %s") % str(AGE_META[clampi(age_req, 1, 4)]["roman"])) if locked else ""
 			var tbtn := _make_cmd_tile(tname, lock_txt, str(tmeta.get("icon_path", "")), Vector2(168, 52), Color(0.12, 0.10, 0.18, 0.94), locked, false, COL_MUTED, tmeta, false)
 			var t_tip := {
 				"title": tname,
 				"costs": tmeta,
-				"subtitle": "Эпоха %s" % str(AGE_META[clampi(age_req, 1, 4)]["roman"]),
-				"body": str(tmeta.get("description", "")),
+				"subtitle": Loc.t("Эпоха %s", "Age %s") % str(AGE_META[clampi(age_req, 1, 4)]["roman"]),
+				"body": Loc.meta_desc(tmeta),
 			}
 			if locked:
-				t_tip["status"] = "Требуется: %s" % lock_txt
+				t_tip["status"] = Loc.t("Требуется: %s", "Requires: %s") % lock_txt
 				t_tip["status_col"] = Color(0.95, 0.56, 0.44)
 			_bind_smart_tooltip(tbtn, t_tip)
 			var cap_tk: String = tkey
@@ -6558,6 +6742,7 @@ func _update_market_ui_live(lp: Dictionary) -> void:
 				"kanji": "売",
 				"body": "Продать 100 ед. ресурса и получить +%d золота.\nБазовый курс: %.0fз · Комиссия: %d%%.\nПродажа снижает рыночную цену ресурса." % [sp, base_p, int(round(fee_pct))],
 			})
+	_update_market_tribute_ui_live(lp)
 
 
 func _build_cmd_idle_macro_deck() -> void:
@@ -6949,7 +7134,7 @@ func _get_local_hero_entries() -> Array[Dictionary]:
 		if teams[i] != world.local_team or hps[i] <= 0.0:
 			continue
 		var k: int = kinds[i]
-		if k != 15 and k != 16 and k != 17 and k != 22:
+		if k != 15 and k != 16 and k != 17 and k != 22 and k != 30 and k != 31:
 			continue
 		out.append({
 			"id": ids[i],
@@ -7249,55 +7434,68 @@ func _format_cost_tooltip(meta: Dictionary) -> String:
 
 func _get_unit_role_badge(kind: int, meta: Dictionary, team: int) -> String:
 	if team != world.local_team:
-		return "Нейтральный отряд" if team >= 5 else "Вражеский отряд"
+		return Loc.t("Нейтральный отряд", "Neutral Squad") if team >= 5 else Loc.t("Вражеский отряд", "Enemy Squad")
 	if kind == 0:
-		return "Экономика · Строитель"
+		return Loc.t("Экономика · Строитель", "Economy · Builder")
 	if kind == 15:
-		return "Герой Алтаря · Пламя"
+		return Loc.t("Герой Алтаря · Пламя", "Altar Hero · Flame")
 	if kind == 16:
-		return "Герой Алтаря · Солнце"
+		return Loc.t("Герой Алтаря · Солнце", "Altar Hero · Sun")
 	if kind == 17:
-		return "Герой Алтаря · Небо"
+		return Loc.t("Герой Алтаря · Небо", "Altar Hero · Sky")
+	if kind == 30:
+		return Loc.t("Герой Алтаря · Поток", "Altar Hero · Water")
+	if kind == 31:
+		return Loc.t("Герой Алтаря · Лёд", "Altar Hero · Frost")
+	if kind == 32:
+		return Loc.t("Осадная диверсия · Скрыт.", "Stealth Siege · Trojan")
 	if kind in [18, 19, 20, 21]:
-		return "Демон Они · 鬼"
+		return Loc.t("Демон Они · 鬼", "Oni Demon · 鬼")
 	if kind in [22, 23]:
-		return "Призванный дух"
+		return Loc.t("Призванный дух", "Summoned Spirit")
 	var civ_only: String = str(meta.get("civ_only", ""))
 	if not civ_only.is_empty():
 		var cm := _find_civ_meta_by_key(civ_only)
-		return "Элита · %s" % str(cm.get("name", "Клан"))
+		var cname_e: String = Loc.meta_name(cm)
+		if cname_e.is_empty():
+			cname_e = Loc.t("Клан", "Clan")
+		return Loc.t("Элита · %s", "Elite · %s") % cname_e
 	var age_rom: String = str(AGE_META[clampi(int(meta.get("age_req", 1)), 1, 4)]["roman"])
 	if kind == 8:
-		return "Полководец · Эп. %s" % age_rom
+		return Loc.t("Полководец · Эп. %s", "Warlord · Age %s") % age_rom
 	if kind == 9:
-		return "Осада · Эп. %s" % age_rom
+		return Loc.t("Осада · Эп. %s", "Siege · Age %s") % age_rom
 	if kind == 5:
-		return "Разведка · Скрытность"
+		return Loc.t("Разведка · Скрытность", "Scout · Stealth")
 	if kind == 6:
-		return "Монах · Исцеление"
+		return Loc.t("Монах · Исцеление", "Monk · Healing")
 	if kind in [3, 7]:
-		return "Дальний бой · Эп. %s" % age_rom
+		return Loc.t("Дальний бой · Эп. %s", "Ranged · Age %s") % age_rom
 	if kind == 4:
-		return "Кавалерия · Эп. %s" % age_rom
-	return "Пехота · Эп. %s" % age_rom
+		return Loc.t("Кавалерия · Эп. %s", "Cavalry · Age %s") % age_rom
+	return Loc.t("Пехота · Эп. %s", "Infantry · Age %s") % age_rom
 
 
 func _get_building_role_badge(bmeta: Dictionary, rec: Dictionary) -> String:
 	if int(rec.get("team", -1)) != world.local_team:
-		return "Чужая постройка"
+		return Loc.t("Чужая постройка", "Foreign Building")
 	var constructed: bool = (int(rec.get("flags", 0)) & 1) != 0
 	if not constructed:
 		var pct: int = clampi(int(round(float(rec.get("progress", 0.0)) * 100.0)), 0, 99)
-		return "Строительство · %d%%" % pct
+		return Loc.t("Строительство · %d%%", "Constructing · %d%%") % pct
 	var b_age: int = clampi(int(bmeta.get("age_req", 1)), 1, 4)
 	if float(bmeta.get("required_oni_karma", 0.0)) > 0.0:
-		return "Храм Тьмы · Они"
-	return "Постройка клана · Эпоха %s" % str(AGE_META[b_age]["roman"])
+		return Loc.t("Храм Тьмы · Они", "Dark Temple · Oni")
+	return Loc.t("Постройка клана · Эпоха %s", "Clan Building · Age %s") % str(AGE_META[b_age]["roman"])
 
 
 const BONUS_TARGET_RU := [
 	"Пехота", "Кавалерия", "Лучники", "Осада", "Крестьяне",
 	"Герои", "Монахи", "Пороховые", "Демоны", "Постройки", "Асигару",
+]
+const BONUS_TARGET_EN := [
+	"Infantry", "Cavalry", "Archers", "Siege", "Villagers",
+	"Heroes", "Monks", "Gunpowder", "Demons", "Buildings", "Ashigaru",
 ]
 
 
@@ -7306,34 +7504,37 @@ func _format_unit_strong_vs(meta: Dictionary) -> String:
 		return ""
 	var sv_text: String = str(meta.get("strong_vs_text", "")).strip_edges()
 	if not sv_text.is_empty():
-		return sv_text if sv_text.begins_with("⚔") else ("⚔ " + sv_text)
+		var sv_loc: String = Loc.translate_text(sv_text)
+		return sv_loc if sv_loc.begins_with("⚔") else ("⚔ " + sv_loc)
 	var bvs: Variant = meta.get("bonus_vs", [])
+	var targets := BONUS_TARGET_EN if Loc.is_en() else BONUS_TARGET_RU
+	var prefix := Loc.t("⚔ Силён против: ", "⚔ Strong vs: ")
 	if bvs is Array:
 		var parts := PackedStringArray()
 		var arr: Array = bvs as Array
-		for i in range(mini(arr.size(), BONUS_TARGET_RU.size())):
+		for i in range(mini(arr.size(), targets.size())):
 			var entry: Variant = arr[i]
 			if entry is Dictionary:
 				var d: Dictionary = entry as Dictionary
-				var label: String = str(d.get("label", d.get("name", BONUS_TARGET_RU[i]))).strip_edges()
+				var label: String = Loc.translate_text(str(d.get("label", d.get("name", targets[i]))).strip_edges())
 				var val: float = float(d.get("value", d.get("bonus", 0.0)))
 				if val > 0.05 and not label.is_empty():
 					parts.append("%s (+%.0f)" % [label, val])
 			else:
 				var val: float = float(entry)
 				if val > 0.05:
-					parts.append("%s (+%.0f)" % [BONUS_TARGET_RU[i], val])
+					parts.append("%s (+%.0f)" % [targets[i], val])
 		if not parts.is_empty():
-			return "⚔ Силён против: " + ", ".join(parts)
+			return prefix + ", ".join(parts)
 	elif bvs is PackedFloat32Array:
 		var parts_f := PackedStringArray()
 		var arr_f: PackedFloat32Array = bvs as PackedFloat32Array
-		for i in range(mini(arr_f.size(), BONUS_TARGET_RU.size())):
+		for i in range(mini(arr_f.size(), targets.size())):
 			var val_f: float = float(arr_f[i])
 			if val_f > 0.05:
-				parts_f.append("%s (+%.0f)" % [BONUS_TARGET_RU[i], val_f])
+				parts_f.append("%s (+%.0f)" % [targets[i], val_f])
 		if not parts_f.is_empty():
-			return "⚔ Силён против: " + ", ".join(parts_f)
+			return prefix + ", ".join(parts_f)
 	return ""
 
 
@@ -7412,8 +7613,10 @@ func _on_mode_changed(mname: String, detail: String) -> void:
 
 
 func _on_time_phase_changed(phase_name: String) -> void:
+	_last_time_phase_raw = phase_name
 	if _btn_time != null:
-		_btn_time.text = phase_name.split(" ")[0]
+		var word: String = phase_name.split(" ")[0]
+		_btn_time.text = Loc.translate_text(word)
 
 
 func _toggle_sim_pause() -> void:
@@ -7423,7 +7626,7 @@ func _toggle_sim_pause() -> void:
 	if world != null and world.sim_bridge != null:
 		world.sim_bridge.SetPaused(_user_paused)
 	if _btn_pause != null:
-		_btn_pause.text = "Пуск" if _user_paused else "Пауза"
+		_btn_pause.text = Loc.t("Пуск", "Resume") if _user_paused else Loc.t("Пауза", "Pause")
 		_apply_button_styles(_btn_pause, COL_LACQUER_CARD, COL_GOLD_SOFT, 6, 1, 8, 4, _user_paused)
 	_play_click()
 
@@ -7598,13 +7801,24 @@ func _bind_network_manager() -> void:
 		_net_ping_pill.visible = in_mp
 	if _chat_root != null:
 		_chat_root.visible = in_mp
+	if _btn_time != null and world != null:
+		_btn_time.visible = world.can_manual_cycle_time_of_day()
 	if _is_net_client():
 		if _btn_pause != null:
+			_btn_pause.visible = false
 			_btn_pause.disabled = true
-			_btn_pause.tooltip_text = "Паузой управляет Хост комнаты"
+			_btn_pause.tooltip_text = Loc.t("Паузой управляет Хост комнаты", "Only the room Host controls Pause")
 		if _btn_speed != null:
+			_btn_speed.visible = false
 			_btn_speed.disabled = true
-			_btn_speed.tooltip_text = "Скоростью управляет Хост комнаты"
+			_btn_speed.tooltip_text = Loc.t("Скоростью управляет Хост комнаты", "Only the room Host controls Speed")
+	else:
+		if _btn_pause != null:
+			_btn_pause.visible = true
+			_btn_pause.disabled = false
+		if _btn_speed != null:
+			_btn_speed.visible = true
+			_btn_speed.disabled = false
 
 	if in_mp:
 		_refresh_network_ping_pill()
@@ -7670,13 +7884,17 @@ func _refresh_network_ping_pill() -> void:
 		col = Color(0.94, 0.32, 0.28) # Imperial Vermilion
 
 	var is_host: bool = nm.has_method("is_net_host") and nm.is_net_host()
+	var qual_loc: String = Loc.translate_text(qual)
 	if is_host and rtt <= 0.1:
-		_net_ping_lbl.text = "● %s · ХОСТ · Отлично" % net_label
+		_net_ping_lbl.text = Loc.t("● %s · ХОСТ · Отлично", "● %s · HOST · Great") % net_label
 	else:
-		_net_ping_lbl.text = "● %s · %d ms · %s" % [net_label, int(round(rtt)), qual]
+		_net_ping_lbl.text = "● %s · %d ms · %s" % [net_label, int(round(rtt)), qual_loc]
 	_net_ping_lbl.add_theme_color_override("font_color", col)
-	_net_ping_pill.tooltip_text = "Сетевой бой (%s)\nПинг: %.1f ms | Джиттер: %.1f ms\nRX: %.1f KB/s | TX: %.1f KB/s\n[Enter] — открыть чат" % [
-		"Хост" if is_host else "Клиент", rtt, jitter, rx_k, tx_k
+	_net_ping_pill.tooltip_text = Loc.t(
+		"Сетевой бой (%s)\nПинг: %.1f ms | Джиттер: %.1f ms\nRX: %.1f KB/s | TX: %.1f KB/s\n[Enter] — открыть чат",
+		"Multiplayer Battle (%s)\nPing: %.1f ms | Jitter: %.1f ms\nRX: %.1f KB/s | TX: %.1f KB/s\n[Enter] — open chat"
+	) % [
+		Loc.t("Хост", "Host") if is_host else Loc.t("Клиент", "Client"), rtt, jitter, rx_k, tx_k
 	]
 
 
@@ -7787,6 +8005,41 @@ func _cmd_trade(res_key: String, is_buy: bool) -> void:
 		world.sim_bridge.CmdTrade(res_key, is_buy)
 
 
+func _cmd_send_tribute(to_team: int, res_key: String, amount: int) -> void:
+	if _is_net_client():
+		_send_net_cmd("send_tribute", [to_team, res_key, amount])
+	elif world != null and world.sim_bridge != null and world.sim_bridge.has_method("CmdSendTribute"):
+		world.sim_bridge.call("CmdSendTribute", to_team, res_key, amount)
+
+
+func _cmd_dip_propose(target_team: int) -> void:
+	if _is_net_client():
+		_send_net_cmd("dip_propose", [target_team])
+	elif world != null and world.sim_bridge != null and world.sim_bridge.has_method("CmdProposeDiplomacy"):
+		world.sim_bridge.call("CmdProposeDiplomacy", target_team)
+
+
+func _cmd_dip_respond(proposer_team: int, accept: bool) -> void:
+	if _is_net_client():
+		_send_net_cmd("dip_respond", [proposer_team, accept])
+	elif world != null and world.sim_bridge != null and world.sim_bridge.has_method("CmdRespondDiplomacy"):
+		world.sim_bridge.call("CmdRespondDiplomacy", proposer_team, accept)
+
+
+func _cmd_dip_break(partner_team: int) -> void:
+	if _is_net_client():
+		_send_net_cmd("dip_break", [partner_team])
+	elif world != null and world.sim_bridge != null and world.sim_bridge.has_method("CmdBreakDiplomacy"):
+		world.sim_bridge.call("CmdBreakDiplomacy", partner_team)
+
+
+func _cmd_dip_cancel_attack(partner_team: int) -> void:
+	if _is_net_client():
+		_send_net_cmd("dip_cancel_attack", [partner_team])
+	elif world != null and world.sim_bridge != null and world.sim_bridge.has_method("CmdCancelPartnerAttack"):
+		world.sim_bridge.call("CmdCancelPartnerAttack", partner_team)
+
+
 func _cmd_set_stance(unit_ids: PackedInt32Array, stance_key: String) -> void:
 	if _is_net_client():
 		_send_net_cmd("set_stance", [unit_ids, stance_key])
@@ -7806,6 +8059,13 @@ func _cmd_activate_stealth(unit_ids: PackedInt32Array) -> void:
 		_send_net_cmd("activate_stealth", [unit_ids])
 	elif world != null and world.sim_bridge != null:
 		world.sim_bridge.CmdActivateStealth(unit_ids)
+
+
+func _cmd_detonate_cart(unit_ids: PackedInt32Array) -> void:
+	if _is_net_client():
+		_send_net_cmd("detonate_cart", [unit_ids])
+	elif world != null and world.sim_bridge != null and world.sim_bridge.has_method("CmdDetonateCart"):
+		world.sim_bridge.call("CmdDetonateCart", unit_ids)
 
 
 func _cmd_cast_sunmo_gift() -> void:
@@ -8003,7 +8263,7 @@ func _refresh_sacred_torii_pill(hud_st: Dictionary, snap: Dictionary) -> void:
 		var sec_left: int = maxi(0, int(ceil(sv_timer)))
 		var mm: int = sec_left / 60
 		var ss: int = sec_left % 60
-		_torii_lbl.text = "Тории %d/%d · %d:%02d" % [total, total, mm, ss]
+		_torii_lbl.text = Loc.t("Тории %d/%d · %d:%02d", "Torii %d/%d · %d:%02d") % [total, total, mm, ss]
 		_torii_pill_btn.custom_minimum_size = Vector2(164.0, 38.0)
 		if is_local:
 			_torii_lbl.add_theme_color_override("font_color", COL_GOLD_BRIGHT)
@@ -8018,7 +8278,7 @@ func _refresh_sacred_torii_pill(hud_st: Dictionary, snap: Dictionary) -> void:
 				if _torii_icon_ctrl != null and _torii_icon_ctrl.has_method("set_accent"):
 					_torii_icon_ctrl.call("set_accent", Color(1.0, 0.34, 0.26, 1.0))
 	else:
-		_torii_lbl.text = "Тории %d/%d" % [owned, total]
+		_torii_lbl.text = Loc.t("Тории %d/%d", "Torii %d/%d") % [owned, total]
 		_torii_pill_btn.custom_minimum_size = Vector2(118.0, 38.0)
 		_torii_lbl.add_theme_color_override("font_color", COL_GOLD_BRIGHT if owned > 0 else COL_HEADING)
 		if prev_sv >= 0:
@@ -11555,12 +11815,14 @@ func _populate_clan_scroll_popup() -> void:
 	var ctex := _load_icon(str(cmeta.get("banner_icon", "icons/civ_oda.png")))
 	if ctex != null and _clan_popup_portrait != null:
 		_clan_popup_portrait.texture = ctex
-	var cname: String = str(cmeta.get("name", "Клан Сэнгоку"))
+	var cname: String = Loc.meta_name(cmeta)
+	if cname.is_empty():
+		cname = Loc.t("Клан Сэнгоку", "Sengoku Clan")
 	var ckanji: String = str(cmeta.get("kanji", "戦国"))
 	_clan_popup_name_lbl.text = "%s · %s" % [cname, ckanji]
-	_clan_popup_sub_lbl.text = str(cmeta.get("subtitle", "Благородный дом Сэнгоку"))
-	var cdesc: String = str(cmeta.get("description", "")).strip_edges()
-	_clan_popup_desc_lbl.text = cdesc if not cdesc.is_empty() else "Воинственный клан эпохи Сэнгоку, стремящийся объединить земли Ками но Куни."
+	_clan_popup_sub_lbl.text = Loc.translate_text(str(cmeta.get("subtitle", "Благородный дом Сэнгоку")))
+	var cdesc: String = Loc.meta_desc(cmeta).strip_edges()
+	_clan_popup_desc_lbl.text = cdesc if not cdesc.is_empty() else Loc.t("Воинственный клан эпохи Сэнгоку, стремящийся объединить земли Ками но Куни.", "Warrior clan of the Sengoku era striving to unite the lands of Kami no Kuni.")
 
 	for ch in _clan_popup_bonuses_box.get_children():
 		ch.queue_free()
@@ -11574,7 +11836,7 @@ func _populate_clan_scroll_popup() -> void:
 		if not ust.is_empty():
 			bonuses.append(ust)
 	for b_item in bonuses:
-		var b_str: String = str(b_item).strip_edges()
+		var b_str: String = Loc.translate_text(str(b_item).strip_edges())
 		if b_str.is_empty():
 			continue
 		var brow := HBoxContainer.new()
@@ -11600,14 +11862,17 @@ func _populate_clan_scroll_popup() -> void:
 		var utex := _load_icon(str(umeta.get("icon_path", "icons/unit_samurai.png")))
 		if utex != null:
 			_clan_popup_unit_icon.texture = utex
-		_clan_popup_unit_name.text = "Уникальный воин · %s" % str(umeta.get("name", ukey))
-		var ustats: String = "HP %.0f  ·  АТК %.0f  ·  БРН %.0f/%.0f" % [
+		var u_nm := Loc.meta_name(umeta)
+		if u_nm.is_empty():
+			u_nm = ukey
+		_clan_popup_unit_name.text = Loc.t("Уникальный воин · %s", "Unique Unit · %s") % u_nm
+		var ustats: String = Loc.t("HP %.0f  ·  АТК %.0f  ·  БРН %.0f/%.0f", "HP %.0f  ·  ATK %.0f  ·  ARM %.0f/%.0f") % [
 			float(umeta.get("max_hp", umeta.get("hp", 0.0))),
 			float(umeta.get("attack", 0.0)),
 			float(umeta.get("melee_armor", 0.0)),
 			float(umeta.get("pierce_armor", 0.0)),
 		]
-		var udesc: String = str(umeta.get("description", "")).strip_edges()
+		var udesc: String = Loc.meta_desc(umeta).strip_edges()
 		var u_strong_vs: String = _format_unit_strong_vs(umeta)
 		var u_lines := PackedStringArray([ustats])
 		if not udesc.is_empty():
@@ -12365,12 +12630,12 @@ func _position_smart_tooltip(ctrl: Control, animate: bool) -> void:
 
 
 func _render_smart_tooltip_content(payload: Dictionary) -> void:
-	var title_txt: String = str(payload.get("title", "")).strip_edges()
+	var title_txt: String = Loc.translate_text(str(payload.get("title", "")).strip_edges())
 	var kanji_txt: String = str(payload.get("kanji", "")).strip_edges()
 	var hk_txt: String = str(payload.get("hotkey", "")).strip_edges()
-	var sub_txt: String = str(payload.get("subtitle", "")).strip_edges()
-	var body_txt: String = str(payload.get("body", "")).strip_edges()
-	var status_txt: String = str(payload.get("status", "")).strip_edges()
+	var sub_txt: String = Loc.translate_text(str(payload.get("subtitle", "")).strip_edges())
+	var body_txt: String = Loc.translate_text(str(payload.get("body", "")).strip_edges())
+	var status_txt: String = Loc.translate_text(str(payload.get("status", "")).strip_edges())
 	var icon_name: String = str(payload.get("icon", "")).strip_edges()
 	var is_ult: bool = bool(payload.get("is_ultimate", false))
 
@@ -12509,16 +12774,16 @@ func _append_rich_meta_strip(rtl: RichTextLabel, payload: Dictionary) -> bool:
 
 	if payload.has("mana"):
 		var mv: int = int(payload.get("mana", 0))
-		append_chip.call("ic_mana.png", "[color=#62c8ff]%s[/color]" % ("Без маны" if mv <= 0 else ("Мана %d" % mv)))
+		append_chip.call("ic_mana.png", "[color=#62c8ff]%s[/color]" % (Loc.t("Без маны", "No Mana") if mv <= 0 else (Loc.t("Мана %d", "Mana %d") % mv)))
 
 	if payload.has("spirit"):
 		var sv: int = int(payload.get("spirit", 0))
-		append_chip.call("ic_spirit.png", "[color=#65e8de]%d Духа[/color]" % sv)
+		append_chip.call("ic_spirit.png", "[color=#65e8de]%s[/color]" % (Loc.t("%d Духа", "%d Spirit") % sv))
 
 	if payload.has("cd"):
 		var cdv: int = int(payload.get("cd", 0))
 		if cdv > 0:
-			var cd_str: String = ("%d мин" % (cdv / 60)) if (cdv >= 120 and cdv % 60 == 0) else ("%d сек" % cdv)
+			var cd_str: String = (Loc.t("%d мин", "%d min") % (cdv / 60)) if (cdv >= 120 and cdv % 60 == 0) else (Loc.t("%d сек", "%d s") % cdv)
 			append_chip.call("ic_cd.png", "[color=#f2cf78]%s[/color]" % cd_str)
 
 	if payload.has("costs"):
@@ -12538,17 +12803,17 @@ func _append_rich_meta_strip(rtl: RichTextLabel, payload: Dictionary) -> bool:
 			if s > 0:
 				append_chip.call("ic_stone.png", "[color=#bdd0e4]%d[/color]" % s)
 			if w <= 0 and f <= 0 and g <= 0 and s <= 0 and not wrote_any:
-				rtl.append_text("[color=#99e8b8]Без затрат[/color]")
+				rtl.append_text("[color=#99e8b8]%s[/color]" % Loc.t("Без затрат", "Free"))
 				wrote_any = true
 
 	if payload.has("pop"):
 		var pop_c: int = int(payload.get("pop", 0))
 		if pop_c > 0:
-			append_chip.call("ic_hp.png", "[color=#b8e8c6]Население %d[/color]" % pop_c)
+			append_chip.call("ic_hp.png", "[color=#b8e8c6]%s[/color]" % (Loc.t("Население %d", "Pop %d") % pop_c))
 
-	var meta_line: String = str(payload.get("meta_line", "")).strip_edges()
+	var meta_line: String = Loc.translate_text(str(payload.get("meta_line", "")).strip_edges())
 	if not meta_line.is_empty():
-		var cleaned: String = meta_line.replace("Стоимость:", "").strip_edges()
+		var cleaned: String = meta_line.replace("Стоимость:", "").replace("Cost:", "").strip_edges()
 		var chunks: PackedStringArray = cleaned.replace(" | ", " · ").split(" · ", false)
 		for raw_c in chunks:
 			var c: String = raw_c.strip_edges()
@@ -12655,6 +12920,660 @@ func _contains_cjk(s: String) -> bool:
 
 func _escape_bbcode(s: String) -> String:
 	return s.replace("[", "[lb]")
+
+
+func _count_local_heroes_total() -> int:
+	if world == null:
+		return 0
+	var snap: Dictionary = world.latest_snapshot
+	var u_teams: PackedInt32Array = snap.get("unit_teams", PackedInt32Array())
+	var u_kinds: PackedInt32Array = snap.get("unit_kinds", PackedInt32Array())
+	var n: int = mini(u_teams.size(), u_kinds.size())
+	var cnt: int = 0
+	var lt: int = world.local_team
+	for i in range(n):
+		if u_teams[i] == lt:
+			var k: int = u_kinds[i]
+			if k == 15 or k == 16 or k == 17 or k == 30 or k == 31:
+				cnt += 1
+	if world.sim_bridge != null and not _is_net_client() and world.sim_bridge.has_method("GetBuildingCommandInfo"):
+		var b_ids: PackedInt32Array = snap.get("bldg_ids", PackedInt32Array())
+		var b_teams: PackedInt32Array = snap.get("bldg_teams", PackedInt32Array())
+		var b_kinds: PackedInt32Array = snap.get("bldg_kinds", PackedInt32Array())
+		var bn: int = mini(b_ids.size(), mini(b_teams.size(), b_kinds.size()))
+		for bi in range(bn):
+			if b_teams[bi] == lt and b_kinds[bi] == 16:
+				var qi_v: Variant = world.sim_bridge.call("GetBuildingCommandInfo", b_ids[bi])
+				if qi_v is Dictionary:
+					cnt += int((qi_v as Dictionary).get("queue_count", 0))
+	return cnt
+
+
+func _get_players_info_list(hud_st: Dictionary, snap: Dictionary) -> Array:
+	var pi_v: Variant = hud_st.get("players_info", snap.get("players", []))
+	if pi_v is Array:
+		return pi_v as Array
+	return []
+
+
+func _get_local_allied_mask(hud_st: Dictionary, snap: Dictionary, lp: Dictionary) -> int:
+	var lt: int = world.local_team if world != null else 0
+	var m: int = int(hud_st.get("local_allied_mask", snap.get("local_allied_mask", lp.get("allied_mask", 1 << lt))))
+	return m
+
+
+func _update_market_tribute_ui_live(lp: Dictionary) -> void:
+	if _market_tribute_box == null or not is_instance_valid(_market_tribute_box) or world == null:
+		return
+	var hud_st: Dictionary = _fetch_hud_state()
+	var snap: Dictionary = world.latest_snapshot
+	var p_arr: Array = _get_players_info_list(hud_st, snap)
+	var lt: int = world.local_team
+	var allied_mask: int = _get_local_allied_mask(hud_st, snap, lp)
+	var allies: Array[Dictionary] = []
+	var sig_parts: Array[String] = []
+	for pv in p_arr:
+		if not (pv is Dictionary):
+			continue
+		var pd: Dictionary = pv as Dictionary
+		var pt: int = int(pd.get("team", -1))
+		if pt < 0 or pt == lt:
+			continue
+		if bool(pd.get("defeated", false)):
+			continue
+		if (allied_mask & (1 << pt)) == 0:
+			continue
+		var hm: bool = bool(pd.get("has_market", false))
+		var nm: String = str(pd.get("name", "Клан %d" % (pt + 1)))
+		allies.append({"team": pt, "name": nm, "has_market": hm, "color_hex": str(pd.get("color_hex", "#55aaff"))})
+		sig_parts.append("%d:%d:%s" % [pt, 1 if hm else 0, nm])
+
+	var sig: String = "|".join(sig_parts)
+	if allies.is_empty():
+		_market_tribute_box.visible = false
+		_market_tribute_sig = ""
+		return
+	_market_tribute_box.visible = true
+	if _market_tribute_sig == sig:
+		return
+	_market_tribute_sig = sig
+
+	for c in _market_tribute_box.get_children():
+		c.queue_free()
+
+	var hdr := Label.new()
+	hdr.text = "ОТПРАВКА РЕСУРСОВ СОЮЗНИКАМ · 貢  (клик: 100 · Shift: 500)"
+	JapaneseUiTheme.style_ui_bold_label(hdr, 10, COL_GOLD_BRIGHT)
+	_market_tribute_box.add_child(hdr)
+
+	var res_defs := [
+		{"k": "food", "lbl": "Рис"},
+		{"k": "wood", "lbl": "Дерево"},
+		{"k": "gold", "lbl": "Золото"},
+		{"k": "stone", "lbl": "Камень"},
+	]
+	for al in allies:
+		var ally_t: int = int(al["team"])
+		var has_mkt: bool = bool(al["has_market"])
+		var row_p := PanelContainer.new()
+		row_p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row_p.add_theme_stylebox_override("panel", _make_lacquer_style(Color(0.085, 0.115, 0.165, 0.94), Color(0.28, 0.68, 0.96, 0.65), 6, 1, 8, 4))
+		_market_tribute_box.add_child(row_p)
+
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 6)
+		row_p.add_child(row)
+
+		var dot := ColorRect.new()
+		dot.custom_minimum_size = Vector2(8.0, 20.0)
+		dot.color = Color.html(str(al["color_hex"]))
+		row.add_child(dot)
+
+		var nm_lbl := Label.new()
+		nm_lbl.text = str(al["name"])
+		nm_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		JapaneseUiTheme.style_ui_bold_label(nm_lbl, 11, Color(0.76, 0.92, 1.0))
+		row.add_child(nm_lbl)
+
+		if not has_mkt:
+			var lock_lbl := Label.new()
+			lock_lbl.text = "У союзника нет Рынка"
+			JapaneseUiTheme.style_ui_bold_label(lock_lbl, 11, Color(0.96, 0.56, 0.44))
+			row.add_child(lock_lbl)
+
+		for rd in res_defs:
+			var rk: String = str(rd["k"])
+			var btn := _make_compact_btn(str(rd["lbl"]), "", Vector2(60.0, 24.0), Color(0.14, 0.22, 0.30, 0.95), 10, false, false)
+			btn.disabled = not has_mkt
+			btn.tooltip_text = ("Отправить 100 %s союзнику (Shift+клик: 500)" % str(rd["lbl"])) if has_mkt else "Союзник должен построить Рынок для получения ресурсов"
+			var cap_t: int = ally_t
+			var cap_rk: String = rk
+			btn.pressed.connect(func() -> void:
+				var amt: int = 500 if Input.is_key_pressed(KEY_SHIFT) else 100
+				_cmd_send_tribute(cap_t, cap_rk, amt)
+				_play_click()
+			)
+			row.add_child(btn)
+
+
+func _build_diplomacy_ui() -> void:
+	if _root == null:
+		return
+
+	# 1. Top-Right Diplomacy Strip (visible only in Diplomacy Mode)
+	_dip_top_bar = HBoxContainer.new()
+	_dip_top_bar.name = "DiplomacyTopBar"
+	_dip_top_bar.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	_dip_top_bar.offset_right = -192.0 if _is_training_mode() else -12.0
+	_dip_top_bar.offset_left = _dip_top_bar.offset_right - 330.0
+	_dip_top_bar.offset_top = 72.0
+	_dip_top_bar.offset_bottom = 108.0
+	_dip_top_bar.alignment = BoxContainer.ALIGNMENT_END
+	_dip_top_bar.add_theme_constant_override("separation", 6)
+	_dip_top_bar.visible = false
+	_root.add_child(_dip_top_bar)
+
+	_dip_panel_btn = _make_compact_btn("Дипломатия · 外交", "", Vector2(158.0, 34.0), Color(0.11, 0.16, 0.24, 0.95), 12, false, true)
+	_dip_panel_btn.pressed.connect(func() -> void:
+		if _dip_panel != null:
+			_dip_panel.visible = not _dip_panel.visible
+			_dip_panel_sig = ""
+			_play_click()
+	)
+	_dip_top_bar.add_child(_dip_panel_btn)
+
+	_dip_break_top_btn = _make_compact_btn("Разорвать союз", "", Vector2(148.0, 34.0), Color(0.46, 0.10, 0.10, 0.96), 12, false, true)
+	_dip_break_top_btn.visible = false
+	_dip_break_top_btn.tooltip_text = "Мгновенно разорвать партнёрство (появится окно подтверждения)"
+	_dip_break_top_btn.pressed.connect(func() -> void:
+		_open_diplomacy_break_modal(-1)
+		_play_click()
+	)
+	_dip_top_bar.add_child(_dip_break_top_btn)
+
+	# 2. Live Diplomacy Roster Drawer
+	_dip_panel = PanelContainer.new()
+	_dip_panel.name = "DiplomacyRosterPanel"
+	_dip_panel.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	_dip_panel.offset_right = _dip_top_bar.offset_right
+	_dip_panel.offset_left = _dip_top_bar.offset_right - 390.0
+	_dip_panel.offset_top = 114.0
+	_dip_panel.offset_bottom = 420.0
+	_dip_panel.visible = false
+	_dip_panel.add_theme_stylebox_override("panel", JapaneseUiTheme.make_urushi_panel(12, 12, Color(1.0, 1.0, 1.0, 0.97)))
+	_root.add_child(_dip_panel)
+
+	var pv := VBoxContainer.new()
+	pv.add_theme_constant_override("separation", 6)
+	_dip_panel.add_child(pv)
+
+	var phdr := HBoxContainer.new()
+	pv.add_child(phdr)
+	var plbl := Label.new()
+	plbl.text = "ДИПЛОМАТИЯ КЛАНОВ · 外交"
+	plbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	JapaneseUiTheme.style_display_label(plbl, 15, COL_GOLD_BRIGHT, false)
+	phdr.add_child(plbl)
+	var pcls := _make_compact_btn("✕", "", Vector2(28.0, 26.0), COL_LACQUER_CARD, 12, false, false)
+	pcls.pressed.connect(func() -> void: _dip_panel.visible = false)
+	phdr.add_child(pcls)
+
+	var p_sc := ScrollContainer.new()
+	p_sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	pv.add_child(p_sc)
+	_dip_panel_list = VBoxContainer.new()
+	_dip_panel_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_dip_panel_list.add_theme_constant_override("separation", 5)
+	p_sc.add_child(_dip_panel_list)
+
+	# 3. Incoming Proposal Banner
+	_dip_offer_bar = PanelContainer.new()
+	_dip_offer_bar.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	_dip_offer_bar.anchor_left = 0.5
+	_dip_offer_bar.anchor_right = 0.5
+	_dip_offer_bar.offset_left = -250.0
+	_dip_offer_bar.offset_right = 250.0
+	_dip_offer_bar.offset_top = 80.0
+	_dip_offer_bar.offset_bottom = 128.0
+	_dip_offer_bar.visible = false
+	_dip_offer_bar.add_theme_stylebox_override("panel", _make_lacquer_style(Color(0.08, 0.14, 0.22, 0.96), Color(0.28, 0.78, 1.0, 0.92), 10, 2, 12, 8))
+	_root.add_child(_dip_offer_bar)
+
+	var oh := HBoxContainer.new()
+	oh.add_theme_constant_override("separation", 8)
+	_dip_offer_bar.add_child(oh)
+	_dip_offer_lbl = Label.new()
+	_dip_offer_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	JapaneseUiTheme.style_ui_bold_label(_dip_offer_lbl, 13, Color(0.84, 0.95, 1.0))
+	oh.add_child(_dip_offer_lbl)
+	var o_acc := _make_compact_btn("Принять", "", Vector2(88.0, 28.0), Color(0.14, 0.42, 0.24, 0.96), 12, false, false)
+	o_acc.pressed.connect(func() -> void:
+		if _dip_offer_from >= 0:
+			_cmd_dip_respond(_dip_offer_from, true)
+			_dip_offer_bar.visible = false
+			_play_click()
+	)
+	oh.add_child(o_acc)
+	var o_dec := _make_compact_btn("Отклонить", "", Vector2(92.0, 28.0), Color(0.38, 0.14, 0.14, 0.96), 12, false, false)
+	o_dec.pressed.connect(func() -> void:
+		if _dip_offer_from >= 0:
+			_cmd_dip_respond(_dip_offer_from, false)
+			_dip_offer_bar.visible = false
+			_play_click()
+	)
+	oh.add_child(o_dec)
+
+	# 4. Start-of-Match Diplomacy Council Modal
+	_dip_council_modal = PanelContainer.new()
+	_dip_council_modal.set_anchors_preset(Control.PRESET_CENTER)
+	_dip_council_modal.offset_left = -250.0
+	_dip_council_modal.offset_right = 250.0
+	_dip_council_modal.offset_top = -200.0
+	_dip_council_modal.offset_bottom = 200.0
+	_dip_council_modal.visible = false
+	_dip_council_modal.add_theme_stylebox_override("panel", JapaneseUiTheme.make_washi_scroll(20, 18, Color.WHITE))
+	_root.add_child(_dip_council_modal)
+
+	var cv := VBoxContainer.new()
+	cv.add_theme_constant_override("separation", 10)
+	_dip_council_modal.add_child(cv)
+	var c_title := Label.new()
+	c_title.text = "Совет Дипломатии · 外交"
+	JapaneseUiTheme.style_display_label(c_title, 22, JapaneseUiTheme.COL_CRIMSON_INK, false)
+	cv.add_child(c_title)
+	var c_sub := Label.new()
+	c_sub.text = "Все кланы начинают врагами. Выберите тех, кому хотите сразу предложить партнёрство, или начните в одиночку."
+	c_sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	JapaneseUiTheme.style_sumi_label(c_sub, 13, JapaneseUiTheme.COL_SUMI_INK, false)
+	cv.add_child(c_sub)
+	_dip_council_list = VBoxContainer.new()
+	_dip_council_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_dip_council_list.add_theme_constant_override("separation", 6)
+	cv.add_child(_dip_council_list)
+	var c_btns := HBoxContainer.new()
+	c_btns.alignment = BoxContainer.ALIGNMENT_END
+	c_btns.add_theme_constant_override("separation", 10)
+	cv.add_child(c_btns)
+	var c_solo := Button.new()
+	c_solo.text = "Остаться одному"
+	c_solo.custom_minimum_size = Vector2(150.0, 36.0)
+	JapaneseUiTheme.apply_urushi_button(c_solo, Color.WHITE, 13, 6, false, false)
+	c_solo.pressed.connect(func() -> void:
+		_dip_council_selected.clear()
+		_dip_council_modal.visible = false
+		_play_click()
+	)
+	c_btns.add_child(c_solo)
+	var c_send := Button.new()
+	c_send.text = "Отправить предложения"
+	c_send.custom_minimum_size = Vector2(190.0, 36.0)
+	JapaneseUiTheme.apply_hanko_button(c_send, 16, 6, Color.WHITE, true)
+	c_send.pressed.connect(func() -> void:
+		for t_k in _dip_council_selected.keys():
+			if bool(_dip_council_selected[t_k]):
+				_cmd_dip_propose(int(t_k))
+		_dip_council_modal.visible = false
+		_play_click()
+	)
+	c_btns.add_child(c_send)
+
+	# 5. Break Partnership Confirmation Modal
+	_dip_break_modal = PanelContainer.new()
+	_dip_break_modal.set_anchors_preset(Control.PRESET_CENTER)
+	_dip_break_modal.offset_left = -220.0
+	_dip_break_modal.offset_right = 220.0
+	_dip_break_modal.offset_top = -140.0
+	_dip_break_modal.offset_bottom = 140.0
+	_dip_break_modal.visible = false
+	_dip_break_modal.add_theme_stylebox_override("panel", JapaneseUiTheme.make_washi_scroll(18, 16, Color.WHITE))
+	_root.add_child(_dip_break_modal)
+
+	var bv := VBoxContainer.new()
+	bv.add_theme_constant_override("separation", 10)
+	_dip_break_modal.add_child(bv)
+	var b_title := Label.new()
+	b_title.text = "Разорвать партнёрство?"
+	JapaneseUiTheme.style_display_label(b_title, 20, JapaneseUiTheme.COL_CRIMSON_INK, false)
+	bv.add_child(b_title)
+	_dip_break_body = Label.new()
+	_dip_break_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	JapaneseUiTheme.style_sumi_label(_dip_break_body, 13, JapaneseUiTheme.COL_SUMI_INK, false)
+	bv.add_child(_dip_break_body)
+	_dip_break_picks = VBoxContainer.new()
+	_dip_break_picks.add_theme_constant_override("separation", 5)
+	bv.add_child(_dip_break_picks)
+	var b_row := HBoxContainer.new()
+	b_row.alignment = BoxContainer.ALIGNMENT_END
+	b_row.add_theme_constant_override("separation", 8)
+	bv.add_child(b_row)
+	var b_no := Button.new()
+	b_no.text = "Отмена"
+	b_no.custom_minimum_size = Vector2(110.0, 34.0)
+	JapaneseUiTheme.apply_urushi_button(b_no, Color.WHITE, 13, 6, false, false)
+	b_no.pressed.connect(func() -> void:
+		_dip_break_modal.visible = false
+		_play_click()
+	)
+	b_row.add_child(b_no)
+	var b_yes := Button.new()
+	b_yes.text = "Разорвать союз"
+	b_yes.custom_minimum_size = Vector2(150.0, 34.0)
+	JapaneseUiTheme.apply_hanko_button(b_yes, 16, 6, Color.WHITE, true)
+	b_yes.pressed.connect(func() -> void:
+		if _dip_break_target >= 0:
+			_cmd_dip_break(_dip_break_target)
+		_dip_break_modal.visible = false
+		_play_click()
+	)
+	b_row.add_child(b_yes)
+
+	# 6. Mutual Betrayal Warning Modal (victim & attacker)
+	_dip_betrayal_modal = PanelContainer.new()
+	_dip_betrayal_modal.set_anchors_preset(Control.PRESET_CENTER)
+	_dip_betrayal_modal.offset_left = -230.0
+	_dip_betrayal_modal.offset_right = 230.0
+	_dip_betrayal_modal.offset_top = -125.0
+	_dip_betrayal_modal.offset_bottom = 125.0
+	_dip_betrayal_modal.visible = false
+	_dip_betrayal_modal.add_theme_stylebox_override("panel", JapaneseUiTheme.make_washi_scroll(18, 16, Color.WHITE))
+	_root.add_child(_dip_betrayal_modal)
+
+	var tv := VBoxContainer.new()
+	tv.add_theme_constant_override("separation", 10)
+	_dip_betrayal_modal.add_child(tv)
+	_dip_betrayal_title = Label.new()
+	JapaneseUiTheme.style_display_label(_dip_betrayal_title, 20, JapaneseUiTheme.COL_CRIMSON_INK, false)
+	tv.add_child(_dip_betrayal_title)
+	_dip_betrayal_body = Label.new()
+	_dip_betrayal_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	JapaneseUiTheme.style_sumi_label(_dip_betrayal_body, 14, JapaneseUiTheme.COL_SUMI_INK, false)
+	tv.add_child(_dip_betrayal_body)
+	var t_row := HBoxContainer.new()
+	t_row.alignment = BoxContainer.ALIGNMENT_END
+	t_row.add_theme_constant_override("separation", 10)
+	tv.add_child(t_row)
+	_dip_betrayal_no_btn = Button.new()
+	_dip_betrayal_no_btn.text = "Оставить союз"
+	_dip_betrayal_no_btn.custom_minimum_size = Vector2(150.0, 34.0)
+	JapaneseUiTheme.apply_urushi_button(_dip_betrayal_no_btn, Color.WHITE, 13, 6, false, false)
+	_dip_betrayal_no_btn.pressed.connect(func() -> void:
+		if _dip_betrayal_is_attacker and _dip_betrayal_partner >= 0:
+			_cmd_dip_cancel_attack(_dip_betrayal_partner)
+		_dip_betrayal_modal.visible = false
+		_play_click()
+	)
+	t_row.add_child(_dip_betrayal_no_btn)
+	_dip_betrayal_yes_btn = Button.new()
+	_dip_betrayal_yes_btn.text = "Разорвать союз"
+	_dip_betrayal_yes_btn.custom_minimum_size = Vector2(160.0, 34.0)
+	JapaneseUiTheme.apply_hanko_button(_dip_betrayal_yes_btn, 16, 6, Color.WHITE, true)
+	_dip_betrayal_yes_btn.pressed.connect(func() -> void:
+		if _dip_betrayal_partner >= 0:
+			_cmd_dip_break(_dip_betrayal_partner)
+		_dip_betrayal_modal.visible = false
+		_play_click()
+	)
+	t_row.add_child(_dip_betrayal_yes_btn)
+
+
+func _open_diplomacy_break_modal(preferred_partner: int) -> void:
+	if _dip_break_modal == null or world == null:
+		return
+	var hud_st: Dictionary = _fetch_hud_state()
+	var snap: Dictionary = world.latest_snapshot
+	var p_arr: Array = _get_players_info_list(hud_st, snap)
+	var lt: int = world.local_team
+	var lp: Dictionary = world.get_local_player_dict()
+	var allied_mask: int = _get_local_allied_mask(hud_st, snap, lp)
+	var partners: Array[Dictionary] = []
+	for pv in p_arr:
+		if not (pv is Dictionary):
+			continue
+		var pd: Dictionary = pv as Dictionary
+		var pt: int = int(pd.get("team", -1))
+		if pt >= 0 and pt != lt and not bool(pd.get("defeated", false)) and (allied_mask & (1 << pt)) != 0:
+			partners.append(pd)
+	if partners.is_empty():
+		return
+
+	for c in _dip_break_picks.get_children():
+		c.queue_free()
+
+	if preferred_partner >= 0:
+		_dip_break_target = preferred_partner
+	else:
+		_dip_break_target = int(partners[0].get("team", -1))
+
+	if partners.size() > 1 and preferred_partner < 0:
+		_dip_break_picks.visible = true
+		for pd in partners:
+			var pt: int = int(pd.get("team", -1))
+			var pnm: String = str(pd.get("name", "Клан %d" % (pt + 1)))
+			var pbtn := _make_compact_btn("Разорвать с: %s" % pnm, "", Vector2(0.0, 28.0), Color(0.24, 0.14, 0.14, 0.95), 12, pt == _dip_break_target, false)
+			var cap_pt: int = pt
+			var cap_nm: String = pnm
+			pbtn.pressed.connect(func() -> void:
+				_dip_break_target = cap_pt
+				_dip_break_body.text = "Союз с кланом %s будет мгновенно разорван. Вы сразу перестанете видеть друг друга и станете врагами." % cap_nm
+				_play_click()
+			)
+			_dip_break_picks.add_child(pbtn)
+	else:
+		_dip_break_picks.visible = false
+
+	var target_name: String = "партнёром"
+	for pd in partners:
+		if int(pd.get("team", -1)) == _dip_break_target:
+			target_name = str(pd.get("name", target_name))
+			break
+	_dip_break_body.text = "Союз с кланом %s будет мгновенно разорван. Общий обзор прекратится сразу же, а бывшие партнёры станут врагами." % target_name
+	_dip_break_modal.visible = true
+
+
+func _refresh_diplomacy_live(hud_st: Dictionary, snap: Dictionary) -> void:
+	if _dip_top_bar == null or world == null:
+		return
+	var is_dip: bool = bool(hud_st.get("diplomacy_mode", snap.get("diplomacy_mode", false)))
+	_dip_top_bar.visible = is_dip
+	if not is_dip:
+		if _dip_panel != null:
+			_dip_panel.visible = false
+		if _dip_offer_bar != null:
+			_dip_offer_bar.visible = false
+		return
+
+	var lt: int = world.local_team
+	var lp: Dictionary = world.get_local_player_dict()
+	var allied_mask: int = _get_local_allied_mask(hud_st, snap, lp)
+	var other_allies_mask: int = allied_mask & ~(1 << lt)
+	if _dip_break_top_btn != null:
+		_dip_break_top_btn.visible = (other_allies_mask != 0)
+
+	var p_arr: Array = _get_players_info_list(hud_st, snap)
+
+	# Populate start-of-match Diplomacy Council modal once
+	if not _dip_council_shown and int(snap.get("tick", 0)) >= 1 and not p_arr.is_empty():
+		_dip_council_shown = true
+		if _dip_council_list != null and _dip_council_modal != null:
+			for c in _dip_council_list.get_children():
+				c.queue_free()
+			_dip_council_selected.clear()
+			for pv in p_arr:
+				if not (pv is Dictionary):
+					continue
+				var pd: Dictionary = pv as Dictionary
+				var pt: int = int(pd.get("team", -1))
+				if pt < 0 or pt == lt or bool(pd.get("defeated", false)):
+					continue
+				var nm: String = str(pd.get("name", "Клан %d" % (pt + 1)))
+				var row := HBoxContainer.new()
+				row.add_theme_constant_override("separation", 8)
+				_dip_council_list.add_child(row)
+				var sw := ColorRect.new()
+				sw.custom_minimum_size = Vector2(10.0, 26.0)
+				sw.color = Color.html(str(pd.get("color_hex", "#cccccc")))
+				row.add_child(sw)
+				var nl := Label.new()
+				nl.text = nm
+				nl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				JapaneseUiTheme.style_sumi_label(nl, 14, JapaneseUiTheme.COL_SUMI_INK, true)
+				row.add_child(nl)
+				var chk := CheckBox.new()
+				chk.text = "Предложить союз"
+				chk.add_theme_color_override("font_color", JapaneseUiTheme.COL_SUMI_INK)
+				chk.add_theme_color_override("font_hover_color", JapaneseUiTheme.COL_CRIMSON_INK)
+				chk.add_theme_color_override("font_pressed_color", JapaneseUiTheme.COL_CRIMSON_INK)
+				var cap_pt: int = pt
+				chk.toggled.connect(func(on: bool) -> void:
+					_dip_council_selected[cap_pt] = on
+				)
+				row.add_child(chk)
+			_dip_council_modal.visible = true
+
+	# Incoming Proposal Banner
+	var pend_in_mask: int = int(hud_st.get("local_pending_proposal_mask", snap.get("local_pending_proposal_mask", lp.get("pending_proposal_mask", 0))))
+	if _dip_offer_bar != null:
+		var offer_team: int = -1
+		var offer_name: String = ""
+		for pv in p_arr:
+			if pv is Dictionary:
+				var pd: Dictionary = pv as Dictionary
+				var pt: int = int(pd.get("team", -1))
+				if pt >= 0 and pt != lt and not bool(pd.get("defeated", false)) and (pend_in_mask & (1 << pt)) != 0:
+					offer_team = pt
+					offer_name = str(pd.get("name", "Клан %d" % (pt + 1)))
+					break
+		_dip_offer_from = offer_team
+		_dip_offer_bar.visible = (offer_team >= 0)
+		if offer_team >= 0 and _dip_offer_lbl != null:
+			_dip_offer_lbl.text = "%s предлагает дипломатический союз и общий обзор!" % offer_name
+
+	# Live Diplomacy Panel
+	if _dip_panel != null and _dip_panel.visible and _dip_panel_list != null:
+		var sig_arr: Array[String] = []
+		for pv in p_arr:
+			if pv is Dictionary:
+				var pd: Dictionary = pv as Dictionary
+				sig_arr.append("%d:%d:%d:%d" % [int(pd.get("team", -1)), 1 if bool(pd.get("defeated", false)) else 0, int(pd.get("allied_mask", 0)), int(pd.get("pending_proposal_mask", 0))])
+		var dsig: String = "%d|%d|%s" % [allied_mask, pend_in_mask, ",".join(sig_arr)]
+		if _dip_panel_sig != dsig:
+			_dip_panel_sig = dsig
+			for c in _dip_panel_list.get_children():
+				c.queue_free()
+			for pv in p_arr:
+				if not (pv is Dictionary):
+					continue
+				var pd: Dictionary = pv as Dictionary
+				var pt: int = int(pd.get("team", -1))
+				if pt < 0 or pt == lt:
+					continue
+				var defd: bool = bool(pd.get("defeated", false))
+				var is_ally_p: bool = (allied_mask & (1 << pt)) != 0
+				var has_in_prop: bool = (pend_in_mask & (1 << pt)) != 0
+				var their_in_mask: int = int(pd.get("pending_proposal_mask", 0))
+				var has_out_prop: bool = (their_in_mask & (1 << lt)) != 0
+				var nm: String = str(pd.get("name", "Клан %d" % (pt + 1)))
+
+				var rp := PanelContainer.new()
+				rp.add_theme_stylebox_override("panel", _make_lacquer_style(Color(0.09, 0.11, 0.14, 0.94), Color(0.28, 0.78, 1.0, 0.75) if is_ally_p else COL_GOLD_LINE, 6, 1, 8, 5))
+				_dip_panel_list.add_child(rp)
+				var hb := HBoxContainer.new()
+				hb.add_theme_constant_override("separation", 6)
+				rp.add_child(hb)
+
+				var sw := ColorRect.new()
+				sw.custom_minimum_size = Vector2(8.0, 22.0)
+				sw.color = Color.html(str(pd.get("color_hex", "#cccccc")))
+				hb.add_child(sw)
+				var nlbl := Label.new()
+				nlbl.text = nm
+				nlbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				JapaneseUiTheme.style_ui_bold_label(nlbl, 12, Color(0.76, 0.92, 1.0) if is_ally_p else Color.WHITE)
+				hb.add_child(nlbl)
+
+				var cap_pt: int = pt
+				if defd:
+					var dl := Label.new()
+					dl.text = "Повержен"
+					JapaneseUiTheme.style_ui_bold_label(dl, 11, COL_MUTED)
+					hb.add_child(dl)
+				elif is_ally_p:
+					var st_l := Label.new()
+					st_l.text = "Партнёр"
+					JapaneseUiTheme.style_ui_bold_label(st_l, 11, Color(0.42, 0.88, 1.0))
+					hb.add_child(st_l)
+					var br_b := _make_compact_btn("Разорвать", "", Vector2(88.0, 24.0), Color(0.44, 0.11, 0.11, 0.96), 11, false, false)
+					br_b.pressed.connect(func() -> void:
+						_open_diplomacy_break_modal(cap_pt)
+						_play_click()
+					)
+					hb.add_child(br_b)
+				elif has_in_prop:
+					var ab := _make_compact_btn("Принять", "", Vector2(74.0, 24.0), Color(0.14, 0.40, 0.24, 0.96), 11, false, false)
+					ab.pressed.connect(func() -> void:
+						_cmd_dip_respond(cap_pt, true)
+						_play_click()
+					)
+					hb.add_child(ab)
+					var db := _make_compact_btn("Нет", "", Vector2(44.0, 24.0), Color(0.36, 0.14, 0.14, 0.96), 11, false, false)
+					db.pressed.connect(func() -> void:
+						_cmd_dip_respond(cap_pt, false)
+						_play_click()
+					)
+					hb.add_child(db)
+				elif has_out_prop:
+					var wl := Label.new()
+					wl.text = "Запрос отправлен"
+					JapaneseUiTheme.style_ui_bold_label(wl, 11, COL_GOLD_BRIGHT)
+					hb.add_child(wl)
+				else:
+					var pb := _make_compact_btn("Предложить союз", "", Vector2(126.0, 24.0), Color(0.14, 0.24, 0.36, 0.96), 11, false, false)
+					pb.pressed.connect(func() -> void:
+						_cmd_dip_propose(cap_pt)
+						_play_click()
+					)
+					hb.add_child(pb)
+
+
+func on_diplomacy_event(ev: Dictionary) -> void:
+	if world == null:
+		return
+	var ev_type: String = str(ev.get("type", ""))
+	var ev_team: int = int(ev.get("team", -1))
+	var detail: String = str(ev.get("detail", ""))
+	var lt: int = world.local_team
+	if ev_type == "diplomacy_proposal":
+		if ev_team == lt:
+			push_toast("Новое предложение дипломатического союза!", Color(0.45, 0.85, 1.0), 4.0)
+	elif ev_type == "diplomacy_formed":
+		if ev_team == lt:
+			push_toast("Заключён дипломатический союз! Общий обзор активирован.", Color(0.38, 0.92, 0.72), 4.2)
+	elif ev_type == "diplomacy_broken":
+		if ev_team == lt:
+			push_toast("Союз разорван — общий обзор прекращён, вы снова враги!", Color(0.98, 0.38, 0.32), 4.5)
+	elif ev_type == "diplomacy_betrayal":
+		var parts: PackedStringArray = detail.split(":")
+		if parts.size() >= 4:
+			var atk_t: int = int(parts[0])
+			var vic_t: int = int(parts[1])
+			var atk_nm: String = parts[2]
+			var vic_nm: String = parts[3]
+			if lt == vic_t and _dip_betrayal_modal != null:
+				_dip_betrayal_partner = atk_t
+				_dip_betrayal_is_attacker = false
+				_dip_betrayal_title.text = "Нападение партнёра!"
+				_dip_betrayal_body.text = "На вас напал ваш партнёр %s! Разорвать дипломатический союз и отключить общий обзор?" % atk_nm
+				_dip_betrayal_no_btn.text = "Оставить союз"
+				_dip_betrayal_yes_btn.text = "Разорвать союз"
+				_dip_betrayal_modal.visible = true
+			elif lt == atk_t and _dip_betrayal_modal != null:
+				_dip_betrayal_partner = vic_t
+				_dip_betrayal_is_attacker = true
+				_dip_betrayal_title.text = "Атака по партнёру!"
+				_dip_betrayal_body.text = "Вы атаковали своего партнёра %s! Хотите разорвать дипломатический союз?" % vic_nm
+				_dip_betrayal_no_btn.text = "Прекратить атаку"
+				_dip_betrayal_yes_btn.text = "Разорвать союз"
+				_dip_betrayal_modal.visible = true
 
 
 class _SmartTooltipCaret extends Control:

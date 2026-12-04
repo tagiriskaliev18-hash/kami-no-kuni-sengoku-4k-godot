@@ -13,6 +13,9 @@ signal toast_notice(message: String)
 
 const SHADER_GROUND_RING_ADD := preload("res://shaders/terrain_ground_ring_add.gdshader")
 const SHADER_GROUND_RING_MIX := preload("res://shaders/terrain_ground_ring_mix.gdshader")
+const SHADER_TANZEN_WATER_BLADE := preload("res://shaders/tanzen_water_blade.gdshader")
+const SHADER_TANZEN_TSUNAMI_WAVE := preload("res://shaders/tanzen_tsunami_wave.gdshader")
+const SHADER_YUKIHIME_FROST_BLADE := preload("res://shaders/yukihime_frost_blade.gdshader")
 
 const MAX_LIGHT_POOL := 16
 const MAX_RING_POOL := 36
@@ -111,6 +114,9 @@ var _ground_ring_mats: Array[ShaderMaterial] = []
 var _fissure_nodes: Dictionary = {} # id -> Dictionary { root, erupt_age, erupt_dur, segments, start_p, end_p, travel_light, light, vein_mat, rock_mat, flames }
 var _sun_nodes: Dictionary = {}     # id -> Dictionary { root, mandala, enso, rays, flash, ground_seal, ground_mat, light }
 var _solar_reveal_nodes: Dictionary = {} # id -> Dictionary { root, outer_ring, inner_mandala, outer_mat, inner_mat, rays, ray_mat }
+var _tsunami_nodes: Dictionary = {}      # id -> Dictionary { root, wave_mi, wave_mat, spray_t }
+var _blizzard_nodes: Dictionary = {}     # id -> Dictionary { root, outer_ring, inner_ring, outer_mat, inner_mat, vortex_meshes, vortex_mats, tick_t }
+var _fx3d_items: Array[Dictionary] = []  # temporary animated 3D VFX meshes (spears, ice crystals, severed demon heads)
 
 # Procedurally painted Okami / Ukiyo-e brush textures (built once in _ready)
 var _tex_enso_ring: ImageTexture
@@ -150,6 +156,11 @@ var _mesh_crane_wing_r: ArrayMesh
 var _mesh_stuck_arrow: ArrayMesh
 var _mesh_arrow_flame: QuadMesh
 var _mesh_ground_fire_quad: ArrayMesh
+var _mesh_frost_spear: ArrayMesh
+var _mesh_ice_tomb: ArrayMesh
+var _mesh_giant_crystal: ArrayMesh
+var _mesh_severed_head: ArrayMesh
+var _mesh_snowflake: ArrayMesh
 
 var _curve_cloud_scale: CurveTexture
 var _curve_petal_scale: CurveTexture
@@ -420,16 +431,17 @@ func _dispatch_event(ev_type: String, pos: Vector3, detail: String = "", attacke
 			_spawn_ono(pos + Vector3(0.0, 3.4, 0.0), "桜華!", Color(1.0, 0.62, 0.84), Color(1.0, 0.88, 0.42), 1.35, 1.25)
 
 		"brush_thunder":
-			_spawn_lightning_bolt(pos, 26.0, Color(0.58, 0.94, 1.0), 0.58)
-			_spawn_lightning_bolt(pos + Vector3(1.15, 0.0, -0.85), 24.0, Color(1.0, 0.90, 0.44), 0.44)
-			_spawn_starburst(pos + Vector3(0.0, 1.35, 0.0), Color(0.75, 0.96, 1.0), 4.6, 0.42, 2.8)
-			_spawn_ring(pos + Vector3(0.0, 0.18, 0.0), Color(0.52, 0.90, 1.0), 0.8, 8.8, 0.72, 2.8, _tex_enso_ring, 2.1)
-			_spawn_ring(pos + Vector3(0.0, 0.24, 0.0), Color(1.0, 0.88, 0.38), 0.6, 6.2, 0.52, 2.5, _tex_enso_ring, -2.6, 0.0, true)
-			_spawn_particles(pos + Vector3(0.0, 0.9, 0.0), Color(0.72, 0.95, 1.0), 75, 1.0, 9.2, -9.0, 0.34, Vector3(0.0, 1.0, 0.0), 1.6, ParticleKind.SPARK)
-			_spawn_particles(pos + Vector3(0.0, 0.6, 0.0), Color(0.28, 0.32, 0.44), 26, 1.35, 3.4, 1.4, 0.95, Vector3(0.0, 1.0, 0.0), 2.2, ParticleKind.CLOUD)
-			_spawn_light(pos + Vector3(0.0, 5.0, 0.0), Color(0.68, 0.92, 1.0), 13.0, 30.0, 0.68)
-			_spawn_decal(pos, _tex_scorch, Vector3(8.5, 4.0, 8.5), Color(0.16, 0.14, 0.18, 0.90), 22.0)
-			_spawn_ono(pos + Vector3(0.0, 3.6, 0.0), "雷鳴!", Color(0.62, 0.95, 1.0), Color(1.0, 0.90, 0.36), 1.4, 1.15)
+			_spawn_lightning_bolt(pos, 28.0, Color(0.45, 0.86, 1.0), 0.62)
+			_spawn_lightning_bolt(pos + Vector3(1.55, 0.0, -1.05), 25.0, Color(0.70, 0.94, 1.0), 0.48)
+			_spawn_lightning_bolt(pos + Vector3(-1.35, 0.0, 1.15), 24.0, Color(0.55, 0.78, 1.0), 0.42)
+			_spawn_starburst(pos + Vector3(0.0, 1.35, 0.0), Color(0.84, 0.98, 1.0), 5.6, 0.44, 3.4)
+			_spawn_ring(pos + Vector3(0.0, 0.18, 0.0), Color(0.42, 0.88, 1.0), 0.9, 9.8, 0.78, 3.0, _tex_enso_ring, 2.4)
+			_spawn_ring(pos + Vector3(0.0, 0.24, 0.0), Color(0.88, 0.96, 1.0), 0.7, 6.8, 0.56, 2.8, _tex_enso_ring, -2.8, 0.0, true)
+			_spawn_particles(pos + Vector3(0.0, 0.9, 0.0), Color(0.74, 0.96, 1.0), 115, 1.1, 10.8, -9.5, 0.36, Vector3(0.0, 1.0, 0.0), 1.8, ParticleKind.SPARK)
+			_spawn_particles(pos + Vector3(0.0, 0.6, 0.0), Color(0.24, 0.30, 0.44), 30, 1.45, 3.8, 1.5, 1.05, Vector3(0.0, 1.0, 0.0), 2.4, ParticleKind.CLOUD)
+			_spawn_light(pos + Vector3(0.0, 5.5, 0.0), Color(0.66, 0.92, 1.0), 18.0, 38.0, 0.74)
+			_spawn_decal(pos, _tex_scorch, Vector3(9.2, 4.0, 9.2), Color(0.14, 0.14, 0.20, 0.92), 22.0)
+			_spawn_ono(pos + Vector3(0.0, 3.8, 0.0), "雷鳴!", Color(0.62, 0.95, 1.0), Color(1.0, 0.92, 0.42), 1.48, 1.2)
 
 		"brush_gale":
 			_spawn_ring(pos + Vector3(0.0, 0.22, 0.0), Color(0.24, 0.92, 0.78), 1.2, 12.8, 1.28, 2.3, _tex_enso_ring, 3.4, 0.8)
@@ -663,6 +675,156 @@ func _dispatch_event(ev_type: String, pos: Vector3, detail: String = "", attacke
 			spawn_blood_decal(pos, 5.2 if is_nova else 3.6)
 			_spawn_ono(pos + Vector3(0.0, 3.1, 0.0), "血刃!", Color(1.0, 0.18, 0.22), Color(0.55, 0.04, 0.08), 1.32, 1.08)
 
+		# ---------------- HERO TANZEN (WATER-BREATHING DEMON HUNTER) ----------------
+		"hero_tanzen_windup":
+			var is_blood_wu: bool = bool(attacker_info.get("blood_mode", false)) or ("blood" in detail)
+			var c_wu: Color = Color(0.96, 0.14, 0.18) if is_blood_wu else Color(0.18, 0.78, 0.98)
+			var c_wu_sp: Color = Color(1.0, 0.34, 0.28) if is_blood_wu else Color(0.32, 0.88, 1.0)
+			_spawn_ring(pos + Vector3(0.0, 0.15, 0.0), c_wu, 2.4, 0.45, 0.46, 2.4, _tex_enso_ring, 5.5)
+			_spawn_particles(pos + Vector3(0.0, 0.85, 0.0), c_wu_sp, 14, 1.2, 2.6, 0.8, 0.28, Vector3(0.0, 1.0, 0.0), 0.48, ParticleKind.SPARK)
+			_spawn_light(pos + Vector3(0.0, 1.5, 0.0), c_wu, 4.8, 8.5, 0.46)
+
+		"hero_tanzen_leap":
+			var is_blood_lp: bool = bool(attacker_info.get("blood_mode", false)) or ("blood" in detail)
+			var c_lp: Color = Color(0.94, 0.10, 0.14) if is_blood_lp else Color(0.14, 0.72, 0.98)
+			var c_lp_hi: Color = Color(1.0, 0.36, 0.30) if is_blood_lp else Color(0.75, 0.96, 1.0)
+			_spawn_ring(pos + Vector3(0.0, 0.20, 0.0), c_lp, 0.5, 4.4, 0.45, 2.5, _tex_enso_ring, 4.2)
+			_spawn_slash_arc(pos + Vector3(0.0, 1.25, 0.0), c_lp_hi, 3.4, 0.34, 7.5)
+			_spawn_particles(pos + Vector3(0.0, 1.0, 0.0), c_lp_hi, 22, 0.9, 5.8, -4.5, 0.34, Vector3(0.0, 1.0, 0.0), 0.55, ParticleKind.SPARK)
+			_spawn_light(pos + Vector3(0.0, 1.8, 0.0), c_lp, 6.2, 11.5, 0.45)
+
+		"hero_tanzen_water_slash":
+			var is_blood_ws: bool = bool(attacker_info.get("blood_mode", false)) or ("blood" in detail)
+			var c_ws1: Color = Color(0.96, 0.12, 0.16) if is_blood_ws else Color(0.16, 0.76, 1.0)
+			var c_ws2: Color = Color(1.0, 0.42, 0.36) if is_blood_ws else Color(0.92, 0.98, 1.0)
+			_spawn_slash_arc(pos + Vector3(0.0, 1.15, 0.0), c_ws1, 3.3, 0.32, 8.2)
+			_spawn_slash_arc(pos + Vector3(0.0, 1.32, 0.0), c_ws2, 2.8, 0.28, -6.8)
+			_spawn_particles(pos + Vector3(0.0, 1.1, 0.0), c_ws1, 16, 0.65, 5.2, -5.5, 0.26, Vector3(0.0, 1.0, 0.0), 0.44, ParticleKind.SPARK)
+			_spawn_light(pos + Vector3(0.0, 1.5, 0.0), c_ws1, 4.6, 8.0, 0.28)
+
+		"hero_tanzen_decapitate":
+			var is_blood_dc: bool = bool(attacker_info.get("blood_mode", false)) or ("blood" in detail)
+			var c_dc1: Color = Color(0.98, 0.10, 0.14) if is_blood_dc else Color(0.22, 0.88, 1.0)
+			var c_dc2: Color = Color(1.0, 0.44, 0.38) if is_blood_dc else Color(0.96, 0.99, 1.0)
+			_spawn_slash_arc(pos + Vector3(0.0, 1.25, 0.0), c_dc2, 4.8, 0.36, 10.4)
+			_spawn_slash_arc(pos + Vector3(0.0, 1.42, 0.0), c_dc1, 4.1, 0.32, -8.2)
+			_spawn_starburst(pos + Vector3(0.0, 1.25, 0.0), c_dc1, 3.8, 0.30, 3.0)
+			_spawn_ring(pos + Vector3(0.0, 0.20, 0.0), c_dc1, 0.6, 5.0, 0.52, 2.8, _tex_enso_ring, 4.0)
+			spawn_blood_spray(pos + Vector3(0.0, 1.25, 0.0), Vector3(0.0, 1.0, 0.0), 1.85)
+			spawn_blood_decal(pos, 1.65)
+			spawn_severed_demon_head(pos + Vector3(0.0, 1.38, 0.0), Vector3(sin(attacker_yaw), 0.78, cos(attacker_yaw)))
+			_spawn_light(pos + Vector3(0.0, 2.0, 0.0), c_dc1, 6.8, 13.5, 0.42)
+			_spawn_ono(pos + Vector3(0.0, 2.9, 0.0), "血斬!" if is_blood_dc else "水斬!", c_dc1, c_dc2, 1.38, 0.98)
+
+		"hero_tanzen_spin":
+			var is_blood_sp: bool = bool(attacker_info.get("blood_mode", false)) or ("blood" in detail)
+			var c_sp1: Color = Color(0.96, 0.10, 0.15) if is_blood_sp else Color(0.16, 0.82, 1.0)
+			var c_sp2: Color = Color(1.0, 0.42, 0.36) if is_blood_sp else Color(0.74, 0.96, 1.0)
+			_spawn_slash_arc(pos + Vector3(0.0, 1.05, 0.0), c_sp2, 4.4, 0.32, 12.5)
+			_spawn_slash_arc(pos + Vector3(0.0, 1.35, 0.0), c_sp1, 3.8, 0.28, -11.0)
+			_spawn_particles(pos + Vector3(0.0, 1.0, 0.0), c_sp2, 18, 2.8, 4.2, -2.5, 0.24, Vector3(0.0, 0.5, 0.0), 0.38, ParticleKind.SPARK)
+
+		"hero_tanzen_deflect":
+			var is_blood_df: bool = bool(attacker_info.get("blood_mode", false)) or ("blood" in detail)
+			var c_df: Color = Color(1.0, 0.28, 0.28) if is_blood_df else Color(0.55, 0.96, 1.0)
+			_spawn_starburst(pos + Vector3(0.0, 1.2, 0.0), c_df, 2.1, 0.20, 2.6)
+			_spawn_particles(pos + Vector3(0.0, 1.2, 0.0), c_df, 12, 0.3, 6.5, -3.5, 0.22, Vector3(0.0, 1.0, 0.0), 0.32, ParticleKind.SPARK)
+
+		"hero_tanzen_tsunami":
+			var is_blood_ts: bool = bool(attacker_info.get("blood_mode", false)) or ("blood" in detail)
+			var c_ts1: Color = Color(0.95, 0.08, 0.14) if is_blood_ts else Color(0.10, 0.68, 0.96)
+			var c_ts2: Color = Color(1.0, 0.34, 0.28) if is_blood_ts else Color(0.85, 0.98, 1.0)
+			_spawn_ring(pos + Vector3(0.0, 0.22, 0.0), c_ts1, 0.8, 8.2, 0.78, 2.8, _tex_enso_ring, 3.4)
+			_spawn_slash_arc(pos + Vector3(0.0, 1.4, 0.0), c_ts2, 5.6, 0.48, 5.5)
+			_spawn_particles(pos + Vector3(0.0, 1.4, 0.0), c_ts2, 32, 2.5, 6.6, -5.0, 0.40, Vector3(0.0, 1.0, 0.0), 0.78, ParticleKind.SPARK)
+			_spawn_light(pos + Vector3(0.0, 2.5, 0.0), c_ts1, 8.8, 16.0, 0.72)
+			_spawn_ono(pos + Vector3(0.0, 3.2, 0.0), "血波!" if is_blood_ts else "津波!", c_ts1, c_ts2, 1.48, 1.12)
+
+		"hero_tanzen_blood_ult":
+			_spawn_energy_pillar(pos, 7.5, Color(0.92, 0.08, 0.14), Color(0.38, 0.02, 0.06), 1.65, 1.15)
+			_spawn_ring(pos + Vector3(0.0, 0.22, 0.0), Color(0.96, 0.10, 0.14), 0.6, 8.0, 0.85, 3.0, _tex_enso_ring, -3.2)
+			_spawn_particles(pos + Vector3(0.0, 1.2, 0.0), Color(0.98, 0.14, 0.18), 32, 1.4, 6.5, 1.2, 0.38, Vector3(0.0, 1.0, 0.0), 1.0, ParticleKind.SPARK)
+			_spawn_light(pos + Vector3(0.0, 2.4, 0.0), Color(1.0, 0.12, 0.16), 9.0, 18.0, 0.95)
+			_spawn_ono(pos + Vector3(0.0, 3.2, 0.0), "血鬼!", Color(1.0, 0.18, 0.20), Color(0.45, 0.02, 0.06), 1.48, 1.25)
+
+		"hero_tanzen_blood_eat":
+			spawn_blood_spray(pos + Vector3(0.0, 1.1, 0.0), Vector3(0.0, 1.0, 0.0), 1.6)
+			spawn_blood_decal(pos, 1.8)
+			_spawn_starburst(pos + Vector3(0.0, 1.2, 0.0), Color(0.98, 0.10, 0.14), 3.4, 0.34, 2.8)
+			_spawn_particles(pos + Vector3(0.0, 1.1, 0.0), Color(0.96, 0.16, 0.18), 18, 0.8, 4.8, 1.5, 0.30, Vector3(0.0, 1.0, 0.0), 0.55, ParticleKind.FLAME)
+			_spawn_light(pos + Vector3(0.0, 1.8, 0.0), Color(0.98, 0.14, 0.16), 5.5, 12.0, 0.45)
+
+		# ---------------- HERO YUKIHIME (FROST EMPRESS) ----------------
+		"hero_yukihime_slash":
+			_spawn_slash_arc(pos + Vector3(0.0, 1.15, 0.0), Color(0.76, 0.95, 1.0), 3.1, 0.30, 8.0)
+			_spawn_particles(pos + Vector3(0.0, 1.1, 0.0), Color(0.68, 0.94, 1.0), 12, 0.55, 4.4, -3.0, 0.24, Vector3(0.0, 1.0, 0.0), 0.42, ParticleKind.SHARD)
+			_spawn_light(pos + Vector3(0.0, 1.5, 0.0), Color(0.55, 0.90, 1.0), 4.2, 7.5, 0.26)
+
+		"hero_yukihime_lance":
+			var start_p := pos + Vector3(0.0, 1.25, 0.0)
+			var tip_pos := pos + Vector3(sin(attacker_yaw) * 14.0, 1.05, cos(attacker_yaw) * 14.0)
+			var parts := detail.split("|")
+			if parts.size() >= 2:
+				var tx := float(parts[0])
+				var tz := float(parts[1])
+				var ty: float = float(_terrain_sampler.call(tx, tz)) if _terrain_sampler.is_valid() else pos.y
+				tip_pos = Vector3(tx, ty + 1.05, tz)
+			spawn_yukihime_frost_spear(start_p, tip_pos)
+			var steps := 7
+			for si in range(steps + 1):
+				var t := float(si) / float(steps)
+				var sp := start_p.lerp(tip_pos, t)
+				_spawn_starburst(sp, Color(0.78, 0.96, 1.0), 1.65, 0.38, 2.8)
+				_spawn_particles(sp, Color(0.55, 0.92, 1.0), 8, 0.45, 3.8, -1.5, 0.26, Vector3(0.0, 1.0, 0.0), 0.50, ParticleKind.SHARD)
+			_spawn_ring(pos + Vector3(0.0, 0.20, 0.0), Color(0.58, 0.92, 1.0), 0.5, 4.0, 0.48, 2.5, _tex_enso_ring, 4.0)
+			_spawn_light(pos.lerp(tip_pos, 0.45), Color(0.58, 0.92, 1.0), 8.5, 13.0, 0.52)
+			_spawn_ono(pos + Vector3(0.0, 2.8, 0.0), "氷槍!", Color(0.78, 0.97, 1.0), Color(0.28, 0.72, 0.98), 1.32, 0.95)
+
+		"hero_yukihime_ward":
+			# Shiva's Guard expanding multi-ring frost wave + crystalline mandala + snowflake shimmer
+			_spawn_ring(pos + Vector3(0.0, 0.20, 0.0), Color(0.62, 0.94, 1.0), 0.6, 8.2, 0.78, 2.7, _tex_enso_ring, -3.6)
+			_spawn_ring(pos + Vector3(0.0, 0.36, 0.0), Color(0.90, 0.99, 1.0), 0.45, 6.8, 0.68, 2.5, _tex_solar_mandala, 4.2, 0.35)
+			_spawn_ring(pos + Vector3(0.0, 0.55, 0.0), Color(0.45, 0.88, 1.0), 0.35, 5.2, 0.56, 2.3, _tex_enso_ring, -5.0, 0.55)
+			_spawn_particles(pos + Vector3(0.0, 1.1, 0.0), Color(0.86, 0.98, 1.0), 30, 2.4, 5.2, 0.3, 0.34, Vector3(0.0, 1.0, 0.0), 0.85, ParticleKind.SHARD)
+			_spawn_particles(pos + Vector3(0.0, 1.2, 0.0), Color(0.72, 0.95, 1.0), 18, 2.0, 3.8, 0.9, 0.36, Vector3(0.0, 1.0, 0.0), 0.80, ParticleKind.PETAL)
+			_spawn_light(pos + Vector3(0.0, 2.0, 0.0), Color(0.65, 0.94, 1.0), 7.8, 13.5, 0.68)
+			_spawn_ono(pos + Vector3(0.0, 2.9, 0.0), "氷盾!", Color(0.82, 0.98, 1.0), Color(0.32, 0.78, 1.0), 1.32, 0.95)
+
+		"hero_yukihime_blizzard":
+			_spawn_ring(pos + Vector3(0.0, 0.22, 0.0), Color(0.55, 0.90, 1.0), 0.8, 6.2, 0.78, 2.6, _tex_enso_ring, 4.5)
+			_spawn_particles(pos + Vector3(0.0, 1.2, 0.0), Color(0.82, 0.97, 1.0), 34, 3.8, 5.8, -1.6, 0.36, Vector3(0.0, 1.0, 0.0), 0.95, ParticleKind.SHARD)
+			_spawn_light(pos + Vector3(0.0, 2.4, 0.0), Color(0.55, 0.90, 1.0), 8.2, 14.5, 0.72)
+			_spawn_ono(pos + Vector3(0.0, 3.1, 0.0), "氷嵐!", Color(0.75, 0.96, 1.0), Color(0.24, 0.68, 0.98), 1.38, 1.05)
+
+		"hero_yukihime_zero":
+			spawn_yukihime_zero_crystal(pos)
+			_spawn_energy_pillar(pos, 11.5, Color(0.88, 0.99, 1.0), Color(0.28, 0.78, 1.0), 2.45, 1.35)
+			_spawn_ring(pos + Vector3(0.0, 0.22, 0.0), Color(0.76, 0.96, 1.0), 0.9, 11.2, 1.0, 3.2, _tex_enso_ring, -3.5)
+			_spawn_starburst(pos + Vector3(0.0, 1.8, 0.0), Color(0.92, 0.99, 1.0), 6.5, 0.48, 3.4)
+			_spawn_particles(pos + Vector3(0.0, 1.4, 0.0), Color(0.82, 0.97, 1.0), 42, 4.8, 8.2, -2.5, 0.42, Vector3(0.0, 1.0, 0.0), 1.15, ParticleKind.SHARD)
+			_spawn_decal(pos, _tex_crater, Vector3(14.0, 4.0, 14.0), Color(0.55, 0.90, 1.0, 0.78), 7.5)
+			_spawn_light(pos + Vector3(0.0, 3.2, 0.0), Color(0.78, 0.96, 1.0), 13.0, 22.0, 1.15)
+			_spawn_ono(pos + Vector3(0.0, 3.6, 0.0), "絶対零!", Color(0.95, 1.0, 1.0), Color(0.32, 0.82, 1.0), 1.56, 1.30)
+
+		# ---------------- TROJAN RAM BOMB CART ----------------
+		"ram_cart_explode":
+			_spawn_starburst(pos + Vector3(0.0, 1.8, 0.0), Color(1.0, 0.65, 0.16), 8.2, 0.55, 3.8)
+			_spawn_ring(pos + Vector3(0.0, 0.25, 0.0), Color(1.0, 0.44, 0.08), 0.7, 8.6, 0.74, 3.2, _tex_enso_ring, 3.8)
+			_spawn_ring(pos + Vector3(0.0, 0.30, 0.0), Color(1.0, 0.85, 0.35), 0.4, 6.4, 0.58, 2.9, _tex_cursed_seal, -4.6)
+			_spawn_particles(pos + Vector3(0.0, 1.1, 0.0), Color(1.0, 0.45, 0.10), 46, 2.2, 11.2, -9.0, 0.54, Vector3(0.0, 1.0, 0.0), 0.95, ParticleKind.FLAME)
+			_spawn_particles(pos + Vector3(0.0, 1.3, 0.0), Color(0.22, 0.18, 0.16), 34, 2.4, 5.2, 1.4, 1.05, Vector3(0.0, 1.0, 0.0), 1.85, ParticleKind.CLOUD)
+			_spawn_particles(pos + Vector3(0.0, 1.3, 0.0), Color(0.95, 0.92, 0.85), 22, 1.8, 6.2, -2.5, 0.62, Vector3(0.0, 1.0, 0.0), 1.15, ParticleKind.CLOUD)
+			# Shattered wooden wagon plank splinters + broken iron wheel fragments
+			_spawn_particles(pos + Vector3(0.0, 1.2, 0.0), Color(0.38, 0.22, 0.12), 28, 1.6, 11.5, -13.0, 0.44, Vector3(0.0, 1.1, 0.0), 1.05, ParticleKind.SHARD)
+			_spawn_particles(pos + Vector3(0.0, 1.1, 0.0), Color(0.20, 0.20, 0.24), 16, 1.4, 10.0, -14.0, 0.36, Vector3(0.0, 1.0, 0.0), 0.95, ParticleKind.SHARD)
+			_spawn_decal(pos, _tex_crater, Vector3(10.5, 4.5, 10.5), Color(0.10, 0.07, 0.05, 0.88), 14.0)
+			_spawn_light(pos + Vector3(0.0, 3.0, 0.0), Color(1.0, 0.52, 0.14), 14.0, 26.0, 0.72)
+			_spawn_ono(pos + Vector3(0.0, 3.6, 0.0), "爆轟!!", Color(1.0, 0.78, 0.22), Color(0.95, 0.20, 0.06), 1.62, 1.25)
+
+		"ram_cart_defused":
+			_spawn_particles(pos + Vector3(0.0, 0.9, 0.0), Color(0.88, 0.84, 0.76), 14, 0.9, 2.8, 0.4, 0.52, Vector3(0.0, 1.0, 0.0), 0.85, ParticleKind.CLOUD)
+			_spawn_light(pos + Vector3(0.0, 1.2, 0.0), Color(0.92, 0.80, 0.52), 3.6, 5.0, 0.30)
+
 		# ---------------- COMBAT & WORLD EVENTS ----------------
 		"iaido_crit":
 			_spawn_slash_arc(pos + Vector3(0.0, 1.15, 0.0), Color(1.0, 0.94, 0.56), 2.45, 0.30, 7.2)
@@ -783,8 +945,7 @@ func _dispatch_event(ev_type: String, pos: Vector3, detail: String = "", attacke
 				_spawn_particles(pos + Vector3(0.0, 0.95, 0.0), Color(0.92, 0.88, 0.82), 10, 0.55, 2.8, 0.6, 0.44, Vector3(0.0, 1.0, 0.0), 0.35, ParticleKind.CLOUD)
 				spawn_blood_spray(pos + Vector3(0.0, 0.95, 0.0), Vector3(0.0, 0.8, 0.0), 0.85)
 			elif "spirit" in detail or "solar" in detail:
-				_spawn_ring(pos + Vector3(0.0, 0.22, 0.0), Color(1.0, 0.90, 0.38), 0.35, 3.2, 0.52, 2.2, _tex_enso_ring, 2.0)
-				_spawn_particles(pos + Vector3(0.0, 1.0, 0.0), Color(1.0, 0.96, 0.82), 10, 0.85, 2.6, 1.2, 0.42, Vector3(0.0, 1.0, 0.0), 0.75, ParticleKind.OFUDA)
+				spawn_yamabushi_lotus_impact(pos)
 			elif "fire" in detail or "flame" in detail:
 				# Flaming arrow hit: crisp ignition flash + flame tongues + bright sparks
 				_spawn_starburst(pos + Vector3(0.0, 0.92, 0.0), Color(1.0, 0.62, 0.18), 1.55, 0.20, 2.6)
@@ -1027,6 +1188,246 @@ func sync_solar_reveals(beacons: Array, terrain_sampler: Callable = Callable(), 
 			if is_instance_valid(old_root):
 				old_root.queue_free()
 			_solar_reveal_nodes.erase(bid)
+
+
+func sync_tsunami_waves(waves: Array, terrain_sampler: Callable = Callable(), delta: float = 0.016) -> void:
+	if terrain_sampler.is_valid():
+		_terrain_sampler = terrain_sampler
+	var active_ids: Dictionary = {}
+	for w in waves:
+		if not (w is Dictionary):
+			continue
+		var wid: int = int(w.get("id", -1))
+		if wid < 0:
+			continue
+		active_ids[wid] = true
+		var wpos: Vector3 = w.get("pos", Vector3.ZERO)
+		var dir_x: float = float(w.get("dir_x", 0.0))
+		var dir_z: float = float(w.get("dir_z", 1.0))
+		var width: float = clampf(float(w.get("width", 12.2)), 4.5, 16.0)
+		var age: float = float(w.get("age", 0.0))
+		var max_life: float = maxf(0.2, float(w.get("max_life", 1.4)))
+		var is_blood: bool = bool(w.get("is_blood", false))
+		var life_t := clampf(age / max_life, 0.0, 1.0)
+		var fade := 1.0 if life_t < 0.72 else clampf((1.0 - life_t) / 0.28, 0.0, 1.0)
+
+		var rec: Dictionary
+		if _tsunami_nodes.has(wid):
+			rec = _tsunami_nodes[wid]
+		else:
+			rec = _create_tsunami_wave_visual(width)
+			add_child(rec["root"])
+			_tsunami_nodes[wid] = rec
+
+		var root: Node3D = rec["root"]
+		var gy: float = _terrain_sampler.call(wpos.x, wpos.z) if _terrain_sampler.is_valid() else wpos.y
+		root.position = Vector3(wpos.x, gy + 0.05, wpos.z)
+		root.rotation.y = atan2(dir_x, dir_z)
+		var sc_arch := lerpf(0.72, 1.12, minf(1.0, life_t * 3.2))
+		root.scale = Vector3(width / 12.2, sc_arch * (0.45 + 0.55 * fade), sc_arch)
+		var wmat: ShaderMaterial = rec["wave_mat"]
+		wmat.set_shader_parameter("alpha_fade", fade)
+		wmat.set_shader_parameter("blood_mode", 1.0 if is_blood else 0.0)
+		rec["spray_t"] = float(rec.get("spray_t", 0.0)) - delta
+		if float(rec["spray_t"]) <= 0.0:
+			rec["spray_t"] = 0.07
+			var sp_col: Color = Color(0.98, 0.22, 0.24) if is_blood else Color(0.84, 0.97, 1.0)
+			_spawn_particles(Vector3(wpos.x, gy + 2.8, wpos.z), sp_col, 8, width * 0.42, 5.2, -5.8, 0.34, Vector3(dir_x * 0.55, 1.0, dir_z * 0.55), 0.48, ParticleKind.SPARK)
+
+	for wid in _tsunami_nodes.keys():
+		if not active_ids.has(wid):
+			var old_rec: Dictionary = _tsunami_nodes[wid]
+			var old_root: Node3D = old_rec["root"]
+			if is_instance_valid(old_root):
+				old_root.queue_free()
+			_tsunami_nodes.erase(wid)
+
+
+func _create_tsunami_wave_visual(_width: float) -> Dictionary:
+	# Colossal curling 3D Hokusai Great Wave (5.6m tall x 12.2m wide barrel + overhanging curling crest!)
+	var root := Node3D.new()
+	root.name = "TanzenTsunamiWave"
+	var wmat := ShaderMaterial.new()
+	wmat.shader = SHADER_TANZEN_TSUNAMI_WAVE
+	wmat.set_shader_parameter("blood_mode", 0.0)
+
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var x_segs := 20
+	var v_segs := 14
+	var half_w := 6.1
+	for ix in range(x_segs):
+		var u0 := float(ix) / float(x_segs)
+		var u1 := float(ix + 1) / float(x_segs)
+		var x0 := (u0 - 0.5) * 2.0 * half_w
+		var x1 := (u1 - 0.5) * 2.0 * half_w
+		var taper0 := 1.0 - 0.32 * pow(absf(u0 * 2.0 - 1.0), 2.2)
+		var taper1 := 1.0 - 0.32 * pow(absf(u1 * 2.0 - 1.0), 2.2)
+		var claw0 := 0.45 * sin(u0 * PI * 7.0) * taper0
+		var claw1 := 0.45 * sin(u1 * PI * 7.0) * taper1
+		for iv in range(v_segs):
+			var v0 := float(iv) / float(v_segs)
+			var v1 := float(iv + 1) / float(v_segs)
+			var p00 := _eval_tsunami_profile(x0, v0, taper0, claw0)
+			var p10 := _eval_tsunami_profile(x1, v0, taper1, claw1)
+			var p11 := _eval_tsunami_profile(x1, v1, taper1, claw1)
+			var p01 := _eval_tsunami_profile(x0, v1, taper0, claw0)
+			st.set_uv(Vector2(u0, 1.0 - v0)); st.add_vertex(p00)
+			st.set_uv(Vector2(u1, 1.0 - v0)); st.add_vertex(p10)
+			st.set_uv(Vector2(u1, 1.0 - v1)); st.add_vertex(p11)
+			st.set_uv(Vector2(u0, 1.0 - v0)); st.add_vertex(p00)
+			st.set_uv(Vector2(u1, 1.0 - v1)); st.add_vertex(p11)
+			st.set_uv(Vector2(u0, 1.0 - v1)); st.add_vertex(p01)
+	st.generate_normals()
+	var wave_mi := MeshInstance3D.new()
+	wave_mi.mesh = st.commit()
+	wave_mi.material_override = wmat
+	wave_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	wave_mi.extra_cull_margin = 6.0
+	root.add_child(wave_mi)
+	return { "root": root, "wave_mi": wave_mi, "wave_mat": wmat, "spray_t": 0.0 }
+
+
+func _eval_tsunami_profile(x: float, v: float, taper: float, claw: float) -> Vector3:
+	# Cross-section curve from back trough (v=0) up steep wall -> overhanging curl (v=0.78) -> foaming claw tip (v=1.0)
+	var ang := v * PI * 1.18
+	var y := (sin(ang * 0.72) * 5.25 + maxf(0.0, v - 0.75) * claw * 1.1) * taper
+	var z := -1.85 + pow(v, 0.75) * 3.15 + maxf(0.0, v - 0.62) * 2.45 * (1.0 - (v - 0.62) * 0.7)
+	return Vector3(x, maxf(0.0, y), z)
+
+
+func sync_blizzard_zones(zones: Array, terrain_sampler: Callable = Callable(), delta: float = 0.016) -> void:
+	if terrain_sampler.is_valid():
+		_terrain_sampler = terrain_sampler
+	var active_ids: Dictionary = {}
+	var pulse_t := _elapsed_time
+	for bz in zones:
+		if not (bz is Dictionary):
+			continue
+		var zid: int = int(bz.get("id", -1))
+		if zid < 0:
+			continue
+		var rem: float = float(bz.get("time_remaining", 0.0))
+		if rem <= 0.02:
+			continue
+		active_ids[zid] = true
+		var zpos: Vector3 = bz.get("pos", Vector3.ZERO)
+		var rad: float = clampf(float(bz.get("radius", 5.5)), 2.5, 12.0)
+		var gy: float = _terrain_sampler.call(zpos.x, zpos.z) if _terrain_sampler.is_valid() else zpos.y
+
+		var rec: Dictionary
+		if _blizzard_nodes.has(zid):
+			rec = _blizzard_nodes[zid]
+		else:
+			rec = _create_blizzard_zone_visual()
+			add_child(rec["root"])
+			_blizzard_nodes[zid] = rec
+
+		var root: Node3D = rec["root"]
+		root.position = Vector3(zpos.x, gy + 0.18, zpos.z)
+		var fade := clampf(rem / 1.1, 0.0, 1.0)
+		var pulse := 0.88 + 0.12 * sin(pulse_t * 5.2 + float(zid))
+		var outer_ring: MeshInstance3D = rec["outer_ring"]
+		var inner_ring: MeshInstance3D = rec["inner_ring"]
+		var outer_mat: ShaderMaterial = rec["outer_mat"]
+		var inner_mat: ShaderMaterial = rec["inner_mat"]
+
+		outer_ring.scale = Vector3(rad, 1.0, rad)
+		outer_ring.rotate_y(delta * 1.45)
+		outer_mat.set_shader_parameter("tint_color", Color(0.62, 0.93, 1.0, 0.56 * fade * pulse))
+		outer_mat.set_shader_parameter("hdr_boost", 2.05)
+
+		inner_ring.scale = Vector3(rad * 0.62, 1.0, rad * 0.62)
+		inner_ring.rotate_y(-delta * 2.15)
+		inner_mat.set_shader_parameter("tint_color", Color(0.90, 0.99, 1.0, 0.45 * fade * pulse))
+		inner_mat.set_shader_parameter("hdr_boost", 2.20)
+
+		var v_meshes: Array = rec.get("vortex_meshes", [])
+		var v_mats: Array = rec.get("vortex_mats", [])
+		for vi in range(v_meshes.size()):
+			var vmi: MeshInstance3D = v_meshes[vi]
+			var vmat: StandardMaterial3D = v_mats[vi]
+			var dir_s := 1.0 if (vi % 2 == 0) else -1.0
+			vmi.rotate_y(delta * dir_s * (2.6 + float(vi) * 0.75))
+			var vsc := rad * (0.42 + float(vi) * 0.20)
+			vmi.scale = Vector3(vsc, 1.0 + 0.08 * sin(pulse_t * 3.8 + float(vi)), vsc)
+			vmat.albedo_color = Color(0.76, 0.96, 1.0, (0.28 - float(vi) * 0.05) * fade * pulse)
+
+		rec["tick_t"] = float(rec.get("tick_t", 0.0)) - delta
+		if float(rec["tick_t"]) <= 0.0:
+			rec["tick_t"] = 0.12
+			_spawn_particles(Vector3(zpos.x, gy + 3.2, zpos.z), Color(0.86, 0.98, 1.0), 10, rad * 0.85, 4.8, -2.2, 0.34, Vector3(0.25, -0.35, 0.15), 0.52, ParticleKind.SHARD)
+
+	for zid in _blizzard_nodes.keys():
+		if not active_ids.has(zid):
+			var old_rec: Dictionary = _blizzard_nodes[zid]
+			_unregister_ground_ring_mat(old_rec.get("outer_mat"))
+			_unregister_ground_ring_mat(old_rec.get("inner_mat"))
+			var old_root: Node3D = old_rec["root"]
+			if is_instance_valid(old_root):
+				old_root.queue_free()
+			_blizzard_nodes.erase(zid)
+
+
+func _create_blizzard_zone_visual() -> Dictionary:
+	var root := Node3D.new()
+	root.name = "YukihimeBlizzardZone"
+	var outer_ring := MeshInstance3D.new()
+	outer_ring.mesh = _mesh_ground_quad
+	outer_ring.extra_cull_margin = 4.0
+	outer_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var outer_mat := _make_ground_ring_mat(_tex_enso_ring, true, 0.22, 3, true)
+	outer_ring.material_override = outer_mat
+	root.add_child(outer_ring)
+
+	var inner_ring := MeshInstance3D.new()
+	inner_ring.mesh = _mesh_ground_quad
+	inner_ring.extra_cull_margin = 4.0
+	inner_ring.position = Vector3(0.0, 0.08, 0.0)
+	inner_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var inner_mat := _make_ground_ring_mat(_tex_solar_mandala, true, 0.26, 3, true)
+	inner_ring.material_override = inner_mat
+	root.add_child(inner_ring)
+
+	# Towering 3D swirling Blizzard frost-vortex wind curtains (0.5m..5.5m height)
+	var vortex_meshes: Array = []
+	var vortex_mats: Array = []
+	for vi in range(3):
+		var vmi := MeshInstance3D.new()
+		var cyl := CylinderMesh.new()
+		cyl.top_radius = 1.15 - float(vi) * 0.12
+		cyl.bottom_radius = 0.72 - float(vi) * 0.06
+		cyl.height = 1.65 + float(vi) * 0.75
+		cyl.radial_segments = 16
+		cyl.rings = 1
+		cyl.cap_top = false
+		cyl.cap_bottom = false
+		vmi.mesh = cyl
+		vmi.position = Vector3(0.0, 0.9 + float(vi) * 1.45, 0.0)
+		vmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var vmat := StandardMaterial3D.new()
+		vmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		vmat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		vmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		vmat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		vmat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		vmat.albedo_texture = _tex_enso_ring
+		vmat.albedo_color = Color(0.76, 0.96, 1.0, 0.26)
+		vmi.material_override = vmat
+		root.add_child(vmi)
+		vortex_meshes.append(vmi)
+		vortex_mats.append(vmat)
+
+	return {
+		"root": root,
+		"outer_ring": outer_ring,
+		"inner_ring": inner_ring,
+		"outer_mat": outer_mat,
+		"inner_mat": inner_mat,
+		"vortex_meshes": vortex_meshes,
+		"vortex_mats": vortex_mats,
+		"tick_t": 0.0,
+	}
 
 
 func _create_solar_reveal_visual() -> Dictionary:
@@ -1477,7 +1878,17 @@ func update(delta: float) -> void:
 			var o_col: Color = item["outer_color"]
 			var flick := 1.0
 			if kind == BeamKind.LIGHTNING:
-				flick = 0.72 + 0.28 * sin(_elapsed_time * 75.0 + float(item["seed"]))
+				var max_l := maxf(0.01, float(item["max_life"]))
+				var el := max_l - t
+				# Authentic Anime double-strike lightning flicker: blinding impact -> shutter dark frame -> intense re-strike -> crackling tail
+				if el < 0.06:
+					flick = 1.45
+				elif el < 0.10:
+					flick = 0.28
+				elif el < 0.18:
+					flick = 1.32
+				else:
+					flick = 0.62 + 0.38 * sin(_elapsed_time * 95.0 + float(item["seed"]))
 			elif kind == BeamKind.PILLAR:
 				holder.rotate_y(delta * 2.8)
 			var c_boost := float(item["core_boost"]) * frac * flick
@@ -1721,6 +2132,238 @@ func update(delta: float) -> void:
 				_spawn_particles(fpos + Vector3(0.0, 0.32 * base_sc, 0.0), Color(0.16, 0.13, 0.15), 5, 1.45, 1.8, 0.9, 0.62 * base_sc, Vector3(0.22, 1.0, 0.14), 0.48 * base_sc, ParticleKind.CLOUD)
 		else:
 			gslot["wisp_cd"] = wcd
+
+	# 12. Dynamic 3D Hero / Yamabushi FX (Flying Frost Spear, Giant Zero Crystal Drop, Tumbling Demon Head)
+	_tick_fx3d_items(delta)
+
+
+func _tick_fx3d_items(delta: float) -> void:
+	for idx in range(_fx3d_items.size() - 1, -1, -1):
+		var item: Dictionary = _fx3d_items[idx]
+		var node: Node3D = item["node"]
+		if not is_instance_valid(node):
+			_fx3d_items.remove_at(idx)
+			continue
+		var age: float = float(item["age"]) + delta
+		item["age"] = age
+		var max_life: float = float(item["max_life"])
+		var kind: String = str(item["kind"])
+
+		if kind == "frost_spear":
+			var p0: Vector3 = item["start"]
+			var p1: Vector3 = item["end"]
+			var t := clampf(age / max_life, 0.0, 1.0)
+			node.position = p0.lerp(p1, t)
+			node.rotate_object_local(Vector3.FORWARD, delta * 14.0)
+			if fmod(age, 0.05) < delta:
+				_spawn_particles(node.position, Color(0.72, 0.96, 1.0), 3, 0.15, 2.2, -1.5, 0.20, Vector3.ZERO, 0.30, ParticleKind.SHARD)
+			if t >= 1.0:
+				_spawn_starburst(p1, Color(0.84, 0.98, 1.0), 3.4, 0.34, 2.8)
+				_spawn_particles(p1, Color(0.74, 0.96, 1.0), 18, 0.45, 5.5, -4.5, 0.30, Vector3(0.0, 1.0, 0.0), 0.55, ParticleKind.SHARD)
+				node.queue_free()
+				_fx3d_items.remove_at(idx)
+		elif kind == "zero_crystal":
+			var gy: float = float(item["gy"])
+			var drop_dur := 0.28
+			var hold_dur := 0.38
+			if age < drop_dur:
+				var u := age / drop_dur
+				node.position.y = lerpf(gy + 11.5, gy + 0.15, u * u)
+			elif age < drop_dur + hold_dur:
+				node.position.y = gy + 0.15
+				var u2 := (age - drop_dur) / hold_dur
+				var sc_p := 1.0 + 0.14 * sin(u2 * PI * 4.0)
+				node.scale = Vector3(sc_p, 1.0 + 0.08 * u2, sc_p)
+				if not bool(item.get("landed", false)):
+					item["landed"] = true
+					_spawn_ring(Vector3(node.position.x, gy + 0.22, node.position.z), Color(0.75, 0.96, 1.0), 0.8, 7.8, 0.55, 2.8, _tex_enso_ring, 3.2)
+			else:
+				var gp := Vector3(node.position.x, gy + 1.4, node.position.z)
+				_spawn_starburst(gp, Color(0.92, 0.99, 1.0), 7.2, 0.50, 3.5)
+				_spawn_ring(Vector3(gp.x, gy + 0.24, gp.z), Color(0.72, 0.96, 1.0), 1.0, 12.2, 0.88, 3.2, _tex_enso_ring, -3.5)
+				_spawn_particles(gp, Color(0.84, 0.98, 1.0), 48, 1.4, 8.8, -5.0, 0.44, Vector3(0.0, 1.0, 0.0), 1.35, ParticleKind.SHARD)
+				_spawn_particles(gp, Color(0.96, 0.99, 1.0), 28, 1.2, 5.2, -1.0, 0.65, Vector3(0.0, 1.0, 0.0), 1.25, ParticleKind.CLOUD)
+				node.queue_free()
+				_fx3d_items.remove_at(idx)
+		elif kind == "severed_head":
+			if age >= max_life:
+				node.queue_free()
+				_fx3d_items.remove_at(idx)
+				continue
+			var vel: Vector3 = item["vel"]
+			var ang: Vector3 = item["ang"]
+			vel.y -= 19.0 * delta
+			node.position += vel * delta
+			node.rotation += ang * delta
+			var gy_h := _sample_ground_y(node.position.x, node.position.z, 0.0)
+			if node.position.y <= gy_h + 0.20:
+				node.position.y = gy_h + 0.20
+				if absf(vel.y) > 2.2:
+					vel.y = absf(vel.y) * 0.36
+					vel.x *= 0.52
+					vel.z *= 0.52
+					ang *= 0.45
+					spawn_blood_decal(node.position, 0.65)
+				else:
+					vel = Vector3.ZERO
+					ang = Vector3.ZERO
+			item["vel"] = vel
+			item["ang"] = ang
+			if vel.length_squared() > 2.5 and fmod(age, 0.08) < delta:
+				_spawn_particles(node.position, Color(0.90, 0.08, 0.14), 2, 0.12, 1.4, -3.5, 0.18, Vector3(0.0, 0.5, 0.0), 0.32, ParticleKind.SPARK)
+			if age > max_life - 0.55:
+				var rem_sc := clampf((max_life - age) / 0.55, 0.04, 1.0)
+				node.scale = Vector3.ONE * rem_sc
+
+
+func create_frozen_tomb_mesh() -> Node3D:
+	var tomb_root := Node3D.new()
+	tomb_root.name = "FrozenIceTomb"
+	var outer := MeshInstance3D.new()
+	outer.mesh = _mesh_ice_tomb
+	outer.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var mat := StandardMaterial3D.new()
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	mat.albedo_color = Color(0.62, 0.93, 1.0, 0.56)
+	mat.roughness = 0.08
+	mat.metallic = 0.10
+	mat.rim_enabled = true
+	mat.rim = 0.72
+	mat.rim_tint = 0.45
+	mat.emission_enabled = true
+	mat.emission = Color(0.30, 0.84, 1.0)
+	mat.emission_energy_multiplier = 1.55
+	outer.material_override = mat
+	tomb_root.add_child(outer)
+
+	var core := MeshInstance3D.new()
+	core.mesh = _mesh_ice_tomb
+	core.scale = Vector3(0.58, 0.78, 0.58)
+	core.rotation.y = 0.55
+	core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var cmat := StandardMaterial3D.new()
+	cmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	cmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	cmat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	cmat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	cmat.albedo_color = Color(0.52, 0.90, 1.0, 0.34)
+	core.material_override = cmat
+	tomb_root.add_child(core)
+	return tomb_root
+
+
+func spawn_frozen_shatter(pos: Vector3) -> void:
+	var gy := _sample_ground_y(pos.x, pos.z, pos.y)
+	var gp := Vector3(pos.x, gy + 0.95, pos.z)
+	_spawn_ring(Vector3(pos.x, gy + 0.20, pos.z), Color(0.70, 0.96, 1.0), 0.45, 3.2, 0.44, 2.4, _tex_enso_ring, 3.5)
+	_spawn_particles(gp, Color(0.84, 0.98, 1.0), 22, 0.55, 5.6, -9.5, 0.32, Vector3(0.0, 1.0, 0.0), 0.52, ParticleKind.SHARD)
+	_spawn_particles(gp, Color(0.58, 0.92, 1.0), 14, 0.42, 4.8, -5.0, 0.22, Vector3(0.0, 1.0, 0.0), 0.38, ParticleKind.SPARK)
+	_spawn_light(gp, Color(0.62, 0.94, 1.0), 3.6, 7.0, 0.32)
+
+
+func spawn_yamabushi_talisman_cast(pos: Vector3, yaw: float) -> void:
+	var fwd := Vector3(sin(yaw), 0.0, cos(yaw))
+	var staff_p := pos + fwd * 0.45
+	_spawn_ring(Vector3(staff_p.x, staff_p.y + 0.15, staff_p.z), Color(1.0, 0.88, 0.34), 0.32, 2.1, 0.40, 2.4, _tex_solar_mandala, 4.5, 0.0)
+	_spawn_particles(staff_p, Color(1.0, 0.96, 0.80), 8, 0.35, 2.8, 0.8, 0.36, fwd + Vector3(0.0, 0.45, 0.0), 0.42, ParticleKind.OFUDA)
+	_spawn_particles(staff_p, Color(0.36, 0.96, 0.78), 10, 0.25, 3.6, -2.5, 0.20, fwd, 0.28, ParticleKind.SPARK)
+
+
+func spawn_yamabushi_lotus_impact(pos: Vector3) -> void:
+	var gy := _sample_ground_y(pos.x, pos.z, pos.y)
+	var gp := Vector3(pos.x, gy + 0.20, pos.z)
+	_spawn_ring(gp, Color(1.0, 0.90, 0.38), 0.40, 3.4, 0.54, 2.5, _tex_solar_mandala, 3.2)
+	_spawn_ring(gp + Vector3(0.0, 0.12, 0.0), Color(0.34, 0.95, 0.76), 0.30, 2.6, 0.46, 2.3, _tex_enso_ring, -3.6, 0.2)
+	_spawn_starburst(pos + Vector3(0.0, 0.95, 0.0), Color(1.0, 0.92, 0.48), 2.35, 0.26, 2.7)
+	_spawn_particles(pos + Vector3(0.0, 1.0, 0.0), Color(1.0, 0.96, 0.84), 14, 0.85, 3.0, 1.2, 0.42, Vector3(0.0, 1.0, 0.0), 0.78, ParticleKind.OFUDA)
+	_spawn_particles(pos + Vector3(0.0, 0.95, 0.0), Color(0.42, 0.98, 0.82), 14, 0.45, 4.4, -4.5, 0.24, Vector3(0.0, 1.0, 0.0), 0.45, ParticleKind.SPARK)
+	_spawn_light(pos + Vector3(0.0, 1.6, 0.0), Color(1.0, 0.90, 0.44), 4.6, 9.0, 0.36)
+
+
+func spawn_severed_demon_head(pos: Vector3, launch_dir: Vector3) -> void:
+	if _mesh_severed_head == null:
+		return
+	var mi := MeshInstance3D.new()
+	mi.mesh = _mesh_severed_head
+	mi.position = pos
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	var mat := StandardMaterial3D.new()
+	mat.vertex_color_use_as_albedo = true
+	mat.roughness = 0.52
+	mi.material_override = mat
+	add_child(mi)
+	var hdir := Vector3(launch_dir.x, 0.0, launch_dir.z)
+	if hdir.length_squared() < 0.001:
+		hdir = Vector3(1.0, 0.0, 0.4).normalized()
+	else:
+		hdir = hdir.normalized()
+	_fx3d_items.append({
+		"kind": "severed_head",
+		"node": mi,
+		"age": 0.0,
+		"max_life": 2.6,
+		"vel": hdir * randf_range(3.6, 5.2) + Vector3(0.0, randf_range(5.4, 7.2), 0.0),
+		"ang": Vector3(randf_range(9.0, 14.0), randf_range(-10.0, 10.0), randf_range(7.0, 12.0)),
+	})
+
+
+func spawn_yukihime_frost_spear(start_pos: Vector3, tip_pos: Vector3) -> void:
+	if _mesh_frost_spear == null:
+		return
+	var mi := MeshInstance3D.new()
+	mi.mesh = _mesh_frost_spear
+	mi.position = start_pos
+	var d := tip_pos - start_pos
+	if d.length_squared() > 0.01:
+		var up_v := Vector3.UP if absf(d.normalized().y) < 0.95 else Vector3.RIGHT
+		mi.basis = Basis.looking_at(-d.normalized(), up_v)
+	var mat := StandardMaterial3D.new()
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.albedo_color = Color(0.76, 0.96, 1.0, 0.88)
+	mat.roughness = 0.10
+	mat.emission_enabled = true
+	mat.emission = Color(0.42, 0.88, 1.0)
+	mat.emission_energy_multiplier = 2.4
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mi)
+	_fx3d_items.append({
+		"kind": "frost_spear",
+		"node": mi,
+		"age": 0.0,
+		"max_life": 0.34,
+		"start": start_pos,
+		"end": tip_pos,
+	})
+
+
+func spawn_yukihime_zero_crystal(pos: Vector3) -> void:
+	if _mesh_giant_crystal == null:
+		return
+	var gy := _sample_ground_y(pos.x, pos.z, pos.y)
+	var mi := MeshInstance3D.new()
+	mi.mesh = _mesh_giant_crystal
+	mi.position = Vector3(pos.x, gy + 11.5, pos.z)
+	var mat := StandardMaterial3D.new()
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.albedo_color = Color(0.68, 0.95, 1.0, 0.72)
+	mat.roughness = 0.06
+	mat.emission_enabled = true
+	mat.emission = Color(0.36, 0.88, 1.0)
+	mat.emission_energy_multiplier = 2.2
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mi)
+	_fx3d_items.append({
+		"kind": "zero_crystal",
+		"node": mi,
+		"age": 0.0,
+		"max_life": 0.75,
+		"gy": gy,
+		"landed": false,
+	})
 
 
 # =============================================================================
@@ -2542,6 +3185,29 @@ func _spawn_particles(
 # Jagged Multi-Segment Lightning, Twin-Helix Possess Ribbon, Pillars & Arrows
 # =============================================================================
 
+func spawn_tanzen_sword_wave_arc(pos: Vector3, tangent_dir: Vector3, is_blood: bool) -> void:
+	var c_arc := Color(0.98, 0.16, 0.22) if is_blood else Color(0.28, 0.88, 1.0)
+	var c_foam := Color(1.0, 0.72, 0.68) if is_blood else Color(0.92, 0.99, 1.0)
+	var item: Dictionary = _slash_pool[_slash_cursor]
+	_slash_cursor = (_slash_cursor + 1) % MAX_SLASH_POOL
+	var mi: MeshInstance3D = item["node"]
+	var mat: StandardMaterial3D = item["mat"]
+	var yaw := atan2(tangent_dir.x, tangent_dir.z)
+	mi.position = pos
+	mi.rotation = Vector3(randf_range(-0.18, 0.18), yaw, randf_range(-0.22, 0.22))
+	var s0 := 1.15
+	mi.scale = Vector3(s0, 1.0, s0)
+	mi.visible = true
+	mat.albedo_color = Color(c_arc.r * 2.8, c_arc.g * 2.8, c_arc.b * 2.8, 0.96)
+	item["life"] = 0.28
+	item["max_life"] = 0.28
+	item["s0"] = s0
+	item["s1"] = 2.85
+	item["color"] = c_arc
+	item["sweep"] = 13.5
+	_spawn_particles(pos, c_foam, 4, 0.20, 3.6, -2.4, 0.20, tangent_dir, 0.16, ParticleKind.SPARK)
+
+
 func _emit_crossed_segment(im: ImmediateMesh, a: Vector3, b: Vector3, half_w: float) -> void:
 	var dir := b - a
 	if dir.length_squared() < 0.00001:
@@ -2559,6 +3225,61 @@ func _emit_crossed_segment(im: ImmediateMesh, a: Vector3, b: Vector3, half_w: fl
 		im.surface_add_vertex(b - side)
 
 
+func _emit_volumetric_tube(
+	im: ImmediateMesh,
+	a: Vector3,
+	b: Vector3,
+	r0: float,
+	r1: float,
+	sides: int,
+	c0: Color,
+	c1: Color
+) -> void:
+	var diff := b - a
+	if diff.length_squared() < 0.00001:
+		return
+	var dn := diff.normalized()
+	var ref := Vector3.UP if absf(dn.y) < 0.92 else Vector3.RIGHT
+	var right := dn.cross(ref).normalized()
+	var fwd := right.cross(dn).normalized()
+	var inv_s := TAU / float(sides)
+	for s in range(sides):
+		var a0 := float(s) * inv_s
+		var a1 := float(s + 1) * inv_s
+		var n0 := right * cos(a0) + fwd * sin(a0)
+		var n1 := right * cos(a1) + fwd * sin(a1)
+		var p00 := a + n0 * r0
+		var p01 := a + n1 * r0
+		var p10 := b + n0 * r1
+		var p11 := b + n1 * r1
+		im.surface_set_color(c0); im.surface_set_normal(n0); im.surface_add_vertex(p00)
+		im.surface_set_color(c0); im.surface_set_normal(n1); im.surface_add_vertex(p01)
+		im.surface_set_color(c1); im.surface_set_normal(n1); im.surface_add_vertex(p11)
+		im.surface_set_color(c0); im.surface_set_normal(n0); im.surface_add_vertex(p00)
+		im.surface_set_color(c1); im.surface_set_normal(n1); im.surface_add_vertex(p11)
+		im.surface_set_color(c1); im.surface_set_normal(n0); im.surface_add_vertex(p10)
+
+
+func _build_fractal_bolt_points(p_start: Vector3, p_end: Vector3, segments: int, jitter_scale: float) -> PackedVector3Array:
+	var pts: PackedVector3Array = PackedVector3Array()
+	pts.resize(segments + 1)
+	pts[0] = p_start
+	pts[segments] = p_end
+	var axis := p_end - p_start
+	var dn := axis.normalized() if axis.length_squared() > 0.001 else Vector3.DOWN
+	var ref := Vector3.FORWARD if absf(dn.z) < 0.9 else Vector3.RIGHT
+	var side_u := dn.cross(ref).normalized()
+	var side_v := side_u.cross(dn).normalized()
+	for i in range(1, segments):
+		var frac := float(i) / float(segments)
+		var env := sin(frac * PI)
+		var sharp := 1.0 if (i % 2 == 0) else 0.65
+		var off_u := randf_range(-1.0, 1.0) * jitter_scale * env * sharp
+		var off_v := randf_range(-1.0, 1.0) * jitter_scale * env * sharp
+		pts[i] = p_start.lerp(p_end, frac) + side_u * off_u + side_v * off_v
+	return pts
+
+
 func _spawn_lightning_bolt(ground_pos: Vector3, height: float, col: Color, duration: float) -> void:
 	var item: Dictionary = _beam_pool[_beam_cursor]
 	_beam_cursor = (_beam_cursor + 1) % MAX_BEAM_POOL
@@ -2567,54 +3288,93 @@ func _spawn_lightning_bolt(ground_pos: Vector3, height: float, col: Color, durat
 	var outer_im: ImmediateMesh = item["outer_im"]
 	var core_mat: StandardMaterial3D = item["core_mat"]
 	var outer_mat: StandardMaterial3D = item["outer_mat"]
+	core_mat.vertex_color_use_as_albedo = true
+	outer_mat.vertex_color_use_as_albedo = true
 
-	# Build authentic jagged 8-segment sky-to-ground lightning path + 2 crackling side branches
-	var segments := 8
-	var pts: PackedVector3Array = PackedVector3Array()
-	pts.resize(segments + 1)
-	pts[0] = Vector3(randf_range(-1.2, 1.2), height, randf_range(-1.2, 1.2))
-	pts[segments] = Vector3.ZERO
-	for i in range(1, segments):
-		var frac := float(i) / float(segments)
-		var envelope := sin(frac * PI)
-		var jitter := 1.95 * envelope
-		pts[i] = Vector3(
-			randf_range(-jitter, jitter),
-			height * (1.0 - frac),
-			randf_range(-jitter, jitter)
-		)
+	# Build 20-segment jagged Anime Sky-to-Ground Volumetric 3D Lightning Trunk + 6 Forked Branches + 5 Ground Root Arcs!
+	var segments := 20
+	var sky_p := Vector3(randf_range(-1.8, 1.8), height, randf_range(-1.8, 1.8))
+	var pts := _build_fractal_bolt_points(sky_p, Vector3.ZERO, segments, 2.45)
 
+	var col_core_top := Color(0.95, 0.99, 1.0, 1.0)
+	var col_core_bot := col.lerp(Color.WHITE, 0.85)
+	var col_outer_top := col.lerp(Color(0.24, 0.62, 1.0), 0.35)
+	var col_outer_bot := col.lerp(Color(0.88, 0.98, 1.0), 0.30)
+
+	var branch_pairs: Array = []
+	var ground_pairs: Array = []
+
+	# Collect 6 forked main 3D branches + secondary sub-twigs
+	var branch_joints := [3, 6, 9, 12, 15, 17]
+	for b_idx in branch_joints:
+		var origin := pts[b_idx]
+		var az := randf_range(0.0, TAU)
+		var horiz := Vector3(cos(az), -randf_range(0.55, 1.05), sin(az)).normalized()
+		var b_len := randf_range(3.8, 7.2)
+		var b_pts := _build_fractal_bolt_points(origin, origin + horiz * b_len, 5, 1.05)
+		branch_pairs.append({ "pts": b_pts, "r0": 0.16, "r1": 0.03 })
+		# Secondary twig off joint 2 of main branch
+		var twig_orig := b_pts[2]
+		var twig_dir := (horiz + Vector3(randf_range(-0.6, 0.6), -0.45, randf_range(-0.6, 0.6))).normalized()
+		var twig_pts := _build_fractal_bolt_points(twig_orig, twig_orig + twig_dir * randf_range(1.8, 3.2), 3, 0.55)
+		branch_pairs.append({ "pts": twig_pts, "r0": 0.09, "r1": 0.015 })
+
+	# Collect 5 jagged ground-crawling electric root arcs radiating from impact point
+	for g_idx in range(5):
+		var ga := (float(g_idx) / 5.0) * TAU + randf_range(-0.28, 0.28)
+		var gr := randf_range(3.6, 6.2)
+		var g_end := Vector3(cos(ga) * gr, 0.14, sin(ga) * gr)
+		var g_pts := _build_fractal_bolt_points(Vector3(0.0, 0.24, 0.0), g_end, 5, 0.72)
+		for gi in range(1, g_pts.size() - 1):
+			g_pts[gi].y = clampf(g_pts[gi].y, 0.08, 0.45)
+		ground_pairs.append(g_pts)
+
+	# 1. Volumetric 6-sided 3D Blazing Plasma Core
 	core_im.clear_surfaces()
 	core_im.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
 	for i in range(segments):
-		var frac := float(i) / float(segments)
-		var core_w := lerpf(0.22, 0.13, frac)
-		_emit_crossed_segment(core_im, pts[i], pts[i + 1], core_w)
-
-	# 2 jagged side-fork branches off upper-mid joints
-	var fork_starts: Array[int] = [2, 4]
-	var fork_segs: Array[Vector3] = []
-	for idx in fork_starts:
-		var origin := pts[idx]
-		var fdir := Vector3(randf_range(-1.0, 1.0), -0.85, randf_range(-1.0, 1.0)).normalized()
-		var p_mid := origin + fdir * randf_range(2.4, 3.8) + Vector3(randf_range(-0.6, 0.6), 0.0, randf_range(-0.6, 0.6))
-		var p_tip := p_mid + fdir * randf_range(1.8, 3.0) + Vector3(randf_range(-0.7, 0.7), -0.4, randf_range(-0.7, 0.7))
-		_emit_crossed_segment(core_im, origin, p_mid, 0.09)
-		_emit_crossed_segment(core_im, p_mid, p_tip, 0.05)
-		fork_segs.append(origin)
-		fork_segs.append(p_mid)
-		fork_segs.append(p_tip)
+		var f0 := float(i) / float(segments)
+		var f1 := float(i + 1) / float(segments)
+		var r0 := lerpf(0.44, 0.17, f0)
+		var r1 := lerpf(0.44, 0.17, f1)
+		_emit_volumetric_tube(core_im, pts[i], pts[i + 1], r0, r1, 6, col_core_top.lerp(col_core_bot, f0), col_core_top.lerp(col_core_bot, f1))
+	for br in branch_pairs:
+		var b_pts: PackedVector3Array = br["pts"]
+		var br0: float = float(br["r0"])
+		var br1: float = float(br["r1"])
+		for k in range(b_pts.size() - 1):
+			var kf0 := float(k) / float(b_pts.size() - 1)
+			var kf1 := float(k + 1) / float(b_pts.size() - 1)
+			_emit_volumetric_tube(core_im, b_pts[k], b_pts[k + 1], lerpf(br0, br1, kf0), lerpf(br0, br1, kf1), 5, col_core_bot, col_core_top * 0.75)
+	for g_pts_v in ground_pairs:
+		var g_pts: PackedVector3Array = g_pts_v
+		for k in range(g_pts.size() - 1):
+			var kf0 := float(k) / float(g_pts.size() - 1)
+			var kf1 := float(k + 1) / float(g_pts.size() - 1)
+			_emit_volumetric_tube(core_im, g_pts[k], g_pts[k + 1], lerpf(0.18, 0.03, kf0), lerpf(0.18, 0.03, kf1), 5, col_core_bot, col_outer_top * 0.85)
 	core_im.surface_end()
 
+	# 2. Concentric Volumetric 6-sided 3D Electric Glow Sheath
 	outer_im.clear_surfaces()
 	outer_im.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
 	for i in range(segments):
-		var frac := float(i) / float(segments)
-		var outer_w := lerpf(0.62, 0.36, frac)
-		_emit_crossed_segment(outer_im, pts[i], pts[i + 1], outer_w)
-	for f_idx in range(0, fork_segs.size(), 3):
-		_emit_crossed_segment(outer_im, fork_segs[f_idx], fork_segs[f_idx + 1], 0.24)
-		_emit_crossed_segment(outer_im, fork_segs[f_idx + 1], fork_segs[f_idx + 2], 0.14)
+		var f0 := float(i) / float(segments)
+		var f1 := float(i + 1) / float(segments)
+		_emit_volumetric_tube(outer_im, pts[i], pts[i + 1], lerpf(1.12, 0.46, f0), lerpf(1.12, 0.46, f1), 6, col_outer_top.lerp(col_outer_bot, f0), col_outer_top.lerp(col_outer_bot, f1))
+	for br in branch_pairs:
+		var b_pts: PackedVector3Array = br["pts"]
+		var br0: float = float(br["r0"]) * 2.5
+		var br1: float = float(br["r1"]) * 2.5
+		for k in range(b_pts.size() - 1):
+			var kf0 := float(k) / float(b_pts.size() - 1)
+			var kf1 := float(k + 1) / float(b_pts.size() - 1)
+			_emit_volumetric_tube(outer_im, b_pts[k], b_pts[k + 1], lerpf(br0, br1, kf0), lerpf(br0, br1, kf1), 5, col_outer_top, col_outer_top * 0.60)
+	for g_pts_v in ground_pairs:
+		var g_pts: PackedVector3Array = g_pts_v
+		for k in range(g_pts.size() - 1):
+			var kf0 := float(k) / float(g_pts.size() - 1)
+			var kf1 := float(k + 1) / float(g_pts.size() - 1)
+			_emit_volumetric_tube(outer_im, g_pts[k], g_pts[k + 1], lerpf(0.45, 0.08, kf0), lerpf(0.45, 0.08, kf1), 5, col_outer_bot, col_outer_top * 0.65)
 	outer_im.surface_end()
 
 	holder.position = ground_pos
@@ -2622,15 +3382,15 @@ func _spawn_lightning_bolt(ground_pos: Vector3, height: float, col: Color, durat
 	holder.scale = Vector3.ONE
 	holder.visible = true
 
-	var core_col := col.lerp(Color.WHITE, 0.72)
-	core_mat.albedo_color = Color(core_col.r * 5.2, core_col.g * 5.2, core_col.b * 5.2, 1.0)
-	outer_mat.albedo_color = Color(col.r * 2.8, col.g * 2.8, col.b * 2.8, 0.78)
+	var core_col := col.lerp(Color.WHITE, 0.78)
+	core_mat.albedo_color = Color(core_col.r * 5.8, core_col.g * 5.8, core_col.b * 5.8, 1.0)
+	outer_mat.albedo_color = Color(col.r * 2.6, col.g * 2.6, col.b * 2.6, 0.72)
 	item["life"] = duration
 	item["max_life"] = duration
 	item["core_color"] = core_col
 	item["outer_color"] = col
-	item["core_boost"] = 5.2
-	item["outer_boost"] = 2.8
+	item["core_boost"] = 5.8
+	item["outer_boost"] = 2.6
 	item["kind"] = BeamKind.LIGHTNING
 
 
@@ -2643,7 +3403,8 @@ func spawn_possess_beam(from_pos: Vector3, to_pos: Vector3) -> void:
 	var outer_im: ImmediateMesh = item["outer_im"]
 	var core_mat: StandardMaterial3D = item["core_mat"]
 	var outer_mat: StandardMaterial3D = item["outer_mat"]
-
+	core_mat.vertex_color_use_as_albedo = false
+	outer_mat.vertex_color_use_as_albedo = false
 	var diff := to_pos - from_pos
 	var dist := maxf(0.25, diff.length())
 	var fwd := diff / dist if diff.length_squared() > 0.0001 else Vector3.UP
@@ -3386,6 +4147,8 @@ func _spawn_energy_pillar(
 	var outer_im: ImmediateMesh = item["outer_im"]
 	var core_mat: StandardMaterial3D = item["core_mat"]
 	var outer_mat: StandardMaterial3D = item["outer_mat"]
+	core_mat.vertex_color_use_as_albedo = false
+	outer_mat.vertex_color_use_as_albedo = false
 
 	# Tapered blazing inner spirit column (3 crossed vertical blades)
 	core_im.clear_surfaces()
@@ -3449,6 +4212,8 @@ func _spawn_arrow_streak(from_pos: Vector3, to_pos: Vector3, col: Color, duratio
 	var outer_im: ImmediateMesh = item["outer_im"]
 	var core_mat: StandardMaterial3D = item["core_mat"]
 	var outer_mat: StandardMaterial3D = item["outer_mat"]
+	core_mat.vertex_color_use_as_albedo = false
+	outer_mat.vertex_color_use_as_albedo = false
 
 	var rel_end := to_pos - from_pos
 	var rel_mid := rel_end * 0.55
@@ -4105,6 +4870,8 @@ func _build_shared_meshes_and_curves() -> void:
 	_mesh_arrow_flame = QuadMesh.new()
 	_mesh_arrow_flame.size = Vector2(0.28, 0.42)
 
+	_build_hero_and_frost_3d_meshes()
+
 	# Smooth particle scale curves (never pop in or out!)
 	_curve_cloud_scale = _make_curve_tex([Vector2(0.0, 0.42), Vector2(0.28, 1.05), Vector2(0.75, 1.28), Vector2(1.0, 0.72)])
 	_curve_petal_scale = _make_curve_tex([Vector2(0.0, 0.35), Vector2(0.18, 1.0), Vector2(0.80, 0.92), Vector2(1.0, 0.20)])
@@ -4122,6 +4889,84 @@ func _build_shared_meshes_and_curves() -> void:
 	_grad_fade_crisp = _make_alpha_grad([
 		[0.0, 0.2], [0.12, 1.0], [0.72, 0.90], [1.0, 0.0]
 	])
+
+
+func _build_hero_and_frost_3d_meshes() -> void:
+	# 1. Yukihime Frost Spear (2.4m faceted glacial lance along +Z)
+	var st_sp := SurfaceTool.new()
+	st_sp.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_add_crystal_prism(st_sp, Vector3(0.0, 0.0, -0.8), Vector3(0.0, 0.0, 1.8), 0.16, 6, Color.WHITE, Color.WHITE)
+	st_sp.generate_normals()
+	_mesh_frost_spear = st_sp.commit()
+
+	# 2. Glacial Ice Tomb (2.15m central spire + 3 angled side crystal shards)
+	var st_tb := SurfaceTool.new()
+	st_tb.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_add_crystal_prism(st_tb, Vector3(0.0, 0.0, 0.0), Vector3(0.0, 2.25, 0.0), 0.72, 6, Color.WHITE, Color.WHITE)
+	_add_crystal_prism(st_tb, Vector3(0.28, 0.0, 0.20), Vector3(0.62, 1.55, 0.45), 0.36, 5, Color.WHITE, Color.WHITE)
+	_add_crystal_prism(st_tb, Vector3(-0.30, 0.0, 0.18), Vector3(-0.60, 1.42, 0.42), 0.34, 5, Color.WHITE, Color.WHITE)
+	_add_crystal_prism(st_tb, Vector3(0.02, 0.0, -0.32), Vector3(0.05, 1.60, -0.68), 0.38, 5, Color.WHITE, Color.WHITE)
+	st_tb.generate_normals()
+	_mesh_ice_tomb = st_tb.commit()
+
+	# 3. Colossal 4.8m Absolute Zero Glacial Spire + surrounding crystal crown
+	var st_zc := SurfaceTool.new()
+	st_zc.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_add_crystal_prism(st_zc, Vector3(0.0, 0.0, 0.0), Vector3(0.0, 4.9, 0.0), 1.45, 6, Color.WHITE, Color.WHITE)
+	for ci in range(5):
+		var ca := float(ci) * TAU / 5.0
+		var b_p := Vector3(cos(ca) * 0.85, 0.0, sin(ca) * 0.85)
+		var t_p := Vector3(cos(ca) * 1.95, 2.95, sin(ca) * 1.95)
+		_add_crystal_prism(st_zc, b_p, t_p, 0.56, 5, Color.WHITE, Color.WHITE)
+	st_zc.generate_normals()
+	_mesh_giant_crystal = st_zc.commit()
+
+	# 4. Tumbling 3D Severed Demon Head (crimson-tinted oni skull + twin curving horns + neck stump)
+	var st_hd := SurfaceTool.new()
+	st_hd.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var c_skin := Color(0.56, 0.24, 0.24)
+	var c_horn := Color(0.14, 0.10, 0.12)
+	var c_neck := Color(0.76, 0.06, 0.10)
+	_add_crystal_prism(st_hd, Vector3(0.0, -0.22, 0.0), Vector3(0.0, 0.26, 0.0), 0.23, 8, c_neck, c_skin)
+	_add_crystal_prism(st_hd, Vector3(-0.11, 0.16, 0.04), Vector3(-0.24, 0.44, 0.12), 0.06, 5, c_horn, c_horn)
+	_add_crystal_prism(st_hd, Vector3(0.11, 0.16, 0.04), Vector3(0.24, 0.44, 0.12), 0.06, 5, c_horn, c_horn)
+	st_hd.generate_normals()
+	_mesh_severed_head = st_hd.commit()
+
+	# 5. Crisp 6-point Snowflake mesh
+	var st_sf := SurfaceTool.new()
+	st_sf.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for si in range(6):
+		var a := float(si) * PI / 3.0
+		var ax := Vector3(cos(a), sin(a), 0.0) * 0.18
+		var nrm := Vector3(-sin(a), cos(a), 0.0) * 0.032
+		_emit_tri_colored(st_sf, Vector3.ZERO, Color.WHITE, nrm, Color.WHITE, ax, Color.WHITE)
+		_emit_tri_colored(st_sf, Vector3.ZERO, Color.WHITE, ax, Color.WHITE, -nrm, Color.WHITE)
+	st_sf.generate_normals()
+	_mesh_snowflake = st_sf.commit()
+
+
+func _add_crystal_prism(st: SurfaceTool, base: Vector3, tip: Vector3, radius: float, sides: int, col_base: Color, col_tip: Color) -> void:
+	var axis := tip - base
+	if axis.length_squared() < 0.0001:
+		return
+	var dir := axis.normalized()
+	var ref := Vector3.UP if absf(dir.y) < 0.9 else Vector3.RIGHT
+	var u := dir.cross(ref).normalized()
+	var v := dir.cross(u).normalized()
+	var mid := base.lerp(tip, 0.62)
+	var b_pts: Array[Vector3] = []
+	var m_pts: Array[Vector3] = []
+	for i in range(sides):
+		var ang := float(i) * TAU / float(sides)
+		var ofs := (u * cos(ang) + v * sin(ang))
+		b_pts.append(base + ofs * (radius * 0.72))
+		m_pts.append(mid + ofs * radius)
+	for i in range(sides):
+		var j := (i + 1) % sides
+		_emit_tri_colored(st, base, col_base, b_pts[j], col_base, b_pts[i], col_base)
+		_emit_quad_colored(st, b_pts[i], col_base, b_pts[j], col_base, m_pts[j], col_tip, m_pts[i], col_tip)
+		_emit_tri_colored(st, m_pts[i], col_tip, m_pts[j], col_tip, tip, col_tip)
 
 
 func _make_curve_tex(points: Array) -> CurveTexture:

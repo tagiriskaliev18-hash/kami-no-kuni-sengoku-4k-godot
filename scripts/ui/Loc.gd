@@ -70,8 +70,38 @@ const EXACT_RU_TO_EN := {
 	"Низкие": "Low",
 	"Средние": "Medium",
 	"Высокие": "High",
+	"Ультра": "Ultra",
 	"Ультра 4K": "Ultra 4K",
 	"Применить": "Apply",
+	"← Назад": "← Back",
+	"Диагностика:": "Diagnostics:",
+	"Галерея моделей": "Model Gallery",
+	"Стресс-тест": "Stress Test",
+	"Заново": "Restart",
+	"В главное меню": "Main Menu",
+	"Число кланов": "Clans",
+	"Лёгкая": "Easy",
+	"Обычная": "Normal",
+	"Сложная": "Hard",
+	"1 клан": "1 Clan",
+	"2 клана": "2 Clans",
+	"3 клана": "3 Clans",
+	"4 клана": "4 Clans",
+	"5 кланов": "5 Clans",
+	"Начать поход": "Start Battle",
+	"Свободная долина для испытаний": "Open Valley Sandbox",
+	"Призывайте любых воинов, героев и демонов, испытывайте Небесную Кисть Аматэрасу и пути Кармы в удобном темпе. Панель песочницы всегда под рукой в правом верхнем углу.": "Summon any warriors, heroes, and demons, test Amaterasu's Celestial Brush and Karma paths at your own pace. The Sandbox panel is always ready in the top-right corner.",
+	"Ода": "Oda",
+	"Такэда": "Takeda",
+	"Токугава": "Tokugawa",
+	"Ига": "Iga",
+	"Уэсуги": "Uesugi",
+	"Пауза и настройки [Esc]": "Pause & Settings [Esc]",
+	"Пауза / Продолжить": "Pause / Resume",
+	"Скорость игры": "Game Speed",
+	"Сменить время суток [T]": "Cycle Time of Day [T]",
+	"Паузой управляет Хост комнаты": "Only the Room Host can pause",
+	"Скоростью управляет Хост комнаты": "Only the Room Host can change speed",
 
 	# Top Bar Resources & Time
 	"Дерево": "Wood",
@@ -101,6 +131,11 @@ const EXACT_RU_TO_EN := {
 	"Гроза": "Thunder",
 	"Вихрь": "Gale",
 	"Суньмо": "Sunmo",
+	"Подорвать": "Detonate",
+	"Осадная Мастерская": "Siege Workshop",
+	"Баранья повозка": "Trojan Ram Cart",
+	"Тандзен": "Tanzen",
+	"Юкихимэ": "Yukihime",
 	"Закрыт": "Locked",
 	"Баланс": "Balance",
 	"Свиток · K": "Scroll · K",
@@ -163,6 +198,33 @@ const EXACT_RU_TO_EN := {
 	"Отправить": "Send",
 	"Добавить ИИ": "Add AI",
 	"Скопировать код": "Copy Code",
+	"戦  ·  Онлайн-комнаты • Сервер Render": "戦  ·  Online Rooms • Render Cloud",
+	"Имя командира:": "Commander Name:",
+	"Число кланов:": "Clans:",
+	"Эпоха старта:": "Starting Age:",
+	"Код комнаты:": "Room Code:",
+	"Стартовый клан": "Starting Clan",
+	"Клан можно сменить и внутри комнаты": "You can also switch clan inside the room",
+	"Войти по коду комнаты": "Join by Room Code",
+	"Код комнаты, напр. GD-ODA42": "Room code, e.g. GD-ODA42",
+	"Авто, напр. GD-ODA42": "Auto, e.g. GD-ODA42",
+	"Создайте онлайн-комнату или введите код комнаты друга.": "Create an online room or enter a friend's room code.",
+	"Пока нет открытых комнат на сервере Render. Создайте свою комнату слева или введите код комнаты друга выше.": "No open rooms on Render right now. Create your room on the left or enter a friend's code above.",
+	"Выбор вашего клана": "Choose Your Clan",
+	"Наведите для обзора · клик для выбора": "Hover to inspect · click to select",
+	"ЧАТ КОМНАТЫ": "ROOM CHAT",
+	"Сообщение игрокам в комнате...": "Message players in room...",
+	"Кланы:": "Clans:",
+	"Эпоха:": "Age:",
+	"ИИ:": "AI:",
+	"Ожидание старта от хоста…": "Waiting for host to launch…",
+	"Ваш клан": "Your Clan",
+	"Предпросмотр": "Preview",
+	"Выбранный клан": "Selected Clan",
+	"ИИ Клан 2": "AI Clan 2",
+	"ИИ Клан 3": "AI Clan 3",
+	"ИИ Клан 4": "AI Clan 4",
+	"ИИ Клан 5": "AI Clan 5",
 }
 
 const PHRASE_REPLACEMENTS := [
@@ -313,6 +375,15 @@ static func meta_name(meta: Dictionary) -> String:
 	return str(meta.get("name", ""))
 
 
+static func meta_desc(meta: Dictionary) -> String:
+	if is_en():
+		var en := str(meta.get("description_en", meta.get("desc_en", "")))
+		if not en.is_empty():
+			return en
+	var ru := str(meta.get("description", meta.get("desc", "")))
+	return translate_text(ru) if is_en() else ru
+
+
 static func translate_text(src: String) -> String:
 	if src.is_empty() or not is_en():
 		return src
@@ -337,6 +408,10 @@ static func apply_to_tree(root_node: Node) -> void:
 
 
 static func _apply_recursive(node: Node, en: bool) -> void:
+	if node.has_meta("_loc_skip") or node.has_meta("_loc_dynamic"):
+		for ch in node.get_children():
+			_apply_recursive(ch, en)
+		return
 	if node is OptionButton:
 		var ob := node as OptionButton
 		if not ob.has_meta("_loc_opt_ru"):
@@ -347,10 +422,12 @@ static func _apply_recursive(node: Node, en: bool) -> void:
 		var base_items: PackedStringArray = ob.get_meta("_loc_opt_ru")
 		for i in range(mini(ob.item_count, base_items.size())):
 			var orig := base_items[i]
-			ob.set_item_text(i, translate_text(orig) if en else orig)
+			var tgt_item := translate_text(orig) if en else orig
+			if ob.get_item_text(i) != tgt_item:
+				ob.set_item_text(i, tgt_item)
 	elif node is Button:
 		var b := node as Button
-		if not b.text.is_empty() and not b.has_meta("_loc_skip"):
+		if not b.text.is_empty():
 			if not b.has_meta("_loc_ru"):
 				b.set_meta("_loc_ru", b.text)
 			var orig_b: String = str(b.get_meta("_loc_ru"))
@@ -360,7 +437,7 @@ static func _apply_recursive(node: Node, en: bool) -> void:
 				b.text = target_b
 	elif node is Label:
 		var l := node as Label
-		if not l.text.is_empty() and not l.has_meta("_loc_skip"):
+		if not l.text.is_empty():
 			if not l.has_meta("_loc_ru"):
 				l.set_meta("_loc_ru", l.text)
 			var orig_l: String = str(l.get_meta("_loc_ru"))
@@ -368,13 +445,25 @@ static func _apply_recursive(node: Node, en: bool) -> void:
 			var target_l := (custom_en_l if not custom_en_l.is_empty() else translate_text(orig_l)) if en else orig_l
 			if l.text != target_l:
 				l.text = target_l
+	elif node is RichTextLabel:
+		var rtl := node as RichTextLabel
+		if not rtl.text.is_empty():
+			if not rtl.has_meta("_loc_ru"):
+				rtl.set_meta("_loc_ru", rtl.text)
+			var orig_r: String = str(rtl.get_meta("_loc_ru"))
+			var custom_en_r: String = str(rtl.get_meta("_loc_en")) if rtl.has_meta("_loc_en") else ""
+			var target_r := (custom_en_r if not custom_en_r.is_empty() else translate_text(orig_r)) if en else orig_r
+			if rtl.text != target_r:
+				rtl.text = target_r
 	elif node is LineEdit:
 		var le := node as LineEdit
 		if not le.placeholder_text.is_empty():
 			if not le.has_meta("_loc_ph_ru"):
 				le.set_meta("_loc_ph_ru", le.placeholder_text)
 			var orig_ph: String = str(le.get_meta("_loc_ph_ru"))
-			le.placeholder_text = translate_text(orig_ph) if en else orig_ph
+			var target_ph := translate_text(orig_ph) if en else orig_ph
+			if le.placeholder_text != target_ph:
+				le.placeholder_text = target_ph
 
 	if node is Control:
 		var ctrl := node as Control
@@ -382,7 +471,9 @@ static func _apply_recursive(node: Node, en: bool) -> void:
 			if not ctrl.has_meta("_loc_tt_ru"):
 				ctrl.set_meta("_loc_tt_ru", ctrl.tooltip_text)
 			var orig_tt: String = str(ctrl.get_meta("_loc_tt_ru"))
-			ctrl.tooltip_text = translate_text(orig_tt) if en else orig_tt
+			var target_tt := translate_text(orig_tt) if en else orig_tt
+			if ctrl.tooltip_text != target_tt:
+				ctrl.tooltip_text = target_tt
 
 	for ch in node.get_children():
 		_apply_recursive(ch, en)

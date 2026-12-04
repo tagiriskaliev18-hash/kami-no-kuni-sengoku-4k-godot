@@ -331,9 +331,10 @@ func _draw() -> void:
 			continue
 		var mp := _world_to_map(p.x, p.z, 4.0)
 		var is_mine := (team == local_t)
-		var is_neutral := (team >= 5)
-		var base_col := Color(0.24, 0.72, 1.0) if is_mine else (Color(0.74, 0.68, 0.56) if is_neutral else Color(0.96, 0.24, 0.22))
-		if not is_mine and not is_neutral:
+		var is_ally := (not is_mine) and team >= 0 and team < 6 and world.has_method("is_allied_team") and bool(world.call("is_allied_team", team))
+		var is_neutral := (team >= 6)
+		var base_col := Color(0.24, 0.72, 1.0) if is_mine else (Color(0.28, 0.78, 1.0) if is_ally else (Color(0.74, 0.68, 0.56) if is_neutral else Color(0.96, 0.24, 0.22)))
+		if not is_mine and not is_ally and not is_neutral:
 			var tc := world.get_team_color(team)
 			base_col = tc.lerp(Color(1.0, 0.24, 0.20), 0.35)
 		elif is_mine:
@@ -349,21 +350,21 @@ func _draw() -> void:
 			# Crisp interior gold crest cross
 			draw_line(mp + Vector2(-2.2, 0.0), mp + Vector2(2.2, 0.0), Color(1.0, 0.96, 0.78), 1.3)
 			draw_line(mp + Vector2(0.0, -2.2), mp + Vector2(0.0, 2.2), Color(1.0, 0.96, 0.78), 1.3)
-			var btitle := ("Ваша Ратуша" if bk == 0 else "Ваш Замок") if is_mine else ("Вражеская Ратуша" if bk == 0 else "Вражеский Замок")
-			_hover_markers.append({ "pos": mp, "rad": 9.0, "label": btitle, "col": Color(0.46, 0.92, 1.0) if is_mine else Color(1.0, 0.42, 0.38) })
+			var btitle := ("Ваша Ратуша" if bk == 0 else "Ваш Замок") if is_mine else (("Союзная постройка" if is_ally else ("Вражеская Ратуша" if bk == 0 else "Вражеский Замок")))
+			_hover_markers.append({ "pos": mp, "rad": 9.0, "label": btitle, "col": Color(0.46, 0.92, 1.0) if (is_mine or is_ally) else Color(1.0, 0.42, 0.38) })
 		elif bk == 13 or bk == 14: # Wall / Gate — compact masonry dot
 			var wr := Rect2(mp - Vector2(1.8, 1.8), Vector2(3.6, 3.6))
 			draw_rect(wr.grow(0.7), ink_outline, true)
 			draw_rect(wr, base_col.lerp(Color(0.82, 0.84, 0.88), 0.35), true)
 		else:
-			var sz := 5.6 if is_mine else (4.4 if is_neutral else 5.2)
+			var sz := 5.6 if is_mine else (5.0 if is_ally else (4.4 if is_neutral else 5.2))
 			var hsz := sz * 0.5
 			var br := Rect2(mp - Vector2(hsz, hsz), Vector2(sz, sz))
 			draw_rect(br.grow(1.0), ink_outline, true)
 			draw_rect(br, base_col, true)
-			if is_mine:
-				draw_rect(br, Color(0.96, 0.94, 0.84, 0.88), false, 1.0)
-			var bname := "Ваша постройка" if is_mine else ("Нейтральная деревня" if is_neutral else "Вражеская постройка")
+			if is_mine or is_ally:
+				draw_rect(br, Color(0.75, 0.94, 1.0, 0.88) if is_ally else Color(0.96, 0.94, 0.84, 0.88), false, 1.0)
+			var bname := "Ваша постройка" if is_mine else ("Союзная постройка" if is_ally else ("Нейтральная деревня" if is_neutral else "Вражеская постройка"))
 			if bk == 12:
 				bname = "Ваша Башня" if is_mine else "Вражеская Башня"
 			elif bk == 16:
@@ -434,21 +435,25 @@ func _draw() -> void:
 	for i in range(u_count):
 		var p := u_pos[i]
 		var team := u_teams[i]
-		if team != local_t and not _is_pos_visible(p.x, p.z):
-			continue
-		var mp := _world_to_map(p.x, p.z, 3.0)
 		var k := u_kinds[i]
 		var fl := u_flags[i] if i < u_flags.size() else 0
-		var is_hero := k == 15 or k == 16 or k == 17 or k == 22
-		var is_cmd := (fl & (1 << 19)) != 0
+		# 100% True Stealth Invisibility for opponent Shinobi/IgaJonin — NO minimap dot ever!
+		if team != local_t and (k == 5 or k == 13) and (fl & (1 << 5)) != 0:
+			continue
 		var is_mine := (team == local_t)
-		var is_enemy := (team != local_t and team != 5 and team != 7 and team != 8)
+		var is_ally := (not is_mine) and team >= 0 and team < 6 and world.has_method("is_allied_team") and bool(world.call("is_allied_team", team))
+		if not is_mine and not is_ally and not _is_pos_visible(p.x, p.z):
+			continue
+		var mp := _world_to_map(p.x, p.z, 3.0)
+		var is_hero := k == 15 or k == 16 or k == 17 or k == 22 or k == 30 or k == 31
+		var is_cmd := (fl & (1 << 19)) != 0
+		var is_enemy := (not is_mine) and (not is_ally) and (team < 6)
 
 		if is_hero:
-			var star_fill := Color(1.0, 0.90, 0.28) if is_mine else Color(1.0, 0.28, 0.22)
+			var star_fill := Color(1.0, 0.90, 0.28) if is_mine else (Color(0.28, 0.78, 1.0) if is_ally else Color(1.0, 0.28, 0.22))
 			draw_arc(mp, 6.2, 0.0, TAU, 16, Color(star_fill.r, star_fill.g, star_fill.b, 0.72), 1.4, true)
 			_draw_star(mp, 5.2, 2.4, star_fill, ink_outline)
-			_hover_markers.append({ "pos": mp, "rad": 8.5, "label": "Ваш Герой" if is_mine else "Вражеский Герой", "col": star_fill })
+			_hover_markers.append({ "pos": mp, "rad": 8.5, "label": "Ваш Герой" if is_mine else ("Союзный Герой" if is_ally else "Вражеский Герой"), "col": star_fill })
 		elif is_cmd and is_mine:
 			draw_circle(mp, 3.8, ink_outline)
 			draw_circle(mp, 2.7, Color(1.0, 0.84, 0.28))
@@ -456,8 +461,8 @@ func _draw() -> void:
 			draw_rect(Rect2(mp + Vector2(0.4, -6.2), Vector2(3.6, 2.5)), Color(0.24, 0.82, 1.0), true)
 			_hover_markers.append({ "pos": mp, "rad": 7.5, "label": "Командир отряда (Знамя)", "col": Color(1.0, 0.90, 0.42) })
 		else:
-			var r := 2.3 if is_mine else (2.6 if is_enemy else 1.8)
-			var ucol := Color(0.36, 0.94, 1.0) if is_mine else (Color(1.0, 0.22, 0.20) if is_enemy else Color(0.84, 0.80, 0.68))
+			var r := 2.3 if (is_mine or is_ally) else (2.6 if is_enemy else 1.8)
+			var ucol := Color(0.36, 0.94, 1.0) if is_mine else (Color(0.28, 0.78, 1.0) if is_ally else (Color(1.0, 0.22, 0.20) if is_enemy else Color(0.84, 0.80, 0.68)))
 			draw_circle(mp, r + 0.8, ink_outline)
 			draw_circle(mp, r, ucol)
 			if is_enemy:

@@ -158,6 +158,9 @@ var seed: int = 1337
 var seed_explicit: bool = false
 var reveal_map: bool = false
 var start_at_night: bool = false
+var team_alliances: PackedInt32Array = PackedInt32Array()
+var slot_civs: PackedStringArray = PackedStringArray()
+var diplomacy_mode: bool = false
 var target_scene: String = "res://scenes/main_battlefield.tscn"
 var next_scene: String = "res://scenes/main_menu.tscn"
 
@@ -276,7 +279,9 @@ func _parse_cmdline_args() -> void:
 		elif arg.begins_with("--civ="):
 			player_civ = arg.substr(6)
 		elif arg.begins_with("--players="):
-			player_count = clampi(int(arg.substr(10)), 2, 5)
+			player_count = clampi(int(arg.substr(10)), 2, 6)
+		elif arg == "--diplomacy":
+			diplomacy_mode = true
 		elif arg.begins_with("--difficulty="):
 			difficulty = arg.substr(13)
 		elif arg.begins_with("--seed="):

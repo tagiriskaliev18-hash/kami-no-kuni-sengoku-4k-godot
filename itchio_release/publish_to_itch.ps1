@@ -1,5 +1,5 @@
 param(
-    [string]$Version = "1.2.0",
+    [string]$Version = "1.2.3",
     [string]$Channel = "windows",
     [string]$ItchUser = "",
     [string]$ItchGame = ""
@@ -10,16 +10,25 @@ $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $repoRemaster = Split-Path -Parent $scriptDir
 $defaultRepoRemaster = "c:\Users\tagir\OneDrive\Desktop\AOE-like strategy game\godot_remaster"
 $buildCandidates = @(
+    (Join-Path $repoRemaster "build"),
     (Join-Path $repoRemaster "builds\windows"),
     (Join-Path $defaultRepoRemaster "builds\windows"),
     (Join-Path $defaultRepoRemaster "build")
 )
 $buildDir = $buildCandidates | Where-Object { Test-Path (Join-Path $_ "KamisOfSengoku_4K.exe") } | Select-Object -First 1
-$butlerExe = @(
+$butlerCandidates = @(
     (Join-Path $scriptDir "butler\butler.exe"),
     (Join-Path $repoRemaster "tools\butler\butler.exe"),
     (Join-Path $defaultRepoRemaster "tools\butler\butler.exe")
-) | Where-Object { Test-Path $_ } | Select-Object -First 1
+)
+$chosenVerFile = Join-Path $env:APPDATA "itch\broth\butler\.chosen-version"
+if (Test-Path $chosenVerFile) {
+    $bv = (Get-Content $chosenVerFile -Raw).Trim()
+    if (-not [string]::IsNullOrWhiteSpace($bv)) {
+        $butlerCandidates += (Join-Path $env:APPDATA "itch\broth\butler\versions\$bv\butler.exe")
+    }
+}
+$butlerExe = $butlerCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
 if (-not $butlerExe) {
     throw "butler.exe not found in $scriptDir\butler or tools\butler!"
 }

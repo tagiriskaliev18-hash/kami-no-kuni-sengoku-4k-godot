@@ -20,7 +20,7 @@ class_name SengokuNetworkManager
 
 const DEFAULT_CLOUD_WS_URL := "wss://okami-age-of-shoguns.onrender.com/ws"
 const CLIENT_TYPE_TAG := "godot4k"
-const MAX_SLOTS := 5
+const MAX_SLOTS := 6
 const SNAPSHOT_HZ := 15.0
 const SNAPSHOT_INTERVAL := 1.0 / SNAPSHOT_HZ
 const KEYFRAME_INTERVAL := 90 # Reliable TCP WebSocket: keyframe on tick 0, rejoin, request, & every ~6s
@@ -30,7 +30,7 @@ const RECONNECT_MAX_ATTEMPTS := 15
 const WS_BUFFER_BYTES := 4 * 1024 * 1024
 const MAX_CMDS_PER_SEC := 45
 
-const DEFAULT_CIVS := ["oda", "takeda", "tokugawa", "iga", "uesugi"]
+const DEFAULT_CIVS := ["oda", "takeda", "tokugawa", "iga", "uesugi", "oda"]
 const VALID_DIFFICULTIES := ["easy", "normal", "hard"]
 const VALID_BRUSH_POWERS := ["bloom", "thunder", "gale", "sunrise"]
 const CRITICAL_SYNC_EVENTS := [
@@ -44,6 +44,10 @@ const CRITICAL_SYNC_EVENTS := [
 	"quest_completed",
 	"quest_failed",
 	"quest_samurai_depart",
+	"diplomacy_proposal",
+	"diplomacy_formed",
+	"diplomacy_broken",
+	"diplomacy_betrayal",
 ]
 const SAMURAI_CODE_WORDS := [
 	"ODA", "RYU", "KAZE", "SORA", "TORA", "KUMO",
@@ -106,6 +110,8 @@ var difficulty_index: int = 1 # 0=easy, 1=normal, 2=hard
 var difficulty: String = "normal"
 var reveal_map: bool = false
 var ai_bots_enabled: bool = true
+var diplomacy_mode: bool = false
+var team_alliances: PackedInt32Array = PackedInt32Array([0, 1, 2, 3, 4, 5])
 var match_seed: int = 1337
 var in_game: bool = false
 var slots: Array = [] # Normalized Array of slot Dictionaries (0..player_count-1)
@@ -123,6 +129,8 @@ var _last_sent_fog_version: int = -1
 var _last_sent_winner: int = -1
 var _last_sent_sacred_victory_team: int = -1
 var _last_sent_victory_reason: String = ""
+var _last_sent_paused: bool = false
+var _last_sent_game_speed: float = 1.0
 var _prev_sacred_sig: String = ""
 var _prev_solar_sig: String = ""
 var _prev_team_dialogs_sig: String = ""
@@ -405,12 +413,16 @@ func create_room(
 	p_player_count: int = 2,
 	p_starting_age: int = 1,
 	custom_code: String = "",
-	disabled_ai_teams: Array = []
+	disabled_ai_teams: Array = [],
+	p_diplomacy_mode: bool = false
 ) -> Error:
 	local_player_name = _sanitize_name(player_name, "Сёгун")
 	local_preferred_civ = _sanitize_civ(civ)
 	player_count = clampi(p_player_count, 2, MAX_SLOTS)
 	starting_age = clampi(p_starting_age, 1, 4)
+	diplomacy_mode = p_diplomacy_mode
+	if diplomacy_mode:
+		team_alliances = PackedInt32Array([0, 1, 2, 3, 4, 5])
 	_pending_join_civ = ""
 	chat_history.clear()
 	_reset_net_counters()
@@ -440,6 +452,7 @@ func create_room(
 		"startingAge": starting_age,
 		"roomCode": code,
 		"disabledAiTeams": clean_disabled,
+		"diplomacyMode": diplomacy_mode,
 	})
 	_set_conn_state("connecting", "Создание комнаты %s в облаке..." % code)
 	return OK
@@ -632,6 +645,35 @@ func set_reveal_map(reveal: bool) -> void:
 	_emit_lobby_state()
 
 
+func set_diplomacy_mode(enabled: bool) -> void:
+	if _role != "host" or in_game:
+		return
+	diplomacy_mode = enabled
+	if diplomacy_mode:
+		for i in range(MAX_SLOTS):
+			team_alliances[i] = i
+	_emit_lobby_state()
+
+
+func set_slot_alliance(slot_idx: int, alliance_id: int) -> void:
+	if _role != "host" or in_game or slot_idx < 0 or slot_idx >= MAX_SLOTS:
+		return
+	while team_alliances.size() < MAX_SLOTS:
+		team_alliances.append(team_alliances.size())
+	team_alliances[slot_idx] = clampi(alliance_id, 0, MAX_SLOTS - 1)
+	_emit_lobby_state()
+
+
+func set_team_alliances(arr: PackedInt32Array) -> void:
+	if _role != "host" or in_game:
+		return
+	while team_alliances.size() < MAX_SLOTS:
+		team_alliances.append(team_alliances.size())
+	for i in range(MAX_SLOTS):
+		team_alliances[i] = clampi(arr[i], 0, MAX_SLOTS - 1) if i < arr.size() else i
+	_emit_lobby_state()
+
+
 func set_match_seed(seed_val: int) -> void:
 	if _role != "host":
 		return
@@ -697,6 +739,14 @@ func launch_match() -> bool:
 		human_teams.append(0)
 
 	var effective_map_players := clampi(maxi(active_teams.size(), max_active + 1), 2, MAX_SLOTS)
+	var out_alliances: Array = []
+	for i in range(MAX_SLOTS):
+		if diplomacy_mode:
+			out_alliances.append(i)
+		elif i < team_alliances.size():
+			out_alliances.append(clampi(team_alliances[i], 0, MAX_SLOTS - 1))
+		else:
+			out_alliances.append(i)
 
 	var config := {
 		"client_type": CLIENT_TYPE_TAG,
@@ -707,6 +757,8 @@ func launch_match() -> bool:
 		"human_teams": human_teams,
 		"active_teams": active_teams,
 		"player_names": player_names,
+		"team_alliances": out_alliances,
+		"diplomacy_mode": diplomacy_mode,
 		"difficulty": difficulty,
 		"difficulty_index": difficulty_index,
 		"reveal_map": reveal_map,
@@ -738,6 +790,8 @@ func get_lobby_state() -> Dictionary:
 		"difficulty_key": difficulty,
 		"reveal_map": reveal_map,
 		"ai_bots_enabled": ai_bots_enabled,
+		"diplomacy_mode": diplomacy_mode,
+		"team_alliances": team_alliances.duplicate(),
 		"match_seed": match_seed,
 		"in_game": in_game,
 		"cloud_ping_ms": cloud_ping_ms,
@@ -875,6 +929,8 @@ func _handle_welcome(msg: Dictionary) -> void:
 	var lob: Variant = msg.get("lobby", {})
 	if lob is Dictionary:
 		_apply_server_lobby(lob)
+	if is_h and diplomacy_mode:
+		_emit_lobby_state()
 
 	if was_rejoin:
 		if _role == "host":
@@ -1036,12 +1092,19 @@ func _handle_start_match(msg: Dictionary) -> void:
 	var mp_rev := bool(cfg.get("reveal_map", reveal_map))
 	var mp_age := clampi(int(cfg.get("starting_age", starting_age)), 1, 4)
 	var mp_pcount := clampi(int(cfg.get("map_player_count", maxi(2, active_teams.size()))), 2, MAX_SLOTS)
+	var mp_dip := bool(cfg.get("diplomacy_mode", diplomacy_mode))
+	var mp_alliances := _to_int32_arr(cfg.get("team_alliances", []))
+	while mp_alliances.size() < MAX_SLOTS:
+		var idx := mp_alliances.size()
+		mp_alliances.append(idx)
 
 	match_seed = mp_seed
 	difficulty = mp_diff_key
 	difficulty_index = mp_diff_idx
 	reveal_map = mp_rev
 	starting_age = mp_age
+	diplomacy_mode = mp_dip
+	team_alliances = mp_alliances
 	in_game = true
 
 	_reset_match_replication_state()
@@ -1052,6 +1115,8 @@ func _handle_start_match(msg: Dictionary) -> void:
 		"human_teams": human_teams,
 		"active_teams": active_teams,
 		"player_names": player_names,
+		"team_alliances": mp_alliances,
+		"diplomacy_mode": mp_dip,
 		"map_player_count": mp_pcount,
 		"starting_age": mp_age,
 		"difficulty": mp_diff_key,
@@ -1123,8 +1188,11 @@ func host_broadcast_snapshot(
 	var td_raw_chk: Variant = snap.get("team_dialogs", {})
 	var td_sig_chk := _build_team_dialogs_sig(td_raw_chk if td_raw_chk is Dictionary else {})
 	var dialogs_changed := td_sig_chk != _prev_team_dialogs_sig
+	var paused_now := bool(snap.get("paused", false))
+	var gspeed_now := float(snap.get("game_speed", 1.0))
+	var pause_or_speed_changed := (paused_now != _last_sent_paused) or (absf(gspeed_now - _last_sent_game_speed) > 0.01)
 	var has_critical_ev := _has_critical_event(events)
-	var has_urgent := (not events.is_empty()) or (not fog_payload.is_empty()) or winner_changed or sacred_changed or dialogs_changed
+	var has_urgent := (not events.is_empty()) or (not fog_payload.is_empty()) or winner_changed or sacred_changed or dialogs_changed or pause_or_speed_changed
 
 	if not force_send and not _force_next_keyframe and not has_urgent:
 		if (now_sec - _snap_accum) < SNAPSHOT_INTERVAL:
@@ -1138,9 +1206,11 @@ func host_broadcast_snapshot(
 	if sacred_changed:
 		_last_sent_sacred_victory_team = sv_team
 		_last_sent_victory_reason = v_reason
+	_last_sent_paused = paused_now
+	_last_sent_game_speed = gspeed_now
 	_snap_seq += 1
 
-	var enc: Dictionary = _encode_delta_snapshot(snap, is_keyframe, events, fog_payload, fog_ver)
+	var enc: Dictionary = _encode_delta_snapshot(snap, is_keyframe, events, fog_payload, fog_ver, pause_or_speed_changed)
 	var raw: PackedByteArray = var_to_bytes(enc["pkt"])
 	var comp: PackedByteArray = raw.compress(FileAccess.COMPRESSION_FASTLZ)
 	var b64: String = Marshalls.raw_to_base64(comp)
@@ -1178,7 +1248,8 @@ func _encode_delta_snapshot(
 	is_keyframe: bool,
 	events: Array,
 	fog_payload: Dictionary,
-	fog_ver: int
+	fog_ver: int,
+	pause_or_speed_changed: bool = false
 ) -> Dictionary:
 	# --- UNITS DELTA ---
 	var u_ids: PackedInt32Array = snap.get("unit_ids", PackedInt32Array())
@@ -1433,7 +1504,10 @@ func _encode_delta_snapshot(
 		"pa": bool(snap.get("paused", false)),
 		"gs": float(snap.get("game_speed", 1.0)),
 		"ai": bool(snap.get("ai_enabled", false)),
+		"dp": bool(snap.get("diplomacy_mode", false)),
 		"wn": int(snap.get("winner", -1)),
+		"wa": int(snap.get("winning_alliance_id", -1)),
+		"wt": int(snap.get("winning_teams_mask", 0)),
 		"svt": int(snap.get("sacred_victory_team", -1)),
 		"svtm": snappedf(float(snap.get("sacred_victory_timer", 0.0)), 0.05),
 		"vr": str(snap.get("victory_reason", "")),
@@ -1456,10 +1530,12 @@ func _encode_delta_snapshot(
 		"pl": _normalize_players_array(snap.get("players", [])),
 		"lf": snap.get("lava_fissures", []),
 		"ss": snap.get("solar_suns", []),
+		"tw": snap.get("tsunami_waves", []),
+		"bz": snap.get("blizzard_zones", []),
 		"tr": snap.get("treasures", []),
 	}
 
-	var has_state_critical := false
+	var has_state_critical := pause_or_speed_changed
 	var sacred_raw: Variant = snap.get("sacred_sites", [])
 	var sacred_arr: Array = sacred_raw if sacred_raw is Array else []
 	var sc_sig := _build_sacred_sites_sig(sacred_arr)
@@ -1863,9 +1939,23 @@ func _materialize_client_snapshot(pkt: Dictionary) -> Dictionary:
 	var players_norm := _normalize_players_array(pkt.get("pl", []))
 	var owned_sites := 0
 	var lt := maxi(0, local_team)
+	var lt_allied_mask := 1 << lt
+	var lt_pending_mask := 0
+	var lt_has_market := false
+	var lt_alliance_id := lt
+	for p_item in players_norm:
+		if p_item is Dictionary and int((p_item as Dictionary).get("team", -1)) == lt:
+			var pd: Dictionary = p_item
+			lt_allied_mask = int(pd.get("allied_mask", 1 << lt))
+			lt_pending_mask = int(pd.get("pending_proposal_mask", 0))
+			lt_has_market = bool(pd.get("has_market", false))
+			lt_alliance_id = int(pd.get("alliance_id", lt))
+			break
 	for s_item in _client_sacred_sites:
-		if s_item is Dictionary and int((s_item as Dictionary).get("owner_team", -1)) == lt:
-			owned_sites += 1
+		if s_item is Dictionary:
+			var ot := int((s_item as Dictionary).get("owner_team", -1))
+			if ot >= 0 and (ot == lt or (lt_allied_mask & (1 << ot)) != 0):
+				owned_sites += 1
 
 	# Strictly per-team dialog isolation: populate dialog_* ONLY from _client_team_dialogs[str(local_team)]!
 	var lt_key := str(lt)
@@ -1882,7 +1972,15 @@ func _materialize_client_snapshot(pkt: Dictionary) -> Dictionary:
 		"paused": bool(pkt.get("pa", false)),
 		"game_speed": float(pkt.get("gs", 1.0)),
 		"ai_enabled": bool(pkt.get("ai", false)),
+		"diplomacy_mode": bool(pkt.get("dp", diplomacy_mode)),
 		"winner": int(pkt.get("wn", -1)),
+		"winning_alliance_id": int(pkt.get("wa", -1)),
+		"winning_teams_mask": int(pkt.get("wt", 0)),
+		"local_alliance_id": lt_alliance_id,
+		"local_allied_mask": lt_allied_mask,
+		"local_pending_proposal_mask": lt_pending_mask,
+		"local_has_market": lt_has_market,
+		"players_info": players_norm,
 		"sacred_victory_team": _client_sacred_victory_team,
 		"sacred_victory_timer": _client_sacred_victory_timer,
 		"victory_reason": _client_victory_reason,
@@ -1968,6 +2066,8 @@ func _materialize_client_snapshot(pkt: Dictionary) -> Dictionary:
 		"players": players_norm,
 		"lava_fissures": pkt.get("lf", []),
 		"solar_suns": pkt.get("ss", []),
+		"tsunami_waves": pkt.get("tw", []),
+		"blizzard_zones": pkt.get("bz", []),
 		"treasures": pkt.get("tr", []),
 		"sacred_sites": _client_sacred_sites,
 		"solar_reveals": _client_solar_reveals,
@@ -2190,6 +2290,9 @@ func pop_remote_events() -> Array:
 # =============================================================================
 
 func send_game_cmd(cmd_type: String, args: Array = []) -> void:
+	var low_cmd := cmd_type.strip_edges().to_lower()
+	if _role == "client" and low_cmd in ["setpaused", "set_paused", "togglepause", "toggle_pause", "setgamespeed", "set_game_speed", "cmdsetrevealmap", "reveal_map"]:
+		return
 	if _role == "host":
 		_dispatch_team_cmd(maxi(0, local_team), cmd_type, args)
 	elif _role == "client" and in_game and is_cloud_connected():
@@ -2230,6 +2333,9 @@ func _handle_incoming_net_cmd(msg: Dictionary) -> void:
 		return
 	var cmd: Dictionary = cmd_v
 	var cmd_type := str(cmd.get("t", cmd.get("kind", "")))
+	var low_cmd := cmd_type.strip_edges().to_lower()
+	if low_cmd in ["setpaused", "set_paused", "togglepause", "toggle_pause", "setgamespeed", "set_game_speed", "cmdsetrevealmap", "reveal_map"]:
+		return
 	var cmd_args: Array = cmd.get("a", []) if cmd.get("a") is Array else []
 	if cmd_type.is_empty():
 		return
@@ -2319,6 +2425,9 @@ func _dispatch_team_cmd(team: int, cmd_name: String, args: Array) -> void:
 		"activate_stealth":
 			if args.size() >= 1:
 				_sim_bridge.CmdActivateStealthForTeam(team, _to_int32_arr(args[0]))
+		"detonate_cart":
+			if args.size() >= 1 and _sim_bridge.has_method("CmdDetonateCartForTeam"):
+				_sim_bridge.call("CmdDetonateCartForTeam", team, _to_int32_arr(args[0]))
 		"cast_sunmo_gift":
 			_sim_bridge.CmdCastSunmoGiftForTeam(team)
 		"call_town_guards":
@@ -2364,6 +2473,21 @@ func _dispatch_team_cmd(team: int, cmd_name: String, args: Array) -> void:
 				_sim_bridge.CmdGatherEnterpriseForTeam(team, _to_int32_arr(args[0]), int(args[1]), bool(args[2]))
 			elif args.size() >= 2:
 				_sim_bridge.CmdGatherEnterpriseForTeam(team, _to_int32_arr(args[0]), int(args[1]), false)
+		"send_tribute":
+			if args.size() >= 3 and _sim_bridge.has_method("CmdSendTributeForTeam"):
+				_sim_bridge.call("CmdSendTributeForTeam", team, int(args[0]), str(args[1]), int(args[2]))
+		"dip_propose":
+			if args.size() >= 1 and _sim_bridge.has_method("CmdProposeDiplomacyForTeam"):
+				_sim_bridge.call("CmdProposeDiplomacyForTeam", team, int(args[0]))
+		"dip_respond":
+			if args.size() >= 2 and _sim_bridge.has_method("CmdRespondDiplomacyForTeam"):
+				_sim_bridge.call("CmdRespondDiplomacyForTeam", team, int(args[0]), bool(args[1]))
+		"dip_break":
+			if args.size() >= 1 and _sim_bridge.has_method("CmdBreakDiplomacyForTeam"):
+				_sim_bridge.call("CmdBreakDiplomacyForTeam", team, int(args[0]))
+		"dip_cancel_attack":
+			if args.size() >= 1 and _sim_bridge.has_method("CmdCancelPartnerAttackForTeam"):
+				_sim_bridge.call("CmdCancelPartnerAttackForTeam", team, int(args[0]))
 		_:
 			return
 
@@ -2568,6 +2692,8 @@ func _reset_session_state(keep_cloud_connected: bool) -> void:
 	room_code = ""
 	local_team = -1
 	in_game = false
+	diplomacy_mode = false
+	team_alliances = PackedInt32Array([0, 1, 2, 3, 4, 5])
 	_pending_join_civ = ""
 	_sim_bridge = null
 	_pending_match_init = {}
@@ -2578,7 +2704,8 @@ func _reset_session_state(keep_cloud_connected: bool) -> void:
 
 func _reset_slots() -> void:
 	slots.clear()
-	for i in range(player_count):
+	var cnt := maxi(player_count, MAX_SLOTS)
+	for i in range(cnt):
 		slots.append({
 			"team": i,
 			"name": "Сёгун-Хост" if i == 0 else ("ИИ Клан %d" % (i + 1) if ai_bots_enabled else "Пустой слот (без ИИ)"),
@@ -2621,6 +2748,8 @@ func _reset_match_replication_state() -> void:
 	_last_sent_winner = -1
 	_last_sent_sacred_victory_team = -1
 	_last_sent_victory_reason = ""
+	_last_sent_paused = false
+	_last_sent_game_speed = 1.0
 	_prev_sacred_sig = ""
 	_prev_solar_sig = ""
 	_prev_team_dialogs_sig = ""

@@ -7,13 +7,14 @@ namespace KamisOfSengoku.Sim
 {
     public static class TeamConstants
     {
-        public const int NeutralEdoia = 5;
-        public const int NeutralShumon = 6;
-        public const int NeutralQuest = 7;
-        public const int NeutralPeasants = 8;
-        public const int TotalTeams = 9;
+        public const int MaxPlayableTeams = 6;
+        public const int NeutralEdoia = 6;
+        public const int NeutralShumon = 7;
+        public const int NeutralQuest = 8;
+        public const int NeutralPeasants = 9;
+        public const int TotalTeams = 10;
 
-        public static bool IsPlayableTeam(int team) => team >= 0 && team <= 4;
+        public static bool IsPlayableTeam(int team) => team >= 0 && team < MaxPlayableTeams;
     }
 
     public enum CivId : byte
@@ -100,6 +101,9 @@ namespace KamisOfSengoku.Sim
         EdoiaVillager = 27,
         ShumonRider = 28,
         PeacefulPeasant = 29,
+        HeroTanzen = 30,
+        HeroYukihime = 31,
+        RamBombCart = 32,
     }
 
     public enum BuildingKind : byte
@@ -122,6 +126,7 @@ namespace KamisOfSengoku.Sim
         Castle = 15,
         HeroAltar = 16,
         DemonBarracks = 17,
+        SiegeWorkshop = 18,
     }
 
     public enum NatureKind : byte
@@ -486,6 +491,26 @@ namespace KamisOfSengoku.Sim
         SacredVictoryStarted = 82,
         SacredVictoryBroken = 83,
         CorpseBlastLaunch = 84,
+        HeroTanzenWindup = 85,
+        HeroTanzenLeap = 86,
+        HeroTanzenWaterSlash = 87,
+        HeroTanzenDecapitate = 88,
+        HeroTanzenSpin = 89,
+        HeroTanzenDeflect = 90,
+        HeroTanzenTsunami = 91,
+        HeroTanzenBloodUlt = 92,
+        HeroTanzenBloodEat = 93,
+        HeroYukihimeSlash = 94,
+        HeroYukihimeLance = 95,
+        HeroYukihimeWard = 96,
+        HeroYukihimeBlizzard = 97,
+        HeroYukihimeZero = 98,
+        RamCartExplode = 99,
+        RamCartDefused = 100,
+        DiplomacyProposalReceived = 101,
+        DiplomacyAllianceFormed = 102,
+        DiplomacyAllianceBroken = 103,
+        DiplomacyBetrayalWarning = 104,
     }
 
     public struct Vec2
@@ -581,6 +606,7 @@ namespace KamisOfSengoku.Sim
         public bool PatrolForward;
         public bool HasFinalFacing;
         public float FinalFacing;
+        public bool AllowPartnerAttack;
     }
 
     public struct ProductionQueueItem
@@ -596,6 +622,7 @@ namespace KamisOfSengoku.Sim
         public int Id;
         public UnitKind Kind;
         public int Team;
+        public int AllianceId;
         public CivId Civ;
         public float X;
         public float Y;
@@ -628,6 +655,9 @@ namespace KamisOfSengoku.Sim
         public float BuffTimer;
         public float StunTimer;
         public float SlowTimer;
+        public float FreezeTimer;
+        public float FrostBrittleTimer;
+        public float FrostShieldTimer;
         public float BurnTimer;
         public float BurnTickTimer;
         public int BurnSourceTeam = -1;
@@ -763,6 +793,24 @@ namespace KamisOfSengoku.Sim
         public float SuuibaLeapStartZ;
         public float SuuibaLeapEndX;
         public float SuuibaLeapEndZ;
+        public float SuuibaLivestockInstinctCooldown;
+
+        // Hero Tanzen (Demon Hunter — Water Breathing & Blood of Mujin)
+        public float TanzenAutoLeapCooldown;
+        public float TanzenLeapWindupTimer;
+        public float TanzenLeapTimer;
+        public float TanzenLeapDuration;
+        public float TanzenLeapStartX;
+        public float TanzenLeapStartZ;
+        public float TanzenLeapEndX;
+        public float TanzenLeapEndZ;
+        public int TanzenLeapTargetId = -1;
+        public bool TanzenLeapIsSkill1;
+        public float TanzenSpinTimer;
+        public float TanzenSpinTickTimer;
+        public float TanzenDemonBloodTimer;
+        public float TanzenBloodEatTimer;
+        public float TanzenBloodBonusHp;
 
         // Shumon Raider AI
         public int ShumonRaidTeam = -1;
@@ -798,6 +846,7 @@ namespace KamisOfSengoku.Sim
         public int Id;
         public BuildingKind Kind;
         public int Team;
+        public int AllianceId;
         public CivId Civ;
         public float X;
         public float Y;
@@ -948,6 +997,38 @@ namespace KamisOfSengoku.Sim
         public bool Detonated;
     }
 
+    public sealed class TsunamiWaveEntity
+    {
+        public int Id;
+        public int Team;
+        public int CasterUnitId;
+        public float X;
+        public float Y;
+        public float Z;
+        public float DirX;
+        public float DirZ;
+        public float Width;
+        public float Age;
+        public float MaxLife;
+        public float Speed;
+        public float Damage;
+        public bool IsBlood;
+        public readonly HashSet<int> HitUnitIds = new();
+    }
+
+    public sealed class BlizzardZoneEntity
+    {
+        public int Id;
+        public int Team;
+        public float X;
+        public float Z;
+        public float Radius;
+        public float Duration;
+        public float MaxDuration;
+        public float Dps;
+        public float TickAccum;
+    }
+
     public sealed class TreasureEntity
     {
         public int Id;
@@ -1007,6 +1088,7 @@ namespace KamisOfSengoku.Sim
     public sealed class PlayerState
     {
         public int Team;
+        public int AllianceId;
         public CivId Civ;
         public string Name = "";
         public int Age = 1;
@@ -1059,7 +1141,7 @@ namespace KamisOfSengoku.Sim
         public Vec2 CampPos;
         public readonly List<int> BanditIds = new List<int>(6);
         public int BanditsAlive;
-        public readonly bool[] DiscoveredByTeam = new bool[5];
+        public readonly bool[] DiscoveredByTeam = new bool[TeamConstants.MaxPlayableTeams];
     }
 
     public sealed class EdoiaQuestState
@@ -1073,7 +1155,7 @@ namespace KamisOfSengoku.Sim
         public int ShumonRemaining;
         public float NextRaidTime = 600f;
         public float NextEdoiaHarassTime = 150f;
-        public readonly bool[] DiscoveredByTeam = new bool[5];
+        public readonly bool[] DiscoveredByTeam = new bool[TeamConstants.MaxPlayableTeams];
     }
 
     public sealed class PeasantQuestState
@@ -1098,7 +1180,7 @@ namespace KamisOfSengoku.Sim
         public bool RewardGranted;
         public Resources GrantedReward;
         public float DeclineCooldown;
-        public readonly bool[] DiscoveredByTeam = new bool[5];
+        public readonly bool[] DiscoveredByTeam = new bool[TeamConstants.MaxPlayableTeams];
     }
 
     public sealed class NeutralEnterpriseEntity
@@ -1137,8 +1219,8 @@ namespace KamisOfSengoku.Sim
         public int ThreatsAlive;
         public int AcceptedByTeam = -1;
         public int LastAttackerTeam = -1;
-        public readonly float[] DeclineCooldownByTeam = new float[5];
-        public readonly bool[] DiscoveredByTeam = new bool[5];
+        public readonly float[] DeclineCooldownByTeam = new float[TeamConstants.MaxPlayableTeams];
+        public readonly bool[] DiscoveredByTeam = new bool[TeamConstants.MaxPlayableTeams];
 
         public ResourceKind YieldKind => Kind switch
         {
@@ -1174,6 +1256,8 @@ namespace KamisOfSengoku.Sim
         public CivId[]? SlotCivs;
         public int[]? HumanTeams;
         public int[]? ActiveTeams;
+        public int[]? TeamAlliances;
+        public bool DiplomacyMode = false;
         public int LocalTeam = 0;
         public string?[]? PlayerNames;
         public DifficultyLevel Difficulty = DifficultyLevel.Normal;
@@ -1256,6 +1340,10 @@ namespace KamisOfSengoku.Sim
         public const uint FlagCarryFood = 1u << 25;
         public const uint FlagCarryMineral = 1u << 26;
         public const uint FlagRegenOrb = 1u << 27;
+        public const uint FlagTanzenDemonBlood = 1u << 28;
+        public const uint FlagTanzenSpinning = 1u << 29;
+        public const uint FlagTanzenWindup = 1u << 30;
+        public const uint FlagFrozen = 1u << 31;
 
         public UnitSnap(UnitEntity u, float effectiveAttack = -1f)
         {
@@ -1328,6 +1416,10 @@ namespace KamisOfSengoku.Sim
             if (u.HasCarryKind && u.CarryKind == ResourceKind.Food) flags |= FlagCarryFood;
             if (u.HasCarryKind && (u.CarryKind == ResourceKind.Gold || u.CarryKind == ResourceKind.Stone)) flags |= FlagCarryMineral;
             if (u.RegenOrbTimer > 0f) flags |= FlagRegenOrb;
+            if (u.TanzenDemonBloodTimer > 0f) flags |= FlagTanzenDemonBlood;
+            if (u.TanzenSpinTimer > 0f) flags |= FlagTanzenSpinning;
+            if (u.TanzenLeapWindupTimer > 0f) flags |= FlagTanzenWindup;
+            if (u.FreezeTimer > 0f) flags |= FlagFrozen;
             StatusFlags = flags;
         }
     }
@@ -1556,6 +1648,58 @@ namespace KamisOfSengoku.Sim
         }
     }
 
+    public readonly struct TsunamiWaveSnap
+    {
+        public readonly int Id;
+        public readonly byte Team;
+        public readonly float X;
+        public readonly float Y;
+        public readonly float Z;
+        public readonly float DirX;
+        public readonly float DirZ;
+        public readonly float Width;
+        public readonly float Age;
+        public readonly float MaxLife;
+        public readonly bool IsBlood;
+
+        public TsunamiWaveSnap(TsunamiWaveEntity w)
+        {
+            Id = w.Id;
+            Team = (byte)w.Team;
+            X = w.X;
+            Y = w.Y;
+            Z = w.Z;
+            DirX = w.DirX;
+            DirZ = w.DirZ;
+            Width = w.Width;
+            Age = w.Age;
+            MaxLife = w.MaxLife;
+            IsBlood = w.IsBlood;
+        }
+    }
+
+    public readonly struct BlizzardZoneSnap
+    {
+        public readonly int Id;
+        public readonly byte Team;
+        public readonly float X;
+        public readonly float Z;
+        public readonly float Radius;
+        public readonly float Progress;
+        public readonly float TimeRemaining;
+
+        public BlizzardZoneSnap(BlizzardZoneEntity b)
+        {
+            Id = b.Id;
+            Team = (byte)b.Team;
+            X = b.X;
+            Z = b.Z;
+            Radius = b.Radius;
+            Progress = b.MaxDuration > 0.01f ? Math.Clamp(1f - b.Duration / b.MaxDuration, 0f, 1f) : 1f;
+            TimeRemaining = b.Duration;
+        }
+    }
+
     public readonly struct TreasureSnap
     {
         public readonly int Id;
@@ -1658,6 +1802,10 @@ namespace KamisOfSengoku.Sim
     public readonly struct PlayerSnap
     {
         public readonly int Team;
+        public readonly int AllianceId;
+        public readonly bool HasMarket;
+        public readonly byte AlliedMask;
+        public readonly byte PendingProposalFromMask;
         public readonly CivId Civ;
         public readonly string Name;
         public readonly int Age;
@@ -1687,9 +1835,14 @@ namespace KamisOfSengoku.Sim
         public readonly int UnitsLost;
         public readonly float MarketFee;
 
-        public PlayerSnap(PlayerState p, bool hasActiveCommander = false)
+        public PlayerSnap(PlayerState p, bool hasActiveCommander = false, bool hasMarket = false,
+            byte alliedMask = 0, byte pendingProposalFromMask = 0)
         {
             Team = p.Team;
+            AllianceId = p.AllianceId;
+            HasMarket = hasMarket;
+            AlliedMask = alliedMask;
+            PendingProposalFromMask = pendingProposalFromMask;
             Civ = p.Civ;
             Name = p.Name;
             Age = p.Age;
@@ -1727,9 +1880,14 @@ namespace KamisOfSengoku.Sim
             float altarPrayerCooldown, float townGuardCooldown, bool sunmoGiftUnlocked, float sunmoGiftCooldown,
             bool defeated, int researchedTechCount, int enemiesKilled, int unitsLost,
             int demonCount = 0, int demonCap = 15, float marketFee = RtsSimulation.BaseMarketCommission,
-            float commanderCooldown = 0f, bool hasActiveCommander = false)
+            float commanderCooldown = 0f, bool hasActiveCommander = false,
+            int allianceId = 0, bool hasMarket = false, byte alliedMask = 0, byte pendingProposalFromMask = 0)
         {
             Team = team;
+            AllianceId = allianceId;
+            HasMarket = hasMarket;
+            AlliedMask = alliedMask;
+            PendingProposalFromMask = pendingProposalFromMask;
             Civ = civ;
             Name = name;
             Age = age;
@@ -1846,7 +2004,7 @@ namespace KamisOfSengoku.Sim
             ThreatX = e.ThreatCenter.X;
             ThreatZ = e.ThreatCenter.Z;
             byte mask = 0;
-            for (int t = 0; t < 5 && t < e.DiscoveredByTeam.Length; t++)
+            for (int t = 0; t < TeamConstants.MaxPlayableTeams && t < e.DiscoveredByTeam.Length; t++)
                 if (e.DiscoveredByTeam[t]) mask |= (byte)(1 << t);
             DiscoveredMask = mask;
             WorkersCount = e.WorkersCount;
@@ -1887,6 +2045,9 @@ namespace KamisOfSengoku.Sim
         public float GameSpeed;
         public bool AiEnabled;
         public int Winner = -1;
+        public int WinningAllianceId = -1;
+        public byte WinningTeamsMask;
+        public bool DiplomacyMode;
         public int PlayerCount;
         public int FogVersion;
         public float SunmoPeaceTimer;
@@ -1902,7 +2063,7 @@ namespace KamisOfSengoku.Sim
         public string ActiveDialogTitle = "";
         public string ActiveDialogText = "";
 
-        public TeamDialogSnap[] TeamDialogs = new TeamDialogSnap[5];
+        public TeamDialogSnap[] TeamDialogs = new TeamDialogSnap[TeamConstants.MaxPlayableTeams];
         public EnterpriseSnap[] Enterprises = Array.Empty<EnterpriseSnap>();
         public QuestHintSnap[] QuestHints = Array.Empty<QuestHintSnap>();
 
@@ -1914,6 +2075,8 @@ namespace KamisOfSengoku.Sim
         public ProjectileSnap[] Projectiles = Array.Empty<ProjectileSnap>();
         public LavaFissureSnap[] LavaFissures = Array.Empty<LavaFissureSnap>();
         public SolarSunSnap[] SolarSuns = Array.Empty<SolarSunSnap>();
+        public TsunamiWaveSnap[] TsunamiWaves = Array.Empty<TsunamiWaveSnap>();
+        public BlizzardZoneSnap[] BlizzardZones = Array.Empty<BlizzardZoneSnap>();
         public TreasureSnap[] Treasures = Array.Empty<TreasureSnap>();
         public SacredSiteSnap[] SacredSites = Array.Empty<SacredSiteSnap>();
         public SolarRevealSnap[] SolarReveals = Array.Empty<SolarRevealSnap>();
@@ -1928,6 +2091,9 @@ namespace KamisOfSengoku.Sim
         public int Tick;
         public float ElapsedSeconds;
         public int Winner = -1;
+        public int WinningAllianceId = -1;
+        public byte WinningTeamsMask;
+        public bool DiplomacyMode;
         public int PlayerCount = 2;
         public int SacredVictoryTeam = -1;
         public float SacredVictoryTimer;
@@ -1987,6 +2153,9 @@ namespace KamisOfSengoku.Sim
             if ((sectionMask & MaskHeader) != 0)
             {
                 bw.Write((sbyte)curr.Winner);
+                bw.Write((sbyte)curr.WinningAllianceId);
+                bw.Write(curr.WinningTeamsMask);
+                bw.Write(curr.DiplomacyMode);
                 bw.Write((byte)Math.Clamp(curr.PlayerCount, 0, 8));
                 bw.Write((sbyte)curr.SacredVictoryTeam);
                 bw.Write(curr.SacredVictoryTimer);
@@ -2001,6 +2170,10 @@ namespace KamisOfSengoku.Sim
                 {
                     ref readonly var p = ref curr.Players[i];
                     bw.Write((byte)p.Team);
+                    bw.Write((byte)Math.Clamp(p.AllianceId, 0, 255));
+                    bw.Write(p.HasMarket);
+                    bw.Write(p.AlliedMask);
+                    bw.Write(p.PendingProposalFromMask);
                     bw.Write((byte)p.Civ);
                     bw.Write(p.Name ?? "");
                     bw.Write((byte)p.Age);
@@ -2087,6 +2260,9 @@ namespace KamisOfSengoku.Sim
                 float elapsed = br.ReadSingle();
 
                 int winner = target.Winner;
+                int winningAllianceId = target.WinningAllianceId;
+                byte winningTeamsMask = target.WinningTeamsMask;
+                bool diplomacyMode = target.DiplomacyMode;
                 int playerCount = target.PlayerCount;
                 int sacredTeam = target.SacredVictoryTeam;
                 float sacredTimer = target.SacredVictoryTimer;
@@ -2095,6 +2271,9 @@ namespace KamisOfSengoku.Sim
                 if ((sectionMask & MaskHeader) != 0)
                 {
                     winner = br.ReadSByte();
+                    winningAllianceId = br.ReadSByte();
+                    winningTeamsMask = br.ReadByte();
+                    diplomacyMode = br.ReadBoolean();
                     playerCount = br.ReadByte();
                     sacredTeam = br.ReadSByte();
                     sacredTimer = br.ReadSingle();
@@ -2110,6 +2289,10 @@ namespace KamisOfSengoku.Sim
                     for (int i = 0; i < pCount; i++)
                     {
                         int team = br.ReadByte();
+                        int allianceId = br.ReadByte();
+                        bool hasMarket = br.ReadBoolean();
+                        byte alliedMask = br.ReadByte();
+                        byte pendingMask = br.ReadByte();
                         var civ = (CivId)br.ReadByte();
                         string name = br.ReadString();
                         int age = br.ReadByte();
@@ -2130,7 +2313,9 @@ namespace KamisOfSengoku.Sim
                             team, civ, name, age, ageUp, res, spirit, maxSpirit,
                             bloomCd, thunderCd, galeCd, sunriseCd,
                             pop, popCap, maxPopCap, alignment,
-                            0f, 0f, false, 0f, defeated, 0, 0, 0);
+                            0f, 0f, false, 0f, defeated, 0, 0, 0,
+                            0, 15, RtsSimulation.BaseMarketCommission, 0f, false,
+                            allianceId, hasMarket, alliedMask, pendingMask);
                     }
                 }
 
@@ -2177,6 +2362,9 @@ namespace KamisOfSengoku.Sim
                 target.Tick = tick;
                 target.ElapsedSeconds = elapsed;
                 target.Winner = winner;
+                target.WinningAllianceId = winningAllianceId;
+                target.WinningTeamsMask = winningTeamsMask;
+                target.DiplomacyMode = diplomacyMode;
                 target.PlayerCount = playerCount;
                 target.SacredVictoryTeam = sacredTeam;
                 target.SacredVictoryTimer = sacredTimer;
@@ -2195,6 +2383,9 @@ namespace KamisOfSengoku.Sim
 
         private static bool HeaderChanged(RenderSnapshot a, RenderSnapshot b) =>
             a.Winner != b.Winner ||
+            a.WinningAllianceId != b.WinningAllianceId ||
+            a.WinningTeamsMask != b.WinningTeamsMask ||
+            a.DiplomacyMode != b.DiplomacyMode ||
             a.PlayerCount != b.PlayerCount ||
             a.SacredVictoryTeam != b.SacredVictoryTeam ||
             MathF.Abs(a.SacredVictoryTimer - b.SacredVictoryTimer) > 0.005f ||
@@ -2208,6 +2399,8 @@ namespace KamisOfSengoku.Sim
                 ref readonly var pa = ref a[i];
                 ref readonly var pb = ref b[i];
                 if (pa.Age != pb.Age || pa.AgeUpInProgress != pb.AgeUpInProgress ||
+                    pa.AllianceId != pb.AllianceId || pa.HasMarket != pb.HasMarket ||
+                    pa.AlliedMask != pb.AlliedMask || pa.PendingProposalFromMask != pb.PendingProposalFromMask ||
                     pa.Population != pb.Population || pa.PopCap != pb.PopCap || pa.Defeated != pb.Defeated ||
                     MathF.Abs(pa.Spirit - pb.Spirit) > 0.01f ||
                     MathF.Abs(pa.BloomCd - pb.BloomCd) > 0.01f ||
@@ -2299,6 +2492,9 @@ namespace KamisOfSengoku.Sim
             ["edoia_villager"] = UnitKind.EdoiaVillager,
             ["shumon_rider"] = UnitKind.ShumonRider,
             ["peaceful_peasant"] = UnitKind.PeacefulPeasant,
+            ["hero_tanzen"] = UnitKind.HeroTanzen,
+            ["hero_yukihime"] = UnitKind.HeroYukihime,
+            ["ram_bomb_cart"] = UnitKind.RamBombCart,
         };
 
         private static readonly string[] UnitNames =
@@ -2308,7 +2504,8 @@ namespace KamisOfSengoku.Sim
             "hero_onijutsu", "hero_dzumamoto", "hero_shiro",
             "demon_akuryo", "demon_jorogumo", "demon_ondeko", "demon_suuiba",
             "kansai_dragon", "terracotta_warrior", "quest_samurai", "quest_wife",
-            "bandit_raider", "edoia_villager", "shumon_rider", "peaceful_peasant",
+            "bandit_raider", "edoia_villager", "shumon_rider", "peaceful_peasant", "hero_tanzen",
+            "hero_yukihime", "ram_bomb_cart",
         };
 
         private static readonly Dictionary<string, BuildingKind> BuildingMap = new(StringComparer.OrdinalIgnoreCase)
@@ -2331,12 +2528,14 @@ namespace KamisOfSengoku.Sim
             ["castle"] = BuildingKind.Castle,
             ["hero_altar"] = BuildingKind.HeroAltar,
             ["demon_barracks"] = BuildingKind.DemonBarracks,
+            ["siege_workshop"] = BuildingKind.SiegeWorkshop,
         };
 
         private static readonly string[] BuildingNames =
         {
             "town_center", "house", "mill", "lumber_camp", "mining_camp", "farm", "dojo", "archery", "stable",
             "forge", "shrine", "market", "watch_tower", "wall", "gate", "castle", "hero_altar", "demon_barracks",
+            "siege_workshop",
         };
 
         private static readonly string[] NatureNames =
@@ -2404,6 +2603,13 @@ namespace KamisOfSengoku.Sim
             "demon_suuiba_blood_nova", "demon_feast_kill", "toast_notice",
             "brush_sunrise", "sacred_site_captured", "sacred_victory_started", "sacred_victory_broken",
             "corpse_blast_launch",
+            "hero_tanzen_windup", "hero_tanzen_leap", "hero_tanzen_water_slash", "hero_tanzen_decapitate",
+            "hero_tanzen_spin", "hero_tanzen_deflect", "hero_tanzen_tsunami", "hero_tanzen_blood_ult",
+            "hero_tanzen_blood_eat",
+            "hero_yukihime_slash", "hero_yukihime_lance", "hero_yukihime_ward",
+            "hero_yukihime_blizzard", "hero_yukihime_zero",
+            "ram_cart_explode", "ram_cart_defused",
+            "diplomacy_proposal", "diplomacy_formed", "diplomacy_broken", "diplomacy_betrayal",
         };
 
         static EnumCodec()

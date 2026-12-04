@@ -12,6 +12,7 @@ namespace KamisOfSengoku.Sim
 
         private int _localTeam;
         private readonly byte[][] _fogByTeam;
+        private byte[][]? _ownFogScratch;
         private byte[][]? _savedFog;
         private bool _revealMap;
         private float _accumTime;
@@ -113,7 +114,8 @@ namespace KamisOfSengoku.Sim
             List<UnitEntity> units,
             List<BuildingEntity> buildings,
             bool force = false,
-            List<SolarRevealBeacon>? solarReveals = null)
+            List<SolarRevealBeacon>? solarReveals = null,
+            byte[]? alliedMasks = null)
         {
             _accumTime += dt;
             if (!force && _accumTime < UpdateInterval) return;
@@ -127,8 +129,8 @@ namespace KamisOfSengoku.Sim
                 return;
             }
 
-            // Demote visible (2) -> explored (1) for playable teams 0..4
-            for (int t = 0; t <= 4; t++)
+            // Demote visible (2) -> explored (1) for playable teams 0..5
+            for (int t = 0; t < TeamConstants.MaxPlayableTeams; t++)
             {
                 var grid = _fogByTeam[t];
                 for (int i = 0; i < grid.Length; i++)
@@ -140,7 +142,7 @@ namespace KamisOfSengoku.Sim
             for (int i = 0; i < units.Count; i++)
             {
                 var u = units[i];
-                if (u.Hp <= 0f || u.GarrisonedInId >= 0 || u.Team < 0 || u.Team > 4) continue;
+                if (u.Hp <= 0f || u.GarrisonedInId >= 0 || !TeamConstants.IsPlayableTeam(u.Team)) continue;
                 float los = GameData.GetUnit(u.Kind).Los;
                 RevealCircle(_fogByTeam[u.Team], u.X, u.Z, los, 2);
             }
@@ -148,7 +150,7 @@ namespace KamisOfSengoku.Sim
             for (int i = 0; i < buildings.Count; i++)
             {
                 var b = buildings[i];
-                if (b.Hp <= 0f || b.Team < 0 || b.Team > 4) continue;
+                if (b.Hp <= 0f || !TeamConstants.IsPlayableTeam(b.Team)) continue;
                 float los = GameData.GetBuilding(b.Kind).Los;
                 RevealCircle(_fogByTeam[b.Team], b.X, b.Z, b.IsConstructed ? los : MathF.Max(8f, los * 0.6f), 2);
             }
@@ -158,8 +160,39 @@ namespace KamisOfSengoku.Sim
                 for (int i = 0; i < solarReveals.Count; i++)
                 {
                     var beacon = solarReveals[i];
-                    if (beacon.TimeRemaining <= 0f || beacon.Team < 0 || beacon.Team > 4) continue;
+                    if (beacon.TimeRemaining <= 0f || !TeamConstants.IsPlayableTeam(beacon.Team)) continue;
                     RevealCircle(_fogByTeam[beacon.Team], beacon.X, beacon.Z, beacon.Radius, 2);
+                }
+            }
+
+            // Shared Vision among Allied Teams / Active Diplomacy Partners via pairwise allied bitmasks
+            if (alliedMasks != null)
+            {
+                int gridLen = _fogByTeam[0].Length;
+                if (_ownFogScratch == null)
+                {
+                    _ownFogScratch = new byte[TeamConstants.MaxPlayableTeams][];
+                    for (int t = 0; t < TeamConstants.MaxPlayableTeams; t++)
+                        _ownFogScratch[t] = new byte[gridLen];
+                }
+                for (int t = 0; t < TeamConstants.MaxPlayableTeams; t++)
+                    Array.Copy(_fogByTeam[t], _ownFogScratch[t], gridLen);
+
+                for (int a = 0; a < TeamConstants.MaxPlayableTeams && a < alliedMasks.Length; a++)
+                {
+                    byte mask = (byte)(alliedMasks[a] & ~(1 << a));
+                    if (mask == 0) continue;
+                    var gridA = _fogByTeam[a];
+                    for (int b = 0; b < TeamConstants.MaxPlayableTeams; b++)
+                    {
+                        if ((mask & (1 << b)) == 0) continue;
+                        var ownB = _ownFogScratch[b];
+                        for (int idx = 0; idx < gridLen; idx++)
+                        {
+                            if (ownB[idx] > gridA[idx])
+                                gridA[idx] = ownB[idx];
+                        }
+                    }
                 }
             }
 

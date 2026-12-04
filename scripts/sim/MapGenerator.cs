@@ -179,8 +179,8 @@ namespace KamisOfSengoku.Sim
 
         public Vec2 PlayerBase;
         public Vec2 AiBase;
-        public readonly Vec2[] PlayerBases = new Vec2[5];
-        public readonly bool[] HasPlayerBase = new bool[5];
+        public readonly Vec2[] PlayerBases = new Vec2[TeamConstants.MaxPlayableTeams];
+        public readonly bool[] HasPlayerBase = new bool[TeamConstants.MaxPlayableTeams];
         public QuestZones QuestZones = new QuestZones();
         public readonly List<PeasantSettlement> PeasantSettlements = new List<PeasantSettlement>(10);
         public readonly List<EnterpriseSiteSpawn> NeutralEnterprises = new List<EnterpriseSiteSpawn>(6);
@@ -634,49 +634,99 @@ namespace KamisOfSengoku.Sim
                 return t;
             }
 
-            // 5 Players Pentagon with randomized rotation & river wave (1.5x scale)
-            const float R5 = 160f;
-            float rot5 = rng.NextFloat() * MathF.PI * 2f;
-            float riverR5 = 92f + rng.NextFloat() * 9f;
-            float wave5 = 3.2f + rng.NextFloat() * 3.2f;
-            t.MapTitle = "Великое Кольцо Сёгуната (5 игроков)";
-            for (int i = 0; i < 5; i++)
+            if (playerCount == 5)
             {
-                float ang = rot5 + (i * MathF.PI * 2f) / 5f;
-                var pos = new Vec2(MathF.Cos(ang) * R5, MathF.Sin(ang) * R5);
+                // 5 Players Pentagon with randomized rotation & river wave (1.5x scale)
+                const float R5 = 160f;
+                float rot5 = rng.NextFloat() * MathF.PI * 2f;
+                float riverR5 = 92f + rng.NextFloat() * 9f;
+                float wave5 = 3.2f + rng.NextFloat() * 3.2f;
+                t.MapTitle = "Великое Кольцо Сёгуната (5 игроков)";
+                for (int i = 0; i < 5; i++)
+                {
+                    float ang = rot5 + (i * MathF.PI * 2f) / 5f;
+                    var pos = new Vec2(MathF.Cos(ang) * R5, MathF.Sin(ang) * R5);
+                    t.Bases.Add((i, pos));
+                    float fx = MathF.Cos(ang) * riverR5;
+                    float fz = MathF.Sin(ang) * riverR5;
+                    t.Fords.Add(new FordInfo { X = fx, Z = fz, Angle = MathF.Atan2(-MathF.Cos(ang), -MathF.Sin(ang)) });
+                    t.Roads.Add(new[] { pos, new Vec2(fx, fz), new Vec2(0f, 0f) });
+                }
+                for (int i = 0; i < 5; i++)
+                    t.Roads.Add(new[] { t.Bases[i].pos, t.Bases[(i + 1) % 5].pos });
+
+                t.QuestZones = new QuestZones
+                {
+                    SamuraiHouse = new Vec2(MathF.Cos(rot5 + 0.6f) * 48f, MathF.Sin(rot5 + 0.6f) * 48f),
+                    BanditCamp = new Vec2(MathF.Cos(rot5 + 2.2f) * 48f, MathF.Sin(rot5 + 2.2f) * 48f),
+                    EdoiaCity = new Vec2(MathF.Cos(rot5 + 3.8f) * 48f, MathF.Sin(rot5 + 3.8f) * 48f),
+                    ShumonVillage = new Vec2(MathF.Cos(rot5 + 5.2f) * 48f, MathF.Sin(rot5 + 5.2f) * 48f),
+                };
+                t.RiverDist = (x, z) =>
+                {
+                    float r = MathF.Sqrt(x * x + z * z);
+                    float wave = MathF.Sin(MathF.Atan2(z, x) * 5.0f + riverPhase) * wave5;
+                    return MathF.Abs(r - (riverR5 + wave));
+                };
+                for (int i = 0; i < 5; i++)
+                {
+                    float a = rot5 + ((i + 0.5f) * MathF.PI * 2f) / 5f;
+                    t.GoldSpots.Add(new Vec2(MathF.Cos(a) * 130f, MathF.Sin(a) * 130f));
+                    t.GoldSpots.Add(new Vec2(MathF.Cos(a + 0.18f) * 66f, MathF.Sin(a + 0.18f) * 66f));
+                    t.StoneSpots.Add(new Vec2(MathF.Cos(a) * 62f, MathF.Sin(a) * 62f));
+                }
+                t.BerrySpots.AddRange(new[]
+                {
+                    new Vec2(MathF.Cos(rot5 + 1.57f) * 68f, MathF.Sin(rot5 + 1.57f) * 68f),
+                    new Vec2(MathF.Cos(rot5 - 1.57f) * 68f, MathF.Sin(rot5 - 1.57f) * 68f),
+                });
+                t.ShrineAnchor = new Vec2(0f, 0f);
+                return t;
+            }
+
+            // 6 Players Hexagon (3v3 / 2v2v2 / 6-way) with radial fords
+            const float R6 = 166f;
+            float rot6 = rng.NextFloat() * MathF.PI * 2f;
+            float riverR6 = 95f + rng.NextFloat() * 8f;
+            float wave6 = 3.0f + rng.NextFloat() * 3.0f;
+            t.MapTitle = "Гексагон Сэнгоку (6 кланов)";
+            for (int i = 0; i < 6; i++)
+            {
+                float ang = rot6 + (i * MathF.PI * 2f) / 6f;
+                var pos = new Vec2(MathF.Cos(ang) * R6, MathF.Sin(ang) * R6);
                 t.Bases.Add((i, pos));
-                float fx = MathF.Cos(ang) * riverR5;
-                float fz = MathF.Sin(ang) * riverR5;
+                float fx = MathF.Cos(ang) * riverR6;
+                float fz = MathF.Sin(ang) * riverR6;
                 t.Fords.Add(new FordInfo { X = fx, Z = fz, Angle = MathF.Atan2(-MathF.Cos(ang), -MathF.Sin(ang)) });
                 t.Roads.Add(new[] { pos, new Vec2(fx, fz), new Vec2(0f, 0f) });
             }
-            for (int i = 0; i < 5; i++)
-                t.Roads.Add(new[] { t.Bases[i].pos, t.Bases[(i + 1) % 5].pos });
+            for (int i = 0; i < 6; i++)
+                t.Roads.Add(new[] { t.Bases[i].pos, t.Bases[(i + 1) % 6].pos });
 
             t.QuestZones = new QuestZones
             {
-                SamuraiHouse = new Vec2(MathF.Cos(rot5 + 0.6f) * 48f, MathF.Sin(rot5 + 0.6f) * 48f),
-                BanditCamp = new Vec2(MathF.Cos(rot5 + 2.2f) * 48f, MathF.Sin(rot5 + 2.2f) * 48f),
-                EdoiaCity = new Vec2(MathF.Cos(rot5 + 3.8f) * 48f, MathF.Sin(rot5 + 3.8f) * 48f),
-                ShumonVillage = new Vec2(MathF.Cos(rot5 + 5.2f) * 48f, MathF.Sin(rot5 + 5.2f) * 48f),
+                SamuraiHouse = new Vec2(MathF.Cos(rot6 + 0.55f) * 46f, MathF.Sin(rot6 + 0.55f) * 46f),
+                BanditCamp = new Vec2(MathF.Cos(rot6 + 2.15f) * 46f, MathF.Sin(rot6 + 2.15f) * 46f),
+                EdoiaCity = new Vec2(MathF.Cos(rot6 + 3.70f) * 46f, MathF.Sin(rot6 + 3.70f) * 46f),
+                ShumonVillage = new Vec2(MathF.Cos(rot6 + 5.25f) * 46f, MathF.Sin(rot6 + 5.25f) * 46f),
             };
             t.RiverDist = (x, z) =>
             {
                 float r = MathF.Sqrt(x * x + z * z);
-                float wave = MathF.Sin(MathF.Atan2(z, x) * 5.0f + riverPhase) * wave5;
-                return MathF.Abs(r - (riverR5 + wave));
+                float wave = MathF.Sin(MathF.Atan2(z, x) * 6.0f + riverPhase) * wave6;
+                return MathF.Abs(r - (riverR6 + wave));
             };
-            for (int i = 0; i < 5; i++)
+            for (int i = 0; i < 6; i++)
             {
-                float a = rot5 + ((i + 0.5f) * MathF.PI * 2f) / 5f;
-                t.GoldSpots.Add(new Vec2(MathF.Cos(a) * 130f, MathF.Sin(a) * 130f));
-                t.GoldSpots.Add(new Vec2(MathF.Cos(a + 0.18f) * 66f, MathF.Sin(a + 0.18f) * 66f));
+                float a = rot6 + ((i + 0.5f) * MathF.PI * 2f) / 6f;
+                t.GoldSpots.Add(new Vec2(MathF.Cos(a) * 134f, MathF.Sin(a) * 134f));
+                t.GoldSpots.Add(new Vec2(MathF.Cos(a + 0.16f) * 66f, MathF.Sin(a + 0.16f) * 66f));
                 t.StoneSpots.Add(new Vec2(MathF.Cos(a) * 62f, MathF.Sin(a) * 62f));
             }
             t.BerrySpots.AddRange(new[]
             {
-                new Vec2(MathF.Cos(rot5 + 1.57f) * 68f, MathF.Sin(rot5 + 1.57f) * 68f),
-                new Vec2(MathF.Cos(rot5 - 1.57f) * 68f, MathF.Sin(rot5 - 1.57f) * 68f),
+                new Vec2(MathF.Cos(rot6 + 1.57f) * 66f, MathF.Sin(rot6 + 1.57f) * 66f),
+                new Vec2(MathF.Cos(rot6 - 1.57f) * 66f, MathF.Sin(rot6 - 1.57f) * 66f),
             });
             t.ShrineAnchor = new Vec2(0f, 0f);
             return t;
@@ -700,9 +750,9 @@ namespace KamisOfSengoku.Sim
             _ => 0.90f + rng.NextFloat() * 0.30f,
         };
 
-        public static MapData Generate(int seed, int playerCount = 2)
+        public static MapData Generate(int seed, int playerCount = 2, int[]? teamAlliances = null)
         {
-            playerCount = Math.Clamp(playerCount, 2, 5);
+            playerCount = Math.Clamp(playerCount, 2, TeamConstants.MaxPlayableTeams);
             var rng = new Mulberry32(seed);
             const int gs = MapData.MapGridSize;
             const float cellSize = MapData.MapCellSize;
@@ -727,6 +777,47 @@ namespace KamisOfSengoku.Sim
 
             float riverPhase = (rng.NextFloat() - 0.5f) * MathF.PI * 2f;
             var topo = BuildTopology(playerCount, riverPhase, ref rng);
+
+            // Team-flank grouping: if alliances pair teammates together, place allies side-by-side!
+            bool hasSharedAlliance = false;
+            if (teamAlliances != null && teamAlliances.Length >= playerCount)
+            {
+                var seenAlliances = new HashSet<int>();
+                for (int i = 0; i < playerCount; i++)
+                {
+                    int aid = teamAlliances[i] > 0 ? teamAlliances[i] : (i + 1);
+                    if (!seenAlliances.Add(aid)) { hasSharedAlliance = true; break; }
+                }
+            }
+            if (hasSharedAlliance && topo.Bases.Count == playerCount)
+            {
+                var circularAnchors = new List<Vec2>(playerCount);
+                if (playerCount == 4)
+                {
+                    // Legacy 4p adds [0:SW, 1:NE, 2:NW, 3:SE] -> circular perimeter order is 0, 2, 1, 3
+                    circularAnchors.Add(topo.Bases[0].pos);
+                    circularAnchors.Add(topo.Bases[2].pos);
+                    circularAnchors.Add(topo.Bases[1].pos);
+                    circularAnchors.Add(topo.Bases[3].pos);
+                }
+                else
+                {
+                    for (int i = 0; i < playerCount; i++) circularAnchors.Add(topo.Bases[i].pos);
+                }
+                var slots = new List<(int team, int alliance)>(playerCount);
+                for (int i = 0; i < playerCount; i++)
+                {
+                    int aid = (teamAlliances != null && i < teamAlliances.Length && teamAlliances[i] > 0)
+                        ? teamAlliances[i] : (i + 1);
+                    slots.Add((i, aid));
+                }
+                slots.Sort((a, b) => a.alliance != b.alliance ? a.alliance.CompareTo(b.alliance) : a.team.CompareTo(b.team));
+                topo.Bases.Clear();
+                for (int i = 0; i < playerCount; i++)
+                    topo.Bases.Add((slots[i].team, circularAnchors[i]));
+                topo.MapTitle = $"{topo.MapTitle} · Командная битва";
+            }
+
             map.MapTitle = topo.MapTitle;
             map.QuestZones = topo.QuestZones;
             map.Fords.AddRange(topo.Fords);
@@ -738,6 +829,15 @@ namespace KamisOfSengoku.Sim
             }
             map.PlayerBase = map.PlayerBases[0];
             map.AiBase = map.PlayerBases[1];
+            if (teamAlliances != null && teamAlliances.Length >= playerCount)
+            {
+                int a0 = teamAlliances[0] > 0 ? teamAlliances[0] : 1;
+                for (int t = 1; t < playerCount; t++)
+                {
+                    int at = teamAlliances[t] > 0 ? teamAlliances[t] : (t + 1);
+                    if (at != a0) { map.AiBase = map.PlayerBases[t]; break; }
+                }
+            }
 
             var flatAnchors = new List<(Vec2 pos, float inner, float outer, float targetH)>(16);
             foreach (var b in topo.Bases)
@@ -1170,8 +1270,50 @@ namespace KamisOfSengoku.Sim
                     Radius = 17.0f, Count = 23, Species = (team % 2 == 0) ? NatureKind.TreeBamboo : NatureKind.TreeMaple
                 });
 
-                if (TryFindValidSpotNear(bp.X + fwdX * 13.5f, bp.Z + fwdZ * 13.5f, out var tPos, 0.32f, 4f))
-                    map.ToriiSpots.Add(new ToriiSpot { X = tPos.X, Z = tPos.Z, Angle = toCenterAngle });
+                bool IsDryToriiSpot(float tx, float tz)
+                {
+                    if (!IsTerrainValidForSpawn(tx, tz, 0.32f, 0.84f) || map.IsWater(tx, tz) || map.IsOnBridge(tx, tz, 1.5f) ||
+                        map.SampleRawTerrainHeight(tx, tz) < map.WaterY + 0.18f) return false;
+                    for (int s = 0; s < 8; s++)
+                    {
+                        float a = (s / 8f) * MathF.PI * 2f;
+                        float cx3 = tx + MathF.Cos(a) * 3.5f, cz3 = tz + MathF.Sin(a) * 3.5f;
+                        float cx6 = tx + MathF.Cos(a) * 6.0f, cz6 = tz + MathF.Sin(a) * 6.0f;
+                        if (map.IsWater(cx3, cz3) || map.IsOnBridge(cx3, cz3, 1.0f) || map.SampleRawTerrainHeight(cx3, cz3) < map.WaterY + 0.18f) return false;
+                        if (map.IsWater(cx6, cz6) || map.IsOnBridge(cx6, cz6, 1.0f) || map.SampleRawTerrainHeight(cx6, cz6) < map.WaterY + 0.18f) return false;
+                    }
+                    return true;
+                }
+
+                Vec2 chosenTorii = default;
+                bool foundTorii = false;
+                if (TryFindValidSpotNear(bp.X + fwdX * 13.5f, bp.Z + fwdZ * 13.5f, out var tPos, 0.32f, 4f) &&
+                    IsDryToriiSpot(tPos.X, tPos.Z))
+                {
+                    chosenTorii = tPos;
+                    foundTorii = true;
+                }
+                else
+                {
+                    float[] dists = { 13.5f, 11.5f, 15.5f, 17.5f };
+                    float[] angOffsets = { 0f, 0.28f, -0.28f, 0.55f, -0.55f };
+                    for (int di = 0; di < dists.Length && !foundTorii; di++)
+                    {
+                        for (int ai = 0; ai < angOffsets.Length && !foundTorii; ai++)
+                        {
+                            float ca = toCenterAngle + angOffsets[ai];
+                            float candX = bp.X + MathF.Sin(ca) * dists[di];
+                            float candZ = bp.Z + MathF.Cos(ca) * dists[di];
+                            if (IsDryToriiSpot(candX, candZ))
+                            {
+                                chosenTorii = new Vec2(candX, candZ);
+                                foundTorii = true;
+                            }
+                        }
+                    }
+                }
+                if (foundTorii)
+                    map.ToriiSpots.Add(new ToriiSpot { X = chosenTorii.X, Z = chosenTorii.Z, Angle = toCenterAngle });
             }
 
             // 4. Contested Neutral Gold (1200g rich clusters), Stone & Berry Patches

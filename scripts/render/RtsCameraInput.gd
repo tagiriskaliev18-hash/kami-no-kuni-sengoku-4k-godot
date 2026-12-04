@@ -77,6 +77,18 @@ const HERO_SKILL_SPECS := {
 		{ "type": "circle", "range": 38.0, "radius": 5.4, "color": Color(1.0, 0.847, 0.282, 0.92), "name": "Град Стрел" },
 		{ "type": "self_aura", "range": 0.0, "radius": 5.0, "color": Color(1.0, 0.416, 0.133, 0.90), "name": "Разъединение с Драконом" },
 	],
+	30: [ # Hero Tanzen
+		{ "type": "circle", "range": 13.5, "radius": 2.8, "color": Color(0.18, 0.82, 1.0, 0.92), "name": "Рассекающий Прыжок" },
+		{ "type": "self_aura", "range": 0.0, "radius": 3.6, "color": Color(0.26, 0.88, 1.0, 0.92), "name": "Водоворот Клинка" },
+		{ "type": "line", "range": 17.0, "width": 3.1, "end_radius": 3.1, "clamp_to_cursor": false, "color": Color(0.12, 0.72, 1.0, 0.94), "name": "Зов Цунами" },
+		{ "type": "self_aura", "range": 0.0, "radius": 6.5, "color": Color(0.95, 0.14, 0.18, 0.92), "name": "Кровь Муджина" },
+	],
+	31: [ # Hero Yukihime
+		{ "type": "line", "range": 15.0, "width": 2.4, "end_radius": 2.4, "clamp_to_cursor": false, "color": Color(0.68, 0.95, 1.0, 0.94), "name": "Ледяное Копьё" },
+		{ "type": "self_aura", "range": 0.0, "radius": 7.5, "color": Color(0.76, 0.96, 1.0, 0.92), "name": "Покров Метели" },
+		{ "type": "circle", "range": 16.0, "radius": 5.5, "color": Color(0.55, 0.90, 1.0, 0.92), "name": "Ледяной Шквал" },
+		{ "type": "circle", "range": 14.0, "radius": 10.5, "color": Color(0.84, 0.98, 1.0, 0.94), "name": "Абсолютный Ноль" },
+	],
 }
 
 # Active command mode state
@@ -278,7 +290,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			toggle_perf_requested.emit()
 			return
 		elif k == KEY_T:
-			world.cycle_time_of_day()
+			if world.has_method("can_manual_cycle_time_of_day") and world.can_manual_cycle_time_of_day():
+				world.cycle_time_of_day()
 			return
 		elif k == KEY_K:
 			toggle_karma_requested.emit()
@@ -709,16 +722,41 @@ func _find_devour_enemy_unit(screen_pos: Vector2, ground_hit: Vector3, hero_pos:
 	return best_id
 
 
+func _is_allied_to_sel(team: int, sel_team: int) -> bool:
+	if team == sel_team:
+		return true
+	if team < 0 or team >= 6 or world == null:
+		return false
+	if world.has_method("is_teams_allied"):
+		return bool(world.call("is_teams_allied", sel_team, team))
+	if sel_team == world.local_team and world.has_method("is_allied_team"):
+		return bool(world.call("is_allied_team", team))
+	return false
+
+
+func _is_diplomacy_active() -> bool:
+	return world != null and world.has_method("is_diplomacy_mode") and bool(world.call("is_diplomacy_mode"))
+
+
+func _is_enemy_stealthed_hidden(rec: Dictionary) -> bool:
+	if rec.is_empty() or world == null:
+		return false
+	var t: int = int(rec.get("team", -1))
+	var k: int = int(rec.get("kind", -1))
+	var fl: int = int(rec.get("flags", 0))
+	return t != world.local_team and (k == 5 or k == 13) and (fl & (1 << 5)) != 0
+
+
 func _is_valid_devour_target(uid: int, hero_pos: Vector3, max_range: float) -> bool:
 	var rec := world.get_unit_record(uid)
-	if rec.is_empty():
+	if rec.is_empty() or _is_enemy_stealthed_hidden(rec):
 		return false
 	var team: int = int(rec.get("team", -1))
-	if team == world.local_team or team == 5 or team == 7 or team == 8:
+	if _is_allied_to_sel(team, world.local_team) or team >= 6:
 		return false
 	var kind: int = int(rec.get("kind", -1))
 	# Onijutsu Devour cannot swallow Altar Heroes, Daimyo, or Dragon Kansai!
-	if kind == 8 or kind == 15 or kind == 16 or kind == 17 or kind == 22:
+	if kind == 8 or kind == 15 or kind == 16 or kind == 17 or kind == 22 or kind == 30 or kind == 31:
 		return false
 	var upos: Vector3 = rec.get("target_pos", Vector3.ZERO)
 	return Vector2(upos.x - hero_pos.x, upos.z - hero_pos.z).length() <= max_range + 1.5
@@ -737,29 +775,55 @@ func _on_left_press(screen_pos: Vector2, shift: bool) -> void:
 				if am_type == "unit":
 					var urec := world.get_unit_record(am_id)
 					var ut := int(urec.get("team", -1))
-					if ut >= 0 and ut != sel_team and ut != 5 and ut != 7:
-						var upos: Vector3 = urec.get("target_pos", hit)
-						_cmd_attack_unit(world.selected_unit_ids, am_id, queued)
-						_spawn_order_marker(upos, Color(1.0, 0.24, 0.18))
-						_play_selected_unit_order_sound()
-						if not queued:
-							cancel_mode()
-						return
+					var uk := int(urec.get("kind", -1))
+					var is_allied_u := _is_allied_to_sel(ut, sel_team)
+					var can_dip_betray_u := is_allied_u and (ut != sel_team) and _is_diplomacy_active()
+					var suuiba_ids := _get_selected_suuibas()
+					var cart_ids := _get_selected_ram_carts()
+					if ut >= 0 and ut != 6 and ut != 7 and ut != 8:
+						if uk == 32 and ut != sel_team:
+							if not is_allied_u and not suuiba_ids.is_empty():
+								var upos_s: Vector3 = urec.get("target_pos", hit)
+								_cmd_attack_unit(suuiba_ids, am_id, queued)
+								_spawn_order_marker(upos_s, Color(1.0, 0.24, 0.18))
+								_play_selected_unit_order_sound()
+								if not queued:
+									cancel_mode()
+								return
+						elif (not is_allied_u or can_dip_betray_u) or (ut == sel_team and not cart_ids.is_empty()):
+							var atk_ids := world.selected_unit_ids if (not is_allied_u or can_dip_betray_u) else cart_ids
+							var upos: Vector3 = urec.get("target_pos", hit)
+							_cmd_attack_unit(atk_ids, am_id, queued)
+							_spawn_order_marker(upos, Color(1.0, 0.24, 0.18))
+							_play_selected_unit_order_sound()
+							if not queued:
+								cancel_mode()
+							return
 				elif am_type == "building":
 					var brec := world.get_building_record(am_id)
 					var bt := int(brec.get("team", -1))
-					if bt >= 0 and bt != sel_team and bt != 5 and bt != 7:
+					var is_allied_b := _is_allied_to_sel(bt, sel_team)
+					var can_dip_betray_b := is_allied_b and (bt != sel_team) and _is_diplomacy_active()
+					var cart_ids_b := _get_selected_ram_carts()
+					if bt >= 0 and bt != 6 and bt != 7 and bt != 8 and ((not is_allied_b or can_dip_betray_b) or (bt == sel_team and not cart_ids_b.is_empty())):
 						var bpos: Vector3 = brec.get("pos", hit)
 						var am_storm := (int(brec.get("flags", 0)) & 128) != 0
 						var am_vills := _get_selected_villagers()
-						if bt == 8 and am_storm and not am_vills.is_empty():
+						if bt == sel_team and not cart_ids_b.is_empty():
+							_cmd_attack_building(cart_ids_b, am_id, queued)
+							_spawn_order_marker(bpos, Color(1.0, 0.24, 0.18))
+							_play_selected_unit_order_sound()
+							if not queued:
+								cancel_mode()
+							return
+						if bt == 9 and am_storm and not am_vills.is_empty():
 							_cmd_repair(am_vills, am_id, queued)
 							_spawn_order_marker(bpos, Color(0.35, 0.96, 0.56))
 							_play_selected_unit_order_sound()
 							if not queued:
 								cancel_mode()
 							return
-						elif bt == 8:
+						elif bt == 9:
 							var am_combat := _get_selected_combat_units()
 							if not am_combat.is_empty():
 								_cmd_attack_building(am_combat, am_id, queued)
@@ -1015,16 +1079,14 @@ func _issue_context_right_click(screen_pos: Vector2, shift_override: bool = fals
 		var rec := world.get_unit_record(tid)
 		var t_team: int = int(rec.get("team", -1))
 		var upos: Vector3 = rec.get("target_pos", hit)
-		if t_team == 5 or t_team == 7:
+		if t_team == 6 or t_team == 7 or t_team == 8:
 			# Peaceful neutral / quest NPC: walk right up to speak or escort (NEVER accidentally attack!)
 			_cmd_move(world.selected_unit_ids, upos.x, upos.z, false, queued)
 			_spawn_order_marker(upos, Color(0.34, 0.90, 1.0))
 			_play_selected_unit_order_sound()
 			return
-		elif t_team == 8:
-			# Peaceful Peasant (team == 8 / NeutralPeasants, kind == 29):
-			# Combat units & heroes can strike them on RMB at any time (triggers betrayal/karma penalty),
-			# while villagers walk peacefully unless explicitly A-clicked!
+		elif t_team == 9:
+			# Peaceful Peasant (team == 9 / NeutralPeasants, kind == 29):
 			var combat_units := _get_selected_combat_units()
 			if not combat_units.is_empty():
 				_cmd_attack_unit(combat_units, tid, queued)
@@ -1035,7 +1097,25 @@ func _issue_context_right_click(screen_pos: Vector2, shift_override: bool = fals
 				_spawn_order_marker(upos, Color(0.34, 0.90, 1.0))
 				_play_selected_unit_order_sound()
 			return
+		elif _is_allied_to_sel(t_team, sel_team):
+			# Allies & Diplomacy Partners: passive RMB NEVER attacks (use explicit [A]-click in Diplomacy to betray!)
+			if t_team != sel_team:
+				_cmd_move(world.selected_unit_ids, upos.x, upos.z, false, queued)
+				_spawn_order_marker(upos, Color(0.28, 0.78, 1.0))
+				_play_selected_unit_order_sound()
+			return
 		elif t_team != sel_team:
+			if int(rec.get("kind", -1)) == 32:
+				var suuibas := _get_selected_suuibas()
+				if not suuibas.is_empty():
+					_cmd_attack_unit(suuibas, tid, queued)
+					_spawn_order_marker(upos, Color(1.0, 0.24, 0.18))
+					_play_selected_unit_order_sound()
+				else:
+					_cmd_move(world.selected_unit_ids, upos.x, upos.z, false, queued)
+					_spawn_order_marker(upos, Color(0.36, 0.96, 0.68))
+					_play_selected_unit_order_sound()
+				return
 			_cmd_attack_unit(world.selected_unit_ids, tid, queued)
 			_spawn_order_marker(upos, Color(1.0, 0.24, 0.18))
 			_play_selected_unit_order_sound()
@@ -1050,7 +1130,7 @@ func _issue_context_right_click(screen_pos: Vector2, shift_override: bool = fals
 		var storm_damaged := (bflags & 128) != 0
 		var combat_units := _get_selected_combat_units()
 		# Weather-damaged cracked neutral village / enterprise building -> Villagers right-click to repair!
-		if bteam == 8 and storm_damaged and not villagers.is_empty():
+		if bteam == 9 and storm_damaged and not villagers.is_empty():
 			_cmd_repair(villagers, bid, queued)
 			_spawn_order_marker(bpos, Color(0.35, 0.96, 0.56))
 			_play_selected_unit_order_sound()
@@ -1069,19 +1149,19 @@ func _issue_context_right_click(screen_pos: Vector2, shift_override: bool = fals
 				_spawn_order_marker(bpos, ecol)
 				_play_selected_unit_order_sound()
 				return
-			elif bteam == 8 and not combat_units.is_empty():
+			elif bteam == 9 and not combat_units.is_empty():
 				_cmd_attack_building(combat_units, bid, queued)
 				_spawn_order_marker(bpos, Color(1.0, 0.24, 0.18))
 				_play_selected_unit_order_sound()
 				return
-			elif bteam == 5 or bteam == 7 or bteam == 8:
+			elif bteam == 6 or bteam == 7 or bteam == 8 or bteam == 9:
 				# Peaceful neutral enterprise (villagers only) -> walk right up to talk/help
 				_cmd_move(world.selected_unit_ids, bpos.x, bpos.z, false, queued)
 				_spawn_order_marker(bpos, Color(0.34, 0.90, 1.0))
 				_play_selected_unit_order_sound()
 				return
 
-		if bteam == 8:
+		if bteam == 9:
 			if not combat_units.is_empty():
 				_cmd_attack_building(combat_units, bid, queued)
 				_spawn_order_marker(bpos, Color(1.0, 0.24, 0.18))
@@ -1091,10 +1171,23 @@ func _issue_context_right_click(screen_pos: Vector2, shift_override: bool = fals
 				_spawn_order_marker(bpos, Color(0.34, 0.90, 1.0))
 				_play_selected_unit_order_sound()
 			return
-		elif bteam == 5 or bteam == 7:
-			# Peaceful Edoia / Quest building -> approach peacefully!
+		elif bteam == 6 or bteam == 7 or bteam == 8:
+			# Peaceful Edoia / Shumon / Quest building -> approach peacefully!
 			_cmd_move(world.selected_unit_ids, bpos.x, bpos.z, false, queued)
 			_spawn_order_marker(bpos, Color(0.34, 0.90, 1.0))
+			_play_selected_unit_order_sound()
+			return
+		elif _is_allied_to_sel(bteam, sel_team) and bteam != sel_team:
+			# Allied / Diplomacy Partner building: repair with villagers if damaged, else move/guard (never passive attack!)
+			var bhp_al: float = float(rec.get("hp", 1.0))
+			var bmhp_al: float = float(rec.get("max_hp", 1.0))
+			var bcon_al := (bflags & 1) != 0
+			if not villagers.is_empty() and (not bcon_al or bhp_al < bmhp_al * 0.99):
+				_cmd_repair(villagers, bid, queued)
+				_spawn_order_marker(bpos, Color(0.28, 0.78, 1.0))
+			else:
+				_cmd_move(world.selected_unit_ids, bpos.x, bpos.z, false, queued)
+				_spawn_order_marker(bpos, Color(0.28, 0.78, 1.0))
 			_play_selected_unit_order_sound()
 			return
 		elif bteam != sel_team:
@@ -1195,7 +1288,7 @@ func _issue_building_rally_right_click(screen_pos: Vector2) -> void:
 		return
 	var bkind := int(brec.get("kind", -1))
 	# Check if building can produce units (TownCenter=0, Barracks=6, ArcheryRange=7, Stable=8, Dojo=10, Castle=15, HeroAltar=16, DemonBarracks=17, Harbor/Shrine if trainable)
-	var can_rally := bkind in [0, 6, 7, 8, 10, 15, 16, 17]
+	var can_rally := bkind in [0, 6, 7, 8, 10, 15, 16, 17, 18]
 	if not can_rally and bkind >= 0 and bkind < world.buildings_meta.size():
 		var bm: Dictionary = world.buildings_meta[bkind]
 		var tr_v: Variant = bm.get("trainable", bm.get("trainable_units", []))
@@ -1288,6 +1381,8 @@ func _is_entity_pickable_visible(entity_type: String, entity_id: int) -> bool:
 	match entity_type:
 		"unit":
 			var urec := world.get_unit_record(entity_id)
+			if _is_enemy_stealthed_hidden(urec):
+				return false
 			var n: Node3D = urec.get("node", null)
 			return n != null and is_instance_valid(n) and n.visible
 		"animal":
@@ -1327,6 +1422,8 @@ func _pick_visible_unit_screen_priority(screen_pos: Vector2, max_px: float = 24.
 	var u_recs := world.get_all_unit_records()
 	for uid_var in u_recs.keys():
 		var rec: Dictionary = u_recs[uid_var]
+		if _is_enemy_stealthed_hidden(rec):
+			continue
 		var node: Node3D = rec.get("node", null)
 		if node == null or not is_instance_valid(node) or not node.visible:
 			continue
@@ -1336,7 +1433,7 @@ func _pick_visible_unit_screen_priority(screen_pos: Vector2, max_px: float = 24.
 		if camera.is_position_behind(upos + Vector3(0.0, 0.8, 0.0)):
 			continue
 		var kind := int(rec.get("kind", 0))
-		var is_big := kind in [4, 8, 11, 15, 16, 17, 18, 19, 20, 21, 22, 28]
+		var is_big := kind in [4, 8, 11, 15, 16, 17, 18, 19, 20, 21, 22, 28, 30, 31, 32]
 		var head_h := 2.05 if is_big else 1.65
 		var rad_px := (max_px + 5.0) if is_big else max_px
 		var sp_bot := camera.unproject_position(upos + Vector3(0.0, 0.12, 0.0))
@@ -1553,16 +1650,19 @@ func _refresh_hover_cursor(htype: String, hid: int) -> void:
 		if htype == "unit":
 			var urec := world.get_unit_record(hid)
 			var ut := int(urec.get("team", -1))
-			if ut >= 0 and ut != world.local_team and ut != 5 and ut != 7:
-				if ut != 8 or not _get_selected_combat_units().is_empty():
+			var uk := int(urec.get("kind", -1))
+			if ut >= 0 and not _is_allied_to_sel(ut, world.local_team) and ut != 6 and ut != 7 and ut != 8:
+				if uk == 32 and _get_selected_suuibas().is_empty():
+					pass
+				elif ut != 9 or not _get_selected_combat_units().is_empty():
 					_apply_cursor_shape(Input.CURSOR_CROSS)
 					return
 		elif htype == "building":
 			var brec := world.get_building_record(hid)
 			var bt := int(brec.get("team", -1))
-			if bt >= 0 and bt != world.local_team and bt != 5 and bt != 7:
+			if bt >= 0 and not _is_allied_to_sel(bt, world.local_team) and bt != 6 and bt != 7 and bt != 8:
 				var storm_d := (int(brec.get("flags", 0)) & 128) != 0
-				if bt != 8 or (not _get_selected_combat_units().is_empty() and not (storm_d and not _get_selected_villagers().is_empty())):
+				if bt != 9 or (not _get_selected_combat_units().is_empty() and not (storm_d and not _get_selected_villagers().is_empty())):
 					_apply_cursor_shape(Input.CURSOR_CROSS)
 					return
 		elif htype == "animal":
@@ -2626,7 +2726,27 @@ func _get_selected_villagers() -> PackedInt32Array:
 	for uid in world.selected_unit_ids:
 		var rec := world.get_unit_record(uid)
 		var ut := int(rec.get("team", -1))
-		if int(rec.get("kind", -1)) == 0 and (ut == world.local_team or (is_sandbox and ut >= 0 and ut <= 4)):
+		if int(rec.get("kind", -1)) == 0 and (ut == world.local_team or (is_sandbox and ut >= 0 and ut <= 5)):
+			out.append(uid)
+	return out
+
+
+func _get_selected_suuibas() -> PackedInt32Array:
+	var out := PackedInt32Array()
+	var is_sandbox := _is_training_sandbox()
+	for uid in world.selected_unit_ids:
+		var rec := world.get_unit_record(uid)
+		var ut := int(rec.get("team", -1))
+		if int(rec.get("kind", -1)) == 21 and (ut == world.local_team or (is_sandbox and ut >= 0 and ut <= 5)):
+			out.append(uid)
+	return out
+
+
+func _get_selected_ram_carts() -> PackedInt32Array:
+	var out := PackedInt32Array()
+	for uid in world.selected_unit_ids:
+		var rec := world.get_unit_record(uid)
+		if int(rec.get("kind", -1)) == 32:
 			out.append(uid)
 	return out
 
@@ -2638,7 +2758,7 @@ func _get_selected_combat_units() -> PackedInt32Array:
 		var rec := world.get_unit_record(uid)
 		var ut := int(rec.get("team", -1))
 		var k := int(rec.get("kind", -1))
-		if k > 0 and k != 29 and (ut == world.local_team or (is_sandbox and ut >= 0 and ut <= 4)):
+		if k > 0 and k != 29 and (ut == world.local_team or (is_sandbox and ut >= 0 and ut <= 5)):
 			out.append(uid)
 	return out
 
@@ -2647,7 +2767,7 @@ func _has_selected_hero() -> bool:
 	for uid in world.selected_unit_ids:
 		var rec := world.get_unit_record(uid)
 		var k: int = int(rec.get("kind", -1))
-		if k == 15 or k == 16 or k == 17:
+		if k == 15 or k == 16 or k == 17 or k == 30 or k == 31:
 			return true
 	return false
 
@@ -2658,7 +2778,7 @@ func _try_trigger_selected_hero_skill(slot: int) -> bool:
 		var rec := world.get_unit_record(uid)
 		var k: int = int(rec.get("kind", -1))
 		var ut := int(rec.get("team", -1))
-		if (k == 15 or k == 16 or k == 17) and (ut == world.local_team or (is_sandbox and ut >= 0 and ut <= 4)):
+		if (k == 15 or k == 16 or k == 17 or k == 30 or k == 31) and (ut == world.local_team or (is_sandbox and ut >= 0 and ut <= 5)):
 			start_hero_skill(uid, slot)
 			return true
 	return false
