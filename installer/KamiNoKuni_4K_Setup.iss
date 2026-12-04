@@ -6,8 +6,8 @@
 [Setup]
 AppId={{8E4C7A21-5D1B-4F62-9A3E-71C4B89E4A01}
 AppName=Kami no Kuni: Sengoku Legends
-AppVerName=Kami no Kuni: Sengoku Legends (v1.2.2)
-AppVersion=1.2.2.0
+AppVerName=Kami no Kuni: Sengoku Legends (v1.2.3)
+AppVersion=1.2.3.0
 AppPublisher=Kami no Kuni Studio
 DefaultDirName={autopf}\Kami no Kuni Sengoku Legends
 DefaultGroupName=Kami no Kuni
