@@ -2349,45 +2349,66 @@ func _dispatch_team_cmd(team: int, cmd_name: String, args: Array) -> void:
 	var key := cmd_name.to_lower()
 	match key:
 		"move":
-			if args.size() >= 5:
-				_sim_bridge.CmdMoveForTeam(team, _to_int32_arr(args[0]), float(args[1]), float(args[2]), bool(args[3]), bool(args[4]))
-			elif args.size() >= 3:
-				_sim_bridge.CmdMoveForTeam(team, _to_int32_arr(args[0]), float(args[1]), float(args[2]), bool(args[3]) if args.size() >= 4 else false)
+			if args.size() >= 3:
+				_sim_bridge.CmdMoveForTeam(
+					team,
+					_to_int32_arr(args[0]),
+					float(args[1]),
+					float(args[2]),
+					bool(args[3]) if args.size() >= 4 else false,
+					bool(args[4]) if args.size() >= 5 else false
+				)
+		"move_formation_slots":
+			if args.size() >= 4:
+				if _sim_bridge.has_method("CmdMoveFormationSlotsForTeam"):
+					_sim_bridge.CmdMoveFormationSlotsForTeam(
+						team,
+						_to_int32_arr(args[0]),
+						_to_float32_arr(args[1]),
+						_to_float32_arr(args[2]),
+						_to_float32_arr(args[3]),
+						bool(args[4]) if args.size() >= 5 else false
+					)
+				else:
+					var xs_fb := _to_float32_arr(args[1])
+					var zs_fb := _to_float32_arr(args[2])
+					if not xs_fb.is_empty() and not zs_fb.is_empty():
+						var cx := 0.0
+						var cz := 0.0
+						var n_fb := mini(xs_fb.size(), zs_fb.size())
+						for i in range(n_fb):
+							cx += xs_fb[i]
+							cz += zs_fb[i]
+						_sim_bridge.CmdMoveForTeam(team, _to_int32_arr(args[0]), cx / float(n_fb), cz / float(n_fb), false, bool(args[4]) if args.size() >= 5 else false)
 		"attack_unit":
-			if args.size() >= 3:
-				_sim_bridge.CmdAttackUnitForTeam(team, _to_int32_arr(args[0]), int(args[1]), bool(args[2]))
-			elif args.size() >= 2:
-				_sim_bridge.CmdAttackUnitForTeam(team, _to_int32_arr(args[0]), int(args[1]))
+			if args.size() >= 2:
+				_sim_bridge.CmdAttackUnitForTeam(team, _to_int32_arr(args[0]), int(args[1]), bool(args[2]) if args.size() >= 3 else false)
 		"attack_building":
-			if args.size() >= 3:
-				_sim_bridge.CmdAttackBuildingForTeam(team, _to_int32_arr(args[0]), int(args[1]), bool(args[2]))
-			elif args.size() >= 2:
-				_sim_bridge.CmdAttackBuildingForTeam(team, _to_int32_arr(args[0]), int(args[1]))
+			if args.size() >= 2:
+				_sim_bridge.CmdAttackBuildingForTeam(team, _to_int32_arr(args[0]), int(args[1]), bool(args[2]) if args.size() >= 3 else false)
 		"hunt_animal":
-			if args.size() >= 3:
-				_sim_bridge.CmdHuntAnimalForTeam(team, _to_int32_arr(args[0]), int(args[1]), bool(args[2]))
-			elif args.size() >= 2:
-				_sim_bridge.CmdHuntAnimalForTeam(team, _to_int32_arr(args[0]), int(args[1]))
+			if args.size() >= 2:
+				_sim_bridge.CmdHuntAnimalForTeam(team, _to_int32_arr(args[0]), int(args[1]), bool(args[2]) if args.size() >= 3 else false)
 		"gather":
-			if args.size() >= 3:
-				_sim_bridge.CmdGatherForTeam(team, _to_int32_arr(args[0]), int(args[1]), bool(args[2]))
-			elif args.size() >= 2:
-				_sim_bridge.CmdGatherForTeam(team, _to_int32_arr(args[0]), int(args[1]))
+			if args.size() >= 2:
+				_sim_bridge.CmdGatherForTeam(team, _to_int32_arr(args[0]), int(args[1]), bool(args[2]) if args.size() >= 3 else false)
 		"gather_farm":
-			if args.size() >= 3:
-				_sim_bridge.CmdGatherFarmForTeam(team, _to_int32_arr(args[0]), int(args[1]), bool(args[2]))
-			elif args.size() >= 2:
-				_sim_bridge.CmdGatherFarmForTeam(team, _to_int32_arr(args[0]), int(args[1]))
+			if args.size() >= 2:
+				_sim_bridge.CmdGatherFarmForTeam(team, _to_int32_arr(args[0]), int(args[1]), bool(args[2]) if args.size() >= 3 else false)
 		"build":
-			if args.size() >= 6:
-				_sim_bridge.CmdBuildForTeam(team, _to_int32_arr(args[0]), str(args[1]), float(args[2]), float(args[3]), float(args[4]), bool(args[5]))
-			elif args.size() >= 4:
-				_sim_bridge.CmdBuildForTeam(team, _to_int32_arr(args[0]), str(args[1]), float(args[2]), float(args[3]), float(args[4]) if args.size() >= 5 else 0.0)
+			if args.size() >= 4:
+				_sim_bridge.CmdBuildForTeam(
+					team,
+					_to_int32_arr(args[0]),
+					str(args[1]),
+					float(args[2]),
+					float(args[3]),
+					float(args[4]) if args.size() >= 5 else 0.0,
+					bool(args[5]) if args.size() >= 6 else false
+				)
 		"repair":
-			if args.size() >= 3:
-				_sim_bridge.CmdRepairForTeam(team, _to_int32_arr(args[0]), int(args[1]), bool(args[2]))
-			elif args.size() >= 2:
-				_sim_bridge.CmdRepairForTeam(team, _to_int32_arr(args[0]), int(args[1]))
+			if args.size() >= 2:
+				_sim_bridge.CmdRepairForTeam(team, _to_int32_arr(args[0]), int(args[1]), bool(args[2]) if args.size() >= 3 else false)
 		"train":
 			if args.size() >= 2:
 				_sim_bridge.CmdTrainForTeam(team, int(args[0]), str(args[1]))
@@ -2449,6 +2470,18 @@ func _dispatch_team_cmd(team: int, cmd_name: String, args: Array) -> void:
 		"ungarrison":
 			if args.size() >= 1:
 				_sim_bridge.CmdUngarrisonForTeam(team, int(args[0]))
+		"town_bell":
+			if args.size() >= 1 and _sim_bridge.has_method("CmdTownBellForTeam"):
+				_sim_bridge.call("CmdTownBellForTeam", team, int(args[0]))
+		"ungarrison_unit":
+			if args.size() >= 2 and _sim_bridge.has_method("CmdUngarrisonUnitForTeam"):
+				_sim_bridge.call("CmdUngarrisonUnitForTeam", team, int(args[0]), int(args[1]))
+		"summon_squad_commander":
+			if args.size() >= 1 and _sim_bridge.has_method("CmdSummonSquadCommanderForTeam"):
+				_sim_bridge.call("CmdSummonSquadCommanderForTeam", team, int(args[0]))
+		"summon_commander_building":
+			if args.size() >= 2 and _sim_bridge.has_method("CmdSummonCommanderFromBuildingForTeam"):
+				_sim_bridge.call("CmdSummonCommanderFromBuildingForTeam", team, int(args[0]), str(args[1]))
 		"stop":
 			if args.size() >= 1:
 				_sim_bridge.CmdStopForTeam(team, _to_int32_arr(args[0]))
@@ -2489,6 +2522,7 @@ func _dispatch_team_cmd(team: int, cmd_name: String, args: Array) -> void:
 			if args.size() >= 1 and _sim_bridge.has_method("CmdCancelPartnerAttackForTeam"):
 				_sim_bridge.call("CmdCancelPartnerAttackForTeam", team, int(args[0]))
 		_:
+			push_warning("[NetworkManager] Unhandled net_cmd '%s' from team %d" % [key, team])
 			return
 
 	host_commands_received += 1
@@ -2862,6 +2896,17 @@ static func _to_int32_arr(v: Variant) -> PackedInt32Array:
 		out.resize(v.size())
 		for i in range(v.size()):
 			out[i] = int(v[i])
+	return out
+
+
+static func _to_float32_arr(v: Variant) -> PackedFloat32Array:
+	if v is PackedFloat32Array:
+		return v
+	var out := PackedFloat32Array()
+	if v is Array:
+		out.resize(v.size())
+		for i in range(v.size()):
+			out[i] = float(v[i])
 	return out
 
 

@@ -200,14 +200,22 @@ func _gui_input(event: InputEvent) -> void:
 			accept_event()
 		elif mb.button_index == MOUSE_BUTTON_RIGHT and mb.pressed:
 			var wp := _local_to_world(mb.position)
-			if not world.selected_unit_ids.is_empty() and world.sim_bridge != null:
-				world.sim_bridge.CmdMove(world.selected_unit_ids, wp.x, wp.z, false, false)
+			var nm := get_node_or_null("/root/NetworkManager")
+			var is_client: bool = nm != null and nm.has_method("is_net_client") and bool(nm.call("is_net_client"))
+			if not world.selected_unit_ids.is_empty():
+				if is_client:
+					nm.call("send_game_cmd", "move", [world.selected_unit_ids, wp.x, wp.z, false, mb.shift_pressed])
+				elif world.sim_bridge != null:
+					world.sim_bridge.CmdMove(world.selected_unit_ids, wp.x, wp.z, false, mb.shift_pressed)
 				add_ping(wp, "order")
 				var sm := get_node_or_null("/root/SoundManager")
 				if sm != null and sm.has_method("play"):
 					sm.play("order_ack", -5.0, 0.04, 60)
-			elif world.selected_building_id >= 0 and world.sim_bridge != null:
-				world.sim_bridge.CmdSetRallyPoint(world.selected_building_id, wp.x, wp.z)
+			elif world.selected_building_id >= 0:
+				if is_client:
+					nm.call("send_game_cmd", "set_rally_point", [world.selected_building_id, wp.x, wp.z])
+				elif world.sim_bridge != null:
+					world.sim_bridge.CmdSetRallyPoint(world.selected_building_id, wp.x, wp.z)
 				add_ping(wp, "rally")
 				var sm2 := get_node_or_null("/root/SoundManager")
 				if sm2 != null and sm2.has_method("play"):

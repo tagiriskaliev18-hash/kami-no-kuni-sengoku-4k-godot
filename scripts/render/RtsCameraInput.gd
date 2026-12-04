@@ -3085,90 +3085,63 @@ func _sim_call_cmd(method_name: String, base_args: Array, queued: bool) -> void:
 
 func _cmd_move(unit_ids: PackedInt32Array, x: float, z: float, attack_move: bool, queued: bool = false) -> void:
 	if _is_net_client():
-		var args := [unit_ids, x, z, attack_move]
-		if queued:
-			args.append(true)
-		_send_net_cmd("move", args)
+		_send_net_cmd("move", [unit_ids, x, z, attack_move, queued])
 	elif world.sim_bridge != null:
 		_sim_call_cmd("CmdMove", [unit_ids, x, z, attack_move], queued)
 
 
 func _cmd_attack_unit(unit_ids: PackedInt32Array, target_uid: int, queued: bool = false) -> void:
 	if _is_net_client():
-		var args := [unit_ids, target_uid]
-		if queued:
-			args.append(true)
-		_send_net_cmd("attack_unit", args)
+		_send_net_cmd("attack_unit", [unit_ids, target_uid, queued])
 	elif world.sim_bridge != null:
 		_sim_call_cmd("CmdAttackUnit", [unit_ids, target_uid], queued)
 
 
 func _cmd_attack_building(unit_ids: PackedInt32Array, target_bid: int, queued: bool = false) -> void:
 	if _is_net_client():
-		var args := [unit_ids, target_bid]
-		if queued:
-			args.append(true)
-		_send_net_cmd("attack_building", args)
+		_send_net_cmd("attack_building", [unit_ids, target_bid, queued])
 	elif world.sim_bridge != null:
 		_sim_call_cmd("CmdAttackBuilding", [unit_ids, target_bid], queued)
 
 
 func _cmd_hunt_animal(unit_ids: PackedInt32Array, animal_id: int, queued: bool = false) -> void:
 	if _is_net_client():
-		var args := [unit_ids, animal_id]
-		if queued:
-			args.append(true)
-		_send_net_cmd("hunt_animal", args)
+		_send_net_cmd("hunt_animal", [unit_ids, animal_id, queued])
 	elif world.sim_bridge != null:
 		_sim_call_cmd("CmdHuntAnimal", [unit_ids, animal_id], queued)
 
 
 func _cmd_gather(unit_ids: PackedInt32Array, res_id: int, queued: bool = false) -> void:
 	if _is_net_client():
-		var args := [unit_ids, res_id]
-		if queued:
-			args.append(true)
-		_send_net_cmd("gather", args)
+		_send_net_cmd("gather", [unit_ids, res_id, queued])
 	elif world.sim_bridge != null:
 		_sim_call_cmd("CmdGather", [unit_ids, res_id], queued)
 
 
 func _cmd_gather_farm(unit_ids: PackedInt32Array, farm_bid: int, queued: bool = false) -> void:
 	if _is_net_client():
-		var args := [unit_ids, farm_bid]
-		if queued:
-			args.append(true)
-		_send_net_cmd("gather_farm", args)
+		_send_net_cmd("gather_farm", [unit_ids, farm_bid, queued])
 	elif world.sim_bridge != null:
 		_sim_call_cmd("CmdGatherFarm", [unit_ids, farm_bid], queued)
 
 
 func _cmd_gather_enterprise(unit_ids: PackedInt32Array, enterprise_id: int, queued: bool = false) -> void:
 	if _is_net_client():
-		var args := [unit_ids, enterprise_id]
-		if queued:
-			args.append(true)
-		_send_net_cmd("gather_enterprise", args)
+		_send_net_cmd("gather_enterprise", [unit_ids, enterprise_id, queued])
 	elif world.sim_bridge != null:
 		_sim_call_cmd("CmdGatherEnterprise", [unit_ids, enterprise_id], queued)
 
 
 func _cmd_build(unit_ids: PackedInt32Array, bldg_key: String, x: float, z: float, rot: float, queued: bool = false) -> void:
 	if _is_net_client():
-		var args := [unit_ids, bldg_key, x, z, rot]
-		if queued:
-			args.append(true)
-		_send_net_cmd("build", args)
+		_send_net_cmd("build", [unit_ids, bldg_key, x, z, rot, queued])
 	elif world.sim_bridge != null:
 		_sim_call_cmd("CmdBuild", [unit_ids, bldg_key, x, z, rot], queued)
 
 
 func _cmd_repair(unit_ids: PackedInt32Array, bid: int, queued: bool = false) -> void:
 	if _is_net_client():
-		var args := [unit_ids, bid]
-		if queued:
-			args.append(true)
-		_send_net_cmd("repair", args)
+		_send_net_cmd("repair", [unit_ids, bid, queued])
 	elif world.sim_bridge != null:
 		_sim_call_cmd("CmdRepair", [unit_ids, bid], queued)
 

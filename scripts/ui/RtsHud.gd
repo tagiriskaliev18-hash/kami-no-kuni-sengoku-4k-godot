@@ -8185,9 +8185,9 @@ func _cmd_stop(unit_ids: PackedInt32Array) -> void:
 
 func _cmd_repair(builders: PackedInt32Array, bid: int) -> void:
 	if _is_net_client():
-		_send_net_cmd("repair", [builders, bid])
+		_send_net_cmd("repair", [builders, bid, false])
 	elif world != null and world.sim_bridge != null:
-		world.sim_bridge.CmdRepair(builders, bid)
+		world.sim_bridge.CmdRepair(builders, bid, false)
 
 
 # =============================================================================
@@ -12054,10 +12054,10 @@ func _make_commander_building_tile(
 	var cap_bid: int = bid
 	var cap_ukey: String = cmd_unit_key
 	b.pressed.connect(func() -> void:
-		if world != null and world.sim_bridge != null and world.sim_bridge.has_method("CmdSummonCommanderFromBuilding"):
-			world.sim_bridge.call("CmdSummonCommanderFromBuilding", cap_bid, cap_ukey)
-		elif _is_net_client():
+		if _is_net_client():
 			_send_net_cmd("summon_commander_building", [cap_bid, cap_ukey])
+		elif world != null and world.sim_bridge != null and world.sim_bridge.has_method("CmdSummonCommanderFromBuilding"):
+			world.sim_bridge.call("CmdSummonCommanderFromBuilding", cap_bid, cap_ukey)
 		_play_click()
 	)
 	return b
