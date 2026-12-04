@@ -5058,6 +5058,38 @@ func _materialize_unit_visual(rec: Dictionary) -> void:
 			if cw != null:
 				c_wheels.append(cw)
 		hooks["cart_wheels"] = c_wheels
+		# Collect all 3 rigged Ram skeletons inside the cargo bed for living breathing, head-nodding & tail-wagging!
+		var cart_rams: Array = []
+		for ri in range(1, 4):
+			var r_arm := node.find_child("Ram_Armature_%d" % ri, true, false)
+			if r_arm != null:
+				var r_skel := r_arm.find_child("Skeleton3D", true, false) as Skeleton3D
+				if r_skel != null:
+					var b_root := r_skel.find_bone("ThreeBagsFull")
+					var b_front := r_skel.find_bone("Body_Front")
+					var b_rear := r_skel.find_bone("Body_Rear")
+					var b_neck := r_skel.find_bone("Neck")
+					var b_head := r_skel.find_bone("Head")
+					var b_tail := r_skel.find_bone("Tail")
+					var r_entry := {
+						"skel": r_skel,
+						"phase": float(ri - 1) * 2.15 + randf_range(0.0, 0.8),
+						"b_root": b_root,
+						"b_front": b_front,
+						"b_rear": b_rear,
+						"b_neck": b_neck,
+						"b_head": b_head,
+						"b_tail": b_tail,
+						"rest_root_pos": r_skel.get_bone_rest(b_root).origin if b_root >= 0 else Vector3.ZERO,
+						"rest_root_rot": r_skel.get_bone_rest(b_root).basis.get_rotation_quaternion() if b_root >= 0 else Quaternion.IDENTITY,
+						"rest_front_rot": r_skel.get_bone_rest(b_front).basis.get_rotation_quaternion() if b_front >= 0 else Quaternion.IDENTITY,
+						"rest_rear_rot": r_skel.get_bone_rest(b_rear).basis.get_rotation_quaternion() if b_rear >= 0 else Quaternion.IDENTITY,
+						"rest_neck_rot": r_skel.get_bone_rest(b_neck).basis.get_rotation_quaternion() if b_neck >= 0 else Quaternion.IDENTITY,
+						"rest_head_rot": r_skel.get_bone_rest(b_head).basis.get_rotation_quaternion() if b_head >= 0 else Quaternion.IDENTITY,
+						"rest_tail_rot": r_skel.get_bone_rest(b_tail).basis.get_rotation_quaternion() if b_tail >= 0 else Quaternion.IDENTITY,
+					}
+					cart_rams.append(r_entry)
+		hooks["cart_rams"] = cart_rams
 		if hooks.has("extra_anim_players"):
 			for eap_v in (hooks["extra_anim_players"] as Array):
 				if eap_v is AnimationPlayer:
@@ -9382,6 +9414,7 @@ func _interpolate_entities(delta: float) -> void:
 	var cam_pos := cam.global_position if cam != null else _get_focus_world_pos()
 	var focus_pos := _get_focus_world_pos()
 	var sm := get_node_or_null("/root/SoundManager")
+	var local_unit_fighting := false
 
 	# Build active demon-devour victim set FIRST so we NEVER overwrite hoisted corpse pos/rot/scale!
 	_active_devour_victims.clear()
@@ -9402,6 +9435,8 @@ func _interpolate_entities(delta: float) -> void:
 		var team: int = int(rec.get("team", -1))
 		var fl: int = int(rec["flags"])
 		var anim_id: int = int(rec["anim"])
+		if team == local_team and (anim_id == 4 or anim_id == 5 or anim_id == 10 or anim_id == 11 or anim_id == 12 or anim_id == 13 or anim_id == 22):
+			local_unit_fighting = true
 		var base_sc: float = float(rec["base_scale"])
 		var uid_f := float(uid_i)
 		var is_dead_anim: bool = (anim_id == 23)
@@ -9808,17 +9843,56 @@ func _interpolate_entities(delta: float) -> void:
 			if ymat != null:
 				ymat.set_shader_parameter("swing_flare", y_flare)
 
-		# Trojan Ram Bomb Cart: hide completely if detonated, roll wheels smoothly, & emit ambient sheep bleats
+		# Trojan Ram Bomb Cart: hide completely if detonated, roll wheels smoothly, animate breathing/moving rams, & emit ambient bleats
 		if kind == 32:
 			if bool(rec.get("cart_exploded", false)):
 				node.visible = false
 			else:
-				if not is_dead_anim and (was_moving or v_horiz > 0.15):
+				var cart_moving := (not is_dead_anim) and (was_moving or v_horiz > 0.15)
+				if cart_moving:
 					var w_ang := float(rec.get("cart_wheel_ang", 0.0)) - eff_vel * delta / 0.50
 					rec["cart_wheel_ang"] = wrapf(w_ang, -TAU, TAU)
 					for wv in (hooks.get("cart_wheels", []) as Array):
 						if wv is Node3D and is_instance_valid(wv):
 							(wv as Node3D).rotation.x = w_ang
+				# Living, breathing, head-turning & tail-wagging rams inside the wagon bed!
+				if not is_dead_anim and node.visible:
+					var r_t := float(rec.get("ram_anim_t", 0.0)) + delta
+					rec["ram_anim_t"] = r_t
+					var move_jostle := 1.0 if cart_moving else 0.0
+					for re_v in (hooks.get("cart_rams", []) as Array):
+						if not (re_v is Dictionary):
+							continue
+						var re: Dictionary = re_v as Dictionary
+						var r_skel := re.get("skel", null) as Skeleton3D
+						if r_skel == null or not is_instance_valid(r_skel):
+							continue
+						var ph := float(re["phase"])
+						var breath := sin(r_t * 2.45 + ph)
+						var look_yaw := sin(r_t * 1.15 + ph * 1.7) * 0.32 + sin(r_t * 0.48 + ph) * 0.18
+						var look_pitch := sin(r_t * 1.72 + ph * 0.9) * 0.18 + breath * 0.06
+						var jostle_y := sin(r_t * 9.5 + ph) * 0.025 * move_jostle
+						var b_root: int = int(re["b_root"])
+						if b_root >= 0:
+							r_skel.set_bone_pose_position(b_root, (re["rest_root_pos"] as Vector3) + Vector3(0.0, breath * 0.018 + jostle_y, 0.0))
+							r_skel.set_bone_pose_scale(b_root, Vector3(1.0 + breath * 0.055, 1.0 + breath * 0.045, 1.0 + breath * 0.032))
+						var b_front: int = int(re["b_front"])
+						if b_front >= 0:
+							r_skel.set_bone_pose_scale(b_front, Vector3(1.0 + breath * 0.065, 1.0 + breath * 0.055, 1.0 + breath * 0.035))
+							r_skel.set_bone_pose_rotation(b_front, (re["rest_front_rot"] as Quaternion) * Quaternion.from_euler(Vector3(breath * 0.045, 0.0, sin(r_t * 1.6 + ph) * 0.04)))
+						var b_rear: int = int(re["b_rear"])
+						if b_rear >= 0:
+							r_skel.set_bone_pose_scale(b_rear, Vector3(1.0 + breath * 0.048, 1.0 + breath * 0.038, 1.0 + breath * 0.025))
+						var b_neck: int = int(re["b_neck"])
+						if b_neck >= 0:
+							r_skel.set_bone_pose_rotation(b_neck, (re["rest_neck_rot"] as Quaternion) * Quaternion.from_euler(Vector3(look_pitch * 0.55, look_yaw * 0.55, 0.0)))
+						var b_head: int = int(re["b_head"])
+						if b_head >= 0:
+							r_skel.set_bone_pose_rotation(b_head, (re["rest_head_rot"] as Quaternion) * Quaternion.from_euler(Vector3(look_pitch, look_yaw, sin(r_t * 2.1 + ph) * 0.11)))
+						var b_tail: int = int(re["b_tail"])
+						if b_tail >= 0:
+							var wag := sin(r_t * 7.8 + ph * 2.3) * 0.42
+							r_skel.set_bone_pose_rotation(b_tail, (re["rest_tail_rot"] as Quaternion) * Quaternion.from_euler(Vector3(0.08, wag, wag * 0.5)))
 				if not is_dead_anim and node.visible and sm != null and sm.has_method("play"):
 					var bleat_cd := float(rec.get("bleat_cd", randf_range(3.5, 8.5))) - delta
 					if bleat_cd <= 0.0:
@@ -10154,6 +10228,13 @@ func _interpolate_entities(delta: float) -> void:
 							_clear_unit_additive_pose(rec, skel)
 		elif skel != null and not (rec.get("pose_last_written", {}) as Dictionary).is_empty():
 			_clear_unit_additive_pose(rec, skel)
+
+	# Guarantee dynamic Sengoku Battle BGM triggers & stays active whenever local units are fighting!
+	if local_unit_fighting and sm != null and sm.has_method("notify_combat_event"):
+		var now_cm := Time.get_ticks_msec()
+		if now_cm - int(get_meta("_last_combat_bgm_pulse", 0)) >= 850:
+			set_meta("_last_combat_bgm_pulse", now_cm)
+			sm.call("notify_combat_event", 2)
 
 	# Smooth 60-144 FPS Projectile flight interpolation & construction hammer recoil decay
 	_interpolate_projectiles(interp_t)

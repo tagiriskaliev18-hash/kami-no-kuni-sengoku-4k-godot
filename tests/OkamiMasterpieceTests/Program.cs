@@ -1599,11 +1599,26 @@ static class Program
         var failures = new List<string>();
         var sim = new RtsSimulation(new GameConfig { Mode = GameMode.Skirmish, Seed = 1337, PlayerCount = 2, HumanTeams = new[] { 0, 1 } });
 
-        // Variable PopCost check
-        Assert(GameData.GetUnit(UnitKind.Ashigaru).PopCost == 1, "Ashigaru PopCost must be 1", failures);
-        Assert(GameData.GetUnit(UnitKind.Cavalry).PopCost == 2, "Cavalry PopCost must be 2", failures);
-        Assert(GameData.GetUnit(UnitKind.Daimyo).PopCost == 3, "Daimyo PopCost must be 3", failures);
-        Assert(GameData.GetUnit(UnitKind.DemonSuuiba).PopCost == 0, "DemonSuuiba PopCost must be 0 (dedicated Demon Cap)", failures);
+        // Variable PopCost check (v1.2.4 official gradation)
+        Assert(GameData.GetUnit(UnitKind.Villager).PopCost == 1 && GameData.GetUnit(UnitKind.Ashigaru).PopCost == 1 && GameData.GetUnit(UnitKind.Yumi).PopCost == 1,
+            "Villager/Ashigaru/Yumi PopCost must be 1", failures);
+        Assert(GameData.GetUnit(UnitKind.Samurai).PopCost == 2 && GameData.GetUnit(UnitKind.Cavalry).PopCost == 2 &&
+               GameData.GetUnit(UnitKind.Shinobi).PopCost == 2 && GameData.GetUnit(UnitKind.Teppo).PopCost == 2 &&
+               GameData.GetUnit(UnitKind.RamBombCart).PopCost == 2 && GameData.GetUnit(UnitKind.OdaTanegashima).PopCost == 2,
+            "Samurai/Cavalry/Shinobi/Teppo/RamBombCart/OdaTanegashima PopCost must be 2", failures);
+        Assert(GameData.GetUnit(UnitKind.TakedaAkazonae).PopCost == 3 && GameData.GetUnit(UnitKind.TokugawaHatamoto).PopCost == 3 &&
+               GameData.GetUnit(UnitKind.IgaJonin).PopCost == 3 && GameData.GetUnit(UnitKind.UesugiYamabushi).PopCost == 3,
+            "Clan Unique melee/mystic units PopCost must be 3", failures);
+        Assert(GameData.GetUnit(UnitKind.Sohei).PopCost == 4, "Sohei PopCost must be 4", failures);
+        Assert(GameData.GetUnit(UnitKind.Daimyo).PopCost == 5, "Daimyo PopCost must be 5", failures);
+        Assert(GameData.GetUnit(UnitKind.Ozutsu).PopCost == 8, "Ozutsu Dragon Cannon PopCost must be 8", failures);
+        Assert(GameData.GetUnit(UnitKind.DemonAkuryo).PopCost == 1 && GameData.GetUnit(UnitKind.DemonJorogumo).PopCost == 1 &&
+               GameData.GetUnit(UnitKind.DemonOndeko).PopCost == 1 && GameData.GetUnit(UnitKind.DemonSuuiba).PopCost == 1,
+            "All 4 Demons PopCost must be 1", failures);
+        Assert(GameData.GetUnit(UnitKind.HeroShiro).PopCost == 0 && GameData.GetUnit(UnitKind.HeroDzumamoto).PopCost == 0 &&
+               GameData.GetUnit(UnitKind.HeroOnijutsu).PopCost == 0 && GameData.GetUnit(UnitKind.HeroTanzen).PopCost == 0 &&
+               GameData.GetUnit(UnitKind.HeroYukihime).PopCost == 0,
+            "All 5 Heroes PopCost must be 0", failures);
 
         // Karma +-600 buffer + Kitsune +500 grants +15 PopCap parity
         int basePopCap = sim.Players[0].PopCap;
@@ -4627,7 +4642,7 @@ static class Program
         Assert(sohei.Cost.Wood == 0f && sohei.Cost.Food == 95f && sohei.Cost.Gold == 135f && sohei.Cost.Stone == 0f,
             $"Sohei Cost={sohei.Cost.Wood}W/{sohei.Cost.Food}F/{sohei.Cost.Gold}G/{sohei.Cost.Stone}S (expected 0/95/135/0)", failures);
         Assert(sohei.TrainTime == 28f, $"Sohei TrainTime={sohei.TrainTime} (expected 28)", failures);
-        Assert(sohei.PopCost == 2, $"Sohei PopCost={sohei.PopCost} (expected 2)", failures);
+        Assert(sohei.PopCost == 4, $"Sohei PopCost={sohei.PopCost} (expected 4)", failures);
 
         // Verify Shrine training enforces new 95F/135G cost and 2 PopCost in Skirmish
         var sim = new RtsSimulation(new GameConfig
@@ -4650,8 +4665,8 @@ static class Program
         Assert(newCostOk, "Training Sohei with exact 95F/135G resources must succeed", failures);
         Assert(sim.Players[0].Resources.Food == 0f && sim.Players[0].Resources.Gold == 0f,
             $"Resources after Sohei queue: F={sim.Players[0].Resources.Food}, G={sim.Players[0].Resources.Gold}", failures);
-        Assert(sim.Players[0].Population - popBefore == 2,
-            $"Sohei PopCost delta={sim.Players[0].Population - popBefore} (expected 2)", failures);
+        Assert(sim.Players[0].Population - popBefore == 4,
+            $"Sohei PopCost delta={sim.Players[0].Population - popBefore} (expected 4)", failures);
 
         // Verify updated Russian tooltips/descriptions
         UnitKind[] demons = { UnitKind.DemonAkuryo, UnitKind.DemonJorogumo, UnitKind.DemonOndeko, UnitKind.DemonSuuiba };
@@ -5468,6 +5483,13 @@ static class Program
         Assert(GameData.GetUnit(UnitKind.HeroTanzen).AgeReq == 4, "HeroTanzen must be Age 4", failures);
         Assert(GameData.GetUnit(UnitKind.HeroYukihime).AgeReq == 4, "HeroYukihime must be Age 4", failures);
 
+        // v1.2.4 Tanzen balance: very expensive + 50s Whirlpool CD
+        var tanzenMeta = GameData.GetUnit(UnitKind.HeroTanzen);
+        Assert(tanzenMeta.Cost.Wood >= 250f && tanzenMeta.Cost.Food >= 600f && tanzenMeta.Cost.Gold >= 850f && tanzenMeta.Cost.Stone >= 200f,
+            $"HeroTanzen must be very expensive (got W={tanzenMeta.Cost.Wood} F={tanzenMeta.Cost.Food} G={tanzenMeta.Cost.Gold} St={tanzenMeta.Cost.Stone})", failures);
+        Assert(MathF.Abs(GameData.HeroTanzenSkills[1].Cooldown - 50f) < 0.01f,
+            $"Tanzen Whirlpool cooldown must be 50s (got {GameData.HeroTanzenSkills[1].Cooldown})", failures);
+
         var sim = new RtsSimulation(new GameConfig { Mode = GameMode.Skirmish, PlayerCount = 2, Seed = 8801 });
         sim.SandboxSetAiEnabled(false);
         sim.Players[0].Resources = new Resources(5000, 5000, 5000, 5000);
@@ -5485,10 +5507,10 @@ static class Program
         Assert(sim.QueueUnit(altarId, UnitKind.HeroTanzen), "2nd distinct hero (HeroTanzen) must queue in Age 4", failures);
         Assert(!sim.QueueUnit(altarId, UnitKind.HeroYukihime), "3rd Altar Hero in one clan must be BLOCKED (max 2 heroes per clan)", failures);
 
-        for (int t = 0; t < 1300; t++) sim.Step(RtsSimulation.FixedTimestep);
+        for (int t = 0; t < 1500; t++) sim.Step(RtsSimulation.FixedTimestep);
         var shiro = sim.Units.Find(u => u.Team == 0 && u.Kind == UnitKind.HeroShiro);
         var tanzen = sim.Units.Find(u => u.Team == 0 && u.Kind == UnitKind.HeroTanzen);
-        Assert(shiro != null && tanzen != null, "Both summoned heroes must exist simultaneously (2 per clan)", failures);
+        Assert(shiro != null && tanzen != null, "Both summoned heroes must exist simultaneously (2 distinct heroes per clan)", failures);
         if (shiro != null && tanzen != null)
         {
             Assert(tanzen.HeroXpNext >= 260f, $"Stricter Lv1->2 HeroXpNext expected >= 260, got {tanzen.HeroXpNext}", failures);
@@ -5499,7 +5521,78 @@ static class Program
             for (int t = 0; t < 60 && shiro.Hp > 0f; t++) sim.Step(RtsSimulation.FixedTimestep);
             Assert(shiro.Hp <= 0f, "Shiro must die when taking lethal hit", failures);
             Assert(sim.Players[0].HeroSavedLevel == 1 && !sim.Players[0].HasHeroSaved, "Dying hero must reset saved level to 1", failures);
-            Assert(sim.QueueUnit(altarId, UnitKind.HeroYukihime), "After 1 hero dies, replacement slot opens for HeroYukihime", failures);
+            // Still CANNOT summon duplicate Tanzen even with 1 open slot!
+            Assert(!sim.QueueUnit(altarId, UnitKind.HeroTanzen), "Duplicate HeroTanzen must be BLOCKED even with open slot", failures);
+            Assert(sim.QueueUnit(altarId, UnitKind.HeroYukihime), "After 1 hero dies, replacement slot opens for a DIFFERENT hero (HeroYukihime)", failures);
+
+            // v1.2.4 Tanzen Skill 1: strictly single-target (zero splash) + CANNOT decapitate HeroOnijutsu!
+            var sim2 = new RtsSimulation(new GameConfig { Mode = GameMode.Skirmish, PlayerCount = 2, Seed = 8809 });
+            sim2.SandboxSetAiEnabled(false);
+            float cx2 = sim2.Map.PlayerBases[0].X + 10f;
+            float cz2 = sim2.Map.PlayerBases[0].Z;
+            int tId = sim2.SandboxSpawnUnit("hero_tanzen", cx2, cz2, 0);
+            int s1Id = sim2.SandboxSpawnUnit("samurai", cx2 + 3.8f, cz2, 1);
+            int s2Id = sim2.SandboxSpawnUnit("samurai", cx2 + 4.4f, cz2 + 0.9f, 1);
+            var tU = sim2.Units.Find(u => u.Id == tId)!;
+            var s1U = sim2.Units.Find(u => u.Id == s1Id)!;
+            var s2U = sim2.Units.Find(u => u.Id == s2Id)!;
+            tU.X = cx2; tU.Z = cz2;
+            s1U.X = cx2 + 3.8f; s1U.Z = cz2; s1U.Stance = Stance.StandGround;
+            s2U.X = cx2 + 4.4f; s2U.Z = cz2 + 0.9f; s2U.Stance = Stance.StandGround;
+            tU.HeroMana = 100f;
+            float s1HpBefore = s1U.Hp;
+            float s2HpBefore = s2U.Hp;
+            Assert(sim2.CastHeroSkill(0, tId, 0, s1U.X, s1U.Z, s1Id), "Tanzen Skill 1 must cast cleanly", failures);
+            // Step until the EXACT tick Skill 1 lands (0.50s windup + ~0.25s leap)
+            for (int k = 0; k < 25 && (tU.TanzenLeapWindupTimer > 0f || tU.TanzenLeapTimer > 0f); k++)
+                sim2.Step(RtsSimulation.FixedTimestep);
+            Assert(s1U.Hp < s1HpBefore, $"Tanzen Skill 1 must damage its primary target (s1 HP {s1U.Hp:F1} vs {s1HpBefore:F1})", failures);
+            Assert(MathF.Abs(s2U.Hp - s2HpBefore) < 0.01f, $"Tanzen Skill 1 must have ZERO splash damage (2nd samurai HP {s2U.Hp:F1} vs {s2HpBefore:F1})", failures);
+
+            // HeroOnijutsu must NEVER be decapitated by Tanzen Skill 1 (even below 45% HP)
+            int oniId = sim2.SandboxSpawnUnit("hero_onijutsu", cx2 + 8.0f, cz2, 1);
+            var oniU = sim2.Units.Find(u => u.Id == oniId)!;
+            oniU.X = cx2 + 8.0f; oniU.Z = cz2; oniU.Stance = Stance.StandGround;
+            oniU.Hp = 260f; // < 45% HP: previously would be instant-decapitated (99999 dmg)
+            tU.X = cx2 + 4.5f; tU.Z = cz2; tU.HeroMana = 100f; tU.HeroSkillCooldowns[0] = 0f;
+            var evList = new List<SimEvent>(64);
+            sim2.DrainEvents(evList, 64);
+            evList.Clear();
+            Assert(sim2.CastHeroSkill(0, tId, 0, oniU.X, oniU.Z, oniId), "Tanzen Skill 1 must cast on Onijutsu", failures);
+            for (int k = 0; k < 25 && (tU.TanzenLeapWindupTimer > 0f || tU.TanzenLeapTimer > 0f); k++)
+                sim2.Step(RtsSimulation.FixedTimestep);
+            sim2.DrainEvents(evList, 64);
+            bool decapEv = evList.Exists(e => e.Type == SimEventType.HeroTanzenDecapitate);
+            Assert(!decapEv && oniU.Hp > 50f, $"HeroOnijutsu must NEVER be decapitated by Tanzen (decapEv={decapEv}, oniHp={oniU.Hp:F1})", failures);
+
+            // v1.2.4 Anti-Spam-Click Attack Bug Regression: spamming IssueAttackUnit EVERY tick must NEVER cancel swings or stall!
+            int samAId = sim2.SandboxSpawnUnit("samurai", cx2 - 3f, cz2 + 6f, 0);
+            int samBId = sim2.SandboxSpawnUnit("samurai", cx2 - 1.8f, cz2 + 6f, 1);
+            var samAU = sim2.Units.Find(u => u.Id == samAId)!;
+            var samBU = sim2.Units.Find(u => u.Id == samBId)!;
+            samAU.X = cx2 - 3f; samAU.Z = cz2 + 6f;
+            samBU.X = cx2 - 1.8f; samBU.Z = cz2 + 6f; samBU.Stance = Stance.StandGround;
+            float samBHp0 = samBU.Hp;
+            for (int k = 0; k < 28; k++)
+            {
+                sim2.IssueAttackUnit(new[] { samAId }, samBId); // spam-click every single tick!
+                sim2.Step(RtsSimulation.FixedTimestep);
+            }
+            Assert(samBU.Hp < samBHp0, $"Spam-clicking IssueAttackUnit every tick must STILL land attacks (HP {samBU.Hp:F1} vs {samBHp0:F1})", failures);
+
+            // Ozutsu inside MinRange must step back rather than marching INTO the target and freezing!
+            int ozId = sim2.SandboxSpawnUnit("ozutsu", cx2 - 3f, cz2 - 6f, 0);
+            int ozTgtId = sim2.SandboxSpawnUnit("samurai", cx2 - 0.5f, cz2 - 6f, 1);
+            var ozU = sim2.Units.Find(u => u.Id == ozId)!;
+            var ozTgtU = sim2.Units.Find(u => u.Id == ozTgtId)!;
+            ozU.X = cx2 - 3f; ozU.Z = cz2 - 6f;
+            ozTgtU.X = cx2 - 0.5f; ozTgtU.Z = cz2 - 6f; ozTgtU.Stance = Stance.StandGround;
+            float distBefore = MathF.Sqrt((ozU.X - ozTgtU.X) * (ozU.X - ozTgtU.X) + (ozU.Z - ozTgtU.Z) * (ozU.Z - ozTgtU.Z));
+            sim2.IssueAttackUnit(new[] { ozId }, ozTgtId);
+            for (int k = 0; k < 30; k++) sim2.Step(RtsSimulation.FixedTimestep);
+            float distAfter = MathF.Sqrt((ozU.X - ozTgtU.X) * (ozU.X - ozTgtU.X) + (ozU.Z - ozTgtU.Z) * (ozU.Z - ozTgtU.Z));
+            Assert(distAfter > distBefore + 0.5f || ozTgtU.Hp < ozTgtU.MaxHp,
+                $"Ozutsu inside MinRange must back away or fire rather than running into target (d0={distBefore:F2}, d1={distAfter:F2}, hp={ozTgtU.Hp:F1})", failures);
         }
 
         bool ok = failures.Count == 0;

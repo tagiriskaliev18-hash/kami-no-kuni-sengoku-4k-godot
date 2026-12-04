@@ -209,11 +209,17 @@ def generate_yukihime_textures() -> None:
     mtex[:, :, 2] = mtex[:, :, 2] * (1.0 - lip_m) + 0.34 * lip_m
     mtex[:, :, 3] = 1.0
 
-    mimg = bpy.data.images.new("unit_hero_yukihime_mask", width=fsz, height=fsz, alpha=True)
-    mimg.pixels.foreach_set(mtex.ravel())
-    mimg.filepath_raw = str(MASK_TEX_PATH)
-    mimg.file_format = "PNG"
-    mimg.save()
+    hd_mask_src = HERO_RAW_DIR / "unit_hero_yukihime_mask_hd.png"
+    if hd_mask_src.exists():
+        import shutil
+        shutil.copy2(hd_mask_src, MASK_TEX_PATH)
+        print(f"  [Yukihime Mask] Loaded Master Manga Frost Empress HD texture -> {MASK_TEX_PATH}", flush=True)
+    else:
+        mimg = bpy.data.images.new("unit_hero_yukihime_mask", width=fsz, height=fsz, alpha=True)
+        mimg.pixels.foreach_set(mtex.ravel())
+        mimg.filepath_raw = str(MASK_TEX_PATH)
+        mimg.file_format = "PNG"
+        mimg.save()
 
 
 def make_mat(name: str, rgba: tuple[float, float, float, float], rough: float = 0.55,
@@ -612,37 +618,55 @@ def build_yukihime_head_and_hair(arm: bpy.types.Object, inv_arm: Matrix) -> bpy.
         else ({"head": 0.40, "neck": 0.45, "chest": 0.15} if (arm.matrix_world @ lc).z > 1.52 else {"neck": 0.45, "chest": 0.55})
     ))
 
-    # Sculpted 3D Ceremonial Frost Empress Porcelain Mask (`Yukihime_Mask`) + Ice-Crystal Tiara Diadem
+    # Sculpted 3D Aristocratic Japanese Noh / Frost Empress Porcelain Mask (`Yukihime_Mask`) —
+    # classical slender heart/V-jawed porcelain contour (ZERO egg-dome bulge!) + Ice-Crystal Empress Diadem
     bm_m = bmesh.new()
-    m_nu, m_nv = 26, 22
+    m_nu, m_nv = 30, 26
     m_grid: list[list[Vector]] = []
     for i in range(m_nu):
         ut = i / (m_nu - 1)
-        theta = (ut - 0.5) * math.pi * 0.98
+        su = (ut - 0.5) * 2.0  # -1..+1
+        au = abs(su)
         row = []
         for j in range(m_nv):
-            vt = j / (m_nv - 1)
-            phi = (vt - 0.5) * math.pi * 0.92
-            cphi = math.cos(phi)
-            jaw_t = 1.0 if phi >= 0.0 else max(0.58, 1.0 + math.sin(phi) * 0.34)
-            nose_ridge = max(0.0, 1.0 - abs(theta) / 0.28) * max(0.0, math.sin(max(0.0, min(1.0, (0.62 - vt) / 0.38)) * math.pi))
-            lx = math.sin(theta) * cphi * 0.112 * jaw_t
-            ly = -math.cos(theta) * cphi * 0.116 - nose_ridge * 0.015 - 0.009
-            lz = math.sin(phi) * 0.130
-            row.append(inv_arm @ Vector((cx + lx, cy + ly, cz + lz)))
+            vt = j / (m_nv - 1)  # 0=chin bottom, 1=forehead top
+            # Aristocratic Noh silhouette: delicate tapered V-chin (0.28) -> slender cheek curve -> graceful brow (0.94)
+            if vt < 0.44:
+                t_jaw = vt / 0.44
+                width_p = 0.28 + 0.74 * (t_jaw ** 0.72)
+            elif vt < 0.80:
+                t_mid = (vt - 0.44) / 0.36
+                width_p = 1.02 - 0.08 * t_mid
+            else:
+                t_top = (vt - 0.80) / 0.20
+                width_p = 0.94 - 0.24 * (t_top ** 1.45)
+
+            z_local = (vt - 0.50) * 0.254
+            if vt < 0.22:
+                z_local -= (1.0 - au) * (1.0 - vt / 0.22) * 0.012  # delicate sculpted V-chin tip
+
+            lx = su * 0.110 * width_p
+
+            # Classical flatter Japanese Noh front face plane (NO bulging egg curve!)
+            edge_wrap = (au ** 1.85) * 0.068
+            forehead_curve = max(0.0, vt - 0.76) * 0.042
+            # Delicate straight aristocratic nose bridge & tip
+            nose_bridge = max(0.0, 1.0 - au / 0.20) * max(0.0, 1.0 - abs(vt - 0.43) / 0.22) * 0.018
+            # Refined slender cheekbones + subtle concave eye sockets
+            cheek = max(0.0, 1.0 - abs(au - 0.54) / 0.30) * max(0.0, 1.0 - abs(vt - 0.44) / 0.20) * 0.011
+            eye_hollow = max(0.0, 1.0 - ((au - 0.40) / 0.24) ** 2 - ((vt - 0.56) / 0.12) ** 2) * 0.008
+
+            ly = -0.114 + edge_wrap + forehead_curve - nose_bridge - cheek + eye_hollow
+            row.append(inv_arm @ Vector((cx + lx, cy + ly, cz + z_local)))
         m_grid.append(row)
 
     bm_add_ribbon_sheet(bm_m, m_grid, thickness=0.010, u_scale=1.0, v_scale=1.0)
     m_uv = bm_m.loops.layers.uv.verify()
     bm_m.faces.ensure_lookup_table()
+    # Direct 0..1 parametric UVs from bm_add_ribbon_sheet align the 1024x1024 Frost Empress artwork cleanly!
     for f in bm_m.faces:
         f.material_index = 0
         f.smooth = True
-        for lp in f.loops:
-            wp = arm.matrix_world @ lp.vert.co
-            dx = (wp.x - cx) / 0.112
-            dz = (wp.z - cz) / 0.130
-            lp[m_uv].uv = (max(0.02, min(0.98, 0.5 + dx * 0.44)), max(0.02, min(0.98, 0.5 + dz * 0.46)))
 
     # Regal 3-Spire Frosted Ice-Crystal Empress Diadem resting seamlessly along top rim of mask (mat_idx = 1)
     f_dia0 = len(bm_m.faces)

@@ -411,6 +411,10 @@ func process_events(events: Array, sound_mgr: Node = null, unit_lookup: Callable
 					sound_mgr.call("play_sim_event", ev_type, resolved_kind)
 				else:
 					sound_mgr.play_sim_event(ev_type)
+			elif sound_mgr.has_method("notify_combat_event"):
+				# Even if SFX is distance-culled (>58m), local-clan combat STILL switches BGM to Sengoku Battle!
+				if ev_team == local_team and ev_type in ["melee_hit", "arrow_fired", "fire_arrow_fired", "musket_fired", "ozutsu_fired", "charge_impact", "iaido_crit", "unit_died", "under_attack", "cannon_explode", "ram_cart_explode"]:
+					sound_mgr.call("notify_combat_event", 1)
 
 		_dispatch_event(ev_type, pos, detail, attacker_info, ev_team, local_team)
 
@@ -754,11 +758,15 @@ func _dispatch_event(ev_type: String, pos: Vector3, detail: String = "", attacke
 			_spawn_particles(pos + Vector3(0.0, 1.1, 0.0), Color(0.96, 0.16, 0.18), 18, 0.8, 4.8, 1.5, 0.30, Vector3(0.0, 1.0, 0.0), 0.55, ParticleKind.FLAME)
 			_spawn_light(pos + Vector3(0.0, 1.8, 0.0), Color(0.98, 0.14, 0.16), 5.5, 12.0, 0.45)
 
-		# ---------------- HERO YUKIHIME (FROST EMPRESS) ----------------
+		# ---------------- HERO YUKIHIME (FROST EMPRESS — v1.2.4 UPGRADED CRYSTALLINE VFX) ----------------
 		"hero_yukihime_slash":
-			_spawn_slash_arc(pos + Vector3(0.0, 1.15, 0.0), Color(0.76, 0.95, 1.0), 3.1, 0.30, 8.0)
-			_spawn_particles(pos + Vector3(0.0, 1.1, 0.0), Color(0.68, 0.94, 1.0), 12, 0.55, 4.4, -3.0, 0.24, Vector3(0.0, 1.0, 0.0), 0.42, ParticleKind.SHARD)
-			_spawn_light(pos + Vector3(0.0, 1.5, 0.0), Color(0.55, 0.90, 1.0), 4.2, 7.5, 0.26)
+			# Dual-layered razor frost crescent + glittering ice shards + cold mist burst
+			_spawn_slash_arc(pos + Vector3(0.0, 1.18, 0.0), Color(0.84, 0.98, 1.0), 3.45, 0.34, 8.2)
+			_spawn_slash_arc(pos + Vector3(0.0, 1.05, 0.0), Color(0.32, 0.84, 1.0), 2.75, 0.28, -6.5)
+			_spawn_starburst(pos + Vector3(0.0, 1.15, 0.0), Color(0.90, 0.99, 1.0), 2.25, 0.24, 3.0)
+			_spawn_particles(pos + Vector3(0.0, 1.12, 0.0), Color(0.76, 0.96, 1.0), 22, 0.65, 5.2, -3.2, 0.28, Vector3(0.0, 1.0, 0.0), 0.52, ParticleKind.SHARD)
+			_spawn_particles(pos + Vector3(0.0, 0.95, 0.0), Color(0.88, 0.97, 1.0), 10, 0.70, 2.4, 0.8, 0.45, Vector3(0.0, 1.0, 0.0), 0.55, ParticleKind.CLOUD)
+			_spawn_light(pos + Vector3(0.0, 1.6, 0.0), Color(0.55, 0.92, 1.0), 5.6, 9.5, 0.32)
 
 		"hero_yukihime_lance":
 			var start_p := pos + Vector3(0.0, 1.25, 0.0)
@@ -770,41 +778,55 @@ func _dispatch_event(ev_type: String, pos: Vector3, detail: String = "", attacke
 				var ty: float = float(_terrain_sampler.call(tx, tz)) if _terrain_sampler.is_valid() else pos.y
 				tip_pos = Vector3(tx, ty + 1.05, tz)
 			spawn_yukihime_frost_spear(start_p, tip_pos)
-			var steps := 7
+			var steps := 9
 			for si in range(steps + 1):
 				var t := float(si) / float(steps)
 				var sp := start_p.lerp(tip_pos, t)
-				_spawn_starburst(sp, Color(0.78, 0.96, 1.0), 1.65, 0.38, 2.8)
-				_spawn_particles(sp, Color(0.55, 0.92, 1.0), 8, 0.45, 3.8, -1.5, 0.26, Vector3(0.0, 1.0, 0.0), 0.50, ParticleKind.SHARD)
-			_spawn_ring(pos + Vector3(0.0, 0.20, 0.0), Color(0.58, 0.92, 1.0), 0.5, 4.0, 0.48, 2.5, _tex_enso_ring, 4.0)
-			_spawn_light(pos.lerp(tip_pos, 0.45), Color(0.58, 0.92, 1.0), 8.5, 13.0, 0.52)
-			_spawn_ono(pos + Vector3(0.0, 2.8, 0.0), "氷槍!", Color(0.78, 0.97, 1.0), Color(0.28, 0.72, 0.98), 1.32, 0.95)
+				_spawn_starburst(sp, Color(0.84, 0.98, 1.0), 1.95, 0.42, 3.1)
+				_spawn_particles(sp, Color(0.60, 0.94, 1.0), 12, 0.55, 4.4, -1.8, 0.30, Vector3(0.0, 1.0, 0.0), 0.60, ParticleKind.SHARD)
+				if si % 2 == 0:
+					_spawn_ring(Vector3(sp.x, sp.y - 0.85, sp.z), Color(0.62, 0.94, 1.0), 0.35, 2.5, 0.44, 2.6, _tex_enso_ring, 4.5 if si % 4 == 0 else -4.5)
+			_spawn_ring(pos + Vector3(0.0, 0.20, 0.0), Color(0.58, 0.94, 1.0), 0.6, 4.8, 0.54, 2.8, _tex_solar_mandala, 4.2)
+			_spawn_ring(Vector3(tip_pos.x, tip_pos.y - 0.85, tip_pos.z), Color(0.84, 0.99, 1.0), 0.5, 4.2, 0.52, 3.0, _tex_enso_ring, -5.0)
+			_spawn_light(pos.lerp(tip_pos, 0.45), Color(0.60, 0.94, 1.0), 10.5, 16.0, 0.62)
+			_spawn_ono(pos + Vector3(0.0, 2.8, 0.0), "氷槍!", Color(0.82, 0.98, 1.0), Color(0.28, 0.72, 0.98), 1.38, 0.98)
 
 		"hero_yukihime_ward":
-			# Shiva's Guard expanding multi-ring frost wave + crystalline mandala + snowflake shimmer
-			_spawn_ring(pos + Vector3(0.0, 0.20, 0.0), Color(0.62, 0.94, 1.0), 0.6, 8.2, 0.78, 2.7, _tex_enso_ring, -3.6)
-			_spawn_ring(pos + Vector3(0.0, 0.36, 0.0), Color(0.90, 0.99, 1.0), 0.45, 6.8, 0.68, 2.5, _tex_solar_mandala, 4.2, 0.35)
-			_spawn_ring(pos + Vector3(0.0, 0.55, 0.0), Color(0.45, 0.88, 1.0), 0.35, 5.2, 0.56, 2.3, _tex_enso_ring, -5.0, 0.55)
-			_spawn_particles(pos + Vector3(0.0, 1.1, 0.0), Color(0.86, 0.98, 1.0), 30, 2.4, 5.2, 0.3, 0.34, Vector3(0.0, 1.0, 0.0), 0.85, ParticleKind.SHARD)
-			_spawn_particles(pos + Vector3(0.0, 1.2, 0.0), Color(0.72, 0.95, 1.0), 18, 2.0, 3.8, 0.9, 0.36, Vector3(0.0, 1.0, 0.0), 0.80, ParticleKind.PETAL)
-			_spawn_light(pos + Vector3(0.0, 2.0, 0.0), Color(0.65, 0.94, 1.0), 7.8, 13.5, 0.68)
-			_spawn_ono(pos + Vector3(0.0, 2.9, 0.0), "氷盾!", Color(0.82, 0.98, 1.0), Color(0.32, 0.78, 1.0), 1.32, 0.95)
+			# Empress Frost Prism Shield: layered crystalline mandala + rising icy pillar shimmer + snow petals
+			_spawn_energy_pillar(pos, 5.2, Color(0.84, 0.98, 1.0), Color(0.32, 0.84, 1.0), 1.85, 0.75)
+			_spawn_ring(pos + Vector3(0.0, 0.20, 0.0), Color(0.62, 0.95, 1.0), 0.6, 8.6, 0.84, 2.9, _tex_enso_ring, -3.8)
+			_spawn_ring(pos + Vector3(0.0, 0.38, 0.0), Color(0.92, 0.99, 1.0), 0.50, 7.2, 0.74, 2.7, _tex_solar_mandala, 4.5, 0.38)
+			_spawn_ring(pos + Vector3(0.0, 0.60, 0.0), Color(0.45, 0.88, 1.0), 0.38, 5.6, 0.62, 2.5, _tex_enso_ring, -5.2, 0.62)
+			_spawn_particles(pos + Vector3(0.0, 1.15, 0.0), Color(0.88, 0.99, 1.0), 42, 2.8, 5.8, 0.3, 0.36, Vector3(0.0, 1.0, 0.0), 0.95, ParticleKind.SHARD)
+			_spawn_particles(pos + Vector3(0.0, 1.25, 0.0), Color(0.76, 0.96, 1.0), 26, 2.4, 4.2, 1.1, 0.38, Vector3(0.0, 1.0, 0.0), 0.92, ParticleKind.PETAL)
+			_spawn_light(pos + Vector3(0.0, 2.2, 0.0), Color(0.68, 0.96, 1.0), 9.4, 16.0, 0.76)
+			_spawn_ono(pos + Vector3(0.0, 2.95, 0.0), "氷盾!", Color(0.86, 0.99, 1.0), Color(0.32, 0.78, 1.0), 1.38, 0.98)
 
 		"hero_yukihime_blizzard":
-			_spawn_ring(pos + Vector3(0.0, 0.22, 0.0), Color(0.55, 0.90, 1.0), 0.8, 6.2, 0.78, 2.6, _tex_enso_ring, 4.5)
-			_spawn_particles(pos + Vector3(0.0, 1.2, 0.0), Color(0.82, 0.97, 1.0), 34, 3.8, 5.8, -1.6, 0.36, Vector3(0.0, 1.0, 0.0), 0.95, ParticleKind.SHARD)
-			_spawn_light(pos + Vector3(0.0, 2.4, 0.0), Color(0.55, 0.90, 1.0), 8.2, 14.5, 0.72)
-			_spawn_ono(pos + Vector3(0.0, 3.1, 0.0), "氷嵐!", Color(0.75, 0.96, 1.0), Color(0.24, 0.68, 0.98), 1.38, 1.05)
+			_spawn_ring(pos + Vector3(0.0, 0.22, 0.0), Color(0.55, 0.92, 1.0), 0.8, 6.8, 0.86, 2.9, _tex_solar_mandala, 4.8)
+			_spawn_ring(pos + Vector3(0.0, 0.36, 0.0), Color(0.88, 0.99, 1.0), 0.6, 5.8, 0.74, 2.6, _tex_enso_ring, -5.2, 0.5)
+			_spawn_particles(pos + Vector3(0.0, 1.4, 0.0), Color(0.86, 0.98, 1.0), 48, 4.4, 6.4, -1.8, 0.38, Vector3(0.0, 1.0, 0.0), 1.08, ParticleKind.SHARD)
+			_spawn_particles(pos + Vector3(0.0, 1.6, 0.0), Color(0.88, 0.97, 1.0), 24, 4.0, 3.6, 0.6, 0.78, Vector3(0.0, 1.0, 0.0), 1.20, ParticleKind.CLOUD)
+			_spawn_light(pos + Vector3(0.0, 2.6, 0.0), Color(0.58, 0.93, 1.0), 9.8, 16.5, 0.82)
+			_spawn_ono(pos + Vector3(0.0, 3.15, 0.0), "氷嵐!", Color(0.80, 0.98, 1.0), Color(0.24, 0.68, 0.98), 1.44, 1.08)
 
 		"hero_yukihime_zero":
 			spawn_yukihime_zero_crystal(pos)
-			_spawn_energy_pillar(pos, 11.5, Color(0.88, 0.99, 1.0), Color(0.28, 0.78, 1.0), 2.45, 1.35)
-			_spawn_ring(pos + Vector3(0.0, 0.22, 0.0), Color(0.76, 0.96, 1.0), 0.9, 11.2, 1.0, 3.2, _tex_enso_ring, -3.5)
-			_spawn_starburst(pos + Vector3(0.0, 1.8, 0.0), Color(0.92, 0.99, 1.0), 6.5, 0.48, 3.4)
-			_spawn_particles(pos + Vector3(0.0, 1.4, 0.0), Color(0.82, 0.97, 1.0), 42, 4.8, 8.2, -2.5, 0.42, Vector3(0.0, 1.0, 0.0), 1.15, ParticleKind.SHARD)
-			_spawn_decal(pos, _tex_crater, Vector3(14.0, 4.0, 14.0), Color(0.55, 0.90, 1.0, 0.78), 7.5)
-			_spawn_light(pos + Vector3(0.0, 3.2, 0.0), Color(0.78, 0.96, 1.0), 13.0, 22.0, 1.15)
-			_spawn_ono(pos + Vector3(0.0, 3.6, 0.0), "絶対零!", Color(0.95, 1.0, 1.0), Color(0.32, 0.82, 1.0), 1.56, 1.30)
+			# Ring of 6 erupting glacier spikes around the Absolute Zero epicenter!
+			for zi in range(6):
+				var zang := float(zi) * (TAU / 6.0)
+				var sp_pos := pos + Vector3(cos(zang) * 4.4, 0.0, sin(zang) * 4.4)
+				_spawn_energy_pillar(sp_pos, 5.5, Color(0.80, 0.97, 1.0), Color(0.24, 0.76, 1.0), 0.72, 1.15)
+				_spawn_starburst(sp_pos + Vector3(0.0, 1.6, 0.0), Color(0.92, 0.99, 1.0), 3.4, 0.44, 3.2)
+			_spawn_energy_pillar(pos, 13.0, Color(0.92, 1.0, 1.0), Color(0.28, 0.80, 1.0), 2.75, 1.48)
+			_spawn_ring(pos + Vector3(0.0, 0.22, 0.0), Color(0.76, 0.97, 1.0), 0.9, 12.2, 1.10, 3.4, _tex_solar_mandala, -3.8)
+			_spawn_ring(pos + Vector3(0.0, 0.34, 0.0), Color(0.92, 1.0, 1.0), 0.6, 10.6, 0.96, 3.2, _tex_enso_ring, 4.4, 0.4)
+			_spawn_starburst(pos + Vector3(0.0, 1.9, 0.0), Color(0.95, 1.0, 1.0), 7.4, 0.54, 3.6)
+			_spawn_particles(pos + Vector3(0.0, 1.5, 0.0), Color(0.86, 0.98, 1.0), 60, 5.4, 9.2, -2.5, 0.44, Vector3(0.0, 1.0, 0.0), 1.30, ParticleKind.SHARD)
+			_spawn_particles(pos + Vector3(0.0, 1.2, 0.0), Color(0.86, 0.97, 1.0), 26, 4.6, 4.2, 0.8, 0.92, Vector3(0.0, 1.0, 0.0), 1.35, ParticleKind.CLOUD)
+			_spawn_decal(pos, _tex_crater, Vector3(15.5, 4.0, 15.5), Color(0.58, 0.92, 1.0, 0.82), 8.5)
+			_spawn_light(pos + Vector3(0.0, 3.4, 0.0), Color(0.80, 0.97, 1.0), 15.0, 26.0, 1.30)
+			_spawn_ono(pos + Vector3(0.0, 3.8, 0.0), "絶対零!", Color(0.96, 1.0, 1.0), Color(0.32, 0.82, 1.0), 1.62, 1.35)
 
 		# ---------------- TROJAN RAM BOMB CART ----------------
 		"ram_cart_explode":

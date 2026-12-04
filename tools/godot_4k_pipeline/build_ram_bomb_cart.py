@@ -205,11 +205,27 @@ def harness_two_draft_horses(horse_l_arm: bpy.types.Object, mat_tack: bpy.types.
             break
 
     assert horse_r_arm is not None, "Second horse armature failed to import"
-    # Whitelist ONLY horse_r_arm + its horse-anatomy children (prevents Blender parent-delete leak!)
+    # Identify horse-anatomy meshes on horse_l_arm by vertex count (100% immune to Blender .011 -> .055 rename!)
+    l_role_by_vcount: dict[int, str] = {}
+    for o in list(bpy.data.objects):
+        if o.parent == horse_l_arm and o.type == "MESH":
+            n = o.name
+            vc = len(o.data.vertices)
+            if n.startswith("Cubo.003") or n.startswith("Cubo.054"):
+                continue  # war armor/saddle — strip!
+            elif n.startswith("Cubo.002") or n.startswith("Cubo.017"):
+                l_role_by_vcount[vc] = "HAIR"
+            elif n.startswith("Plano.006"):
+                l_role_by_vcount[vc] = "BRIDLE"
+            elif n.startswith("Cubo.011"):
+                l_role_by_vcount[vc] = "BODY"
+    print(f"  [DraftHorses] Left-horse anatomy vertex-count signature: {l_role_by_vcount}", flush=True)
+
+    # Whitelist ONLY horse_r_arm + its horse-anatomy children using exact vertex-count signature!
     keep_horse_r = {horse_r_arm}
     for o in added:
         if o.parent == horse_r_arm and o.type == "MESH":
-            if o.name.startswith("Cubo.011") or o.name.startswith("Cubo.002") or o.name.startswith("Cubo.017") or o.name.startswith("Plano.006"):
+            if len(o.data.vertices) in l_role_by_vcount:
                 keep_horse_r.add(o)
     for o in list(added):
         if o not in keep_horse_r and o.name in [x.name for x in bpy.data.objects]:
@@ -232,25 +248,30 @@ def harness_two_draft_horses(horse_l_arm: bpy.types.Object, mat_tack: bpy.types.
     for arm_obj, side_tag, loc, coat_mat in horse_configs:
         arm_obj.location = loc
         arm_obj.scale = (horse_scale, horse_scale, horse_scale)
+        hair_idx = 0
         for child in list(bpy.data.objects):
             if child.parent != arm_obj or child.type != "MESH":
                 continue
-            cname = child.name
-            if cname.startswith("Cubo.003") or cname.startswith("Cubo.054"):
+            vc = len(child.data.vertices)
+            role = l_role_by_vcount.get(vc, "")
+            if not role:
                 bpy.data.objects.remove(child, do_unlink=True)
                 continue
             for p in child.data.polygons:
                 p.use_smooth = True
             child.data.materials.clear()
-            if cname.startswith("Cubo.002") or cname.startswith("Cubo.017"):
+            if role == "HAIR":
+                hair_idx += 1
                 child.data.materials.append(mat_mane)
-                child.name = f"DraftHorse_Hair_{side_tag}_{cname.split('.')[0]}"
-            elif cname.startswith("Plano.006"):
+                child.name = f"DraftHorse_Hair_{side_tag}_{hair_idx}"
+            elif role == "BRIDLE":
                 child.data.materials.append(mat_tack)
                 child.name = f"DraftHorse_Bridle_{side_tag}"
             else:
                 child.data.materials.append(coat_mat)
                 child.name = f"DraftHorse_Body_{side_tag}"
+
+        assert bpy.data.objects.get(f"DraftHorse_Body_{side_tag}") is not None, f"DraftHorse_Body_{side_tag} missing!"
 
         bpy.context.view_layer.update()
         deps.update()
@@ -372,8 +393,24 @@ def place_three_rams_in_cargo_bed(mat_horn: bpy.types.Material, mat_tack: bpy.ty
         hobj = bpy.data.objects.new(f"Ram_Horns_{idx}", hmesh)
         bpy.context.scene.collection.objects.link(hobj)
         hobj.data.materials.append(mat_horn)
-        hobj.parent = root_parent
-        hobj.matrix_parent_inverse = root_parent.matrix_world.inverted()
+        if arm_obj is not None and "Head" in arm_obj.data.bones:
+            # Parent horns directly to the ram's Head bone so they move 1:1 with breathing & head turns!
+            pb_head = arm_obj.pose.bones["Head"]
+            bone_world_m = arm_obj.matrix_world @ pb_head.matrix
+            inv_head_m = bone_world_m.inverted()
+            for v in hobj.data.vertices:
+                v.co = inv_head_m @ v.co
+            hobj.data.update()
+            hobj.parent = arm_obj
+            hobj.parent_type = "BONE"
+            hobj.parent_bone = "Head"
+            hobj.matrix_parent_inverse = Matrix.Identity(4)
+            hobj.location = (0.0, 0.0, 0.0)
+            hobj.rotation_euler = (0.0, 0.0, 0.0)
+            hobj.scale = (1.0, 1.0, 1.0)
+        else:
+            hobj.parent = root_parent
+            hobj.matrix_parent_inverse = root_parent.matrix_world.inverted()
 
 
 def style_coachman(coach_arm: bpy.types.Object) -> Vector:

@@ -238,11 +238,17 @@ def generate_tanzen_textures() -> None:
     mtex[:, :, :3] = mtex[:, :, :3] * (1.0 - ink_m[:, :, None]) + 0.05 * ink_m[:, :, None]
     mtex[:, :, 3] = 1.0
 
-    mimg = bpy.data.images.new("unit_hero_tanzen_mask", width=fsz, height=fsz, alpha=True)
-    mimg.pixels.foreach_set(mtex.ravel())
-    mimg.filepath_raw = str(MASK_TEX_PATH)
-    mimg.file_format = "PNG"
-    mimg.save()
+    hd_mask_src = HERO_RAW_DIR / "unit_hero_tanzen_mask_hd.png"
+    if hd_mask_src.exists():
+        import shutil
+        shutil.copy2(hd_mask_src, MASK_TEX_PATH)
+        print(f"  [Tanzen Mask] Loaded Master Manga Kitsune HD texture -> {MASK_TEX_PATH}", flush=True)
+    else:
+        mimg = bpy.data.images.new("unit_hero_tanzen_mask", width=fsz, height=fsz, alpha=True)
+        mimg.pixels.foreach_set(mtex.ravel())
+        mimg.filepath_raw = str(MASK_TEX_PATH)
+        mimg.file_format = "PNG"
+        mimg.save()
 
 
 def make_mat(name: str, rgba: tuple[float, float, float, float], rough: float = 0.55,
@@ -539,59 +545,85 @@ def build_tanzen_head_and_collar(arm: bpy.types.Object, inv_arm: Matrix) -> bpy.
     c_obj.data.materials.append(mat_collar_trim)
     c_obj.data.materials.append(mat_brass)
 
-    # Sculpted 3D Japanese Kitsune Warding Mask (`Tanzen_Mask`) with fox muzzle, pointed ears & crimson silk tie cord
+    # Sculpted 3D Angular Japanese Kitsune Fox Mask (`Tanzen_Mask`) — crisp non-egg fox silhouette with
+    # broad temples, faceted cheekbones, projecting triangular fox muzzle, pointed V-chin & swept fox ears!
     bm_m = bmesh.new()
-    m_nu, m_nv = 26, 22
+    m_nu, m_nv = 30, 26
     m_grid: list[list[Vector]] = []
     for i in range(m_nu):
         ut = i / (m_nu - 1)
-        theta = (ut - 0.5) * math.pi * 1.04
+        su = (ut - 0.5) * 2.0  # -1..+1 left to right
+        au = abs(su)
         row = []
         for j in range(m_nv):
-            vt = j / (m_nv - 1)
-            phi = (vt - 0.5) * math.pi * 0.94
-            cphi = math.cos(phi)
-            jaw_t = 1.0 if phi >= 0.0 else max(0.62, 1.0 + math.sin(phi) * 0.32)
-            muzzle = max(0.0, math.cos(theta * 1.4)) * max(0.0, math.sin((1.0 - abs(vt - 0.34) * 2.2) * math.pi * 0.5))
-            lx = math.sin(theta) * cphi * 0.120 * jaw_t
-            ly = -math.cos(theta) * cphi * 0.124 - muzzle * 0.026 - 0.010
-            lz = math.sin(phi) * 0.136 + (0.008 * abs(math.sin(theta)) if phi > 0.3 else 0.0)
-            row.append(inv_arm @ Vector((cx + lx, cy + ly, cz + lz)))
+            vt = j / (m_nv - 1)  # 0=chin bottom, 1=forehead top
+            # Non-egg Kitsune angular outline width profile:
+            # Sharp pointed V-chin (0.20) -> sleek angular jaw -> wide cheekbones (1.06) -> crisp temples (0.94)
+            if vt < 0.42:
+                t_jaw = vt / 0.42
+                width_p = 0.20 + 0.86 * (t_jaw ** 0.78)
+            elif vt < 0.76:
+                t_mid = (vt - 0.42) / 0.34
+                width_p = 1.06 - 0.08 * t_mid
+            else:
+                t_top = (vt - 0.76) / 0.24
+                width_p = 0.98 - 0.22 * (t_top ** 1.35)
+
+            # Vertical edge slight fox-brow peak at temples, sharp V drop at center chin
+            z_local = (vt - 0.50) * 0.268
+            if vt < 0.25:
+                z_local -= (1.0 - au) * (1.0 - vt / 0.25) * 0.018  # pointed fox chin tip!
+            if vt > 0.78:
+                z_local += (0.55 - abs(au - 0.52)) * (vt - 0.78) * 0.045  # subtle Kitsune brow arch
+
+            lx = su * 0.122 * width_p
+
+            # Depth profile: sculpted Japanese wooden Kitsune mask (NOT a balloon/egg sphere!)
+            # Moderate wrap-back along outer edges + pronounced triangular fox muzzle ridge + cheekbone facets
+            edge_wrap = (au ** 1.75) * 0.078
+            brow_slope = max(0.0, vt - 0.68) * 0.060
+            # Forward-projecting triangular fox snout peaking cleanly at nose (vt ~ 0.30, su = 0)
+            snout_v = max(0.0, 1.0 - abs(vt - 0.29) / 0.30)
+            snout_u = max(0.0, 1.0 - au / 0.62) ** 1.25
+            fox_muzzle = snout_v * snout_u * 0.046
+            # Crisp nasal bridge extending up between eyes
+            bridge = max(0.0, 1.0 - au / 0.22) * max(0.0, 1.0 - abs(vt - 0.48) / 0.22) * 0.014
+            # High angular cheekbones
+            cheek = max(0.0, 1.0 - abs(au - 0.58) / 0.32) * max(0.0, 1.0 - abs(vt - 0.46) / 0.22) * 0.016
+            # Subtle concave orbital sockets around eye cutouts
+            eye_hollow = max(0.0, 1.0 - ((au - 0.44) / 0.24) ** 2 - ((vt - 0.56) / 0.14) ** 2) * 0.010
+
+            ly = -0.118 + edge_wrap + brow_slope - fox_muzzle - bridge - cheek + eye_hollow
+            row.append(inv_arm @ Vector((cx + lx, cy + ly, cz + z_local)))
         m_grid.append(row)
 
     bm_add_ribbon_sheet(bm_m, m_grid, thickness=0.011, u_scale=1.0, v_scale=1.0)
     m_uv = bm_m.loops.layers.uv.verify()
     bm_m.faces.ensure_lookup_table()
+    # Map UVs directly from parametric grid (front/back sheet already carries exact 0..1 UVs from bm_add_ribbon_sheet!)
     for f in bm_m.faces:
         f.material_index = 0
         f.smooth = True
-        for lp in f.loops:
-            wp = arm.matrix_world @ lp.vert.co
-            dx = (wp.x - cx) / 0.120
-            dz = (wp.z - cz) / 0.136
-            u_m = max(0.02, min(0.98, 0.5 + dx * 0.44))
-            v_m = max(0.02, min(0.98, 0.5 + dz * 0.46))
-            lp[m_uv].uv = (u_m, v_m)
 
     # Twin crisp upright Kitsune fox ears rising cleanly from upper mask temples (with crimson inner facets)
     for sx in (-1.0, 1.0):
-        eb = Vector((cx + sx * 0.066, cy - 0.044, cz + 0.100))
-        etip = Vector((cx + sx * 0.094, cy - 0.018, cz + 0.236))
-        e_in = eb + Vector((-sx * 0.028, -0.006, 0.004))
-        e_out = eb + Vector((sx * 0.028, 0.012, -0.004))
+        eb = Vector((cx + sx * 0.072, cy - 0.056, cz + 0.112))
+        etip = Vector((cx + sx * 0.104, cy - 0.026, cz + 0.248))
+        e_in = eb + Vector((-sx * 0.030, -0.008, 0.004))
+        e_out = eb + Vector((sx * 0.030, 0.014, -0.004))
         e_back = eb + Vector((0.0, 0.036, 0.004))
-        e_front_in = eb + Vector((0.0, -0.016, 0.004))
+        e_front_in = eb + Vector((0.0, -0.018, 0.004))
         vi = bm_m.verts.new(inv_arm @ e_in)
         vo = bm_m.verts.new(inv_arm @ e_out)
         vb = bm_m.verts.new(inv_arm @ e_back)
         vf = bm_m.verts.new(inv_arm @ e_front_in)
-        vt = bm_m.verts.new(inv_arm @ etip)
-        for tri, midx in (((vi, vf, vt), 1), ((vf, vo, vt), 1), ((vo, vb, vt), 0), ((vb, vi, vt), 0)):
+        vt_e = bm_m.verts.new(inv_arm @ etip)
+        for tri, midx in (((vi, vf, vt_e), 1), ((vf, vo, vt_e), 1), ((vo, vb, vt_e), 0), ((vb, vi, vt_e), 0)):
             fe = bm_m.faces.new(tri)
             fe.material_index = midx
             fe.smooth = False
             for lp in fe.loops:
-                lp[m_uv].uv = (0.14 if sx < 0 else 0.86, 0.88)
+                lp[m_uv].uv = (0.06 if sx < 0 else 0.94, 0.94)
 
     # Braided crimson silk tie cord wrapping cleanly from mask temples around back of skull
     f_cord0 = len(bm_m.faces)
@@ -642,9 +674,28 @@ def build_tanzen_haori(arm: bpy.types.Object, inv_arm: Matrix) -> None:
             flare = (1.0 - max(0.0, (z - 0.34) / 0.50)) * 0.028 * math.sin(u_t * math.pi * 5.0)
             col.append(inv_arm @ Vector((x, y + flare, z)))
         grid.append(col)
-    bm_add_ribbon_sheet(bm, grid, thickness=0.018, u_scale=2.2, v_scale=1.6)
+    # 1) Coat body (strictly weighted ONLY to torso/hip/cape/thigh — NEVER to arms/forearms so zero hip spikes!)
+    bm_body = bmesh.new()
+    bm_add_ribbon_sheet(bm_body, grid, thickness=0.018, u_scale=2.2, v_scale=1.6)
 
-    # Tailored Demon-Hunter Haori sleeves fitted smoothly along actual arm_L/R -> forearm_L/R bone segments!
+    def coat_body_weights(local_co: Vector) -> dict[str, float]:
+        wp = arm.matrix_world @ local_co
+        z = wp.z
+        x = wp.x
+        if z > 1.38:
+            return {"chest": 0.85, "spine1": 0.15}
+        if z > 1.14:
+            return {"chest": 0.45, "spine1": 0.55}
+        if z > 0.92:
+            return {"hip": 0.55, "spine": 0.30, "cape1": 0.15}
+        if z > 0.66:
+            return {"hip": 0.35, "cape1": 0.35, "thigh_L" if x > 0.04 else ("thigh_R" if x < -0.04 else "cape2"): 0.30}
+        return {"cape2": 0.55, "cape3": 0.25, "thigh_L" if x > 0.03 else ("thigh_R" if x < -0.03 else "hip"): 0.20}
+
+    add_weighted_mesh("Tanzen_Haori", arm, bm_body, mat_haori, coat_body_weights)
+
+    # 2) Separate tailored Haori sleeves weighted EXCLUSIVELY to shoulder/arm/forearm bones!
+    bm_sleeves = bmesh.new()
     for side in (-1.0, 1.0):
         sh_pts = [
             Vector((side * 0.18, 0.02, 1.53)),
@@ -662,28 +713,17 @@ def build_tanzen_haori(arm: bpy.types.Object, inv_arm: Matrix) -> None:
                 pt = sp + Vector((math.cos(ang) * rad_w * 0.85, math.sin(ang) * rad_w * 0.92, math.sin(ang) * rad_w * 0.65 - droop))
                 col.append(inv_arm @ pt)
             sleeve_grid.append(col)
-        bm_add_ribbon_sheet(bm, sleeve_grid, thickness=0.012, u_scale=1.0, v_scale=0.8)
+        bm_add_ribbon_sheet(bm_sleeves, sleeve_grid, thickness=0.012, u_scale=1.0, v_scale=0.8)
 
-    def haori_weights(local_co: Vector) -> dict[str, float]:
+    def sleeve_weights(local_co: Vector) -> dict[str, float]:
         wp = arm.matrix_world @ local_co
         z = wp.z
         x = wp.x
-        # Detect sleeves along left/right arms
-        if abs(x) > 0.21 and z > 0.96:
-            if x > 0.0:
-                return {"arm_L": 0.45, "forearm_L": 0.55} if z < 1.34 else {"shoulder_L": 0.35, "arm_L": 0.65}
-            return {"arm_R": 0.45, "forearm_R": 0.55} if z < 1.34 else {"shoulder_R": 0.35, "arm_R": 0.65}
-        if z > 1.38:
-            return {"chest": 0.85, "spine1": 0.15}
-        if z > 1.14:
-            return {"chest": 0.45, "spine1": 0.55}
-        if z > 0.92:
-            return {"hip": 0.55, "spine": 0.30, "cape1": 0.15}
-        if z > 0.66:
-            return {"hip": 0.35, "cape1": 0.35, "thigh_L" if x > 0.04 else ("thigh_R" if x < -0.04 else "cape2"): 0.30}
-        return {"cape2": 0.55, "cape3": 0.25, "thigh_L" if x > 0.03 else ("thigh_R" if x < -0.03 else "hip"): 0.20}
+        if x > 0.0:
+            return {"arm_L": 0.45, "forearm_L": 0.55} if z < 1.34 else {"shoulder_L": 0.35, "arm_L": 0.65}
+        return {"arm_R": 0.45, "forearm_R": 0.55} if z < 1.34 else {"shoulder_R": 0.35, "arm_R": 0.65}
 
-    add_weighted_mesh("Tanzen_Haori", arm, bm, mat_haori, haori_weights)
+    add_weighted_mesh("Tanzen_Haori_Sleeves", arm, bm_sleeves, mat_haori, sleeve_weights)
 
 
 def build_tanzen_obi(arm: bpy.types.Object, inv_arm: Matrix) -> None:
@@ -802,7 +842,7 @@ def build_tanzen_katana_and_water_ribbon(arm: bpy.types.Object) -> None:
             f.material_index = 3  # hilt slot
 
         bm_t = bmesh.new()
-        bmesh.ops.create_cone(bm_t, cap_ends=True, cap_tris=False, segments=14, radius1=0.128, radius2=0.128, depth=0.030)
+        bmesh.ops.create_cone(bm_t, cap_ends=True, cap_tris=False, segments=16, radius1=0.058, radius2=0.058, depth=0.016)
         for v in bm_t.verts:
             v.co.z += 0.08
         for f in bm_t.faces:

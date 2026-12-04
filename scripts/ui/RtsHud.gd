@@ -6453,10 +6453,17 @@ func _build_cmd_building_deck(lp: Dictionary, rec: Dictionary) -> void:
 			if uname.is_empty():
 				uname = ukey
 			var age_req: int = int(umeta.get("age_req", 1))
+			var hero_dup_locked: bool = (bkind == 16 and _has_local_hero_kind(ukey))
 			var hero_cap_locked: bool = (bkind == 16 and hero_cap_cnt >= 2)
 			var age_locked: bool = (not is_training) and (cur_age < age_req)
-			var locked: bool = age_locked or hero_cap_locked
-			var lock_txt: String = "Лимит 2/2" if (hero_cap_locked and not age_locked) else ((Loc.t("Эпоха %s", "Age %s") % str(AGE_META[clampi(age_req, 1, 4)]["roman"])) if age_locked else "")
+			var locked: bool = age_locked or hero_cap_locked or hero_dup_locked
+			var lock_txt: String = ""
+			if age_locked:
+				lock_txt = Loc.t("Эпоха %s", "Age %s") % str(AGE_META[clampi(age_req, 1, 4)]["roman"])
+			elif hero_dup_locked:
+				lock_txt = Loc.t("Уже призван", "Summoned")
+			elif hero_cap_locked:
+				lock_txt = Loc.t("Лимит 2/2", "Cap 2/2")
 			var hk: String = "[%d]" % (ui + 1) if ui < 4 else ""
 			var is_demon_u: bool = ukey.begins_with("demon_")
 			if ui < 4:
@@ -6495,8 +6502,11 @@ func _build_cmd_building_deck(lp: Dictionary, rec: Dictionary) -> void:
 				"subtitle": u_sub,
 				"body": u_body,
 			}
-			if hero_cap_locked:
-				u_tip["status"] = "Лимит героев клана: 2 / 2 (нажмите чтобы освободить слот после гибели героя)"
+			if hero_dup_locked:
+				u_tip["status"] = Loc.t("Этот герой уже призван — второй герой клана должен быть другим!", "This hero is already summoned — your second clan hero must be a different hero!")
+				u_tip["status_col"] = Color(0.95, 0.56, 0.44)
+			elif hero_cap_locked:
+				u_tip["status"] = Loc.t("Лимит героев клана: 2 / 2 разных героя (слот освободится после гибели героя)", "Clan hero cap: 2 / 2 distinct heroes (a slot opens if a hero falls)")
 				u_tip["status_col"] = Color(0.95, 0.56, 0.44)
 			elif age_locked:
 				u_tip["status"] = "Требуется: %s" % lock_txt
@@ -12947,6 +12957,50 @@ func _count_local_heroes_total() -> int:
 				if qi_v is Dictionary:
 					cnt += int((qi_v as Dictionary).get("queue_count", 0))
 	return cnt
+
+
+func _has_local_hero_kind(ukey: String) -> bool:
+	if world == null or ukey.is_empty():
+		return false
+	var target_kind: int = -1
+	match ukey.to_lower():
+		"hero_onijutsu":
+			target_kind = 15
+		"hero_dzumamoto":
+			target_kind = 16
+		"hero_shiro":
+			target_kind = 17
+		"hero_tanzen":
+			target_kind = 30
+		"hero_yukihime":
+			target_kind = 31
+		_:
+			return false
+	var snap: Dictionary = world.latest_snapshot
+	var u_teams: PackedInt32Array = snap.get("unit_teams", PackedInt32Array())
+	var u_kinds: PackedInt32Array = snap.get("unit_kinds", PackedInt32Array())
+	var n: int = mini(u_teams.size(), u_kinds.size())
+	var lt: int = world.local_team
+	for i in range(n):
+		if u_teams[i] == lt and u_kinds[i] == target_kind:
+			return true
+	if world.sim_bridge != null and not _is_net_client() and world.sim_bridge.has_method("GetBuildingCommandInfo"):
+		var b_ids: PackedInt32Array = snap.get("bldg_ids", PackedInt32Array())
+		var b_teams: PackedInt32Array = snap.get("bldg_teams", PackedInt32Array())
+		var b_kinds: PackedInt32Array = snap.get("bldg_kinds", PackedInt32Array())
+		var bn: int = mini(b_ids.size(), mini(b_teams.size(), b_kinds.size()))
+		for bi in range(bn):
+			if b_teams[bi] == lt and b_kinds[bi] == 16:
+				var qi_v: Variant = world.sim_bridge.call("GetBuildingCommandInfo", b_ids[bi])
+				if qi_v is Dictionary:
+					var qd: Dictionary = qi_v as Dictionary
+					var q_keys: Array = qd.get("queue_unit_keys", [])
+					for qk in q_keys:
+						if str(qk).to_lower() == ukey.to_lower():
+							return true
+					if str(qd.get("training_unit_key", "")).to_lower() == ukey.to_lower():
+						return true
+	return false
 
 
 func _get_players_info_list(hud_st: Dictionary, snap: Dictionary) -> Array:

@@ -2464,12 +2464,33 @@ namespace KamisOfSengoku.Sim
             // retreating targets so windups never whiff behind a fleeing enemy!
             bool isMelee = IsMeleeOnlyAttacker(u.Kind);
             bool targetRetreating = isMelee && (target.Vx * target.Vx + target.Vz * target.Vz) > 0.25f;
-            float meleeEngagePad = isMelee ? (targetRetreating ? (u.Radius * 0.45f) : (u.Radius + 0.45f)) : 0f;
+            float meleeEngagePad = isMelee ? (targetRetreating ? (u.Radius * 0.55f) : (u.Radius + 0.50f)) : 0f;
             float range = GetEffectiveUnitRange(u) + target.Radius + meleeEngagePad;
-            if (dist <= range && dist >= stats.MinRange)
+
+            // Prevent MinRange deadlock (e.g. Ozutsu Dragon Cannon inside 5m): step back instead of marching INTO target!
+            if (stats.MinRange > 0f && dist < stats.MinRange)
+            {
+                float backDist = stats.MinRange + 2.0f;
+                float awayX = dist > 0.05f ? (u.X - target.X) / dist : -MathF.Sin(u.Rotation);
+                float awayZ = dist > 0.05f ? (u.Z - target.Z) / dist : -MathF.Cos(u.Rotation);
+                float rx = Math.Clamp(target.X + awayX * backDist, -MapData.MapHalf + 3f, MapData.MapHalf - 3f);
+                float rz = Math.Clamp(target.Z + awayZ * backDist, -MapData.MapHalf + 3f, MapData.MapHalf - 3f);
+                if (u.Stance != Stance.StandGround && Nav.IsWorldWalkable(rx, rz))
+                {
+                    if (u.Waypoints.Count == 0 || (Tick + u.Id) % 8 == 0)
+                        AssignUnitPath(u, rx, rz, false);
+                    MoveAlongWaypoints(u, stats, dt);
+                    return;
+                }
+                // Backed into wall/water or StandGround: allow defensive shot rather than freezing!
+            }
+
+            if (dist <= range)
             {
                 u.Vx = 0f; u.Vz = 0f;
-                u.Rotation = MathF.Atan2(target.X - u.X, target.Z - u.Z);
+                u.Waypoints.Clear();
+                if (dist > 0.001f)
+                    u.Rotation = MathF.Atan2(target.X - u.X, target.Z - u.Z);
                 if (u.AttackCooldown <= 0f)
                     StartAttackWindup(u, stats, target.Id, PendingTargetType.Unit);
                 else if (u.AnimState != UnitAnimState.Attack && u.AnimState != UnitAnimState.Attack2)
@@ -2477,11 +2498,16 @@ namespace KamisOfSengoku.Sim
             }
             else if (u.Stance != Stance.StandGround)
             {
-                if (isMelee && dist <= range + 3.0f && (IsUnitFlying(u) || Nav.HasWalkableLine(u.X, u.Z, target.X, target.Z)))
+                if (isMelee && dist <= range + 3.2f && (IsUnitFlying(u) || Nav.HasWalkableLine(u.X, u.Z, target.X, target.Z)))
                 {
-                    // Direct close-range pursuit waypoint updated every tick so melee duelists never orbit or lag behind moving targets!
+                    // Approach the target's melee edge (never march straight through its center!)
+                    float stopR = MathF.Max(0.35f, u.Radius + target.Radius * 0.85f);
+                    float dirX = dist > 0.001f ? (u.X - target.X) / dist : 0f;
+                    float dirZ = dist > 0.001f ? (u.Z - target.Z) / dist : 1f;
+                    float edgeX = target.X + dirX * MathF.Min(stopR, dist * 0.5f);
+                    float edgeZ = target.Z + dirZ * MathF.Min(stopR, dist * 0.5f);
                     u.Waypoints.Clear();
-                    u.Waypoints.Add(new Vec2(target.X, target.Z));
+                    u.Waypoints.Add(new Vec2(edgeX, edgeZ));
                 }
                 else if (u.Waypoints.Count == 0 || (Tick + u.Id) % 10 == 0)
                 {
@@ -4839,7 +4865,7 @@ namespace KamisOfSengoku.Sim
                         if (dr.Kind == UnitKind.KansaiDragon && dr.DragonOwnerHeroId == target.Id && dr.Hp > 0f)
                         {
                             dr.Hp = 0f; dr.AnimState = UnitAnimState.Death; dr.DeathTimer = 0f;
-                            EmitEvent(SimEventType.UnitDied, dr.Team, dr.X, dr.Y + 1.2f, dr.Z, dr.Id);
+                            EmitEvent(SimEventType.UnitDied, dr.Team, dr.X, dr.Y + 1.2f, dr.Z, dr.Id, EnumCodec.ToKey(dr.Kind));
                         }
                     }
                 }
@@ -4871,7 +4897,7 @@ namespace KamisOfSengoku.Sim
                 float xp = stats.IsAltarHero ? 120f : (target.Kind == UnitKind.Daimyo || target.Kind == UnitKind.Ozutsu) ? 75f : 35f;
                 GrantHeroXpNear(attackerTeam, target.X, target.Z, xp);
             }
-            EmitEvent(SimEventType.UnitDied, creditTeam, target.X, target.Y, target.Z, target.Id);
+            EmitEvent(SimEventType.UnitDied, creditTeam, target.X, target.Y, target.Z, target.Id, EnumCodec.ToKey(target.Kind));
         }
 
         private void ApplyKnockback(UnitEntity target, float fromX, float fromZ, float impulse)
@@ -5518,22 +5544,15 @@ namespace KamisOfSengoku.Sim
         {
             if (target.Hp <= 0f || !IsDemonUnit(target))
                 return false;
-            bool targetIsHero = GameData.GetUnit(target.Kind).IsAltarHero;
-            if (target.InvulnerableTimer > 0f && (targetIsHero || !guaranteed))
+            // Hero Onijutsu (and any Altar Hero) CANNOT be decapitated by Tanzen!
+            if (target.Kind == UnitKind.HeroOnijutsu || GameData.GetUnit(target.Kind).IsAltarHero)
+                return false;
+            if (target.InvulnerableTimer > 0f && !guaranteed)
                 return false;
             if (!guaranteed && _rng.NextInt(100) >= 30)
                 return false;
 
-            if (!targetIsHero)
-            {
-                ApplyDamageToUnit(target, target.Hp + 99999f, DamageType.Spirit, tanzen.Team, 0.40f, false, tanzen.Id);
-            }
-            else
-            {
-                float burst = guaranteed ? MathF.Max(target.MaxHp * 0.58f, 280f) : 140f;
-                if (target.Hp <= target.MaxHp * 0.45f) burst = target.Hp + 99999f;
-                ApplyDamageToUnit(target, burst, DamageType.Spirit, tanzen.Team, 0.36f, false, tanzen.Id);
-            }
+            ApplyDamageToUnit(target, target.Hp + 99999f, DamageType.Spirit, tanzen.Team, 0.40f, false, tanzen.Id);
             EmitEvent(SimEventType.HeroTanzenDecapitate, tanzen.Team, target.X, target.Y + 1.15f, target.Z, tanzen.Id, target.Id.ToString());
             return true;
         }
@@ -5660,43 +5679,42 @@ namespace KamisOfSengoku.Sim
                     u.TanzenLeapIsSkill1 = false;
                     u.TanzenLeapTargetId = -1;
 
-                    _spatial.QueryRadius(u.X, u.Z, 4.2f, Units, _cleaveScratch);
-                    CopySpatialUnits(_cleaveScratch, _cleaveTargets);
-                    // Decapitate at most ONE Demon per leap (prefer focused target, else closest Demon).
-                    UnitEntity? singleDecapTarget = null;
-                    float bestDecapDist = float.MaxValue;
-                    for (int k = 0; k < _cleaveTargets.Count; k++)
+                    // Skill 1 / Leap: STRICTLY SINGLE-TARGET ONLY (ZERO AoE splash!)
+                    UnitEntity? singleTarget = null;
+                    if (leapTargetId >= 0 && _unitById.TryGetValue(leapTargetId, out var ltExact) &&
+                        ltExact.Hp > 0f && ltExact.GarrisonedInId < 0 &&
+                        AreTeamsHostile(u.Team, ltExact.Team) && !IsAirborneUnit(ltExact) &&
+                        Hypot(ltExact.X - u.X, ltExact.Z - u.Z) <= 4.6f + ltExact.Radius * 0.5f)
                     {
-                        var e = _cleaveTargets[k];
-                        if (e.Hp <= 0f || e.GarrisonedInId >= 0 || !AreTeamsHostile(u.Team, e.Team) ||
-                            IsAirborneUnit(e) || !IsDemonUnit(e)) continue;
-                        float d = Hypot(e.X - u.X, e.Z - u.Z);
-                        if (d > 4.0f + e.Radius * 0.5f) continue;
-                        if (e.Id == leapTargetId)
+                        singleTarget = ltExact;
+                    }
+                    else
+                    {
+                        _spatial.QueryRadius(u.X, u.Z, 4.2f, Units, _cleaveScratch);
+                        CopySpatialUnits(_cleaveScratch, _cleaveTargets);
+                        float bestDist = float.MaxValue;
+                        for (int k = 0; k < _cleaveTargets.Count; k++)
                         {
-                            singleDecapTarget = e;
-                            break;
-                        }
-                        if (d < bestDecapDist)
-                        {
-                            bestDecapDist = d;
-                            singleDecapTarget = e;
+                            var e = _cleaveTargets[k];
+                            if (e.Hp <= 0f || e.GarrisonedInId >= 0 || !AreTeamsHostile(u.Team, e.Team) || IsAirborneUnit(e)) continue;
+                            float d = Hypot(e.X - u.X, e.Z - u.Z);
+                            if (d > 4.0f + e.Radius * 0.5f) continue;
+                            if (d < bestDist)
+                            {
+                                bestDist = d;
+                                singleTarget = e;
+                            }
                         }
                     }
 
-                    for (int k = 0; k < _cleaveTargets.Count; k++)
+                    if (singleTarget != null)
                     {
-                        var e = _cleaveTargets[k];
-                        if (e.Hp <= 0f || e.GarrisonedInId >= 0 || !AreTeamsHostile(u.Team, e.Team) || IsAirborneUnit(e)) continue;
-                        if (Hypot(e.X - u.X, e.Z - u.Z) <= 4.0f + e.Radius * 0.5f)
+                        bool decapitated = IsDemonUnit(singleTarget) && TryTanzenDecapitateDemon(u, singleTarget, guaranteed: true);
+                        if (!decapitated)
                         {
-                            bool decapitated = ReferenceEquals(e, singleDecapTarget) && TryTanzenDecapitateDemon(u, e, guaranteed: true);
-                            if (!decapitated)
-                            {
-                                float leapDmg = MathF.Round(ComputeUnitAttackOutput(u, e).damage * 2.0f);
-                                ApplyDamageToUnit(e, leapDmg, DamageType.Melee, u.Team, 0.34f, false, u.Id);
-                                if (e.Hp > 0f) ApplyKnockback(e, u.X, u.Z, 5.4f);
-                            }
+                            float leapDmg = MathF.Round(ComputeUnitAttackOutput(u, singleTarget).damage * 2.0f);
+                            ApplyDamageToUnit(singleTarget, leapDmg, DamageType.Melee, u.Team, 0.34f, false, u.Id);
+                            if (singleTarget.Hp > 0f) ApplyKnockback(singleTarget, u.X, u.Z, 5.4f);
                         }
                     }
                     u.HeroCastAnimState = UnitAnimState.Attack2;

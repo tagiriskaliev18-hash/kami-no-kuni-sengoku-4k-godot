@@ -2496,6 +2496,30 @@ namespace KamisOfSengoku.Sim
                     target.Team != TeamConstants.NeutralEdoia && target.Team != TeamConstants.NeutralQuest;
                 if (!cartCanTarget && !allowPartnerManual && !AreTeamsHostile(u.Team, target.Team)) continue;
 
+                bool sameTargetRepeat = !queued && u.Order.Kind == OrderKind.AttackUnit && u.Order.TargetId == targetId;
+                if (sameTargetRepeat)
+                {
+                    // Spam-clicking the SAME target must NEVER disrupt an active swing, windup, or pursuit path!
+                    u.QueuedOrders.Clear();
+                    u.IsAutoAcquireOrder = false;
+                    u.HasGuardPos = false;
+                    u.HasFinalFacing = false;
+                    u.FormationMoveSpeedCap = 0f;
+                    u.Order.TargetPos = new Vec2(target.X, target.Z);
+                    u.Order.AllowPartnerAttack |= allowPartnerManual;
+                    float curDist = Hypot(target.X - u.X, target.Z - u.Z);
+                    float effRng = GetEffectiveUnitRange(u) + target.Radius + (IsMeleeOnlyAttacker(u.Kind) ? (u.Radius + 0.45f) : 0f);
+                    if (curDist <= effRng)
+                    {
+                        u.Waypoints.Clear();
+                    }
+                    else if (u.Waypoints.Count == 0 && u.PendingAttackTimer <= 0f)
+                    {
+                        AssignUnitPath(u, target.X, target.Z, false);
+                    }
+                    continue;
+                }
+
                 var atkOrder = new UnitOrder
                 {
                     Kind = OrderKind.AttackUnit,
@@ -2510,6 +2534,8 @@ namespace KamisOfSengoku.Sim
                     continue;
                 }
                 if (!queued) u.QueuedOrders.Clear();
+                if (u.PendingAttackTimer > 0f && (u.PendingAttackTargetType != PendingTargetType.Unit || u.PendingAttackTargetId != targetId))
+                    CancelPendingAttack(u);
                 u.IsAutoAcquireOrder = false;
                 u.HasGuardPos = false;
                 u.HasFinalFacing = false;
@@ -2522,7 +2548,12 @@ namespace KamisOfSengoku.Sim
                     u.PreFleeGatherNodeId = -1;
                     u.PreFleeEnterpriseId = -1;
                 }
-                AssignUnitPath(u, target.X, target.Z, false);
+                float dToTgt = Hypot(target.X - u.X, target.Z - u.Z);
+                float rngToTgt = GetEffectiveUnitRange(u) + target.Radius + (IsMeleeOnlyAttacker(u.Kind) ? (u.Radius + 0.45f) : 0f);
+                if (dToTgt <= rngToTgt && dToTgt >= GameData.GetUnit(u.Kind).MinRange)
+                    u.Waypoints.Clear();
+                else
+                    AssignUnitPath(u, target.X, target.Z, false);
             }
         }
 
@@ -2552,6 +2583,26 @@ namespace KamisOfSengoku.Sim
                     IssueRepair(new[] { u.Id }, targetId, queued);
                     continue;
                 }
+                bool sameBldgRepeat = !queued && u.Order.Kind == OrderKind.AttackBuilding && u.Order.TargetId == targetId;
+                if (sameBldgRepeat)
+                {
+                    u.QueuedOrders.Clear();
+                    u.IsAutoAcquireOrder = false;
+                    u.HasGuardPos = false;
+                    u.HasFinalFacing = false;
+                    u.FormationMoveSpeedCap = 0f;
+                    u.Order.TargetPos = new Vec2(b.X, b.Z);
+                    u.Order.AllowPartnerAttack |= allowPartnerManual;
+                    float effRngB = GetEffectiveUnitRange(u);
+                    bool inRngB = IsMeleeOnlyAttacker(u.Kind)
+                        ? (ComputeDistanceToBuildingSurface(b, u.X, u.Z) <= effRngB + u.Radius + 0.45f || Hypot(b.X - u.X, b.Z - u.Z) <= effRngB + b.Radius)
+                        : (Hypot(b.X - u.X, b.Z - u.Z) <= effRngB + b.Radius);
+                    if (inRngB)
+                        u.Waypoints.Clear();
+                    else if (u.Waypoints.Count == 0 && u.PendingAttackTimer <= 0f)
+                        AssignApproachPath(u, b.X, b.Z, b.Radius * 1.15f + u.Radius + 0.65f, false);
+                    continue;
+                }
                 var atkOrder = new UnitOrder
                 {
                     Kind = OrderKind.AttackBuilding,
@@ -2566,6 +2617,8 @@ namespace KamisOfSengoku.Sim
                     continue;
                 }
                 if (!queued) u.QueuedOrders.Clear();
+                if (u.PendingAttackTimer > 0f && (u.PendingAttackTargetType != PendingTargetType.Building || u.PendingAttackTargetId != targetId))
+                    CancelPendingAttack(u);
                 u.IsAutoAcquireOrder = false;
                 u.HasGuardPos = false;
                 u.HasFinalFacing = false;
@@ -2578,7 +2631,7 @@ namespace KamisOfSengoku.Sim
                     u.PreFleeGatherNodeId = -1;
                     u.PreFleeEnterpriseId = -1;
                 }
-                AssignUnitPath(u, b.X, b.Z, false);
+                AssignApproachPath(u, b.X, b.Z, b.Radius * 1.15f + u.Radius + 0.65f, false);
             }
         }
 
@@ -3392,7 +3445,16 @@ namespace KamisOfSengoku.Sim
                 if (isHuman)
                 {
                     EmitEvent(SimEventType.ToastNotice, b.Team, b.X, b.Y + 1.5f, b.Z, b.Id,
-                        $"Достигнут лимит героев клана ({MaxAltarHeroesPerClan}/{MaxAltarHeroesPerClan})! Один клан может призвать максимум {MaxAltarHeroesPerClan} героев.");
+                        $"Достигнут лимит героев клана ({MaxAltarHeroesPerClan}/{MaxAltarHeroesPerClan})! Клан может иметь до {MaxAltarHeroesPerClan} разных героев.");
+                }
+                return false;
+            }
+            if (uStats.IsAltarHero && CountUnitsOfKind(b.Team, unitKind, true) >= 1)
+            {
+                if (isHuman)
+                {
+                    EmitEvent(SimEventType.ToastNotice, b.Team, b.X, b.Y + 1.5f, b.Z, b.Id,
+                        $"Герой «{uStats.Name}» уже призван! Второй герой клана должен быть другим.");
                 }
                 return false;
             }
@@ -3400,8 +3462,6 @@ namespace KamisOfSengoku.Sim
             if (effectiveMaxCount > 0 && uStats.HasClass(ArmorClass.Demon) && !uStats.IsAltarHero &&
                 (player.Alignment <= -500f || player.OniGrantedTiers.Contains(500)))
                 effectiveMaxCount += 2;
-            if (uStats.IsAltarHero && effectiveMaxCount > 0 && CountUnitsOfKind(b.Team, unitKind, true) >= effectiveMaxCount)
-                return false;
             if (!isTrainingSandbox && effectiveMaxCount > 0 && CountUnitsOfKind(b.Team, unitKind, true) >= effectiveMaxCount) return false;
             if (IsCountedDemonUnit(unitKind) && !isTrainingSandbox && player.DemonCount + 1 > GetDemonCap(b.Team))
             {

@@ -1,0 +1,18 @@
+# Kami no Kuni: Sengoku Legends — v1.2.4 Hotfix & Audio/Visual Polish
+
+## 3D Models, Masks & Living Animations
+- **Trojan Ram Bomb Cart (`unit_ram_bomb_cart`):** Restored the missing 2nd rigged draft horse (`Horse_Armature_R`) pulling side-by-side with bay & chestnut coats, collars, bridles, and reins. All 3 woolly rams inside the cargo bed now visibly breathe, turn/nod their heads, wag their tails, and jostle with cart movement, with golden horns bone-locked to each ram's `Head` bone.
+- **Hero Tanzen (`unit_hero_tanzen`):** Eliminated golden blocky geometry protruding from his hips/waist by separating coat-body vs sleeve vertex skinning (`Tanzen_Haori` & `Tanzen_Haori_Sleeves`) and refining the katana tsuba guard.
+- **Master Japanese Manga / Ukiyo-e Non-Egg Masks:** Replaced both Tanzen's Kitsune mask and Yukihime's Frost Empress Noh mask with hand-crafted manga/ukiyo-e porcelain artwork AND resculpted both 3D meshes into crisp, angular non-egg silhouettes (projecting fox snout & sharp V-chin for Tanzen; aristocratic tapered V-jaw Noh mask for Yukihime).
+
+## Music, Audio & Visual Effects
+- **Distinct Main Menu Music & Reliable Dynamic Combat BGM:** Composed a dedicated Imperial Sengoku Title Overture (`bgm_main_menu.ogg`) for the Main Menu (distinct from `bgm_valley_peace.ogg`), and upgraded dynamic combat music triggers across `SoundManager.gd`, `VfxManager.gd`, and `WorldController.gd` so skirmishes reliably crossfade into `bgm_sengoku_battle.ogg`.
+- **Tanzen Simultaneous Water + Katana Impact Audio:** Every Tanzen melee strike and water skill now layers katana steel slash and rushing/splashing water (`sfx_tanzen_water_slash_1..3.wav`) simultaneously.
+- **Yukihime Complete Frost Audio & VFX Suite:** Added 6 dedicated crystalline frost SFX (`ice_slash_1..2`, `lance`, `ward`, `blizzard`, `zero`) and elevated her dual-layer frost crescents, lance frost rings, prism ward pillar, blizzard mist, and 6-pillar Absolute Zero eruption.
+- **Monsterized Demon Voices & Quiet Universal/Demon Deaths:** Transformed all 15 Demon voice lines (`akuryo`, `jorogumo`, `ondeko`, `suuiba`, `hero_onijutsu`) with monstrous low vocal fry and unmistakable croaking/hissing rasp, added quiet tasteful death sounds for all standard units (`sfx_unit_death_1..3.wav`) and quiet raspy monster death croaks for Demons (`sfx_demon_death_1..3.wav`), plus signature unit spawn voices on `unit_trained`.
+
+## Balance, Population Gradation & Combat Bug Fixes
+- **Strict Unique 2-Hero Limit Per Clan:** Max 2 Altar Heroes per clan, strictly **2 DIFFERENT heroes** (enforced in `RtsSimulation.cs`, individually locked in `RtsHud.gd`, and verified in `H46`).
+- **Tanzen Balance:** Skill 1 (`Waterfall Decapitation Leap`) is now strictly single-target (zero AoE splash), Skill 2 (`Whirlpool Blade Fury`) cooldown increased to **50s**, Tanzen is now ultra-premium (`300W / 650F / 900G / 220S`), and Hero Onijutsu (and Altar Heroes) can NO LONGER be decapitated by Tanzen.
+- **Official Population Slot Gradation (with Full Unit Descriptions):** Villager `1`, Ashigaru `1`, Yumi `1`, Samurai `2`, Cavalry `2`, Shinobi `2`, Teppo `2`, Ram Bomb Cart `2`, Sohei `4`, Daimyo `5`, Dragon Cannon `8`, Oda Tanegashima `2`, other Clan Uniques `3`, all 4 Demons `1`, all 5 Heroes `0`.
+- **Anti-Spam-Click Attack Bug Eliminated:** Fixed right-click picking in melee brawls (enemies now win over overlapping friendly units), made repeat `IssueAttackUnit` / `IssueAttackBuilding` idempotent so spam-clicking never cancels windups or stalls attacks, and fixed the `MinRange` run-into-target deadlock for Dragon Cannons.

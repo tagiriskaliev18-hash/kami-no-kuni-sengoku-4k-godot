@@ -12,15 +12,16 @@ const AUDIO_DIR := "res://assets/audio/"
 const COMBAT_POOL_SIZE := 4
 const UI_POOL_SIZE := 6
 
+const BGM_MENU_PATH := AUDIO_DIR + "bgm_main_menu.ogg"
 const BGM_PEACE_PATH := AUDIO_DIR + "bgm_valley_peace.ogg"
 const BGM_BATTLE_PATH := AUDIO_DIR + "bgm_sengoku_battle.ogg"
 
 const DEFAULT_MUSIC_VOL := 0.50
 const SFX_MIX_SCALE := 0.65 # Keeps GameSettings default 0.85 * 0.65 ~= 0.55 warm mix
 
-const BATTLE_WINDOW_MS := 3000
-const BATTLE_TRIGGER_EVENTS := 3
-const BATTLE_COOLDOWN_MS := 10000
+const BATTLE_WINDOW_MS := 6000
+const BATTLE_TRIGGER_EVENTS := 2
+const BATTLE_COOLDOWN_MS := 13000
 
 const SFX_FILES := {
 	"katana_clash_1": "sfx_katana_clash_1.wav",
@@ -140,6 +141,22 @@ const SFX_FILES := {
 	"sheep_bleat_1": "units/sfx_sheep_bleat_1.wav",
 	"sheep_bleat_2": "units/sfx_sheep_bleat_2.wav",
 	"sheep_bleat_3": "units/sfx_sheep_bleat_3.wav",
+	# v1.2.4 Tanzen Water+Katana, Yukihime Frost Suite, Quiet Unit & Demon Monster Deaths
+	"tanzen_water_slash_1": "sfx_tanzen_water_slash_1.wav",
+	"tanzen_water_slash_2": "sfx_tanzen_water_slash_2.wav",
+	"tanzen_water_slash_3": "sfx_tanzen_water_slash_3.wav",
+	"yukihime_ice_slash_1": "sfx_yukihime_ice_slash_1.wav",
+	"yukihime_ice_slash_2": "sfx_yukihime_ice_slash_2.wav",
+	"yukihime_lance": "sfx_yukihime_lance.wav",
+	"yukihime_ward": "sfx_yukihime_ward.wav",
+	"yukihime_blizzard": "sfx_yukihime_blizzard.wav",
+	"yukihime_zero": "sfx_yukihime_zero.wav",
+	"unit_death_1": "sfx_unit_death_1.wav",
+	"unit_death_2": "sfx_unit_death_2.wav",
+	"unit_death_3": "sfx_unit_death_3.wav",
+	"demon_death_1": "sfx_demon_death_1.wav",
+	"demon_death_2": "sfx_demon_death_2.wav",
+	"demon_death_3": "sfx_demon_death_3.wav",
 }
 
 const VARIATION_POOLS := {
@@ -149,6 +166,10 @@ const VARIATION_POOLS := {
 	"teppo_crack": ["teppo_crack_1", "teppo_crack_2"],
 	"horse_neigh": ["horse_neigh_1", "horse_neigh_2"],
 	"sheep_bleat": ["sheep_bleat_1", "sheep_bleat_2", "sheep_bleat_3"],
+	"tanzen_water_slash": ["tanzen_water_slash_1", "tanzen_water_slash_2", "tanzen_water_slash_3"],
+	"yukihime_ice_slash": ["yukihime_ice_slash_1", "yukihime_ice_slash_2"],
+	"unit_death": ["unit_death_1", "unit_death_2", "unit_death_3"],
+	"demon_death": ["demon_death_1", "demon_death_2", "demon_death_3"],
 }
 
 const UNIT_VOICE_POOLS := {
@@ -205,13 +226,18 @@ const CATEGORY_COOLDOWNS_MS := {
 	"brush_sunrise": 450,
 	"horagai_ascension": 1800,
 	"solar_orb": 180,
+	"hero_water": 180,
+	"hero_frost": 180,
+	"unit_death": 360,
 	"stinger": 180,
 }
 
 var _streams: Dictionary = {}
+var _bgm_menu_stream: AudioStream = null
 var _bgm_peace_stream: AudioStream = null
 var _bgm_battle_stream: AudioStream = null
 
+var _bgm_menu_player: AudioStreamPlayer = null
 var _bgm_peace_player: AudioStreamPlayer = null
 var _bgm_battle_player: AudioStreamPlayer = null
 var _combat_players: Array[AudioStreamPlayer] = []
@@ -226,12 +252,13 @@ var _audio_available: bool = true
 var _bgm_bus_name: String = "Master"
 var _sfx_bus_name: String = "Master"
 var _bgm_fade_in: float = 0.0
+var _menu_blend: float = 1.0
 var _battle_blend: float = 0.0
 var _in_battle_music: bool = false
 var _last_combat_msec: int = 0
 var _combat_timestamps: Array[int] = []
 var _last_scene_id: int = 0
-var _force_peace_menu: bool = false
+var _force_peace_menu: bool = true
 
 
 func _ready() -> void:
@@ -251,7 +278,7 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
-	for p in [_bgm_peace_player, _bgm_battle_player]:
+	for p in [_bgm_menu_player, _bgm_peace_player, _bgm_battle_player]:
 		if p != null and is_instance_valid(p):
 			p.stop()
 			p.stream = null
@@ -264,6 +291,7 @@ func _exit_tree() -> void:
 			p.stop()
 			p.stream = null
 	_streams.clear()
+	_bgm_menu_stream = null
 	_bgm_peace_stream = null
 	_bgm_battle_stream = null
 
@@ -279,7 +307,7 @@ func _process(delta: float) -> void:
 			_last_scene_id = sid
 			var sname := tree.current_scene.name.to_lower()
 			var sfile := tree.current_scene.scene_file_path.to_lower()
-			_force_peace_menu = ("main_menu" in sfile) or ("mainmenu" in sname) or ("loading" in sfile)
+			_force_peace_menu = ("main_menu" in sfile) or ("mainmenu" in sname) or ("loading" in sfile) or ("loading" in sname)
 			if _force_peace_menu:
 				_in_battle_music = false
 				_combat_timestamps.clear()
@@ -287,15 +315,21 @@ func _process(delta: float) -> void:
 	if _bgm_fade_in < 1.0:
 		_bgm_fade_in = minf(1.0, _bgm_fade_in + delta / 1.5)
 
+	var target_menu := 1.0 if _force_peace_menu else 0.0
+	if _menu_blend < target_menu:
+		_menu_blend = minf(target_menu, _menu_blend + delta / 1.6)
+	elif _menu_blend > target_menu:
+		_menu_blend = maxf(target_menu, _menu_blend - delta / 1.8)
+
 	var now := Time.get_ticks_msec()
 	if _in_battle_music and (now - _last_combat_msec > BATTLE_COOLDOWN_MS):
 		_in_battle_music = false
 
 	var target_blend := 1.0 if (_in_battle_music and not _force_peace_menu) else 0.0
 	if _battle_blend < target_blend:
-		_battle_blend = minf(target_blend, _battle_blend + delta / 2.5)
+		_battle_blend = minf(target_blend, _battle_blend + delta / 1.35)
 	elif _battle_blend > target_blend:
-		_battle_blend = maxf(target_blend, _battle_blend - delta / 4.5)
+		_battle_blend = maxf(target_blend, _battle_blend - delta / 4.2)
 
 	_apply_bgm_deck_mix()
 
@@ -331,10 +365,16 @@ func _setup_audio_buses_and_limiter() -> void:
 
 
 func _setup_bgm_decks() -> void:
+	_bgm_menu_player = AudioStreamPlayer.new()
+	_bgm_menu_player.name = "BgmMenuDeck"
+	_bgm_menu_player.bus = _bgm_bus_name
+	_bgm_menu_player.volume_db = -60.0
+	add_child(_bgm_menu_player)
+
 	_bgm_peace_player = AudioStreamPlayer.new()
 	_bgm_peace_player.name = "BgmPeaceDeck"
 	_bgm_peace_player.bus = _bgm_bus_name
-	_bgm_peace_player.volume_db = -60.0
+	_bgm_peace_player.volume_db = -80.0
 	add_child(_bgm_peace_player)
 
 	_bgm_battle_player = AudioStreamPlayer.new()
@@ -386,6 +426,7 @@ func _load_audio_stream(res_path: String, enable_loop: bool = false) -> AudioStr
 
 
 func _load_all_streams() -> void:
+	_bgm_menu_stream = _load_audio_stream(BGM_MENU_PATH, true)
 	_bgm_peace_stream = _load_audio_stream(BGM_PEACE_PATH, true)
 	_bgm_battle_stream = _load_audio_stream(BGM_BATTLE_PATH, true)
 
@@ -399,9 +440,20 @@ func _load_all_streams() -> void:
 func _start_peace_bgm() -> void:
 	if not _audio_available:
 		return
+	var tree := get_tree()
+	if tree != null and tree.current_scene != null:
+		var sname := tree.current_scene.name.to_lower()
+		var sfile := tree.current_scene.scene_file_path.to_lower()
+		_force_peace_menu = ("main_menu" in sfile) or ("mainmenu" in sname) or ("loading" in sfile) or ("loading" in sname)
+		_menu_blend = 1.0 if _force_peace_menu else 0.0
+	if _bgm_menu_stream != null and _bgm_menu_player != null:
+		_bgm_menu_player.stream = _bgm_menu_stream
+		if _force_peace_menu:
+			_bgm_menu_player.play()
 	if _bgm_peace_stream != null and _bgm_peace_player != null:
 		_bgm_peace_player.stream = _bgm_peace_stream
-		_bgm_peace_player.play()
+		if not _force_peace_menu:
+			_bgm_peace_player.play()
 	if _bgm_battle_stream != null and _bgm_battle_player != null:
 		_bgm_battle_player.stream = _bgm_battle_stream
 	_apply_bgm_deck_mix()
@@ -410,14 +462,27 @@ func _start_peace_bgm() -> void:
 func _apply_bgm_deck_mix() -> void:
 	if _bgm_peace_player == null or _bgm_battle_player == null:
 		return
-	var peace_lin := cos(_battle_blend * PI * 0.5) * _bgm_fade_in
-	var battle_lin := sin(_battle_blend * PI * 0.5) * _bgm_fade_in
+	var menu_lin := sin(_menu_blend * PI * 0.5) * _bgm_fade_in if _bgm_menu_stream != null else 0.0
+	var game_weight := cos(_menu_blend * PI * 0.5) if _bgm_menu_stream != null else 1.0
+	var peace_lin := cos(_battle_blend * PI * 0.5) * game_weight * _bgm_fade_in
+	var battle_lin := sin(_battle_blend * PI * 0.5) * game_weight * _bgm_fade_in
 
-	_bgm_peace_player.volume_db = linear_to_db(maxf(peace_lin, 0.0001)) - 2.0 if peace_lin > 0.002 else -80.0
-	_bgm_battle_player.volume_db = linear_to_db(maxf(battle_lin, 0.0001)) - 2.0 if battle_lin > 0.002 else -80.0
+	if _bgm_menu_player != null:
+		_bgm_menu_player.volume_db = linear_to_db(maxf(menu_lin, 0.0001)) - 1.5 if menu_lin > 0.002 else -80.0
+		if _bgm_menu_stream != null:
+			if menu_lin > 0.004 and not _bgm_menu_player.playing:
+				_bgm_menu_player.play()
+			elif menu_lin <= 0.001 and _bgm_menu_player.playing:
+				_bgm_menu_player.stop()
 
-	if _bgm_peace_stream != null and not _bgm_peace_player.playing and peace_lin > 0.005:
-		_bgm_peace_player.play()
+	_bgm_peace_player.volume_db = linear_to_db(maxf(peace_lin, 0.0001)) - 2.2 if peace_lin > 0.002 else -80.0
+	_bgm_battle_player.volume_db = linear_to_db(maxf(battle_lin, 0.0001)) - 0.5 if battle_lin > 0.002 else -80.0
+
+	if _bgm_peace_stream != null:
+		if peace_lin > 0.004 and not _bgm_peace_player.playing:
+			_bgm_peace_player.play()
+		elif peace_lin <= 0.001 and _bgm_peace_player.playing:
+			_bgm_peace_player.stop()
 	if _bgm_battle_stream != null:
 		if battle_lin > 0.002 and not _bgm_battle_player.playing:
 			_bgm_battle_player.play()
@@ -476,6 +541,8 @@ func notify_combat_event(weight: int = 1) -> void:
 
 func get_loaded_stream_count() -> int:
 	var count := _streams.size()
+	if _bgm_menu_stream != null:
+		count += 1
 	if _bgm_peace_stream != null:
 		count += 1
 	if _bgm_battle_stream != null:
@@ -485,6 +552,8 @@ func get_loaded_stream_count() -> int:
 
 func get_missing_streams() -> Array[String]:
 	var missing: Array[String] = []
+	if _bgm_menu_stream == null:
+		missing.append("bgm_main_menu.ogg")
 	if _bgm_peace_stream == null:
 		missing.append("bgm_valley_peace.ogg")
 	if _bgm_battle_stream == null:
@@ -497,11 +566,20 @@ func get_missing_streams() -> Array[String]:
 
 func _cue_category(base_cue: String) -> String:
 	if base_cue.begins_with("unit_"):
+		if base_cue.begins_with("unit_death"):
+			return "unit_death"
 		return "unit_select"
 	match base_cue:
 		"katana_clash", "katana_clash_1", "katana_clash_2", "katana_clash_3", \
 		"villager_hit", "spear_thrust", "demon_claw", "iaido_crit":
 			return "melee_hit"
+		"tanzen_water_slash", "tanzen_water_slash_1", "tanzen_water_slash_2", "tanzen_water_slash_3":
+			return "hero_water"
+		"yukihime_ice_slash", "yukihime_ice_slash_1", "yukihime_ice_slash_2", \
+		"yukihime_lance", "yukihime_ward", "yukihime_blizzard", "yukihime_zero":
+			return "hero_frost"
+		"demon_death", "demon_death_1", "demon_death_2", "demon_death_3":
+			return "unit_death"
 		"blood_slash":
 			return "melee_flesh"
 		"armor_hit", "armor_hit_1", "armor_hit_2":
@@ -535,7 +613,7 @@ func _cue_category(base_cue: String) -> String:
 
 
 func _is_ui_or_stinger_category(cat: String) -> bool:
-	return cat in ["ui", "unit_select", "unit_order", "brush_arm", "brush_sunrise", "horagai_ascension", "solar_orb", "stinger"]
+	return cat in ["ui", "unit_select", "unit_order", "brush_arm", "brush_sunrise", "horagai_ascension", "solar_orb", "hero_water", "hero_frost", "stinger"]
 
 
 func _resolve_cue_key(cue_name: String) -> String:
@@ -720,28 +798,50 @@ func play_sim_event(ev_type: String, detail: String = "") -> void:
 		"ram_cart_defused":
 			play("wood_chop", -10.5, 0.08, 220)
 		"hero_tanzen_windup", "hero_tanzen_leap", "hero_tanzen_water_slash", "hero_tanzen_spin", "hero_tanzen_tsunami":
-			notify_combat_event(1)
-			play("katana_clash", -10.0, 0.08, 240)
+			notify_combat_event(2)
+			play("katana_clash", -9.5, 0.07, 190)
+			play("tanzen_water_slash", -8.0, 0.06, 190)
 			if ev_type == "hero_tanzen_tsunami":
 				play("brush_gale", -7.5, 0.05, 320)
 		"hero_tanzen_decapitate", "hero_tanzen_blood_ult", "hero_tanzen_blood_eat":
 			notify_combat_event(2)
-			play("iaido_crit", -9.0, 0.05, 280)
+			play("iaido_crit", -9.0, 0.05, 240)
+			play("tanzen_water_slash", -8.5, 0.06, 220)
 			play("blood_slash", -10.0, 0.06, 280)
 		"hero_tanzen_deflect":
+			notify_combat_event(1)
 			play("katana_clash", -9.5, 0.06, 180)
-		"hero_yukihime_slash", "hero_yukihime_lance", "hero_yukihime_ward", "hero_yukihime_blizzard", "hero_yukihime_zero":
-			notify_combat_event(2 if ev_type == "hero_yukihime_zero" else 1)
-			play("brush_gale" if ev_type != "hero_yukihime_slash" else "spear_thrust", -8.5, 0.06, 220)
-			if ev_type == "hero_yukihime_zero":
-				play("iaido_crit", -9.0, 0.04, 300)
+			play("tanzen_water_slash", -10.5, 0.07, 200)
+		"hero_yukihime_slash":
+			notify_combat_event(2)
+			play("yukihime_ice_slash", -8.5, 0.06, 200)
+		"hero_yukihime_lance":
+			notify_combat_event(2)
+			play("yukihime_lance", -7.0, 0.05, 220)
+		"hero_yukihime_ward":
+			notify_combat_event(2)
+			play("yukihime_ward", -7.0, 0.04, 240)
+		"hero_yukihime_blizzard":
+			notify_combat_event(2)
+			play("yukihime_blizzard", -6.5, 0.05, 260)
+		"hero_yukihime_zero":
+			notify_combat_event(3)
+			play("yukihime_zero", -5.5, 0.03, 300)
+		"under_attack":
+			notify_combat_event(2)
 		"projectile_hit":
 			if d == "cannon_explode":
 				notify_combat_event(3)
 				play("ozutsu_cannon", -6.5, 0.05, 200)
 		"melee_hit":
 			notify_combat_event(1)
-			if ("cavalry" in d) or ("akazonae" in d) or ("shumon" in d) or ("horse" in d):
+			if "tanzen" in d:
+				# Simultaneous katana steel + rushing water slash on EVERY Tanzen strike!
+				play("katana_clash", -10.0, 0.07, 220)
+				play("tanzen_water_slash", -8.2, 0.06, 220)
+			elif "yukihime" in d:
+				play("yukihime_ice_slash", -9.0, 0.06, 220)
+			elif ("cavalry" in d) or ("akazonae" in d) or ("shumon" in d) or ("horse" in d):
 				play("horse_neigh", -9.5, 0.07, 900)
 				play("spear_thrust", -12.0, 0.08, 320)
 				play("armor_hit", -12.5, 0.08, 360)
@@ -772,8 +872,11 @@ func play_sim_event(ev_type: String, detail: String = "") -> void:
 			play("iaido_crit", -10.5, 0.06, 320)
 			play("blood_slash", -11.5, 0.07, 360)
 		"unit_died":
-			notify_combat_event(1)
-			play("armor_hit", -14.0, 0.10, 340)
+			notify_combat_event(2)
+			if d.begins_with("demon") or ("onijutsu" in d) or ("yokai" in d) or ("oni" in d):
+				play("demon_death", -14.0, 0.08, 360)
+			else:
+				play("unit_death", -16.5, 0.09, 360)
 		"demon_feast_kill", "demon_jorogumo_eat":
 			notify_combat_event(2)
 			play("demon_feast", -10.5, 0.07, 420)
@@ -783,8 +886,15 @@ func play_sim_event(ev_type: String, detail: String = "") -> void:
 			play("build_hammer", -15.0, 0.08, 280)
 		"mine_hit":
 			play("mine_hit", -15.0, 0.08, 280)
-		"building_complete", "tech_researched", "unit_trained", "quest_completed", "treasure_claimed":
+		"building_complete", "tech_researched", "quest_completed", "treasure_claimed":
 			play("koto_chime", -6.5, 0.03, 240)
+		"unit_trained":
+			# Every newly trained unit announces its arrival into the world with its signature voice + gentle chime!
+			if not d.is_empty():
+				var u_cue := "unit_" + d
+				if UNIT_VOICE_POOLS.has(u_cue):
+					_play_with_category(u_cue, "unit_select", -6.5, 0.03, 220, 1.0)
+			play("koto_chime", -10.5, 0.03, 240)
 		"building_destroyed":
 			if d == "farm_depleted":
 				play("wood_chop", -15.0, 0.08, 220)

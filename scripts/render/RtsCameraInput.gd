@@ -1067,12 +1067,23 @@ func _issue_context_right_click(screen_pos: Vector2, shift_override: bool = fals
 		return
 
 	var queued: bool = shift_override or Input.is_key_pressed(KEY_SHIFT)
-	var picked := _pick_entity_at(screen_pos)
+	var picked := _pick_entity_at(screen_pos, true)
 	var ptype: String = str(picked["type"])
 	var pid: int = int(picked["id"])
 	var hit := _raycast_ground(screen_pos)
 	var villagers := _get_selected_villagers()
 	var sel_team := _get_primary_selected_team()
+
+	# Anti-miss melee brawl assist: if RMB landed on our own overlapping soldier or ground right under an enemy,
+	# still lock onto a hostile enemy unit under the cursor instead of ignoring the click or marching into them!
+	if ptype == "" or (ptype == "unit" and int(world.get_unit_record(pid).get("team", -1)) == sel_team):
+		var hostile_uid := _pick_visible_unit_screen_priority(screen_pos, 32.0, true, sel_team)
+		if hostile_uid >= 0:
+			var hrec := world.get_unit_record(hostile_uid)
+			var ht := int(hrec.get("team", -1))
+			if ht != sel_team and not _is_allied_to_sel(ht, sel_team) and ht != 6 and ht != 7 and ht != 8:
+				ptype = "unit"
+				pid = hostile_uid
 
 	if ptype == "unit":
 		var tid: int = pid
@@ -1413,12 +1424,12 @@ func _dist_sq_point_to_segment_2d(p: Vector2, a: Vector2, b: Vector2) -> float:
 	return p.distance_squared_to(a + ab * t)
 
 
-func _pick_visible_unit_screen_priority(screen_pos: Vector2, max_px: float = 24.0) -> int:
+func _pick_visible_unit_screen_priority(screen_pos: Vector2, max_px: float = 24.0, prefer_hostile: bool = false, sel_team: int = -1) -> int:
 	# ALWAYS let visible soldiers/villagers/heroes win over giant building hitboxes (Town Center / Castle roofs)!
 	var best_uid := -1
 	var best_score := 1e12
 	var cam_pos := camera.global_position
-	var local_t := world.local_team
+	var local_t := world.local_team if sel_team < 0 else sel_team
 	var u_recs := world.get_all_unit_records()
 	for uid_var in u_recs.keys():
 		var rec: Dictionary = u_recs[uid_var]
@@ -1435,14 +1446,22 @@ func _pick_visible_unit_screen_priority(screen_pos: Vector2, max_px: float = 24.
 		var kind := int(rec.get("kind", 0))
 		var is_big := kind in [4, 8, 11, 15, 16, 17, 18, 19, 20, 21, 22, 28, 30, 31, 32]
 		var head_h := 2.05 if is_big else 1.65
-		var rad_px := (max_px + 5.0) if is_big else max_px
+		var rad_px := (max_px + 6.0) if is_big else max_px
 		var sp_bot := camera.unproject_position(upos + Vector3(0.0, 0.12, 0.0))
 		var sp_top := camera.unproject_position(upos + Vector3(0.0, head_h, 0.0))
 		var d2 := _dist_sq_point_to_segment_2d(screen_pos, sp_bot, sp_top)
 		if d2 <= rad_px * rad_px:
-			# Favor exact cursor center, slightly prefer friendly units & closer-to-camera units!
 			var cam_d := cam_pos.distance_to(upos)
-			var team_bias := -32.0 if int(rec.get("team", -1)) == local_t else 0.0
+			var ut := int(rec.get("team", -1))
+			var team_bias := 0.0
+			if prefer_hostile:
+				# On RMB attack clicks, strongly favor hostile enemies over friendly units blocking the cursor!
+				if ut != local_t and not _is_allied_to_sel(ut, local_t) and ut != 6 and ut != 7 and ut != 8:
+					team_bias = -140.0
+				elif ut == local_t:
+					team_bias = 120.0
+			else:
+				team_bias = -32.0 if ut == local_t else 0.0
 			var score := d2 + cam_d * 0.25 + team_bias
 			if score < best_score:
 				best_score = score
@@ -1450,10 +1469,10 @@ func _pick_visible_unit_screen_priority(screen_pos: Vector2, max_px: float = 24.
 	return best_uid
 
 
-func _pick_entity_at(screen_pos: Vector2) -> Dictionary:
+func _pick_entity_at(screen_pos: Vector2, prefer_hostile: bool = false) -> Dictionary:
 	# 0. STRICT UNIT-FIRST PRIORITY: a visible soldier/villager/hero standing near or behind a Town Center
 	# or Castle roof MUST ALWAYS win hover & click over the building's PickCollider!
-	var prio_uid := _pick_visible_unit_screen_priority(screen_pos, 22.0)
+	var prio_uid := _pick_visible_unit_screen_priority(screen_pos, 28.0 if prefer_hostile else 22.0, prefer_hostile)
 	if prio_uid >= 0:
 		return { "type": "unit", "id": prio_uid }
 
