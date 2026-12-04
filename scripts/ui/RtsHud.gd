@@ -500,6 +500,8 @@ var _ui_accum: float = 0.0
 var _hud_visible: bool = true
 var _perf_visible: bool = false
 var _paused_by_modal: bool = false
+var _last_hud_paused_state: int = -1
+var _last_hud_age_rendered: int = -1
 
 # Crisp 32x32 UI inline glyph cache (res://assets/icons/ui/ic_*.png)
 var _ui_glyph_cache: Dictionary = {}
@@ -4469,32 +4471,46 @@ func _refresh_hud_live() -> void:
 
 	var is_paused_sim: bool = bool(snap.get("paused", false))
 	if _btn_pause != null and not _paused_by_modal:
-		_btn_pause.text = Loc.t("Пуск", "Resume") if is_paused_sim else Loc.t("Пауза", "Pause")
-		_apply_button_styles(_btn_pause, COL_LACQUER_CARD, COL_GOLD_SOFT, 6, 1, 8, 4, is_paused_sim)
+		var p_int: int = 1 if is_paused_sim else 0
+		if p_int != _last_hud_paused_state:
+			_last_hud_paused_state = p_int
+			_btn_pause.text = Loc.t("Пуск", "Resume") if is_paused_sim else Loc.t("Пауза", "Pause")
+			_apply_button_styles(_btn_pause, COL_LACQUER_CARD, COL_GOLD_SOFT, 6, 1, 8, 4, is_paused_sim)
 	if _mp_pause_banner != null and _mp_pause_lbl != null:
 		var show_mp_pause: bool = _is_net_in_game() and is_paused_sim
-		_mp_pause_banner.visible = show_mp_pause
+		if _mp_pause_banner.visible != show_mp_pause:
+			_mp_pause_banner.visible = show_mp_pause
 		if show_mp_pause:
-			_mp_pause_lbl.text = Loc.t("ПАУЗА · Хост приостановил матч", "PAUSED · Host paused the match") if _is_net_client() else Loc.t("ПАУЗА · Вы приостановили матч", "PAUSED · You paused the match")
+			var mp_txt := Loc.t("ПАУЗА · Хост приостановил матч", "PAUSED · Host paused the match") if _is_net_client() else Loc.t("ПАУЗА · Вы приостановили матч", "PAUSED · You paused the match")
+			if _mp_pause_lbl.text != mp_txt:
+				_mp_pause_lbl.text = mp_txt
 
 	var lp := world.get_local_player_dict()
 	if not lp.is_empty():
-		_lbl_wood.text = str(int(lp.get("wood", 0)))
-		_lbl_food.text = str(int(lp.get("food", 0)))
-		_lbl_gold.text = str(int(lp.get("gold", 0)))
-		_lbl_stone.text = str(int(lp.get("stone", 0)))
-		_lbl_pop.text = "%d/%d" % [int(lp.get("pop", 0)), int(lp.get("pop_cap", 0))]
+		var s_wood := str(int(lp.get("wood", 0)))
+		if _lbl_wood.text != s_wood: _lbl_wood.text = s_wood
+		var s_food := str(int(lp.get("food", 0)))
+		if _lbl_food.text != s_food: _lbl_food.text = s_food
+		var s_gold := str(int(lp.get("gold", 0)))
+		if _lbl_gold.text != s_gold: _lbl_gold.text = s_gold
+		var s_stone := str(int(lp.get("stone", 0)))
+		if _lbl_stone.text != s_stone: _lbl_stone.text = s_stone
+		var s_pop := "%d/%d" % [int(lp.get("pop", 0)), int(lp.get("pop_cap", 0))]
+		if _lbl_pop.text != s_pop: _lbl_pop.text = s_pop
 		_refresh_top_demon_cap_pill(lp)
 		var spirit_v: float = float(lp.get("spirit", 0.0))
 		var max_spirit_v: float = maxf(1.0, float(lp.get("max_spirit", 150.0)))
-		_lbl_spirit.text = "%d/%d" % [int(spirit_v), int(max_spirit_v)]
+		var s_spirit := "%d/%d" % [int(spirit_v), int(max_spirit_v)]
+		if _lbl_spirit.text != s_spirit: _lbl_spirit.text = s_spirit
 
 		var age: int = clampi(int(lp.get("age", 1)), 1, 4)
-		var am: Dictionary = AGE_META[age]
-		_lbl_era.text = "%s · %s %s" % [am["roman"], am["kanji"], Loc.meta_name(am)]
-		var etex := _load_icon(str(am["icon"]))
-		if etex != null:
-			_era_icon.texture = etex
+		if age != _last_hud_age_rendered:
+			_last_hud_age_rendered = age
+			var am: Dictionary = AGE_META[age]
+			_lbl_era.text = "%s · %s %s" % [am["roman"], am["kanji"], Loc.meta_name(am)]
+			var etex := _load_icon(str(am["icon"]))
+			if etex != null:
+				_era_icon.texture = etex
 
 		# Kitsune <-> Oni mini card & full scroll modal
 		_refresh_karma_modal_from_lp(lp)

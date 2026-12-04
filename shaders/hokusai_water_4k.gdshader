@@ -42,6 +42,7 @@ uniform float sparkle_intensity : hint_range(0.0, 3.0) = 0.85;
 
 group_uniforms dynamic_ripples;
 uniform vec4 ripples[16];
+uniform int active_ripple_count = 0;
 uniform float sim_time = -1.0;
 
 group_uniforms fog_of_war;
@@ -80,8 +81,7 @@ vec2 rot2(vec2 p, float a) {
 float fbm3(vec2 p) {
 	float a = vnoise(p);
 	float b = vnoise(rot2(p, 0.64) * 2.07 + vec2(7.3, 13.1));
-	float c = vnoise(rot2(p, -0.52) * 4.19 + vec2(19.4, 3.7));
-	return a * 0.56 + b * 0.30 + c * 0.14;
+	return a * 0.64 + b * 0.36;
 }
 
 float sample_wave_field(vec2 xz, float t) {
@@ -132,31 +132,36 @@ void fragment() {
 	vec2 grad = sample_wave_grad(v_world_pos.xz, t);
 	vec3 wave_n = normalize(vec3(-grad.x * normal_strength * 0.72, -grad.y * normal_strength * 0.72, 1.0));
 
-	// 3. Dynamic unit/spell sumi-e ripple rings (16 active slots)
+	// 3. Dynamic unit/spell sumi-e ripple rings (skipped cleanly when zero ripples active!)
 	float ripple_foam = 0.0;
 	float ripple_ink = 0.0;
 	vec2 ripple_grad = vec2(0.0);
-	for (int i = 0; i < 16; i++) {
-		vec4 rp = ripples[i];
-		if (rp.w <= 0.001) {
-			continue;
-		}
-		float age = t - rp.z;
-		if (age < 0.0 || age > 3.2) {
-			continue;
-		}
-		vec2 delta = v_world_pos.xz - rp.xy;
-		float dist = length(delta);
-		float radius = age * 3.4 + 0.35;
-		float band = abs(dist - radius);
-		if (band < 1.15) {
-			float fade = (1.0 - smoothstep(0.0, 3.2, age)) * rp.w;
-			float crest = smoothstep(0.45, 0.85, exp(-band * band * 11.0)) * fade;
-			float outer_ink = smoothstep(0.18, 0.48, exp(-pow(band - 0.16, 2.0) * 16.0)) * fade;
-			vec2 dir = dist > 0.001 ? delta / dist : vec2(1.0, 0.0);
-			ripple_grad += dir * sin((dist - radius) * 9.5) * exp(-band * band * 6.0) * fade * 0.30;
-			ripple_foam = max(ripple_foam, crest);
-			ripple_ink = max(ripple_ink, outer_ink);
+	if (active_ripple_count > 0) {
+		for (int i = 0; i < 16; i++) {
+			if (i >= active_ripple_count) {
+				break;
+			}
+			vec4 rp = ripples[i];
+			if (rp.w <= 0.001) {
+				continue;
+			}
+			float age = t - rp.z;
+			if (age < 0.0 || age > 3.2) {
+				continue;
+			}
+			vec2 delta = v_world_pos.xz - rp.xy;
+			float dist = length(delta);
+			float radius = age * 3.4 + 0.35;
+			float band = abs(dist - radius);
+			if (band < 1.15) {
+				float fade = (1.0 - smoothstep(0.0, 3.2, age)) * rp.w;
+				float crest = smoothstep(0.45, 0.85, exp(-band * band * 11.0)) * fade;
+				float outer_ink = smoothstep(0.18, 0.48, exp(-pow(band - 0.16, 2.0) * 16.0)) * fade;
+				vec2 dir = dist > 0.001 ? delta / dist : vec2(1.0, 0.0);
+				ripple_grad += dir * sin((dist - radius) * 9.5) * exp(-band * band * 6.0) * fade * 0.30;
+				ripple_foam = max(ripple_foam, crest);
+				ripple_ink = max(ripple_ink, outer_ink);
+			}
 		}
 	}
 	wave_n = normalize(vec3(wave_n.xy + ripple_grad, wave_n.z));

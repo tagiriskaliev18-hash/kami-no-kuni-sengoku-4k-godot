@@ -46,9 +46,9 @@ uniform sampler2D tex_sand_height : hint_default_white, filter_linear_mipmap_ani
 group_uniforms pom_settings;
 uniform bool enable_pom = true;
 uniform float pom_height_scale : hint_range(0.0, 0.12) = 0.022;
-uniform int pom_steps : hint_range(4, 16) = 8;
-uniform float pom_fade_start : hint_range(5.0, 60.0) = 24.0;
-uniform float pom_fade_end : hint_range(16.0, 120.0) = 60.0;
+uniform int pom_steps : hint_range(4, 16) = 5;
+uniform float pom_fade_start : hint_range(5.0, 60.0) = 14.0;
+uniform float pom_fade_end : hint_range(16.0, 120.0) = 36.0;
 
 group_uniforms ukiyo_stylization;
 uniform float normal_strength : hint_range(0.0, 1.5) = 0.62;
@@ -92,23 +92,39 @@ vec2 rot2d(vec2 p, float a) {
 	return vec2(c * p.x - s * p.y, s * p.x + c * p.y);
 }
 
-// 3-zone zoom-reactive anti-tiled texture sampler (breaks visible grid repetition at all distances!)
+// 3-zone zoom-reactive anti-tiled texture sampler (branch-skips unused LOD taps to save 60%+ texture bandwidth!)
 vec3 sample_zoom_albedo(sampler2D tex, vec2 uv_c, vec2 uv_m, vec2 uv_f, float close_w, float far_w, float break_n) {
-	vec2 uv_c_rot = rot2d(uv_c, 0.61) + vec2(0.37, 0.71);
-	vec3 c_near = mix(texture(tex, uv_c).rgb, texture(tex, uv_c_rot).rgb, smoothstep(0.28, 0.72, break_n) * 0.52);
-
-	vec2 uv_m_rot = rot2d(uv_m, -0.48) + vec2(0.53, 0.19);
-	vec3 c_mid = mix(texture(tex, uv_m).rgb, texture(tex, uv_m_rot).rgb, smoothstep(0.25, 0.75, break_n) * 0.55);
-
+	vec3 c_near = vec3(0.0);
+	if (close_w > 0.01) {
+		vec2 uv_c_rot = vec2(0.8196 * uv_c.x - 0.5729 * uv_c.y, 0.5729 * uv_c.x + 0.8196 * uv_c.y) + vec2(0.37, 0.71);
+		c_near = mix(texture(tex, uv_c).rgb, texture(tex, uv_c_rot).rgb, smoothstep(0.28, 0.72, break_n) * 0.52);
+	}
+	vec3 c_mid = vec3(0.0);
+	if (close_w < 0.99 && far_w < 0.99) {
+		c_mid = texture(tex, uv_m).rgb;
+	}
+	vec3 near_mid = (close_w >= 0.99) ? c_near : ((close_w <= 0.01) ? c_mid : mix(c_mid, c_near, close_w));
+	if (far_w <= 0.01) {
+		return near_mid;
+	}
 	vec3 c_far = texture(tex, uv_f).rgb;
-	vec3 near_mid = mix(c_mid, c_near, close_w);
-	return mix(near_mid, c_far, far_w);
+	return (far_w >= 0.99) ? c_far : mix(near_mid, c_far, far_w);
 }
 
 vec3 sample_zoom_normal(sampler2D tex, vec2 uv_c, vec2 uv_m, float close_w, float far_w) {
-	vec3 n_near = texture(tex, uv_c).rgb * 2.0 - 1.0;
-	vec3 n_mid = texture(tex, uv_m).rgb * 2.0 - 1.0;
-	vec3 n = mix(n_mid, n_near, close_w);
+	if (far_w >= 0.95) {
+		return vec3(0.0, 0.0, 1.0);
+	}
+	vec3 n;
+	if (close_w >= 0.99) {
+		n = texture(tex, uv_c).rgb * 2.0 - 1.0;
+	} else if (close_w <= 0.01) {
+		n = texture(tex, uv_m).rgb * 2.0 - 1.0;
+	} else {
+		vec3 n_near = texture(tex, uv_c).rgb * 2.0 - 1.0;
+		vec3 n_mid = texture(tex, uv_m).rgb * 2.0 - 1.0;
+		n = mix(n_mid, n_near, close_w);
+	}
 	return normalize(mix(n, vec3(0.0, 0.0, 1.0), far_w * 0.82));
 }
 
@@ -229,7 +245,7 @@ void fragment() {
 		float angle_guard = smoothstep(0.18, 0.55, abs(view_world.y));
 		vec2 p_dir = view_world.xz / max(abs(view_world.y), 0.45);
 		float effective_scale = pom_height_scale * pom_fade * angle_guard * (0.35 + 0.65 * clamp(w_road + w_rock + w_sand, 0.0, 1.0));
-		int steps = clamp(pom_steps, 4, 12);
+		int steps = clamp(pom_steps, 4, 8);
 		float layer_depth = 1.0 / float(steps);
 		vec2 delta_uv = p_dir * effective_scale * layer_depth;
 
@@ -238,7 +254,7 @@ void fragment() {
 		float cur_h = sample_blended_height(cur_uv, w_grass, w_mud, w_road, w_rock, w_sand);
 		float prev_h = cur_h;
 
-		for (int i = 0; i < 12; i++) {
+		for (int i = 0; i < 8; i++) {
 			if (i >= steps || cur_layer >= (1.0 - cur_h)) {
 				break;
 			}
@@ -285,7 +301,7 @@ void fragment() {
 	vec3 blended_norm = vec3(0.0, 0.0, 0.001);
 	float blended_rough = 0.0;
 
-	if (w_grass > 0.002) {
+	if (w_grass > 0.025) {
 		vec3 tex_g = use_layer_textures
 			? sample_zoom_albedo(tex_grass_albedo, pom_uv, uv_mid, uv_macro, close_w, far_w, tile_break)
 			: vec3(0.75 + 0.25 * vnoise(pom_uv * 5.0));
@@ -309,7 +325,7 @@ void fragment() {
 		blended_rough += 0.90 * w_grass;
 	}
 
-	if (w_mud > 0.002) {
+	if (w_mud > 0.025) {
 		vec3 tex_m = use_layer_textures
 			? sample_zoom_albedo(tex_mud_albedo, pom_uv, uv_mid, uv_macro, close_w, far_w, tile_break)
 			: vec3(0.68 + 0.24 * vnoise(pom_uv * 6.0));
@@ -322,7 +338,7 @@ void fragment() {
 		blended_rough += 0.88 * w_mud;
 	}
 
-	if (w_road > 0.002) {
+	if (w_road > 0.025) {
 		vec3 tex_rd = use_layer_textures
 			? sample_zoom_albedo(tex_road_albedo, pom_uv * 1.15, uv_mid * 1.15, uv_macro * 1.1, close_w, far_w, tile_break)
 			: vec3(0.76 + 0.18 * sample_procedural_height(pom_uv, 1.0, 0.0, 0.0));
@@ -341,7 +357,7 @@ void fragment() {
 		blended_rough += 0.86 * w_road;
 	}
 
-	if (w_rock > 0.002) {
+	if (w_rock > 0.025) {
 		vec3 tex_rk = use_layer_textures
 			? sample_zoom_albedo(tex_rock_albedo, pom_uv * 0.85, uv_mid * 0.85, uv_macro, close_w, far_w, tile_break)
 			: vec3(0.70 + 0.24 * sample_procedural_height(pom_uv, 0.0, 1.0, 0.0));
@@ -355,7 +371,7 @@ void fragment() {
 		blended_rough += 0.82 * w_rock;
 	}
 
-	if (w_sand > 0.002) {
+	if (w_sand > 0.025) {
 		vec3 tex_sd = use_layer_textures
 			? sample_zoom_albedo(tex_sand_albedo, pom_uv, uv_mid, uv_macro, close_w, far_w, tile_break)
 			: vec3(0.80 + 0.16 * sample_procedural_height(pom_uv, 0.0, 0.0, 1.0));

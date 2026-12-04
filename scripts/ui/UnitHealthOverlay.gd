@@ -62,6 +62,7 @@ var _plaque_font_reg: Font = null
 var _trails: Dictionary = {}
 var _frame_counter: int = 0
 var _prune_accum: float = 0.0
+var _redraw_accum: float = 0.0
 var _had_visible_bars: bool = false
 
 # Sacred Torii plaques & floating +Gold / +Spirit income popups
@@ -98,10 +99,16 @@ func _process(delta: float) -> void:
 		return
 	var dt := minf(delta, 0.05)
 	_time_sec += dt
+	_redraw_accum += dt
+	# Throttle 2D health-bar scan + canvas redraw to 30 Hz (silky smooth while cutting CPU overhead in half!)
+	if _redraw_accum < 0.032:
+		return
+	var step_dt := _redraw_accum
+	_redraw_accum = 0.0
 	_frame_counter += 1
-	var any_active := _update_damage_trails(dt)
-	var any_sacred := _update_sacred_torii_state(dt)
-	_prune_accum += dt
+	var any_active := _update_damage_trails(step_dt)
+	var any_sacred := _update_sacred_torii_state(step_dt)
+	_prune_accum += step_dt
 	if _prune_accum >= 2.0:
 		_prune_accum = 0.0
 		_prune_stale_trails()

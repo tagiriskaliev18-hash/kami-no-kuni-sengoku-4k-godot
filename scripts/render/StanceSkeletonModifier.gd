@@ -330,11 +330,6 @@ static func _solve_palm_two_bone_ik(
 	var hand_b: Basis = skel.get_bone_global_pose(hand_idx).basis.orthonormalized()
 	var wrist_target := desired_palm_pos - hand_b * palm_local_offset
 	_solve_two_bone_ik(skel, upper_idx, lower_idx, hand_idx, wrist_target, pole_pos, weight)
-	# Pass 2: Refine with post-IK hand basis so fingers wrap DEAD-CENTER around the weapon grip!
-	if weight > 0.25 and palm_local_offset.length_squared() > 0.0001:
-		var hand_b2: Basis = skel.get_bone_global_pose(hand_idx).basis.orthonormalized()
-		var wrist_target2 := desired_palm_pos - hand_b2 * palm_local_offset
-		_solve_two_bone_ik(skel, upper_idx, lower_idx, hand_idx, wrist_target2, pole_pos, weight)
 
 
 static func _orient_weapon_hand(

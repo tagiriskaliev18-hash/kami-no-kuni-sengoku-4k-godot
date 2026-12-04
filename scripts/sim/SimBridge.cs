@@ -90,6 +90,39 @@ namespace KamisOfSengoku.Sim
             }
         }
 
+        private static int[] NormalizeTeamAlliances(int[]? teamAlliances, bool diplomacyMode)
+        {
+            var parsed = new int[TeamConstants.MaxPlayableTeams];
+            if (diplomacyMode || teamAlliances == null || teamAlliances.Length == 0)
+            {
+                for (int i = 0; i < TeamConstants.MaxPlayableTeams; i++)
+                    parsed[i] = i + 1;
+                return parsed;
+            }
+
+            // Godot UI/NetworkManager encodes alliances 0-based (0..5), whereas C# tests may pass 1-based (1..6).
+            // Detecting zero-based input prevents Team 0 (0 -> 1) and Team 1 (1 -> 1) from colliding into the same alliance!
+            bool zeroBased = false;
+            int lim = Math.Min(teamAlliances.Length, TeamConstants.MaxPlayableTeams);
+            for (int i = 0; i < lim; i++)
+            {
+                if (teamAlliances[i] == 0)
+                {
+                    zeroBased = true;
+                    break;
+                }
+            }
+
+            for (int i = 0; i < TeamConstants.MaxPlayableTeams; i++)
+            {
+                if (i < teamAlliances.Length && teamAlliances[i] >= 0)
+                    parsed[i] = zeroBased ? (teamAlliances[i] + 1) : (teamAlliances[i] > 0 ? teamAlliances[i] : (i + 1));
+                else
+                    parsed[i] = i + 1;
+            }
+            return parsed;
+        }
+
         public void StartMatchWithTeams(
             string[] slotCivs,
             int[] teamAlliances,
@@ -122,12 +155,7 @@ namespace KamisOfSengoku.Sim
                         parsedCivs[i] = defaultCivs[i];
                 }
 
-                var parsedAlliances = new int[TeamConstants.MaxPlayableTeams];
-                for (int i = 0; i < TeamConstants.MaxPlayableTeams; i++)
-                {
-                    int aid = (teamAlliances != null && i < teamAlliances.Length && teamAlliances[i] > 0) ? teamAlliances[i] : (i + 1);
-                    parsedAlliances[i] = diplomacyMode ? (i + 1) : aid;
-                }
+                var parsedAlliances = NormalizeTeamAlliances(teamAlliances, diplomacyMode);
 
                 var cfg = new GameConfig
                 {
@@ -228,12 +256,7 @@ namespace KamisOfSengoku.Sim
                         parsedNames[i] = playerNames[i];
                 }
 
-                var parsedAlliances = new int[TeamConstants.MaxPlayableTeams];
-                for (int i = 0; i < TeamConstants.MaxPlayableTeams; i++)
-                {
-                    int aid = (teamAlliances != null && i < teamAlliances.Length && teamAlliances[i] > 0) ? teamAlliances[i] : (i + 1);
-                    parsedAlliances[i] = diplomacyMode ? (i + 1) : aid;
-                }
+                var parsedAlliances = NormalizeTeamAlliances(teamAlliances, diplomacyMode);
 
                 int maxActiveTeam = 1;
                 for (int i = 0; i < cleanActiveList.Count; i++)
@@ -291,7 +314,8 @@ namespace KamisOfSengoku.Sim
                 _mapPlayerCount = clampedCount;
                 _clientRevealMap = revealMap;
                 ResetClientWorldState();
-                _clientMap = MapGenerator.Generate(seed, clampedCount, teamAlliances);
+                var parsedAlliances = NormalizeTeamAlliances(teamAlliances, false);
+                _clientMap = MapGenerator.Generate(seed, clampedCount, parsedAlliances);
 
                 int cells = _clientMap.GridSize * _clientMap.GridSize;
                 _clientFogBytes = new byte[cells];
